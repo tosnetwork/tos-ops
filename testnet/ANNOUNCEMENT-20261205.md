@@ -171,6 +171,14 @@ For **each counted operator**, the coordinator must retain evidence of all five 
 
 The team may declare this external-participation milestone **successful only when at least five different external operators have verified PASS results**. The team publishes the count and verification basis without disclosing private keys or unrelated private operator information. There are at most 19 seats for external validators; the coordinator confirms each seat before genesis.
 
+**How seats are assigned if more than 19 operators register.** The 21-validator limit is fixed for this test, so only 19 external seats exist. After registration closes on November 30:
+
+1. **Hardware first.** An applicant qualifies only if the details they shared at registration meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms this during December 1–4. An applicant whose host does not pass it loses the seat.
+2. **Then registration order.** Qualified applicants are ranked by the time their registration reached the coordinator, earliest first. The first 19 receive seats.
+3. **Then the waiting list.** Every other qualified applicant goes on a waiting list in the same order. If a seated operator withdraws, fails the local preflight, or is not ready for the first election, the next applicant on the list is offered the seat. The coordinator tells each applicant whether they have a seat or a waiting-list position before December 5.
+
+One operator holds at most one seat. Waiting-list applicants who are not seated before genesis take no part in this test's milestone or reward.
+
 ## Test plan for each election cycle
 
 The coordinator posts the election ID and the open, close and handover times in UTC. Each cycle is 24 hours: the window opens 12 hours before the handover and closes 2 hours before it, and the stake from the previous term is recoverable 6 hours after that term ended. Use the live schedule for each cycle. Pick a cycle you can observe in full. Keep the node running between checks and coordinate maintenance in advance. If you miss a checkpoint, mark it as missed and record what you can still verify.
