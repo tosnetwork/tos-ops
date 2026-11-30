@@ -501,18 +501,19 @@ def validator_schedule(profile: dict[str, Any]) -> dict[str, int]:
 
 # ---------------------------------------------------------------- election plan
 
-# The genesis set is the team's validators only. External validators register
-# their records and pools before genesis and join from the first election; how
-# many there are (E) is known only when registration closes, so the ceremony sets
-# elections.external_validators, and with it the team stake multiple, the bootstrap
-# wallet and the genesis supply, which election_plan() derives and checks.
+# The genesis set is the team's validator only (genesis.validators). External
+# validators register their records and pools before genesis and join from the
+# first election; how many there are (E) is known only when registration closes,
+# so the ceremony sets elections.external_validators, and with it the bootstrap
+# wallet and the genesis supply, which election_plan() derives and checks. Every
+# pool, the team's included, stakes the same one unit (elections.stake_tos), so
+# every elected validator carries the same weight.
 
 # The largest max factor tosctl's election task accepts: 1.0..100.0, upstream's
 # validator-elect-req.fif bound (tos tosctl node-control: ElectionsConfig::validate,
-# `config elections max-factor` and the runner before it signs a stake). Releases
-# before that change refuse anything above 3.0; a team pool's onboarding probes the
-# host's tosctl (validator_host.check_tosctl_max_factor) so an old one refuses
-# loudly instead of capping the team's weight.
+# `config elections max-factor` and the runner before it signs a stake). A team
+# pool's onboarding probes the host's tosctl for elections.max_factor
+# (validator_host.check_tosctl_max_factor) before any value moves.
 TOSCTL_MAX_FACTOR = Fraction(100)
 # tosctl's own default max factor, which external pools keep.
 TOSCTL_DEFAULT_MAX_FACTOR = Fraction(3)
@@ -527,14 +528,13 @@ STAKE_LIMIT_FIELDS = ("min_stake_tos", "max_stake_tos", "min_total_stake_tos", "
 # What the ceremony sets once registration closes, all together or none.
 PLAN_INPUTS = (
     ("elections", "external_validators"),
-    ("elections", "team_stake_multiple"),
     ("elections", "bootstrap_wallet_tos"),
     ("genesis", "total_supply_tos"),
 )
-# How far the team's weight share may sit from elections.team_weight_percent, in
-# percentage points: the Elector's 1 TOS confirmation and integer weights move it
-# by a few thousandths.
-TEAM_WEIGHT_TOLERANCE = Fraction(1, 100)
+# Keys of the earlier model, in which the team staked a multiple of the unit to
+# hold about half of the weight. A profile that still carries one is refused, so
+# no ceremony copies a team multiple the tools no longer apply.
+REMOVED_ELECTION_KEYS = ("team_stake_multiple", "team_weight_percent")
 
 
 def _whole(value: Any, where: str, minimum: int = 0) -> int:
@@ -606,23 +606,6 @@ def max_factor_text(value: Fraction) -> str:
     return str(float(value))
 
 
-def team_stake_multiple_rule(external: int) -> Fraction:
-    """The team's stake per pool in units: (E+1)/2, and at least one (the Elector's
-    minimum). Both team pools then hold E+1 units against the E external ones,
-    just above half, and with one team pool absent the external pools hold
-    E/(E + (E+1)/2) = 2E/(3E+1), strictly below two thirds."""
-    return max(Fraction(1), Fraction(external + 1, 2))
-
-
-def team_stake_tos(multiple: Fraction, unit: int) -> int:
-    """The team pool's stake order in whole TOS: multiple x (unit - 1) + 1, rounded
-    down. Whatever the Elector credits on top of an order (`elector_credit`), the
-    team pool's credit is then at most `multiple` unit credits:
-    multiple x (unit + c) - (multiple x (unit - 1) + 1 + c) = (multiple - 1)(1 + c)
-    >= 0. So at ConfigParam 17's max factor 10 a 10-unit team stake is never cut."""
-    return int(multiple * (unit - 1)) + 1
-
-
 def elector_credit(stake_nanotos: int, surplus_nanotos: int) -> int:
     """What the Elector records for a pool's stake order. tosctl sends the pool
     stake_order_nanotos (ELECTOR_STAKE_FEE 1 TOS + NPOOL_COMPUTE_FEE 0.2 TOS) with
@@ -660,10 +643,6 @@ def finalizes(weight: int, total: int) -> bool:
     """TOS finalizes with at least two thirds of the weight (tos quorum.h
     has_quorum: signed * 3 >= total * 2; Simplex's quorum threshold ceil(2t/3))."""
     return 3 * weight >= 2 * total
-
-
-def multiple_text(value: Fraction) -> str:
-    return str(value.numerator) if value.denominator == 1 else str(float(value))
 
 
 def simulate_election(
@@ -719,21 +698,28 @@ def election_plan(
 
     E is `external` when given (the coordinator's `plan` command), else the
     profile's elections.external_validators. With the profile's E, the profile's
-    team_stake_multiple, bootstrap_wallet_tos and genesis.total_supply_tos must be
-    exactly the derived values. Before the ceremony sets E (null) only the
-    limits are checked, and the result is None unless `required`, which refuses.
+    bootstrap_wallet_tos and genesis.total_supply_tos must be exactly the derived
+    values. Before the ceremony sets E (null) only the limits are checked, and the
+    result is None unless `required`, which refuses.
 
-    Refuses unless: an election of the team pools alone concludes and elects
-    them all (also for E = 0); with E external pools every pool is elected and no
-    team stake is cut by a max factor; the external validators never hold two
-    thirds of the weight (TOS finalizes at two thirds, `finalizes`), with every
-    pool elected or with one team pool absent from the election; and with E >= 3
-    the team's share is in [elections.team_weight_percent, two thirds). The team
-    holding two thirds is allowed and reported (team_finalizes_alone: E = 0 and
-    1, or when few external validators stand), as are the partial sets and the
-    number of external validators the elected set needs online."""
+    Every pool, the team's included, stakes one unit (elections.stake_tos), so the
+    team holds one ordinary share, 1/(E+1) of the weight. Refuses unless: an
+    election of the team pool alone concludes and elects it (also for E = 0);
+    with E external pools every pool is elected and no stake is cut by a max
+    factor; and E is at most the seats beside the genesis set. Not refused, but
+    reported: the external validators hold two thirds and finalize without the
+    team from E = 2 (the point of the decentralization test), the partial sets,
+    and how many validators may be offline before the elected set stalls (more
+    than a third of the weight offline stops finality; without key blocks no
+    later election can replace the set)."""
     limits = genesis_limits(profile)
     e = profile.get("elections", {})
+    stale = [key for key in REMOVED_ELECTION_KEYS if key in e]
+    if stale:
+        raise TestnetError(
+            f"profile elections {stale} belong to the earlier team-multiple model; every "
+            "pool now stakes elections.stake_tos (remove them)"
+        )
     unit = _whole(e.get("stake_tos"), "elections.stake_tos", 1)
     pool_tos = _whole(e.get("pool_tos"), "elections.pool_tos", 1)
     if pool_tos < 2 * unit:
@@ -747,9 +733,6 @@ def election_plan(
     transfer_fee = _whole(
         e.get("bootstrap_transfer_fee_nanotos"), "elections.bootstrap_transfer_fee_nanotos", 1
     )
-    target = _whole(e.get("team_weight_percent"), "elections.team_weight_percent", 1)
-    if target >= 100:
-        raise TestnetError("elections.team_weight_percent must be below 100")
     factor = (
         tosctl_max_factor(profile),
         tosctl_max_factor(profile, "external_max_factor"),
@@ -778,17 +761,7 @@ def election_plan(
                 )
             # The team alone must always be able to elect itself.
             _plan_for(
-                limits,
-                unit,
-                pool_tos,
-                reserve,
-                deploy,
-                operator,
-                margin,
-                transfer_fee,
-                target,
-                factor,
-                0,
+                limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, factor, 0
             )
             if required:
                 raise TestnetError(
@@ -806,33 +779,12 @@ def election_plan(
         )
     # The team-only election is checked whatever E is: an election no external
     # validator joins must still conclude.
-    _plan_for(
-        limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, target, factor, 0
-    )
+    _plan_for(limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, factor, 0)
     plan = _plan_for(
-        limits,
-        unit,
-        pool_tos,
-        reserve,
-        deploy,
-        operator,
-        margin,
-        transfer_fee,
-        target,
-        factor,
-        external,
+        limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, factor, external
     )
     if from_profile:
-        try:
-            multiple = Fraction(str(given["team_stake_multiple"]))
-        except (ValueError, ZeroDivisionError):
-            multiple = None
-        if multiple != Fraction(plan["team_stake_multiple"]):
-            raise TestnetError(
-                f"profile elections.team_stake_multiple {given['team_stake_multiple']!r} is not "
-                f"{plan['team_stake_multiple']}, the multiple for {external} external validators"
-            )
-        for section, key in PLAN_INPUTS[2:]:
+        for section, key in PLAN_INPUTS[1:]:
             if given[key] != plan[key]:
                 raise TestnetError(
                     f"profile {section}.{key} {given[key]!r} is not {plan[key]}, what "
@@ -850,48 +802,47 @@ def _plan_for(
     operator,
     margin,
     transfer_fee,
-    target,
     factor,
     external,
 ) -> dict[str, Any]:
     team = limits["validators"]
-    multiple = team_stake_multiple_rule(external)
-    team_stake = team_stake_tos(multiple, unit)
-    if team_stake > limits["max_stake_tos"]:
-        raise TestnetError(f"a team stake of {team_stake} TOS exceeds max_stake_tos")
-    # Two stakes per pool (the first and the overlapping second election), and the
-    # unit pool's headroom above its two stakes.
-    team_principal = pool_tos + 2 * (team_stake - unit)
-    # Every pool owner may deploy its own pool (onboard --no-host), so each owner
-    # gets the deployment on top of its reserve: what it keeps for a withdrawal is
-    # then the reserve however the pool was deployed.
-    team_owner = team_principal + reserve + deploy
-    external_owner = pool_tos + reserve + deploy
+    # Every pool, team or external, holds two unit stakes (the first and the
+    # overlapping second election) in pool_tos. Every pool owner may deploy its
+    # own pool (onboard --no-host), so each owner gets the deployment on top of
+    # its reserve: what it keeps for a withdrawal is then the reserve however the
+    # pool was deployed.
+    owner = pool_tos + reserve + deploy
     pools = team + external
     # fund-op- and fund-owner- for every pool, and the sweep.
     transfers = 2 * pools + 1
     fees = -(-transfers * transfer_fee // NANOTOS)
     # The margin covers a retried funding transfer or a fee rise; both are per pool.
     margin_total = margin * pools
-    bootstrap = (
-        team * (operator + team_owner)
-        + external * (operator + external_owner)
-        + margin_total
-        + fees
-    )
+    bootstrap = pools * (operator + owner) + margin_total + fees
     # `factor` is (team max factor, external max factor, the Elector's credit
     # surplus over the stake amount).
     team_factor, external_factor, surplus = factor
     team_f16 = int(team_factor * MAX_FACTOR_ONE)
     external_f16 = int(external_factor * MAX_FACTOR_ONE)
-    team_credit = elector_credit(team_stake * NANOTOS, surplus)
     unit_credit = elector_credit(unit * NANOTOS, surplus)
-    team_members = [(f"team-{i}", team_credit, team_f16) for i in range(team)]
+    # The Elector caps every stake at max_stake before it chooses the set, and
+    # then maximizes k x the k-th stake: an uncapped stake of more than k units
+    # (owners pooling their principal into one pool) would be elected alone.
+    # max_stake is therefore the smallest whole TOS that holds one credited
+    # unit, so any pool counts at most one unit and takes exactly one equal seat.
+    unit_cap = -(-unit_credit // NANOTOS)
+    if limits["max_stake_tos"] != unit_cap:
+        raise TestnetError(
+            f"genesis.stake_limits.max_stake_tos {limits['max_stake_tos']} must be {unit_cap}, "
+            f"the smallest whole TOS above one credited unit ({unit_credit / NANOTOS} TOS): "
+            "a larger cap lets pooled stakes outweigh the rest and be elected alone"
+        )
+    team_members = [(f"team-{i}", unit_credit, team_f16) for i in range(team)]
     external_members = [(f"external-{i}", unit_credit, external_f16) for i in range(external)]
     alone, why = simulate_election(team_members, limits)
     if alone is None or len(alone) != team:
         raise TestnetError(
-            f"an election of the {team} team pools alone at {team_stake} TOS each would fail "
+            f"an election of the {team} team pool(s) alone at {unit} TOS each would fail "
             f"({why or 'not every team pool elected'}); check genesis.validator_num and "
             "genesis.stake_limits (min_total_stake_tos)"
         )
@@ -902,46 +853,27 @@ def _plan_for(
             f"({why or 'some left out'})"
         )
     for member in elected:
-        if (
-            member["label"].startswith("team-")
-            and member["true_stake_nanotos"] != member["stake_nanotos"]
-        ):
-            limit = min(Fraction(limits["max_factor"]), team_factor)
+        if member["true_stake_nanotos"] != member["stake_nanotos"]:
+            limit = min(Fraction(limits["max_factor"]), team_factor, external_factor)
             raise TestnetError(
-                f"with {external} external validators the team stakes {multiple_text(multiple)} "
-                f"units, but a max factor of {float(limit)} counts at most {float(limit)} units "
-                f"(ConfigParam 17 allows {limits['max_factor']}, the team's tosctl "
-                f"elections.max_factor {float(team_factor)}); the team's weight would fall "
-                "below its share"
+                f"with {external} external validators the stake of {member['label']} is cut "
+                f"by a max factor of {float(limit)} (ConfigParam 17 allows "
+                f"{limits['max_factor']}); every pool's stake must count in full"
             )
     team_weight, external_weight, total = side_weights(elected)
-    # The hard invariant: the external validators never hold two thirds, so they
-    # cannot finalize without the team, with every pool elected or with either team
-    # pool absent from the election.
-    if finalizes(external_weight, total):
-        raise TestnetError(
-            f"with {external} external validators they would hold at least two thirds of "
-            "the weight and finalize without the team"
-        )
-    one_team = _partial_election(team_members[:-1], external_members, limits)
-    # Whatever that election elects, if it concludes at all.
-    if one_team["concluded"] and one_team["external_finalizes_alone"]:
-        raise TestnetError(
-            f"with {external} external validators and one team pool absent the external "
-            "validators would hold at least two thirds of the weight and finalize alone"
-        )
     share = Fraction(100 * team_weight, total)
-    if external >= 3 and not target <= share < Fraction(200, 3):
-        raise TestnetError(
-            f"with {external} external validators the team holds {float(share):.4f} % of the "
-            f"weight, outside [{target} %, two thirds)"
-        )
     partial = [
         _partial_election(team_members, external_members[:k], limits) for k in range(external + 1)
     ]
-    alone = [k for k, case in enumerate(partial) if case["team_finalizes_alone"]]
-    # Liveness of the elected set of all pools: how many external validators must be
-    # online for two thirds, with both team validators up and with one down.
+    weights = sorted((m["weight"] for m in elected), reverse=True)
+    # Liveness of the elected set of all pools. Finality needs two thirds of the
+    # weight; the elected set stalls once more than a third is offline, and a
+    # stalled set produces no key block, so no later election can replace it
+    # (recovery is a new genesis). Worst case: the heaviest validators are the
+    # ones offline (with equal stakes every validator weighs the same).
+    online_needed = next(
+        k for k in range(1, len(weights) + 1) if finalizes(sum(weights[-k:]), total)
+    )
     each = elected[-1]["weight"] if external else 0
     team_each = team_weight // team
 
@@ -954,13 +886,9 @@ def _plan_for(
     return {
         "team_validators": team,
         "external_validators": external,
-        "team_stake_multiple": multiple_text(multiple),
         "unit_stake_tos": unit,
-        "team_stake_tos": team_stake,
-        "team_pool_principal_tos": team_principal,
-        "external_pool_principal_tos": pool_tos,
-        "team_owner_funding_tos": team_owner,
-        "external_owner_funding_tos": external_owner,
+        "pool_principal_tos": pool_tos,
+        "owner_funding_tos": owner,
         "operator_funding_tos": operator,
         "bootstrap_transfers": transfers,
         "bootstrap_transfer_fees_tos": fees,
@@ -969,31 +897,34 @@ def _plan_for(
         "total_supply_tos": bootstrap + GENESIS_SYSTEM_ACCOUNTS_TOS,
         "team_weight_percent": float(share),
         "team_finalizes_alone": finalizes(team_weight, total),
-        "external_finalizes_alone": False,
-        "team_only_election": f"elects the {team} team pools",
+        "external_finalizes_alone": finalizes(external_weight, total),
+        "team_only_election": f"elects the {team} team pool(s)",
         "partial_sets": {
-            "externals_standing_with_both_team_pools": [
+            "externals_standing_with_the_team": [
                 {"externals": k, **case} for k, case in enumerate(partial)
             ],
-            "team_finalizes_alone_with_externals": alone,
-            "one_team_pool_absent": one_team,
-            # Not prevented by stakes: if both team pools miss an election (both
-            # hosts run the same tosctl and election config), the external
-            # validators elect themselves and hold all of the weight from E = 2.
-            # The ceremony's runbook checks the Elector before each election closes.
-            "both_team_pools_absent": dict(
-                _partial_election([], external_members, limits),
-                guarded_by="runbook: confirm both team stakes in the Elector before close",
-            ),
+            # Not prevented, and not a safety failure in this model: if the team's
+            # pool misses an election, the external validators elect themselves
+            # from E = 1 (min_validators 1) and hold all of the weight.
+            "team_absent": _partial_election([], external_members, limits),
         },
         "liveness": {
-            "externals_online_needed_both_team_up": needed(team),
-            "externals_online_needed_one_team_down": needed(team - 1),
+            "elected_validators": len(elected),
+            "validators_online_needed": online_needed,
+            "offline_tolerated": len(elected) - online_needed,
+            "externals_online_needed_team_up": needed(team),
+            "externals_online_needed_team_down": needed(0),
+            "stall": (
+                "more than a third of the elected weight offline at once stops finality; "
+                "without key blocks no later election can replace the set, so recovery is "
+                "a restart from a new genesis"
+            ),
         },
         "team_max_factor": max_factor_text(team_factor),
-        "team_credit_nanotos": team_credit,
         "unit_credit_nanotos": unit_credit,
         "external_max_factor": max_factor_text(external_factor),
+        "config_param_17_max_factor": limits["max_factor"],
+        "config_param_17_max_stake_tos": limits["max_stake_tos"],
     }
 
 
@@ -1023,15 +954,15 @@ def _partial_election(team_members, external_members, limits) -> dict[str, Any]:
 def pool_amounts(profile: dict[str, Any], team: bool) -> dict[str, int]:
     """One pool's onboarding amounts in nanotos: {"stake", "principal", "owner_funding",
     "operator_funding", "deploy"}, and "max_factor", the decimal its tosctl election
-    task stakes with. A team pool's needs the ceremony's plan; an external pool's
-    are the unit amounts and tosctl's default max factor, and do not."""
+    task stakes with. Every pool stakes the unit amounts; a team pool stakes with
+    elections.max_factor and only once the ceremony's plan is set (the genesis set
+    exists only then), an external pool with tosctl's default and without a plan."""
     e = profile["elections"]
+    stake, principal = int(e["stake_tos"]), int(e["pool_tos"])
     if team:
-        plan = election_plan(profile)
-        stake, principal = plan["team_stake_tos"], plan["team_pool_principal_tos"]
+        election_plan(profile)
         factor = max_factor_text(tosctl_max_factor(profile))
     else:
-        stake, principal = int(e["stake_tos"]), int(e["pool_tos"])
         factor = max_factor_text(tosctl_max_factor(profile, "external_max_factor"))
     deploy = int(e["pool_deploy_tos"])
     return {

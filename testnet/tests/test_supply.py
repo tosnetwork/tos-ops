@@ -61,7 +61,6 @@ def planned_profile(external):
     profile = copy.deepcopy(lib.load_profile())
     plan = lib.election_plan(profile, external=external)
     profile["elections"]["external_validators"] = external
-    profile["elections"]["team_stake_multiple"] = plan["team_stake_multiple"]
     profile["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
     profile["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
     return profile
@@ -195,8 +194,9 @@ def test_the_genesis_check_reads_config_param_15_back():
 
 def test_the_profile_supply_targets_are_the_planned_ones():
     profile = planned_profile(2)
-    assert lib.genesis_supply_targets(profile) == (100_161 * NANO, 101_161 * NANO)
-    profile["genesis"]["total_supply_tos"] = 81_150
+    # The team's pool and two external pools: 3 x (20,027 + 13) + 1 TOS of fees.
+    assert lib.genesis_supply_targets(profile) == (60_121 * NANO, 61_121 * NANO)
+    profile["genesis"]["total_supply_tos"] = 61_120
     with pytest.raises(lib.TestnetError, match="plus 1000 TOS"):
         lib.genesis_supply_targets(profile)
     del profile["elections"]["bootstrap_wallet_tos"]
@@ -387,8 +387,8 @@ def test_the_production_timing_schedule_reaches_the_zero_state(tmp_path):
 @pytest.mark.parametrize("external", [0, 5])
 def test_the_december_genesis_set_and_limits_reach_the_zero_state(tmp_path, external):
     """The canonical template patched for the team-only genesis set: create-state
-    reads two manifest records, and ConfigParam 16, 17 and 34 and the bootstrap
-    balance read back from the generated state are the profile's."""
+    reads the team's one manifest record, and ConfigParam 16, 17 and 34 and the
+    bootstrap balance read back from the generated state are the profile's."""
     profile = planned_profile(external)
     plan = lib.election_plan(profile)
     limits = lib.genesis_limits(profile)
@@ -399,33 +399,34 @@ def test_the_december_genesis_set_and_limits_reach_the_zero_state(tmp_path, exte
         limits,
         plan["bootstrap_wallet_tos"],
     )
-    boc = create_state(tmp_path, patched, EPOCH6_EPOCH, validators=2)
+    boc = create_state(tmp_path, patched, EPOCH6_EPOCH, validators=1)
     wallet, total = lib.genesis_supply_targets(profile)
     found = lib.zero_state_bootstrap(boc, wallet, total, schedule)
     # The 24 h terms, read back from the generated state.
     assert found["election_params_read_back"] == [86400, 43200, 7200, 21600]
     assert found["bootstrap_wallet_nanotos"] == plan["bootstrap_wallet_tos"] * NANO
     assert found["total_balance_nanotos"] == plan["total_supply_tos"] * NANO
-    records = disposable_records(2)
+    records = disposable_records(1)
     genesis_set = lib.check_zero_state_genesis_set(boc, limits, records)
-    assert genesis_set["validators"] == 2
+    assert genesis_set["validators"] == 1
     assert genesis_set["config_param_16"] == {
         "max_validators": 21,
         "max_main_validators": 21,
-        "min_validators": 2,
+        "min_validators": 1,
     }
     assert genesis_set["config_param_17"] == {
         "min_stake_nanotos": 10_000 * NANO,
-        "max_stake_nanotos": 10_000_000 * NANO,
-        "min_total_stake_nanotos": 20_000 * NANO,
-        "max_factor": 10 << 16,
+        "max_stake_nanotos": 10_003 * NANO,
+        "min_total_stake_nanotos": 10_000 * NANO,
+        "max_factor": 1 << 16,
     }
     read = lib.zero_state_genesis_set(boc)
-    assert read["main"] == 2 and len({v["weight"] for v in read["validators"]}) == 1
-    assert read["total_weight"] == sum(v["weight"] for v in read["validators"]) == 34
-    # The read-back refuses another set, other limits or a second manifest order.
-    with pytest.raises(lib.TestnetError, match="validator set is 2 validators other than"):
-        lib.check_zero_state_genesis_set(boc, limits, records[::-1])
+    # A single genesis validator: one main validator holding the template's weight.
+    assert read["main"] == 1 and len(read["validators"]) == 1
+    assert read["total_weight"] == read["validators"][0]["weight"] == 17
+    # The read-back refuses another set or other limits.
+    with pytest.raises(lib.TestnetError, match="validator set is 1 validators other than"):
+        lib.check_zero_state_genesis_set(boc, limits, disposable_records(2)[1:])
     with pytest.raises(lib.TestnetError, match="ConfigParam 16"):
         lib.check_zero_state_genesis_set(boc, dict(limits, min_validators=4), records)
     with pytest.raises(lib.TestnetError, match="ConfigParam 17"):
@@ -466,7 +467,7 @@ def test_the_patched_template_refuses_a_four_record_manifest(tmp_path):
         text=True,
     )
     assert run.returncode != 0
-    assert "exactly 2 1376-byte records" in run.stdout + run.stderr
+    assert "exactly 1 1376-byte records" in run.stdout + run.stderr
 
 
 def test_a_validator_set_whose_total_weight_disagrees_is_refused(tmp_path, monkeypatch):
@@ -483,8 +484,8 @@ def test_a_validator_set_whose_total_weight_disagrees_is_refused(tmp_path, monke
         lib.genesis_limits(profile),
         lib.election_plan(profile)["bootstrap_wallet_tos"],
     )
-    december_state = create_state(tmp_path, patched, EPOCH6_EPOCH, validators=2)
-    assert lib.zero_state_genesis_set(december_state)["total_weight"] == 34
+    december_state = create_state(tmp_path, patched, EPOCH6_EPOCH, validators=1)
+    assert lib.zero_state_genesis_set(december_state)["total_weight"] == 17
     real = lib.zero_state_config
 
     def tampered(boc):

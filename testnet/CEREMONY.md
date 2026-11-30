@@ -6,13 +6,17 @@ parties is public; each party keeps its own secrets on its own machines.
 
 The December 5, 2026 network has two kinds of registered validator:
 
-- **The genesis set** (`genesis.validators` = 2): the team's two validator
-  hosts (O1, O2). They are the zero state's validator set (ConfigParam 34) and
-  validate alone until the first election's set takes office at T + 24 h.
+- **The genesis set** (`genesis.validators` = 1): the team's one validator
+  host (O1). It is the zero state's validator set (ConfigParam 34) and
+  validates alone until the first election's set takes office at T + 24 h.
+  The team's second host (O2) is a non-validating full node with RPC: the
+  second team node that `signer-tally.py` and `check-handover.py` read (they
+  need two agreeing team nodes), and the reference build host for the Dec 3
+  checksum comparison. It registers no record and no pool.
 - **External validators** (E of them, at most `elections.max_external_validators`
-  = 19): operators who register a record and a pool before genesis
-  (registration closes on November 30) exactly like O1 and O2, but are not in
-  the zero state. They are onboarded after genesis by
+  = 20, the 21-validator limit less the team's one): operators who register a
+  record and a pool before genesis (registration closes on November 30)
+  exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
   ([Onboarding an operator-run host](#onboarding-an-operator-run-host)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
@@ -20,38 +24,44 @@ The December 5, 2026 network has two kinds of registered validator:
 `manifest` writes both: `genesis-set.json` (the zero state's set) and
 `genesis-records.json` (every registered record, the genesis set first).
 Onboarding accepts any pool `genesis-records.json` names; a pool in
-`genesis-set.json` is a team pool and stakes the team multiple (below).
+`genesis-set.json` is the team pool, onboarded over SSH (below).
 
 ### Stake, weight and funding: set after registration closes
 
-Each external pool stakes one unit (`elections.stake_tos`, 10,002 TOS). The
-Elector records a pool's stake as the stake plus what is left of the 1.2 TOS
-stake order (`stake_order_nanotos`) after the pool's fees
-(`pool_new_stake_cost_nanotos`) and the Elector's own 1 TOS: measured in the
-rehearsal as stake + 0.1788215 TOS, so a unit stands as 10,002.1788215. Each
-team pool stakes `elections.team_stake_multiple` = (E+1)/2 units, at least one:
-its order is multiple x (10,002 - 1) + 1 TOS, rounded down, which keeps its
-credit at most multiple x a unit's credit whatever the Elector adds. TOS finalizes
-with **at least** two thirds of the weight (tos `quorum.h` `has_quorum`:
-signed x 3 >= total x 2). With both team pools elected the team holds E+1 units
-against E, just above half; with one team pool absent from an election the
-external validators hold 2E/(3E+1) of the weight, strictly below two thirds. So
-the external validators can never finalize without the team (the hard
-invariant), and with every pool elected neither side finalizes alone. E is known only when registration closes, so the profile ships
-with `elections.external_validators`, `elections.team_stake_multiple`,
-`elections.bootstrap_wallet_tos` and `genesis.total_supply_tos` set to `null`,
-and `manifest`, `genesis` and team onboarding refuse until they are set. After
-November 30 the coordinator runs
+Owner decision 65 (2026-11-30): the team runs one validator with ordinary
+weight, to test real decentralization. Every pool, the team's and each external
+one, stakes one unit (`elections.stake_tos`, 10,002 TOS). The Elector records a
+pool's stake as the stake plus what is left of the 1.2 TOS stake order
+(`stake_order_nanotos`) after the pool's fees (`pool_new_stake_cost_nanotos`)
+and the Elector's own 1 TOS: measured in the rehearsal as stake + 0.1788215 TOS,
+so every unit stands as 10,002.1788215 and every elected validator carries the
+same weight, 1/(E+1). TOS finalizes with **at least** two thirds of the weight
+(tos `quorum.h` `has_quorum`: signed x 3 >= total x 2). So the team finalizes
+alone only at E = 0, and from E = 2 the external validators finalize without
+the team; that is what this test is for, and the plan reports it instead of
+refusing it.
+
+**Liveness and the stall risk.** The elected set stalls once more than a third
+of its weight is offline at once. If the offline validators come back before
+the term ends, it may resume; otherwise it cannot elect a new set, and recovery
+is a restart from a new genesis (exception X5 of the reward acceptance rules).
+The rehearsal before launch confirms which, and this text will be updated. With 21 validators (E = 20), 14 must be online and 7 may be offline; an
+eighth stops the chain.
+
+E is known only when registration closes, so the profile ships with
+`elections.external_validators`, `elections.bootstrap_wallet_tos` and
+`genesis.total_supply_tos` set to `null`, and `manifest`, `genesis` and team
+onboarding refuse until they are set. After November 30 the coordinator runs
 
 ```bash
 python3 $S/testnet-coordinator.py plan --external-validators <E>
 ```
 
-and copies the four values it prints under `set_in_profile` into
+and copies the three values it prints under `set_in_profile` into
 `network/profile.json` (reviewed and committed like any profile change).
 
 In the same change, set the validator disk floor (`host_requirements` validator
-`min_disk_free_gib`) for the real set size N = 2 + E, using the arithmetic in
+`min_disk_free_gib`) for the real set size N = 1 + E, using the arithmetic in
 section 8:
 - the consensus and state rate scales with the ceil(2N/3) signatures each
   certificate carries;
@@ -63,62 +73,62 @@ The 160 GiB default is the value for N = 21. Never set the floor below what this
 arithmetic gives, and publish the final floor in the December 1–4 packet. The
 invitation tells participants that the packet's floor is the binding one.
 
-The
-plan is `testnet_lib.election_plan`: it simulates the Elector's choice
-(`elector-code.fc` `try_elect`) and refuses unless an election of the two team
-pools alone concludes and elects both (E = 0 included), all 2 + E pools are
-elected with no team stake cut by a max factor, the external validators hold
-less than two thirds of the weight with every pool elected and with either team
-pool absent, and from E = 3 the team's share is in [50 % (`team_weight_percent`),
-two thirds). The team holding two thirds is the safe direction and is allowed:
-the plan reports it as `team_finalizes_alone` (at E = 0 and 1), and under
-`partial_sets` it reports every set of k standing external validators (for which
-k the team finalizes alone) and the set with one team pool absent.
+The plan is `testnet_lib.election_plan`: it simulates the Elector's choice
+(`elector-code.fc` `try_elect`) and refuses unless an election of the team pool
+alone concludes and elects it (E = 0 included), all 1 + E pools are elected
+with no stake cut by a max factor, and E is at most 20. It reports
+`team_finalizes_alone` (E = 0 only) and `external_finalizes_alone` (from
+E = 2), the set with the team pool absent (the external validators then elect
+themselves, from E = 1), every set of k standing external validators, and under
+`liveness` how many validators must be online, how many may be offline, and how
+many external validators must be online with the team's validator up and down.
 Every load of a profile with E set repeats the check, so a wrong bootstrap total
-or multiple refuses. The bootstrap wallet is every pool's operator funding and
-owner funding (principal + `pool_owner_reserve_tos` + `pool_deploy_tos`), a
-margin of `bootstrap_margin_tos_per_pool` (13 TOS, epoch 6's 50 TOS for four
-pools rounded up) for every pool, since what it covers, a retried funding
-transfer or a fee rise, happens per pool and the sweep burns what is left, and
-`bootstrap_transfer_fee_nanotos` for each of its 2 x (2 + E) + 1 transfers,
+refuses, and a profile that still carries the earlier model's
+`team_stake_multiple` or `team_weight_percent` refuses. The bootstrap wallet is
+every pool's operator funding and owner funding (principal +
+`pool_owner_reserve_tos` + `pool_deploy_tos`), a margin of
+`bootstrap_margin_tos_per_pool` (13 TOS, epoch 6's 50 TOS for four pools
+rounded up) for every pool, since what it covers, a retried funding transfer or
+a fee rise, happens per pool and the sweep burns what is left, and
+`bootstrap_transfer_fee_nanotos` for each of its 2 x (1 + E) + 1 transfers,
 rounded up.
 
-| E | team multiple | team stake order (TOS) | bootstrap wallet (TOS) | team weight | team finalizes alone | externals' weight, one team pool absent |
+| E | validators | bootstrap wallet (TOS) | each validator's weight | must be online | may be offline | external online needed, team up / down |
 |---|---|---|---|---|---|---|
-| 0 | 1 | 10,002 | 40,081 | 100.0 % | yes | — |
-| 1 | 1 | 10,002 | 60,121 | 66.7 % | yes | 50.0 % |
-| 2 | 1.5 | 15,002 | 100,161 | 60.0 % | no | 57.1 % |
-| 3 | 2 | 20,003 | 140,205 | 57.1 % | no | 60.0 % |
-| 4 | 2.5 | 25,003 | 180,245 | 55.6 % | no | 61.5 % |
-| 5 | 3 | 30,004 | 220,289 | 54.5 % | no | 62.5 % |
-| 10 | 5.5 | 55,006 | 420,497 | 52.4 % | no | 64.5 % |
-| 19 | 10 | 100,011 | 780,877 | 51.3 % | no | 65.5 % |
+| 0 | 1 | 20,041 | 100.0 % | 1 | 0 | — |
+| 1 | 2 | 40,081 | 50.0 % | 2 | 0 | 1 / — |
+| 2 | 3 | 60,121 | 33.3 % | 2 | 1 | 1 / 2 |
+| 5 | 6 | 120,241 | 16.7 % | 4 | 2 | 3 / 4 |
+| 10 | 11 | 220,441 | 9.1 % | 8 | 3 | 7 / 8 |
+| 20 | 21 | 420,841 | 4.8 % | 14 | 7 | 13 / 14 |
 
-At E = 0 and E = 1 the team holds two thirds or more and finalizes alone; that
-is accepted degradation, the network then runs on the team. The same holds in
-any election in which few external validators stand: at E = 19 the team
-finalizes alone with up to 9 standing external validators.
+Every stake order carries tosctl's default max factor 3.0 (`elections.max_factor`
+for the team pool, `elections.external_max_factor` for external pools), and the
+Elector applies the smaller of it and ConfigParam 17's. ConfigParam 17's
+max factor is **1**, the smallest the Elector allows: every pool sends the same
+unit order, so every stake is credited the same and the smallest elected stake
+is every stake, and a factor of 1 counts each stake in full. It also means a
+pool that stakes more gains no weight: its stake counts only up to the smallest
+elected one. Team onboarding still probes the host's tosctl on a throwaway copy
+of its configuration for `elections.max_factor` before any value moves.
 
-A team pool's stake orders carry max factor 10.0 (`elections.max_factor`), so a
-team stake of up to 10 units (E = 19: an order of 100,011 TOS, credited as
-100,011.1788215, under the cap of 10 x 10,002.1788215) counts in full against
-the one-unit external stakes;
-ConfigParam 17 allows 10. This needs a tosctl that accepts a max
-factor from 1.0 to 100.0 (the bound of upstream's `validator-elect-req.fif`);
-releases before that change stop at 3.0. Team onboarding probes the host's
-tosctl on a throwaway copy of its configuration before any value moves, and
-refuses one that rejects 10.0 or does not read it back, and
-`enable-elections.sh` refuses again when it sets the factor, so an old tosctl
-fails loudly instead of capping the team's weight. External pools keep
-tosctl's default 3.0 (`elections.external_max_factor`): their stakes are the
-smallest in the set and are never capped.
+**One seat per pool, whatever it stakes.** The Elector caps every stake at
+ConfigParam 17's `max_stake` before it chooses the set, and then maximizes k x
+the k-th stake. With the template's 10,000,000 TOS cap, owners pooling their
+principal (20,010 TOS each) into one pool would be elected alone once 8 of 20
+did so. `max_stake` is therefore **10,003 TOS**, the smallest whole TOS above
+one credited unit (10,002.1788215): every pool counts at most one unit and takes
+exactly one equal seat, so even all 20 owners pooling cannot exclude the team.
+A cartel is bounded by its seat count: with 21 validators, 8 can halt the
+network (the stall above), but finalizing needs 14. `election_plan` refuses any
+other `max_stake_tos`.
 
 The election limits are genesis values (`genesis.validator_num`,
-`genesis.stake_limits`): ConfigParam 16 is 21 / 21 / 2 (an election the team
-alone stands in concludes), and ConfigParam 17 is 10,000 / 10,000,000 /
-**20,000** / 10. The template's `min_total_stake` of 40,000 TOS would postpone a
-team-only election, whose two unit stakes are 20,004.357643 TOS in the Elector;
-20,000 is the floor at which two minimum stakes still elect.
+`genesis.stake_limits`): ConfigParam 16 is 21 / 21 / 1 (an election the team's
+one pool alone stands in concludes), and ConfigParam 17 is 10,000 / **10,003** /
+**10,000** / **1**. The template's `min_total_stake` of 40,000 TOS would
+postpone a team-only election, whose one unit stake is 10,002.1788215 TOS in
+the Elector; 10,000 is the floor at which one minimum stake still elects.
 
 ```
 O: prepare host -> O: operator wallet -> C: pool -> O: record --\
@@ -145,13 +155,16 @@ world-readable) and release binaries in `/usr/local/bin`.
 
 ## 0. Before anything (coordinator)
 
-- **The team's two validator hosts need at least 200 GB disks (250 GB
-  recommended), and the preflight must pass them at the 160 GiB floor with no
-  disk waiver. Owner action: budget.** The epoch-6 to 8 team VPSs had about 70
-  GiB free on about 98 GiB disks. The two team validators hold more than half of
-  the weight: a full disk on both halts the chain, and on either one leaves the
-  chain needing most of the external validators online (16 of 19 at E = 19).
-  Do not waive the floor for them.
+- **The team's two hosts need at least 200 GB disks (250 GB recommended), and
+  the preflight must pass them at the 160 GiB floor with no disk waiver. Owner
+  action: budget.** The epoch-6 to 8 team VPSs had about 70 GiB free on about
+  98 GiB disks. O1 is the team's validator: it is the whole genesis set, so a
+  full disk on it before the first elected set takes office halts the chain.
+  O2 is the team's full node (`install-node.sh prepare --role fullnode`, with
+  the RPC loopback): the second team node that `signer-tally.py` and
+  `check-handover.py` need, so a full disk there leaves uptime samples PENDING.
+  Both build the pinned release on Dec 1–2 as the reference for the Dec 3
+  checksum comparison. Do not waive the floor for them.
 
 - Decision D03: the global id is 2, confirmed 2026-10-12 (`network/profile.json`,
   status `CONFIRMED`; `genesis` refuses any other status). Freeze the genesis
@@ -181,17 +194,21 @@ world-readable) and release binaries in `/usr/local/bin`.
 
 ### Rehearsed
 
-The operator-run onboarding and the first elections of this configuration were
-rehearsed on 2026-11-24 with tos-ops 5268121 and tosctl 6be232ff8, at E = 2 on
+The operator-run onboarding and the first elections of the earlier two-team
+configuration were rehearsed on 2026-11-24 with tos-ops 5268121 and tosctl 6be232ff8, at E = 2 on
 four isolated hosts of one machine with a shortened election schedule: genesis
 with the two-validator set, `onboard --no-host` and
 `testnet-operator.py onboard` for both external pools, team pools staking
 15,002 TOS with max factor 10.0 and external pools 10,002 TOS with 3.0, two
 elections electing all four pools, and stake recovery. Every item passed. The
-measured team share was 59.99826 %, which `election_plan` now reproduces
-exactly; the one defect found, a `-1:` address given as a separate argument, is
-fixed in 8257324. The record is the memo's
-`public-testnet/DEC5-REHEARSAL-20261124.md`.
+measured team share was 59.99826 %, which the Elector simulation reproduces
+exactly (`test_the_simulation_reproduces_the_rehearsed_weights`); the one
+defect found, a `-1:` address given as a separate argument, is fixed in
+8257324. The record is the memo's `public-testnet/DEC5-REHEARSAL-20261124.md`.
+That rehearsal used the earlier two-team model; the one-team configuration of
+decision 65 (one genesis validator, equal stakes, ConfigParam 17 max factor 1,
+`min_validators` 1) is to be rehearsed again before the ceremony, including a
+stall with more than a third of the elected set offline.
 
 ## 0.4 Every host: set the clock first
 
@@ -439,14 +456,14 @@ anything else in it, a record whose validator id is not one of the pools
 recorded in `ceremony/pools.json`, a recorded pool no record names, and two
 records that share an identity or a host. The tos packer
 (`scripts/prepare-pq-genesis-manifest.py`) takes exactly four records, so a
-two-validator `validator-pq.pub` is packed by the coordinator alone; `genesis`
+one-validator `validator-pq.pub` is packed by the coordinator alone; `genesis`
 then reads the validator set back from the zero state and refuses unless it is
 exactly `genesis-set.json` (a known limit; see [Known limits](#known-limits)).
 
 ```bash
 S=/opt/tos-testnet/scripts
 python3 $S/testnet-coordinator.py manifest --ceremony ./ceremony --tos-root "$TOS_ROOT" \
-  record-o1.json record-o2.json \
+  record-o1.json \
   --external record-x1.json --external record-x2.json   # one per external validator
 export TOS_AUTH_NETWORK_TAG="$(python3 -c 'import json; print(json.load(open("/opt/tos-testnet/network/profile.json"))["genesis"]["auth_network_tag"]["value"])')"
 python3 $S/testnet-coordinator.py genesis --ceremony ./ceremony --tos-root "$TOS_ROOT" \
@@ -629,14 +646,17 @@ After the first ordinary election, drop `--genesis-set`.
 A block is final with at least two thirds of the elected set's weight. The plan
 reports, under `liveness`, how many external validators must be online:
 
-- **Before the first elected set (T to T + 24 h)** the set is the two team
-  validators: both must be up.
-- **Both team validators up:** the team holds just over half, so the chain
-  needs about a third of the external weight online. At E = 19 that is
-  7 of the 19 external validators.
-- **One team validator down:** the remaining team validator holds about a
-  quarter, so the chain needs most of the external weight. At E = 19 that is
-  16 of the 19.
+- **Before the first elected set (T to T + 24 h)** the set is the team's one
+  validator: it must be up.
+- **Every elected validator weighs the same**, so the chain needs two thirds of
+  the elected validators online, whoever they are. At E = 20 (21 validators)
+  that is 14: with the team's validator up, 13 of the 20 external validators;
+  with it down, 14. An eighth validator offline at once stops the chain.
+- **A stall from too much offline weight** may resume if the offline
+  validators come back before the term ends; otherwise the set cannot elect a
+  new one, and recovery is a restart from a new genesis (exception X5 of the
+  reward acceptance rules). The rehearsal before launch confirms which, and
+  this text will be updated. This is what the decentralization test measures.
 - **The first election elects every external that staked**, synchronized or
   not: a pool whose node is not in sync stands with its weight and does not
   sign, and counts as offline in the numbers above until it is.
@@ -647,17 +667,15 @@ reports, under `liveness`, how many external validators must be online:
   validator back fast; it leaves the set only at the first term whose election
   it did not stake in.
 
-**Both team pools absent from an election** is the one case the stakes do not
-cover. The hard invariant holds with either team pool absent, but if both team
-pools miss an election at E >= 2, the external validators elect themselves and
-hold all of the weight (the plan reports it as
-`partial_sets.both_team_pools_absent`). It is plausible: both team hosts run the
-same tosctl release and the same election configuration, so one fault can stop
-both stake orders. Runbook check, every election: once its window opens and
-before it closes (the window is `elections_start_before` to
-`elections_end_before` before the next term, T + 12 h to T + 22 h for the
-first), confirm that the Elector holds both team pools' stakes for that
-election, from a node the coordinator reads:
+**The team pool absent from an election** is allowed: the external validators
+then elect themselves (from E = 1) and hold all of the weight (the plan reports
+it as `partial_sets.team_absent`), which leaves the network as decentralized as
+this test intends. The team still checks its own stake, so that a team fault is
+seen and recorded rather than mistaken for an outcome of the test. Runbook
+check, every election: once its window opens and before it closes (the window
+is `elections_start_before` to `elections_end_before` before the next term,
+T + 12 h to T + 22 h for the first), confirm that the Elector holds the team
+pool's stake for that election, from a node the coordinator reads:
 
 ```bash
 lite-client -C global-config.json -c 'runmethod -1:3333333333333333333333333333333333333333333333333333333333333333 participant_list'
@@ -665,12 +683,13 @@ lite-client -C global-config.json -c 'runmethod -1:33333333333333333333333333333
 
 Each entry is `[validator id, stake]`, the id printed as a decimal integer and
 the stake in nanotos (`python3 -c 'print(int("<hex id>", 16))'` converts a
-`genesis-set.json` id). Both team validator ids must be in the list, each with
-the team stake as the Elector credits it (the plan's `team_credit_nanotos`,
-`team_stake_tos` + 0.1788215 TOS). A missing team stake is an incident:
-check `journalctl -u tos-testnet-elections` on that team host, fix the election
-task and let it resubmit while the window is open; if the window closes without
-both, announce it and decide before the set takes office whether to continue.
+`genesis-set.json` id). The team validator id must be in the list with the
+unit stake as the Elector credits it (the plan's `unit_credit_nanotos`,
+`unit_stake_tos` + 0.1788215 TOS). A missing team stake is an incident:
+check `journalctl -u tos-testnet-elections` on the team validator host, fix the
+election task and let it resubmit while the window is open; if the window
+closes without it, record it: the set then runs on the external validators
+alone, and the team pool stands again in the next election.
 No monitor raises this today (see [Known limits](#known-limits)).
 
 **An election that does not conclude is a stall at its close, not at the
@@ -701,9 +720,10 @@ announcement's [stall section](ANNOUNCEMENT-20261205.md#if-elections-or-block-pr
 operators keep their nodes and election services running and report free disk,
 and the coordinator announces whether the network continues, restarts from a new
 genesis or ends: within 12 hours of a halt, or of an election close with no
-ConfigParam 36 (above). Bring a downed team
-validator back first: with both team validators up the chain needs the fewest
-external validators.
+ConfigParam 36 (above). After a halt from too much offline weight, bring the
+offline validators back before the term ends, since the chain may resume; if it
+has not resumed by then, announce the restart from a new genesis (exception X5).
+The rehearsal before launch confirms which, and this text will be updated.
 
 ### Schedule: 24 h terms
 
@@ -715,14 +735,14 @@ and a stake is held 6 h after its term ends. The genesis set is valid for
 
 | When (UTC, from the epoch T) | What |
 |---|---|
-| T | genesis; the two team validators produce blocks |
+| T | genesis; the team's one validator produces blocks |
 | T + 12 h to T + 22 h | first election: a 10 h window, longer than a night, so every time zone has waking hours in it |
 | about T + 22 h | election result installed (ConfigParam 36): a key block |
 | T + 24 h | first elected set takes office: a key block |
 | T + 36 h to T + 46 h | second election, for the set of T + 48 h |
 | T + 24 h + 24 h k | every later set; a 14-day test has about 13 elected terms |
 
-Every registered validator, the two team ones and each external one, must be
+Every registered validator, the team's one and each external one, must be
 onboarded (operator wallets and pool owners funded, pools deployed and holding
 the principal) before its first window closes, and stakes through overlapping
 elections (Production-Node.md section 9). A pool holds two stakes: the one
@@ -803,8 +823,8 @@ space falls under 20 GiB anywhere.
 Onboarding has two forms, chosen by who runs the host. Both move value through
 the same journaled operations and read the chain on **two** validators: the
 coordinator's own or team-operated nodes, through their loopback JSON-RPC
-(`ssh -L 18081:127.0.0.1:8081 root@<team validator>` and another on 28081 to a
-second team validator). A tunnel is never opened to an external operator's host.
+(`ssh -L 18081:127.0.0.1:8081 root@<team validator>` and another on 28081 to
+the team's full node). A tunnel is never opened to an external operator's host.
 
 **A host an external operator runs: `onboard --no-host`.** The coordinator does
 only its own steps and checks the operator's from chain state; it opens no SSH
@@ -844,8 +864,8 @@ whole reserve less its transfer fees, which covers a later withdrawal message.
 The deployment is refused unless the owner keeps the principal, its fee and a
 withdrawal message afterwards. The operator wallet's fee money is unchanged, so
 it has 2 TOS more headroom than on a team host. This form takes only an external
-pool (one `genesis-records.json` names outside `genesis-set.json`): a team pool
-stakes the team multiple, which only the SSH form gives `enable-elections.sh`.
+pool (one `genesis-records.json` names outside `genesis-set.json`): the team
+pool runs on the team's own host and is onboarded with the SSH form.
 
 Whether the node is bound to the pool and the election task runs cannot be read
 on chain before an election. They show at the first election as the pool's
@@ -874,9 +894,8 @@ python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
 
 It refuses unless `ceremony/pools.json` records the validator's pool, the pool
 derives from its recorded owner and operator wallet, and `genesis-records.json`
-names it as a validator id. A pool in `genesis-set.json` (a team pool) needs the
-ceremony's plan and stakes `team_stake_multiple` x `stake_tos`; any other pool
-stakes `stake_tos`. It runs `init-operator.sh` on the host (vault,
+names it as a validator id. Every pool stakes `stake_tos`; a pool in
+`genesis-set.json` (the team pool) also needs the ceremony's plan to be set. It runs `init-operator.sh` on the host (vault,
 console key, node registration, tosctl's master wallet, operator wallet) and refuses unless the host's
 operator wallet is the one the pool was derived from (a host that kept
 `/var/lib/tos-ctl` over a reset still has the old wallet key). Then it runs these
@@ -899,8 +918,8 @@ steps, in order:
    line names the pool as its validator id (the Elector refuses a stake signed
    for another account);
 7. it runs `enable-elections.sh --stake-tos <the pool's stake> --max-factor <F>`
-   (10.0 for a team pool, after probing the host's tosctl for it before step 1;
-   3.0 for an external one), which installs
+   (3.0, tosctl's default, for every pool; for the team pool after probing the
+   host's tosctl for it before step 1), which installs
    `systemd/tos-testnet-elections.service` (`Restart=always`).
 
 The election task (`tosctl service`) refuses to start without a master wallet
@@ -1158,7 +1177,7 @@ run them as part of deployment verification.
 #### Sweeping the bootstrap wallet
 
 The bootstrap wallet is one-time (memo STATUS 13.155/13.254). Once the second
-elected set is installed and holds the stake of both team pools and of every
+elected set is installed and holds the stake of the team pool and of every
 funded external pool, its remaining balance (the margin less what top-ups used,
 the rounding, and the allocation of every registered external validator that was
 never onboarded, since funding moves only at onboarding) is sent with wallet-v3 send mode
@@ -1170,7 +1189,7 @@ from `-1:111…1` again: the account is gone and its address is no StateInit's.
 `sweep` refuses unless, read on both validators: live ConfigParam 5 names the
 blackhole and burns 0/1 (without it the transfer would create an ordinary account
 holding the funds); every pool in `pools.json` is registered in
-`genesis-records.json` and both team pools are recorded; the team pools'
+`genesis-records.json` and the team pool is recorded; the team pool's
 `fund-op-`, `fund-owner-` and `principal-` operations are settled, and each
 external pool's are either all settled (it was funded and must stand) or none
 exists (it was never funded); ConfigParam 34 and 32 are both elected sets
@@ -1288,10 +1307,10 @@ contract (`-1:55…55`). The steps, and why each is shaped as it is:
    a validator that already voted in the round.
 5. **Rounds.** A round is won when votes of more than 3/4 of the set's weight
    arrive; the proposal is adopted after ConfigParam 11's `min_wins` won rounds
-   (2 ordinary, 3 critical), each under a different set. With the team holding
-   a little over half of the weight, every round needs both team validators and
-   about half of the external weight; before the first election the two genesis
-   validators both vote.
+   (2 ordinary, 3 critical), each under a different set. With every validator
+   weighing the same, every round needs the votes of two thirds of the elected
+   validators, most of them external; before the first election the team's one
+   genesis validator votes alone.
 6. **Adopted.** `adopted` exits 0 only when both validators serve the new cell.
 
 ```bash
@@ -1682,7 +1701,7 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
   reads back and compares with `genesis-set.json`.
 - **No monitor checks the team stakes in an open election.** `watch-testnet.py`
   samples the hosts (head age, units, disk), not the Elector, and no existing
-  watch reads an election's participants. The check that both team pools have
+  watch reads an election's participants. The check that the team pool has
   staked before each election closes is a manual runbook step
   ([Liveness](#liveness-what-keeps-blocks-final)).
 - **No monitor raises "election closed with no ConfigParam 36".** The host

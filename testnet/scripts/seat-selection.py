@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assign the external validator seats from the applications (coordinator, offline).
 
-  seat-selection.py APPLICANTS.csv [--seats 19] [--deadline 2026-11-30T15:00:00Z]
+  seat-selection.py APPLICANTS.csv [--seats 20] [--deadline 2026-11-30T15:00:00Z]
                     [--min-disk-free-gib 160] [--out RESULT.json]
 
 Applications arrive as free text in Discord (or the recruitment channel), not
@@ -69,7 +69,8 @@ before the preflight.
 It prints the seats, the waiting list and the ineligible applicants with every
 failed item, the recruitment gate (at least five distinct independent external
 applicants who qualify), E (the number of seats filled) and the disk floor for
-N = 2 + E (the formula in COORDINATION-PACKET-20261205.md, section 2). With --out it also writes
+N = 1 + E, the team's one validator and E external ones (the formula in
+COORDINATION-PACKET-20261205.md, section 2). With --out it also writes
 the result as JSON (a new file only). The CSV and the result hold personal
 data: keep them outside the repository. Standard library only.
 """
@@ -85,8 +86,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-TEAM_VALIDATORS = 2
-MAX_SEATS = 19
+# The team runs one validator with ordinary weight (owner decision 65,
+# 2026-11-30); the 21-validator limit leaves 20 external seats.
+TEAM_VALIDATORS = 1
+MAX_SEATS = 20
 RECRUITMENT_GATE = 5
 DEFAULT_DEADLINE = "2026-11-30T15:00:00Z"
 MIN_VCPU = 8

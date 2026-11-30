@@ -716,7 +716,6 @@ def planned_profile(external):
     profile = lib.load_profile()
     plan = lib.election_plan(profile, external=external)
     profile["elections"]["external_validators"] = external
-    profile["elections"]["team_stake_multiple"] = plan["team_stake_multiple"]
     profile["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
     profile["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
     return profile
@@ -761,20 +760,20 @@ def test_a_team_pool_is_not_onboarded_without_its_host(external):
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
 
-def test_a_team_pool_stakes_the_team_multiple(boarding):  # noqa: F811
+def test_a_team_pool_stakes_one_unit_like_an_external_pool(boarding):  # noqa: F811
     b = boarding
     name_in_genesis_set(b)
     profile = planned_profile(4)
     team = lib.election_plan(profile)
-    assert team["team_stake_tos"] == 25003
+    assert team["unit_stake_tos"] == E["stake_tos"] == 10002
     elections.onboard(b["args"], b["ops"], 2, profile)
-    principal = team["team_pool_principal_tos"]
+    principal = E["pool_tos"]
     assert b["chain"].account(b["pool"])["balance"] == (E["pool_deploy_tos"] + principal) * NANO
     assert b["ops"].journal.record("principal-node-1")["value"] == principal * NANO
-    assert b["host"].commands[-1].endswith("--name node-1 --stake-tos 25003 --max-factor 10.0")
+    assert b["host"].commands[-1].endswith("--name node-1 --stake-tos 10002 --max-factor 3.0")
     # The host's tosctl was probed for the team's max factor before anything moved.
     probes = [c for c in b["host"].commands if elections.vh.MAX_FACTOR_MARKER in c]
-    assert len(probes) == 1 and "max-factor 10.0" in probes[0]
+    assert len(probes) == 1 and "max-factor 3.0" in probes[0]
     assert b["host"].commands.index(probes[0]) == 1  # right after init-operator.sh
 
 
@@ -807,8 +806,8 @@ def test_a_genesis_set_outside_the_records_is_refused(boarding):  # noqa: F811
 @pytest.mark.parametrize(
     "tweak, message",
     [
-        ({"tosctl_max_factor": 3.0}, "does not accept max factor 10.0"),
-        ({"reads_back": "3.0"}, "does not accept max factor 10.0"),
+        ({"tosctl_max_factor": 2.0}, "does not accept max factor 3.0"),
+        ({"reads_back": "1.0"}, "does not accept max factor 3.0"),
     ],
 )
 def test_a_team_pool_is_refused_on_a_tosctl_that_rejects_its_max_factor(boarding, tweak, message):  # noqa: F811

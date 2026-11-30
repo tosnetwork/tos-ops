@@ -1272,10 +1272,10 @@ M += [
         "    if False:\n",
     ),
     (
-        "P3 a capped team stake is accepted",
+        "P3 a stake cut by a max factor is accepted",
         LIB,
-        '            and member["true_stake_nanotos"] != member["stake_nanotos"]\n',
-        "            and False\n",
+        '        if member["true_stake_nanotos"] != member["stake_nanotos"]:\n',
+        "        if False:\n",
     ),
     (
         "P4 the profile's bootstrap total is not compared",
@@ -1308,10 +1308,10 @@ M += [
         "        if False:\n            raise lib.TestnetError(\n",
     ),
     (
-        "P9 a team pool stakes one unit",
+        "P9 a team pool is onboarded before the ceremony plan is set",
         LIB,
-        '        stake, principal = plan["team_stake_tos"], plan["team_pool_principal_tos"]\n',
-        '        stake, principal = int(e["stake_tos"]), int(e["pool_tos"])\n',
+        "        election_plan(profile)\n        factor = max_factor_text(tosctl_max_factor(profile))\n",
+        "        factor = max_factor_text(tosctl_max_factor(profile))\n",
     ),
     (
         "P10 a team pool's tosctl is not probed",
@@ -1362,21 +1362,21 @@ M += [
         "            pass\n",
     ),
     (
-        "P18 externals reaching two thirds of the full set are accepted",
+        "P18 a profile of the team-multiple model is accepted",
         LIB,
-        "    if finalizes(external_weight, total):\n",
+        "    if stale:\n",
         "    if False:\n",
     ),
     (
-        "P19 externals reaching two thirds with one team pool absent are accepted",
+        "P19 the stall threshold needs more than two thirds online",
         LIB,
-        '    if one_team["concluded"] and one_team["external_finalizes_alone"]:\n',
-        "    if False:\n",
+        "        k for k in range(1, len(weights) + 1) if finalizes(sum(weights[-k:]), total)\n",
+        "        k for k in range(1, len(weights) + 1) if 3 * sum(weights[-k:]) > 2 * total\n",
     ),
     (
-        "P20 the team share bounds are not checked",
+        "P20 more than 20 external validators are planned",
         LIB,
-        "    if external >= 3 and not target <= share < Fraction(200, 3):\n",
+        "    if external > max_external:\n",
         "    if False:\n",
     ),
     (
@@ -1398,10 +1398,10 @@ M += [
         "    return 3 * weight > 2 * total\n",
     ),
     (
-        "P24 the one-team guard reads only a fully elected set",
+        "P24 a max stake above one credited unit is accepted",
         LIB,
-        '    if one_team["concluded"] and one_team["external_finalizes_alone"]:\n',
-        '    if one_team["elected"] and one_team["external_finalizes_alone"]:\n',
+        '    if limits["max_stake_tos"] != unit_cap:\n',
+        '    if limits["max_stake_tos"] < unit_cap:\n',
     ),
     (
         "P25 the printed operator command separates the addresses",

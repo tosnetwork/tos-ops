@@ -216,8 +216,9 @@ def test_public_key_matches_an_independent_ed25519_derivation(tmp_path):
 
 
 PROFILE_TAG = lib.load_profile()["genesis"]["auth_network_tag"]["value"]
-# The ceremony's profile once registration closed: two external validators.
-PLANNED_EXTERNAL = 2
+# The ceremony's profile once registration closed: three external validators
+# beside the team's one, the four records manifest_records() writes.
+PLANNED_EXTERNAL = 3
 
 
 def planned_profile(tmp_path) -> Path:
@@ -226,7 +227,6 @@ def planned_profile(tmp_path) -> Path:
         profile = json.loads(lib.PROFILE_PATH.read_text())
         plan = lib.election_plan(lib.load_profile(), external=PLANNED_EXTERNAL)
         profile["elections"]["external_validators"] = PLANNED_EXTERNAL
-        profile["elections"]["team_stake_multiple"] = plan["team_stake_multiple"]
         profile["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
         profile["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
         path.write_text(json.dumps(profile))
@@ -239,7 +239,7 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
     ceremony = tmp_path / "ceremony"
     ceremony.mkdir()
     (ceremony / "validator-pq.pub").write_bytes(b"manifest")
-    genesis_set = [json.loads(p.read_text()) for p in manifest_records(tmp_path)[:2]]
+    genesis_set = [json.loads(p.read_text()) for p in manifest_records(tmp_path)[:1]]
     (ceremony / "genesis-set.json").write_text(json.dumps(genesis_set))
     tos_root = tmp_path / "tos"
     template = tos_root / "crypto" / "smartcont" / "gen-zerostate.fif"
@@ -692,9 +692,9 @@ def pool_ceremony(tmp_path, count=4) -> Path:
     return ceremony
 
 
-def manifest(tmp_path, ceremony, records=None, team=2):
+def manifest(tmp_path, ceremony, records=None, team=1):
     """The manifest step with the first `team` records as the genesis set and the
-    rest as external validators, under a profile planned for two external ones."""
+    rest as external validators, under a profile planned for three external ones."""
     root = Path(os.environ.get("TOS_ROOT", Path.home() / "tos"))
     if not (root / "scripts/prepare-pq-genesis-manifest.py").is_file():
         pytest.skip("TOS_ROOT has no genesis manifest packer")
@@ -740,23 +740,23 @@ def test_manifest_separates_the_genesis_set_from_the_registered_records(tmp_path
     manifest(tmp_path, ceremony)
     records = json.loads((ceremony / "genesis-records.json").read_text())
     genesis_set = json.loads((ceremony / "genesis-set.json").read_text())
-    # Every registered record, the genesis set first; the zero state gets the two.
-    assert genesis_set == records[:2] and len(records) == 4
+    # Every registered record, the genesis set first; the zero state gets the team's one.
+    assert genesis_set == records[:1] and len(records) == 4
     assert [r["validator_id"] for r in json.loads((ceremony / "operators.json").read_text())] == [
         r["validator_id"] for r in genesis_set
     ]
     packed = (ceremony / "validator-pq.pub").read_bytes()
-    assert packed == lib.pack_manifest(genesis_set) and len(packed) == 2 * 1376
+    assert packed == lib.pack_manifest(genesis_set) and len(packed) == 1376
     # The onboarding tools tell the two apart from these files.
-    for record, role in zip(records, ("team", "team", "external", "external"), strict=True):
+    for record, role in zip(records, ("team", "external", "external", "external"), strict=True):
         assert elections.genesis_staking_account(ceremony, "-1:" + record["validator_id"]) == role
 
 
 @pytest.mark.parametrize(
     "team, message",
     [
-        (1, "genesis.validators = 2 records, not 1"),
-        (3, "genesis.validators = 2 records, not 3"),
+        (0, "genesis.validators = 1 records, not 0"),
+        (2, "genesis.validators = 1 records, not 2"),
     ],
 )
 def test_manifest_needs_the_genesis_set_size(tmp_path, team, message):
@@ -768,7 +768,7 @@ def test_manifest_needs_the_genesis_set_size(tmp_path, team, message):
 
 def test_manifest_needs_exactly_the_profiles_external_count(tmp_path):
     ceremony = pool_ceremony(tmp_path, count=3)
-    with pytest.raises(lib.TestnetError, match="registers 2 external validators .* not the 1"):
+    with pytest.raises(lib.TestnetError, match="registers 3 external validators .* not the 2"):
         manifest(tmp_path, ceremony, records=manifest_records(tmp_path)[:3])
     assert not (ceremony / "genesis-records.json").exists()
 
@@ -848,11 +848,13 @@ def test_genesis_records_the_bootstrap_check(tmp_path, monkeypatch):
     profile = lib.load_profile(planned_profile(tmp_path))
     plan = lib.election_plan(profile)
     wallet = plan["bootstrap_wallet_tos"] * 10**9
-    assert wallet == 100_161 * 10**9
+    # One team pool and three external pools of 20,027 TOS each, 13 TOS margin
+    # each and 1 TOS of transfer fees.
+    assert wallet == 80_161 * 10**9
     assert seen == [(wallet, wallet + 1000 * 10**9, lib.validator_schedule(profile))]
     genesis = json.loads((ceremony / "genesis.json").read_text())
     assert genesis["bootstrap"] == {"bootstrap_wallet_nanotos": wallet, "blackhole": lib.BLACKHOLE}
-    assert genesis["election_plan"] == plan and genesis["genesis_set"] == {"validators": 2}
+    assert genesis["election_plan"] == plan and genesis["genesis_set"] == {"validators": 1}
     assert genesis["template"]["replaced"][-4:] == lib.GENESIS_SET_REPLACED
 
 

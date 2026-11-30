@@ -1,7 +1,7 @@
-"""Tests for the December 5 network configuration: a genesis set of the team's two
-validators, up to 19 external validators from the first election, and the stake,
-weight and funding plan testnet_lib.election_plan derives from the number of
-external validators (E).
+"""Tests for the December 5 network configuration: a genesis set of the team's one
+validator, up to 20 external validators from the first election, every pool
+staking the same one unit, and the funding and liveness plan
+testnet_lib.election_plan derives from the number of external validators (E).
 
 The Elector arithmetic is checked against a direct reading of elector-code.fc
 (process_new_stake keeps 1 TOS of what arrives; try_elect caps each stake at
@@ -14,7 +14,6 @@ is left of tosctl's 1.2 TOS stake order after the pool's fees.
 import copy
 import json
 import os
-from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -35,7 +34,6 @@ def planned(external, base=None):
     p = copy.deepcopy(base or lib.load_profile())
     plan = lib.election_plan(p, external=external)
     p["elections"]["external_validators"] = external
-    p["elections"]["team_stake_multiple"] = plan["team_stake_multiple"]
     p["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
     p["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
     return p
@@ -49,27 +47,21 @@ def credit(p, stake_tos):
     return stake_tos * NANO + e["stake_order_nanotos"] - e["pool_new_stake_cost_nanotos"] - NANO
 
 
-def old_tosctl_factor():
-    """The profile with the team staking at tosctl's former ceiling, 3.0."""
-    p = profile()
-    p["elections"]["max_factor"] = "3.0"
-    return p
-
-
 def expected_bootstrap(p, external):
-    """The bootstrap wallet, summed here independently of election_plan."""
+    """The bootstrap wallet, summed here independently of election_plan: one team
+    pool and `external` external pools, every one funded alike."""
     e = p["elections"]
-    unit = e["stake_tos"]
-    multiple = max(Fraction(1), Fraction(external + 1, 2))
-    # The team order rule: multiple x (unit - 1) + 1, rounded down.
-    team_stake = int(multiple * (unit - 1)) + 1
-    team_principal = e["pool_tos"] + 2 * (team_stake - unit)
-    owner_extra = e["pool_owner_reserve_tos"] + e["pool_deploy_tos"]
-    team = 2 * (e["operator_funding_tos"] + team_principal + owner_extra)
-    others = external * (e["operator_funding_tos"] + e["pool_tos"] + owner_extra)
-    transfers = 2 * (2 + external) + 1
+    pools = 1 + external
+    owner = e["pool_tos"] + e["pool_owner_reserve_tos"] + e["pool_deploy_tos"]
+    transfers = 2 * pools + 1
     fees = -(-transfers * e["bootstrap_transfer_fee_nanotos"] // NANO)
-    return team + others + e["bootstrap_margin_tos_per_pool"] * (2 + external) + fees
+    margin = e["bootstrap_margin_tos_per_pool"] * pools
+    return pools * (e["operator_funding_tos"] + owner) + margin + fees
+
+
+def online_needed(validators):
+    """The fewest of `validators` equal-weight validators that reach two thirds."""
+    return next(k for k in range(1, validators + 1) if 3 * k >= 2 * validators)
 
 
 # ---------------------------------------------------------------- the repository profile
@@ -78,35 +70,34 @@ def expected_bootstrap(p, external):
 def test_the_repository_profile_is_the_decided_configuration():
     p = lib.load_profile()
     g, e = p["genesis"], p["elections"]
-    assert g["validators"] == 2
+    assert g["validators"] == 1
     assert g["validator_num"] == {
         "max_validators": 21,
         "max_main_validators": 21,
-        "min_validators": 2,
+        "min_validators": 1,
     }
     assert g["stake_limits"] == {
         "min_stake_tos": 10000,
-        "max_stake_tos": 10000000,
-        "min_total_stake_tos": 20000,
-        "max_factor": 10,
+        "max_stake_tos": 10003,
+        "min_total_stake_tos": 10000,
+        "max_factor": 1,
     }
-    assert e["max_external_validators"] == 19 and e["team_weight_percent"] == 50
-    assert e["max_factor"] == "10.0" and e["external_max_factor"] == "3.0"
+    assert e["max_external_validators"] == 20
+    assert e["max_factor"] == "3.0" and e["external_max_factor"] == "3.0"
     assert e["stake_tos"] == 10002 and e["bootstrap_margin_tos_per_pool"] == 13
+    for key in lib.REMOVED_ELECTION_KEYS:
+        assert key not in e
     # The ceremony sets these once registration closes.
-    for value in (
-        e["external_validators"],
-        e["team_stake_multiple"],
-        e["bootstrap_wallet_tos"],
-        g["total_supply_tos"],
-    ):
+    for value in (e["external_validators"], e["bootstrap_wallet_tos"], g["total_supply_tos"]):
         assert value is None
     assert lib.election_plan(p, required=False) is None
     with pytest.raises(lib.TestnetError, match="external_validators is not set"):
         lib.election_plan(p)
     with pytest.raises(lib.TestnetError, match="positive whole number"):
         lib.genesis_supply_targets(p)
-    assert "four hosts" not in p["status_note"] and "Epoch 8 is" not in p["status_note"]
+    note = p["status_note"]
+    assert "two validator hosts" not in note and "half of the weight" not in note
+    assert "Up to 20 external seats" in note and "new genesis" in note
 
 
 def test_the_production_timing_profile_differs_only_in_its_schedule():
@@ -120,95 +111,95 @@ def test_the_production_timing_profile_differs_only_in_its_schedule():
     lib.load_profile(PRODUCTION)
 
 
-# ---------------------------------------------------------------- the plan, E = 0, 1, 5, 19
+@pytest.mark.parametrize("key, value", [("team_stake_multiple", "10"), ("team_weight_percent", 50)])
+def test_a_profile_with_the_team_multiple_model_is_refused(key, value):
+    p = profile()
+    p["elections"][key] = value
+    with pytest.raises(lib.TestnetError, match="earlier team-multiple model"):
+        lib.election_plan(p, required=False)
+
+
+# ---------------------------------------------------------------- the plan, E = 0, 1, 5, 20
 
 
 def test_no_external_validator_leaves_the_team_alone():
     plan = lib.election_plan(profile(), external=0)
-    assert plan["team_stake_multiple"] == "1" and plan["team_stake_tos"] == 10002
-    assert plan["team_pool_principal_tos"] == 20010
-    assert plan["bootstrap_transfers"] == 5 and plan["bootstrap_transfer_fees_tos"] == 1
-    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 0) == 40081
-    assert plan["bootstrap_margin_tos"] == 26
-    assert plan["total_supply_tos"] == 41081
+    assert plan["team_validators"] == 1 and plan["unit_stake_tos"] == 10002
+    assert plan["pool_principal_tos"] == 20010 and plan["owner_funding_tos"] == 20017
+    assert plan["bootstrap_transfers"] == 3 and plan["bootstrap_transfer_fees_tos"] == 1
+    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 0) == 20041
+    assert plan["bootstrap_margin_tos"] == 13
+    assert plan["total_supply_tos"] == 21041
     assert plan["team_weight_percent"] == 100 and plan["team_finalizes_alone"] is True
-    # One team pool alone is fewer than min_validators: that election fails, and the
-    # genesis set or the previous set stays in office.
-    assert plan["partial_sets"]["one_team_pool_absent"]["elected"] is False
+    assert plan["liveness"]["validators_online_needed"] == 1
+    assert plan["liveness"]["offline_tolerated"] == 0
+    # Without the team's pool no one stands: the set in office stays.
+    assert plan["partial_sets"]["team_absent"]["concluded"] is False
 
 
-def test_one_external_validator_leaves_the_team_finalizing_alone():
-    # (1+1)/2 = 1 unit each: 2 of 3 units is two thirds, and TOS finalizes at two
-    # thirds, so the team finalizes alone (allowed: the safe direction). The
-    # external validator never does.
+def test_one_external_validator_halves_the_weight_and_tolerates_no_outage():
     plan = lib.election_plan(profile(), external=1)
-    assert plan["team_stake_multiple"] == "1"
-    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 1) == 60121
-    assert Fraction(plan["team_weight_percent"]).limit_denominator(1000) == Fraction(200, 3)
-    assert plan["team_finalizes_alone"] is True and plan["external_finalizes_alone"] is False
-    one = plan["partial_sets"]["one_team_pool_absent"]
-    assert one["elected"] and not one["external_finalizes_alone"]
-
-
-def test_five_external_validators_give_the_team_just_over_half():
-    plan = lib.election_plan(profile(), external=5)
-    # (5+1)/2 = 3 units: 3 x (10,002 - 1) + 1.
-    assert plan["team_stake_multiple"] == "3" and plan["team_stake_tos"] == 30004
-    assert plan["team_pool_principal_tos"] == 20010 + 2 * 20002 == 60014
-    assert plan["team_owner_funding_tos"] == 60014 + 5 + 2
-    assert plan["external_owner_funding_tos"] == 20010 + 5 + 2
-    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 5) == 220289
-    # 6 units against 5.
-    assert abs(plan["team_weight_percent"] - 600 / 11) < 0.01
-    assert plan["team_finalizes_alone"] is False
-
-
-def test_nineteen_external_validators_with_max_factor_10():
-    plan = lib.election_plan(profile(), external=19)
-    # Ten units: an order of 100,011 TOS, credited as 100,011.1788215, under
-    # ConfigParam 17's cap of 10 x 10,002.1788215 = 100,021.788215.
-    assert plan["team_stake_multiple"] == "10" and plan["team_stake_tos"] == 100011
-    assert plan["team_credit_nanotos"] == 100_011_178_821_500
-    assert plan["team_credit_nanotos"] <= 10 * plan["unit_credit_nanotos"]
-    assert plan["team_max_factor"] == "10.0" and plan["external_max_factor"] == "3.0"
-    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 19) == 780877
-    assert abs(plan["team_weight_percent"] - 2000 / 39) < 0.01
-    partial = plan["partial_sets"]
-    assert partial["team_finalizes_alone_with_externals"] == list(range(10))
-    assert abs(100 - partial["one_team_pool_absent"]["team_weight_percent"] - 3800 / 58) < 0.01
+    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 1) == 40081
+    assert plan["team_weight_percent"] == 50
+    # Neither side finalizes alone: both validators must be online.
+    assert plan["team_finalizes_alone"] is False and plan["external_finalizes_alone"] is False
     assert plan["liveness"] == {
-        "externals_online_needed_both_team_up": 7,
-        "externals_online_needed_one_team_down": 16,
+        "elected_validators": 2,
+        "validators_online_needed": 2,
+        "offline_tolerated": 0,
+        "externals_online_needed_team_up": 1,
+        "externals_online_needed_team_down": None,
+        "stall": plan["liveness"]["stall"],
     }
-    with pytest.raises(lib.TestnetError, match="exceed the 19 seats"):
-        lib.election_plan(profile(), external=20)
 
 
-@pytest.mark.parametrize("external", range(0, 20))
+def test_five_external_validators():
+    plan = lib.election_plan(profile(), external=5)
+    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 5) == 120241
+    assert plan["total_supply_tos"] == 121241
+    assert abs(plan["team_weight_percent"] - 100 / 6) < 1e-9
+    assert plan["team_finalizes_alone"] is False and plan["external_finalizes_alone"] is True
+    live = plan["liveness"]
+    assert (live["validators_online_needed"], live["offline_tolerated"]) == (4, 2)
+    assert live["externals_online_needed_team_up"] == 3
+    assert live["externals_online_needed_team_down"] == 4
+
+
+def test_twenty_external_validators_fill_the_set():
+    plan = lib.election_plan(profile(), external=20)
+    assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 20) == 420841
+    assert plan["bootstrap_transfers"] == 43
+    assert abs(plan["team_weight_percent"] - 100 / 21) < 1e-9
+    assert plan["external_finalizes_alone"] is True
+    live = plan["liveness"]
+    # 21 equal validators: 14 reach two thirds, so 7 may be offline and an eighth stalls.
+    assert live["elected_validators"] == 21
+    assert (live["validators_online_needed"], live["offline_tolerated"]) == (14, 7)
+    assert live["externals_online_needed_team_up"] == 13
+    assert live["externals_online_needed_team_down"] == 14
+    assert "new genesis" in live["stall"]
+    assert plan["team_max_factor"] == "3.0" and plan["external_max_factor"] == "3.0"
+    assert plan["config_param_17_max_factor"] == 1
+
+
+def test_e_above_twenty_is_refused():
+    with pytest.raises(lib.TestnetError, match="exceed the 20 seats beside the genesis set's 1"):
+        lib.election_plan(profile(), external=21)
+
+
+@pytest.mark.parametrize("external", range(0, 21))
 def test_every_e_is_planned(external):
     plan = lib.election_plan(profile(), external=external)
     assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), external)
-    if external >= 3:
-        assert 50 <= plan["team_weight_percent"] < 200 / 3
-    assert plan["team_finalizes_alone"] is (external <= 1)
-
-
-@pytest.mark.parametrize("external", range(6, 20))
-def test_a_team_factor_of_3_would_cap_the_team_above_five_external(external):
-    # tosctl's former ceiling: a team stake above about three units would be cut
-    # and the external validators would outweigh the team.
-    with pytest.raises(lib.TestnetError, match="max factor of 3.0"):
-        lib.election_plan(old_tosctl_factor(), external=external)
-    lib.election_plan(old_tosctl_factor(), external=5)
-
-
-def test_a_team_factor_below_the_team_multiple_is_refused():
-    p = profile()
-    p["elections"]["max_factor"] = "9.0"
-    lib.election_plan(p, external=17)
-    # 9.5 units at E = 18 are above a max factor of 9.
-    with pytest.raises(lib.TestnetError, match="max factor of 9.0"):
-        lib.election_plan(p, external=18)
+    assert plan["total_supply_tos"] == plan["bootstrap_wallet_tos"] + 1000
+    assert plan["team_finalizes_alone"] is (external == 0)
+    assert plan["external_finalizes_alone"] is (external >= 2)
+    live = plan["liveness"]
+    assert live["validators_online_needed"] == online_needed(1 + external)
+    assert live["offline_tolerated"] == 1 + external - online_needed(1 + external)
+    # The team with any number of external validators standing elects all of them.
+    for k, case in enumerate(plan["partial_sets"]["externals_standing_with_the_team"]):
+        assert case["externals"] == k and case["elected"]
 
 
 def test_external_pools_keep_the_tosctl_default():
@@ -221,95 +212,111 @@ def test_external_pools_keep_the_tosctl_default():
 # ---------------------------------------------------------------- the weights, as the Elector sets them
 
 
-def elector_sets(p, external):
-    """(both team pools, one team pool absent) elected sets, simulated here from the
-    plan's stake orders, each credited as the Elector records it (credit()), with
-    integer weights."""
+def elector_set(p, external):
+    """The elected set of the team pool and `external` external pools, simulated
+    here from the stake orders, each credited as the Elector records it
+    (credit()), with integer weights."""
     limits = lib.genesis_limits(p)
-    plan = lib.election_plan(p, external=external)
+    unit = p["elections"]["stake_tos"]
     ft = int(lib.tosctl_max_factor(p) * lib.MAX_FACTOR_ONE)
     fe = int(lib.tosctl_max_factor(p, "external_max_factor") * lib.MAX_FACTOR_ONE)
-    team = [("team-%d" % i, credit(p, plan["team_stake_tos"]), ft) for i in range(2)]
-    others = [("ext-%d" % i, credit(p, plan["unit_stake_tos"]), fe) for i in range(external)]
-    both, why = lib.simulate_election(team + others, limits)
-    assert both is not None and len(both) == 2 + external, why
-    one, _ = lib.simulate_election(team[:1] + others, limits)
-    return both, one
+    team = [("team-0", credit(p, unit), ft)]
+    others = [("ext-%d" % i, credit(p, unit), fe) for i in range(external)]
+    elected, why = lib.simulate_election(team + others, limits)
+    assert elected is not None and len(elected) == 1 + external, why
+    return elected
 
 
-def shares(elected):
-    team = sum(m["weight"] for m in elected if m["label"].startswith("team"))
-    total = sum(m["weight"] for m in elected)
-    return team, total - team, total
+@pytest.mark.parametrize("external", range(0, 21))
+def test_every_validator_carries_the_same_weight(external):
+    """With ConfigParam 17's max factor 1 every stake counts in full (the smallest
+    elected stake is every stake) and every elected validator weighs the same."""
+    elected = elector_set(profile(), external)
+    assert all(m["true_stake_nanotos"] == m["stake_nanotos"] for m in elected)
+    assert len({m["weight"] for m in elected}) == 1
 
 
-@pytest.mark.parametrize("external", range(0, 20))
-def test_the_external_validators_never_reach_two_thirds(external):
-    """The hard invariant, pinned with the exact Elector arithmetic: strictly below
-    two thirds (TOS finalizes at signed * 3 >= total * 2), in the full set and with
-    either team pool absent."""
-    both, one = elector_sets(profile(), external)
-    _, others, total = shares(both)
-    assert 3 * others < 2 * total
-    # Every stake counts in full: no max factor cuts the team.
-    assert all(m["true_stake_nanotos"] == m["stake_nanotos"] for m in both)
-    if one is not None:
-        _, others, total = shares(one)
-        assert 3 * others < 2 * total
-    else:
-        assert external == 0  # one pool is fewer than min_validators
-    # With every pool elected the team finalizes alone only below E = 2.
-    team, _, total = shares(both)
-    assert (3 * team >= 2 * total) is (external <= 1)
+def test_a_larger_stake_buys_no_weight_at_max_factor_one():
+    p = profile()
+    limits = lib.genesis_limits(p)
+    factor = 3 * lib.MAX_FACTOR_ONE
+    others = [("ext-%d" % i, credit(p, 10_002), factor) for i in range(3)]
+    # A pool that stakes both of its units at once is cut to the others' stake.
+    elected, _ = lib.simulate_election([("big", credit(p, 20_004), factor)] + others, limits)
+    assert len(elected) == 4 and len({m["weight"] for m in elected}) == 1
+    big = next(m for m in elected if m["label"] == "big")
+    assert big["true_stake_nanotos"] == credit(p, 10_002)
+    # Without the max_stake cap a single stake larger than all the others counted
+    # together would be elected alone: the Elector maximizes k x the k-th stake.
+    uncapped = dict(limits, max_stake_tos=10_000_000)
+    elected, _ = lib.simulate_election([("big", credit(p, 50_000), factor)] + others, uncapped)
+    assert [m["label"] for m in elected] == ["big"]
+    # With the profile's cap it takes one equal seat.
+    elected, _ = lib.simulate_election([("big", credit(p, 50_000), factor)] + others, limits)
+    assert len(elected) == 4 and len({m["weight"] for m in elected}) == 1
+
+
+@pytest.mark.parametrize("units", [1, 2, 8, 40, 400])
+def test_a_pool_staking_n_units_takes_exactly_one_equal_seat(units):
+    """max_stake caps every stake to one credited unit before the Elector chooses."""
+    p = profile()
+    limits = lib.genesis_limits(p)
+    factor = 3 * lib.MAX_FACTOR_ONE
+    others = [("ext-%d" % i, credit(p, 10_002), factor) for i in range(20)]
+    elected, _ = lib.simulate_election(
+        [("big", credit(p, 10_002 * units), factor)] + others, limits
+    )
+    assert len(elected) == 21 and len({m["weight"] for m in elected}) == 1
+    big = next(m for m in elected if m["label"] == "big")
+    assert big["stake_nanotos"] <= limits["max_stake_tos"] * NANO
+
+
+@pytest.mark.parametrize("cartel", [7, 8, 12, 20])
+def test_pooled_owners_are_bounded_by_their_seat_count(cartel):
+    """`cartel` of 20 external owners pool their whole principal (20,010 TOS each)
+    into one pool. With the template's 10,000,000 cap the pool wins alone from 8;
+    with the profile's cap it takes one seat and everyone else standing is elected,
+    the team included."""
+    p = profile()
+    limits = lib.genesis_limits(p)
+    factor = 3 * lib.MAX_FACTOR_ONE
+    rest = [("team-0", credit(p, 10_002), factor)] + [
+        ("ext-%d" % i, credit(p, 10_002), factor) for i in range(20 - cartel)
+    ]
+    pooled = [("cartel", 20_010 * cartel * NANO, factor)]
+    elected, _ = lib.simulate_election(pooled + rest, limits)
+    assert len(elected) == 1 + len(rest) and "team-0" in [m["label"] for m in elected]
+    assert len({m["weight"] for m in elected}) == 1
+    uncapped, _ = lib.simulate_election(pooled + rest, dict(limits, max_stake_tos=10_000_000))
+    assert (len(uncapped) == 1) is (cartel >= 8)
+
+
+@pytest.mark.parametrize("cap", [10_002, 10_004, 10_000_000])
+def test_a_max_stake_other_than_one_credited_unit_is_refused(cap):
+    p = profile()
+    p["genesis"]["stake_limits"]["max_stake_tos"] = cap
+    with pytest.raises(lib.TestnetError, match="max_stake_tos .* must be 10003"):
+        lib.election_plan(p, required=False)
 
 
 def test_the_team_alone_elects_itself_and_holds_everything():
-    both, one = elector_sets(profile(), 0)
-    team, others, total = shares(both)
-    assert len(both) == 2 and others == 0 and team == total and one is None
-
-
-# ---------------------------------------------------------------- the two-thirds guards
-
-
-def test_externals_reaching_two_thirds_with_every_pool_elected_are_refused(monkeypatch):
-    # A rule that leaves the team at one unit: 19 external units against 2.
-    monkeypatch.setattr(lib, "team_stake_multiple_rule", lambda external: Fraction(1))
-    with pytest.raises(lib.TestnetError, match="finalize without the team"):
-        lib.election_plan(profile(), external=19)
-
-
-def test_externals_reaching_two_thirds_with_one_team_pool_absent_are_refused(monkeypatch):
-    # A team just under the earlier E/2 rule: with both team pools the external
-    # validators hold about half, but with one absent 4 units against 1.9, more
-    # than two thirds. (At exactly E/2 the integer weights round the external
-    # side just below two thirds.)
-    monkeypatch.setattr(
-        lib,
-        "team_stake_multiple_rule",
-        lambda external: max(Fraction(1), Fraction(external, 2) - Fraction(1, 10)),
-    )
-    with pytest.raises(lib.TestnetError, match="one team pool absent"):
-        lib.election_plan(profile(), external=4)
-
-
-def test_a_team_share_outside_half_to_two_thirds_is_refused_from_three_externals(monkeypatch):
-    monkeypatch.setattr(lib, "team_stake_multiple_rule", lambda external: Fraction(external + 1))
-    with pytest.raises(lib.TestnetError, match=r"outside \[50 %, two thirds\)"):
-        lib.election_plan(profile(), external=3)
+    elected = elector_set(profile(), 0)
+    assert [m["label"] for m in elected] == ["team-0"]
+    assert elected[0]["weight"] == sum(m["weight"] for m in elected)
 
 
 def test_finality_is_at_two_thirds_inclusive():
     assert lib.finalizes(2, 3) and lib.finalizes(200, 300) and not lib.finalizes(199, 300)
+    # 14 of 21 equal validators finalize, 13 do not.
+    assert lib.finalizes(14, 21) and not lib.finalizes(13, 21)
 
 
 # ---------------------------------------------------------------- the Elector's credit, as rehearsed
 
-# Rehearsal of 2026-11-24 (memo public-testnet/DEC5-REHEARSAL-20261124.md), E = 2,
-# team stake orders 15,002 TOS and external 10,002 TOS: the Elector recorded
-# 15,002.1788215 and 10,002.1788215 TOS, total 50,008.715286; ConfigParam 34 gave
-# the team 2 x 345866405092531622 and the external pools 2 x 230594347210891865, a
-# team share of 59.99826 %.
+# Rehearsal of 2026-11-24 (memo public-testnet/DEC5-REHEARSAL-20261124.md): stake
+# orders of 15,002 and 10,002 TOS were recorded by the Elector as 15,002.1788215
+# and 10,002.1788215 TOS, total 50,008.715286 for two of each; ConfigParam 34 gave
+# them 345866405092531622 and 230594347210891865 at max factor 10.
 REHEARSED_CREDITS = (15_002_178_821_500, 10_002_178_821_500)
 REHEARSED_WEIGHTS = (345866405092531622, 230594347210891865)
 
@@ -323,32 +330,21 @@ def test_the_credit_model_is_the_rehearsed_elector_record():
     assert lib.elector_credit(15_002 * NANO, lib.credit_surplus(p)) == REHEARSED_CREDITS[0]
     assert credit(p, 10_002) == REHEARSED_CREDITS[1]
     assert 2 * sum(REHEARSED_CREDITS) == 50_008_715_286_000
+    assert lib.election_plan(p, external=2)["unit_credit_nanotos"] == REHEARSED_CREDITS[1]
 
 
-def test_the_rehearsed_weights_and_share_are_reproduced_exactly():
-    p = profile()
-    plan = lib.election_plan(p, external=2)
-    assert (plan["team_stake_tos"], plan["unit_stake_tos"]) == (15_002, 10_002)
-    assert (plan["team_credit_nanotos"], plan["unit_credit_nanotos"]) == REHEARSED_CREDITS
-    both, _ = elector_sets(p, 2)
-    weights = {m["label"].split("-")[0]: m["weight"] for m in both}
+def test_the_simulation_reproduces_the_rehearsed_weights():
+    """The simulation is the Elector's: at the rehearsal's max factor 10 it gives
+    the rehearsed ConfigParam 34 weights exactly."""
+    # The rehearsal's limits: max factor 10, the template's 10,000,000 max stake.
+    limits = dict(
+        lib.genesis_limits(profile()), max_factor=10, min_validators=2, max_stake_tos=10_000_000
+    )
+    members = [("team-%d" % i, REHEARSED_CREDITS[0], 10 * lib.MAX_FACTOR_ONE) for i in range(2)]
+    members += [("ext-%d" % i, REHEARSED_CREDITS[1], 3 * lib.MAX_FACTOR_ONE) for i in range(2)]
+    elected, _ = lib.simulate_election(members, limits)
+    weights = {m["label"].split("-")[0]: m["weight"] for m in elected}
     assert (weights["team"], weights["ext"]) == REHEARSED_WEIGHTS
-    assert round(plan["team_weight_percent"], 5) == 59.99826
-    # The earlier stake - 1 TOS model said 59.99920 %.
-    assert round(plan["team_weight_percent"], 5) != 59.9992
-
-
-def test_the_team_credit_never_exceeds_its_multiple_of_a_unit():
-    """The order rule keeps the team's credit at most multiple x a unit credit, for
-    any surplus the Elector adds: so ConfigParam 17's factor 10 never cuts it."""
-    p = profile()
-    unit = p["elections"]["stake_tos"]
-    for external in range(20):
-        multiple = lib.team_stake_multiple_rule(external)
-        stake = lib.team_stake_tos(multiple, unit)
-        for surplus in (0, 178_821_500, 999_999_999, 5 * NANO):
-            team = lib.elector_credit(stake * NANO, surplus)
-            assert team <= multiple * lib.elector_credit(unit * NANO, surplus)
 
 
 def test_a_stake_order_that_does_not_cover_the_fees_is_refused():
@@ -364,30 +360,43 @@ def test_a_stake_order_that_does_not_cover_the_fees_is_refused():
 def test_the_template_min_total_stake_would_stall_a_team_only_election():
     p = profile()
     p["genesis"]["stake_limits"]["min_total_stake_tos"] = 40000
-    # Two unit stakes credited as 10,002.1788215 TOS each: 20,004.357643 < 40,000.
-    with pytest.raises(lib.TestnetError, match="team pools alone .* below min_total_stake"):
+    # One unit stake credited as 10,002.1788215 TOS: below 40,000.
+    with pytest.raises(lib.TestnetError, match="team pool.* alone .* below min_total_stake"):
         lib.election_plan(p, required=False)
-    # 20,004 is the most a floor may be with E = 0.
-    p["genesis"]["stake_limits"]["min_total_stake_tos"] = 20004
+    # 10,002 is the most a floor may be with E = 0.
+    p["genesis"]["stake_limits"]["min_total_stake_tos"] = 10002
     lib.election_plan(p, external=0)
-    p["genesis"]["stake_limits"]["min_total_stake_tos"] = 20005
+    p["genesis"]["stake_limits"]["min_total_stake_tos"] = 10003
     with pytest.raises(lib.TestnetError, match="below min_total_stake"):
         lib.election_plan(p, external=0)
 
 
 def test_min_validators_above_the_genesis_set_is_refused():
     p = profile()
-    p["genesis"]["validator_num"]["min_validators"] = 4
+    p["genesis"]["validator_num"]["min_validators"] = 2
     with pytest.raises(lib.TestnetError, match="concludes an election"):
         lib.genesis_limits(p)
 
 
-def test_a_config_param_17_max_factor_of_one_cuts_the_team_stake():
+def test_a_higher_config_param_17_max_factor_changes_nothing_for_equal_stakes():
     p = profile()
-    p["genesis"]["stake_limits"]["max_factor"] = 1
-    lib.election_plan(p, external=1)  # one unit each: nothing to cut
-    with pytest.raises(lib.TestnetError, match="counts at most 1.0 units"):
-        lib.election_plan(p, external=2)
+    p["genesis"]["stake_limits"]["max_factor"] = 10
+    a, b = lib.election_plan(p, external=20), lib.election_plan(profile(), external=20)
+    assert a["liveness"] == b["liveness"] and a["team_weight_percent"] == b["team_weight_percent"]
+
+
+def test_a_stake_cut_by_a_max_factor_is_refused(monkeypatch):
+    """If one pool's credit were above the smallest, max factor 1 would cut it, and
+    the plan refuses rather than report a weight split the Elector would not give."""
+    real = lib.simulate_election
+
+    def heavier_team(members, limits):
+        heavier = [(m, s + NANO if m.startswith("team-") else s, f) for m, s, f in members]
+        return real(heavier, limits)
+
+    monkeypatch.setattr(lib, "simulate_election", heavier_team)
+    with pytest.raises(lib.TestnetError, match="stake of team-0 is cut by a max factor of 1.0"):
+        lib.election_plan(profile(), external=3)
 
 
 def test_a_tosctl_max_factor_outside_its_range_is_refused():
@@ -400,13 +409,13 @@ def test_a_tosctl_max_factor_outside_its_range_is_refused():
 
 def test_max_external_validators_is_the_seats_beside_the_genesis_set():
     p = profile()
-    p["elections"]["max_external_validators"] = 20
-    with pytest.raises(lib.TestnetError, match="less the genesis set's 2"):
+    p["elections"]["max_external_validators"] = 19
+    with pytest.raises(lib.TestnetError, match="less the genesis set's 1"):
         lib.election_plan(p, external=0)
 
 
 def test_the_simulation_follows_the_elector_on_a_dropped_small_stake():
-    limits = lib.genesis_limits(profile())
+    limits = dict(lib.genesis_limits(profile()), max_stake_tos=10_000_000)
     one = lib.MAX_FACTOR_ONE
     # At max factor 1 a small stake drags every stake down to it; the Elector
     # leaves it out when the total is larger without it.
@@ -425,9 +434,8 @@ def test_a_planned_profile_loads_and_any_wrong_value_refuses():
     p = planned(5)
     assert lib.election_plan(p)["external_validators"] == 5
     for section, key, value in (
-        ("elections", "bootstrap_wallet_tos", 220288),
-        ("elections", "team_stake_multiple", "2.5"),
-        ("genesis", "total_supply_tos", 220289),
+        ("elections", "bootstrap_wallet_tos", 120240),
+        ("genesis", "total_supply_tos", 120241),
         ("elections", "external_validators", 4),
     ):
         wrong = copy.deepcopy(p)
@@ -438,7 +446,7 @@ def test_a_planned_profile_loads_and_any_wrong_value_refuses():
 
 def test_ceremony_values_are_set_together():
     p = profile()
-    p["elections"]["bootstrap_wallet_tos"] = 40081
+    p["elections"]["bootstrap_wallet_tos"] = 20041
     with pytest.raises(lib.TestnetError, match="sets them together"):
         lib.election_plan(p, required=False)
 
@@ -452,21 +460,20 @@ def test_load_profile_refuses_a_wrong_bootstrap_total(tmp_path):
         lib.load_profile(path)
 
 
-def test_pool_amounts_per_role():
+def test_pool_amounts_are_the_same_for_team_and_external_pools():
     p = planned(4)
     team, other = lib.pool_amounts(p, True), lib.pool_amounts(p, False)
-    assert team["stake"] == 25003 * NANO and team["principal"] == 50012 * NANO
-    assert team["owner_funding"] == (50012 + 5 + 2) * NANO
-    assert team["max_factor"] == "10.0" and other["max_factor"] == "3.0"
+    assert team == other
     assert other["stake"] == 10002 * NANO and other["principal"] == 20010 * NANO
     assert other["owner_funding"] == (20010 + 5 + 2) * NANO
+    assert team["max_factor"] == "3.0" and other["max_factor"] == "3.0"
     # An external pool needs no plan; a team pool does.
     assert lib.pool_amounts(profile(), False) == other
     with pytest.raises(lib.TestnetError, match="external_validators is not set"):
         lib.pool_amounts(profile(), True)
 
 
-def test_the_plan_command_writes_a_planned_copy(tmp_path, capsys):
+def load_coordinator():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
@@ -474,19 +481,31 @@ def test_the_plan_command_writes_a_planned_copy(tmp_path, capsys):
     )
     coordinator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(coordinator)
+    return coordinator
+
+
+def test_the_plan_command_writes_a_planned_copy(tmp_path, capsys):
+    coordinator = load_coordinator()
     out = tmp_path / "planned.json"
     assert coordinator.main(["plan", "--external-validators", "3", "--write", str(out)]) == 0
     printed = json.loads(capsys.readouterr().out.split("\nwrote ")[0])
     assert printed["set_in_profile"] == {
         "elections.external_validators": 3,
-        "elections.team_stake_multiple": "2",
         "elections.bootstrap_wallet_tos": expected_bootstrap(profile(), 3),
         "genesis.total_supply_tos": expected_bootstrap(profile(), 3) + 1000,
     }
-    assert lib.election_plan(lib.load_profile(out))["team_stake_tos"] == 20003
+    assert lib.election_plan(lib.load_profile(out))["unit_stake_tos"] == 10002
     # Never overwritten, and an impossible E is refused.
     assert coordinator.main(["plan", "--external-validators", "3", "--write", str(out)]) == 1
-    assert coordinator.main(["plan", "--external-validators", "20"]) == 1
+    assert coordinator.main(["plan", "--external-validators", "21"]) == 1
+
+
+@pytest.mark.parametrize("external", [1, 5, 20])
+def test_the_plan_command_for_the_launch_sizes(external, capsys):
+    assert load_coordinator().main(["plan", "--external-validators", str(external)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["plan"]["team_validators"] == 1
+    assert printed["plan"]["bootstrap_wallet_tos"] == expected_bootstrap(profile(), external)
 
 
 # ---------------------------------------------------------------- the template patch
@@ -508,17 +527,17 @@ LIMITS = lib.genesis_limits(lib.load_profile())
 
 
 def test_the_patch_replaces_exactly_the_genesis_set_lines():
-    out = lib.patch_genesis_set("\n".join(TEMPLATE_LINES), LIMITS, 40081).split("\n")
+    out = lib.patch_genesis_set("\n".join(TEMPLATE_LINES), LIMITS, 20041).split("\n")
     assert out == [
         "#!/usr/bin/create-state -s",
-        "TM$40081 constant main_wallet_genesis_balance",
-        "21 21 2 config.validator_num!",
-        "TM$10000 TM$10000000 TM$20000 sg~10 config.validator_stake_limits!",
+        "TM$20041 constant main_wallet_genesis_balance",
+        "21 21 1 config.validator_num!",
+        "TM$10000 TM$10003 TM$10000 sg~1 config.validator_stake_limits!",
         "{ file>B",
-        '  dup Blen 2752 <> abort"PQ manifest must contain exactly 2 1376-byte records"',
+        '  dup Blen 1376 <> abort"PQ manifest must contain exactly 1 1376-byte records"',
         "  {",
         "    17 swap register-validator",
-        "  } 2 times drop",
+        "  } 1 times drop",
         lib.TEMPLATE_MANIFEST_END_LINE,
     ]
 
@@ -554,33 +573,16 @@ def test_the_patch_applies_to_the_canonical_template():
     out = lib.patch_genesis_set(text, LIMITS, 40105)
     changed = [(a, b) for a, b in zip(text.split("\n"), out.split("\n"), strict=True) if a != b]
     assert len(changed) == 5
-    assert ("  } 4 times drop", "  } 2 times drop") in changed
+    assert ("  } 4 times drop", "  } 1 times drop") in changed
 
 
-@pytest.mark.parametrize("external", range(0, 20))
-def test_both_team_pools_absent_is_reported(external):
-    """Not prevented by stakes: without both team pools the external validators
-    elect themselves from E = 2 and hold everything. Reported, not refused."""
-    case = lib.election_plan(profile(), external=external)["partial_sets"]["both_team_pools_absent"]
-    assert "runbook" in case["guarded_by"]
-    if external >= 2:
+@pytest.mark.parametrize("external", range(0, 21))
+def test_the_team_absent_is_reported(external):
+    """Not prevented and not refused: without the team's pool the external
+    validators elect themselves from E = 1 and hold everything."""
+    case = lib.election_plan(profile(), external=external)["partial_sets"]["team_absent"]
+    if external >= 1:
         assert case["concluded"] and case["elected"]
         assert case["external_finalizes_alone"] and case["team_weight_percent"] == 0
     else:
-        assert not case["concluded"]  # fewer than min_validators
-
-
-def test_the_one_team_guard_applies_to_any_concluded_election(monkeypatch):
-    """The guard reads the one-team election whenever it concludes, even when the
-    Elector leaves some member out."""
-    real = lib._partial_election
-
-    def leaves_one_out(team_members, external_members, limits):
-        result = real(team_members, external_members, limits)
-        if len(team_members) == 1 and external_members:
-            result = dict(result, elected=False, external_finalizes_alone=True)
-        return result
-
-    monkeypatch.setattr(lib, "_partial_election", leaves_one_out)
-    with pytest.raises(lib.TestnetError, match="one team pool absent"):
-        lib.election_plan(profile(), external=3)
+        assert not case["concluded"]  # no stake at all

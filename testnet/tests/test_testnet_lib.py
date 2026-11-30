@@ -44,7 +44,7 @@ def test_repository_profile_loads():
     profile = lib.load_profile()
     assert profile["global_id"]["value"] == 2
     assert lib.confirmed_global_id(profile) == 2
-    assert profile["genesis"]["validators"] == 2
+    assert profile["genesis"]["validators"] == 1
     assert profile["features"]["shielded_pool"] == "disabled"
     assert "shielded_pool_record" not in profile["features"]
     assert lib.shielded_pool_record(profile) is None

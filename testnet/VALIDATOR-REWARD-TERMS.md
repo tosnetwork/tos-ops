@@ -44,7 +44,7 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 - Mainnet has no fixed launch date. If mainnet has not launched by December 31, 2027, or the paying entity announces before then that it will not launch, no reward is payable under this campaign.
 
 **Limits.**
-- At most 19 participants can receive the reward in this campaign: one for each of the 19 external validator seats.
+- At most 20 participants, individuals or organizations, can receive the reward in this campaign: one for each of the 20 external validator seats.
 - A participant can receive the reward only once, however many validators they operate.
 - One reward per individual or organization. An individual who acts for an organization in this campaign cannot also claim the reward as an individual, and an organization cannot claim it more than once through different individuals.
 
