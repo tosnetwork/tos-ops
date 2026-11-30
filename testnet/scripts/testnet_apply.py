@@ -444,7 +444,7 @@ reached us earlier. You are number {entry.get("position", "<p>")} on the waiting
 
 If a seated operator withdraws, fails the preflight or does not send their bundle
 in time, the seat is offered to the first applicant on the list, then the next.
-Seats can be offered until 2026-12-03 06:00 UTC; if we offer you one you will have
+Seats can be offered until 2026-12-03 12:00 UTC; if we offer you one you will have
 a few hours to accept, and you then follow the same steps with less time. Please
 keep your VPS available until then.
 
