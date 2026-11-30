@@ -5,7 +5,11 @@ detects, what goes into the file, what never does, and how both are enforced.
 The coordinator's side (`testnet-coordinator.py intake-apply`) reads the same
 file list from this module.
 
-  sudo python3 testnet/scripts/testnet-operator.py apply --out-dir .
+  mkdir -p ~/tos-apply
+  sudo python3 ~/tos-ops/testnet/scripts/testnet-operator.py apply --out-dir ~/tos-apply
+
+  (--out-dir must exist and lie outside the tos-ops checkout: the package holds
+  your answers, so the tool refuses a directory inside the checkout.)
 
 WHAT IT DOES, STEP BY STEP
   1. Asks the questions it cannot detect (below), in English, and asks again on

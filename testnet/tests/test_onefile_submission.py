@@ -324,6 +324,21 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
         assert not [h for h in handles - {own} if re.search(rf"\b{h}\b", body)], path.name
 
 
+def test_host_matches_compare_handles_case_insensitively(tmp_path):
+    apps = tmp_path / "apps"
+    plan = [("Alice", "a1", "08"), ("alice", "a2", "09"), ("bob", "b1", "10")]
+    for handle, label, hour in plan:
+        data, host_dir = make_application(tmp_path, handle, label, machine="shared")
+        (host_dir / "p.tar").write_bytes(data)
+        received = f"2026-12-01T{hour}:00:00Z"
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
+        assert coordinator.main(args) == 0
+    out = tmp_path / "out"
+    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    # Alice and alice are one handle: one name per handle, not two.
+    assert (out / "host-matches.txt").read_text() == "same host fingerprint: Alice, bob\n"
+
+
 def test_intake_apply_refuses_a_malformed_package_by_name_and_judges_the_rest(tmp_path):
     apps = tmp_path / "apps"
     data, host_dir = make_application(tmp_path, "ann", "ann")
@@ -822,6 +837,32 @@ def test_a_single_bundle_without_reference_is_unverified(code, tmp_path):
     )
     assert rows["ext-01"]["status"] == "unverified" and rows["ext-01"]["reply"] is None
     assert "unverified" in rows["ext-01"]["notes"][0]
+    table = tb.status_markdown({"kind": "preparation", "rows": list(rows.values())})
+    assert table.endswith("0 accepted, 1 unverified, 0 failed, 0 missing\n")
+
+
+def with_file(data: bytes, name: str, content: bytes) -> bytes:
+    """A bundle with one file replaced and its manifest digest updated to match."""
+    files = tb.read_tar(data)
+    files[name] = content
+    meta = json.loads(files[tb.MANIFEST])
+    meta["files"][name]["sha256"] = hashlib.sha256(content).hexdigest()
+    files[tb.MANIFEST] = tb.json_bytes(meta)
+    return tb.pack_files(tb.BUNDLE_FILES["preparation"], files)
+
+
+def test_a_build_info_without_ubuntu_is_refused_and_the_rest_judged(code, tmp_path):
+    debian = BUILD_INFO.replace("Ubuntu 24.04.3 LTS", "Debian 12").encode()
+    bundles = {
+        "ext-01": with_file(ok_bundle(code, "ext-01"), tb.BUILD_INFO, debian),
+        "ext-02": ok_bundle(code, "ext-02", "1.2.3.5"),
+        "ext-03": ok_bundle(code, "ext-03", "1.2.3.6"),
+    }
+    # Without a reference, the two good ones are compared with each other only.
+    rows = intake(tmp_path, code, bundles, roster("ext-01", "ext-02", "ext-03"), references=[])
+    assert "names no Ubuntu release" in failing(rows, "ext-01", "build")
+    assert rows["ext-02"]["status"] == rows["ext-03"]["status"] == "accepted"
+    assert "compared with 1 other" in rows["ext-02"]["notes"][0]
 
 
 def test_intake_refuses_build_info_for_another_ubuntu_than_the_host(code, tmp_path):
@@ -856,6 +897,49 @@ def test_an_oversized_bundle_is_refused_before_it_is_read(code, tmp_path):
 def test_bundle_needs_an_existing_out_dir(tmp_path):
     with pytest.raises(lib.TestnetError, match="not a directory"):
         operator.write_bundle(tmp_path / "missing", "bundle-x.tar", b"x")
+
+
+def fake_checkout(tmp_path) -> Path:
+    checkout = tmp_path / "tos-ops"
+    (checkout / "testnet" / "scripts").mkdir(parents=True)
+    (checkout / "testnet" / "scripts" / "testnet-operator.py").write_text("")
+    (checkout / ".git").write_text("gitdir: elsewhere\n")  # a worktree's .git is a file
+    return checkout
+
+
+def test_packages_are_never_written_inside_the_tos_ops_checkout(tmp_path, monkeypatch):
+    checkout = fake_checkout(tmp_path)
+    inside = checkout / "testnet" / "out"
+    inside.mkdir()
+    for where in (checkout, inside):
+        with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+            operator.write_bundle(where, "bundle-x.tar", b"x")
+    # The default (the current directory) is held to the same rule, and apply refuses
+    # before asking anything or reading the host.
+    monkeypatch.chdir(checkout)
+    asked = []
+    args = argparse.Namespace(
+        profile=lib.PROFILE_PATH, answers=None, ipv4_forwarding=None, out_dir=Path(".")
+    )
+    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+        operator.cmd_apply(args, run=fake_run(), ask_line=asked.append, say=asked.append)
+    assert asked == [] and not list(checkout.rglob("*.tar"))
+    outside = tmp_path / "tos-apply"
+    outside.mkdir()
+    operator.write_bundle(outside, "bundle-x.tar", b"x")
+    assert (outside / "bundle-x.tar").read_bytes() == b"x"
+
+
+def test_bundle_refuses_an_out_dir_inside_the_checkout_before_building(tmp_path):
+    checkout = fake_checkout(tmp_path)
+
+    class NoHost:
+        def run(self, command, timeout=300):
+            raise AssertionError("nothing may be read before the out-dir check")
+
+    args = argparse.Namespace(profile=lib.PROFILE_PATH, out_dir=checkout, final=False)
+    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+        operator.cmd_bundle(args, host=NoHost())
 
 
 def test_intake_refuses_a_misnamed_file(code, tmp_path):

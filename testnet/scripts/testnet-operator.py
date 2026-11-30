@@ -84,7 +84,10 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
 
 FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
 
-  sudo python3 testnet/scripts/testnet-operator.py apply [--answers FILE.json]
+  sudo python3 ~/tos-ops/testnet/scripts/testnet-operator.py apply \\
+    --out-dir ~/tos-apply [--answers FILE.json]
+  (`apply` and `bundle` refuse an --out-dir, or a default current directory,
+  inside the tos-ops checkout.)
 
   Step by step: asks the questions it cannot detect (Discord handle, operator
   label, individual or organization, time zone, availability, independence,
@@ -751,11 +754,19 @@ def release_digests(release: Path, names) -> dict[str, str]:
     return digests
 
 
+def ops_checkout(path: Path) -> Path | None:
+    """The tos-ops git checkout `path` lies in, if any (a directory with .git and this tool)."""
+    for directory in [path, *path.parents]:
+        if (directory / ".git").exists() and (
+            directory / "testnet" / "scripts" / "testnet-operator.py"
+        ).is_file():
+            return directory
+    return None
+
+
 def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
     """Write the bundle atomically; the same inputs always give the same bytes."""
-    out_dir = Path(out_dir)
-    if not out_dir.is_dir():
-        raise lib.TestnetError(f"--out-dir {out_dir} is not a directory; create it first")
+    out_dir = check_out_dir(out_dir)
     target = out_dir / filename
     digest = hashlib.sha256(data).hexdigest()
     if target.is_symlink():
@@ -768,6 +779,23 @@ def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
     lib.write_new(tmp, data, 0o644)
     os.replace(tmp, target)
     return digest
+
+
+def check_out_dir(out_dir: Path) -> Path:
+    """An existing directory outside any tos-ops checkout; checked before any question."""
+    out_dir = Path(out_dir)
+    if not out_dir.is_dir():
+        raise lib.TestnetError(f"--out-dir {out_dir} is not a directory; create it first")
+    checkout = ops_checkout(out_dir.resolve())
+    if checkout is not None:
+        # The package holds personal data (Discord handle, answers, host facts): it
+        # must never land in a tree that could be committed.
+        raise lib.TestnetError(
+            f"--out-dir {out_dir} is inside the tos-ops checkout {checkout}; pass --out-dir "
+            "with a directory outside it, for example: mkdir -p ~/tos-apply and "
+            "--out-dir ~/tos-apply"
+        )
+    return out_dir
 
 
 def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
@@ -860,6 +888,7 @@ def cmd_bundle(args: argparse.Namespace, host=None) -> None:
         if os.geteuid() != 0:
             raise lib.TestnetError("run bundle as root on the validator host")
         host = vh.LocalHost()
+    check_out_dir(args.out_dir)
     profile = lib.load_profile(args.profile)
     build = bundle_final if args.final else bundle_preparation
     filename, data = build(args, host, profile)
@@ -899,6 +928,7 @@ def apply_facts(run=None) -> tuple[dict, str, bytes]:
 def cmd_apply(args: argparse.Namespace, run=None, ask_line=input, say=print) -> None:
     if run is None and os.geteuid() != 0:
         raise lib.TestnetError("run apply as root (sudo): the firewall and ports are read as root")
+    check_out_dir(args.out_dir)
     profile = lib.load_profile(args.profile)
     if args.answers:
         answers = ta.check_answers(json.loads(Path(args.answers).read_text()))

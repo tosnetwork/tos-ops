@@ -830,9 +830,11 @@ def check_preparation_bundle(
     try:
         info = parse_info(files[BUILD_INFO].decode(), BUILD_INFO)
         ctl = parse_info(files[TOSCTL_BUILD_INFO].decode(), TOSCTL_BUILD_INFO)
-        facts["sums"] = parse_sums(files[SUMS].decode())
-        facts["tosctl_sha256"] = ctl.get("sha256")
-        facts["ubuntu"] = ubuntu_release(info)
+        sums = parse_sums(files[SUMS].decode())
+        ubuntu = ubuntu_release(info)
+        # Only a completely parsed build enters the facts, all at once: the checksum
+        # comparison never sees half of one.
+        facts.update(sums=sums, tosctl_sha256=ctl.get("sha256"), ubuntu=ubuntu)
         # BUILD-INFO is the operator's file: its Ubuntu release must be the one the
         # preflight found on the host, so a bundle cannot pick its own reference.
         results = report.get("results") if isinstance(report, dict) else None
@@ -841,11 +843,11 @@ def check_preparation_bundle(
             for r in (results if isinstance(results, list) else [])
             if isinstance(r, dict) and r.get("check") == "os"
         ]
-        if not any(re.search(rf"\b{re.escape(facts['ubuntu'])}\b", str(d)) for d in os_seen):
+        if not any(re.search(rf"\b{re.escape(ubuntu)}\b", str(d)) for d in os_seen):
             problems.append(
                 Problem(
                     "build",
-                    f"{BUILD_INFO} says Ubuntu {facts['ubuntu']}, but the preflight's os check "
+                    f"{BUILD_INFO} says Ubuntu {ubuntu}, but the preflight's os check "
                     f"found {os_seen[0] if os_seen else 'nothing'}",
                     FIX_BUILD,
                 )
@@ -927,7 +929,8 @@ def checksum_problems(entries: list[dict], references: list[dict], tos_commit: s
     peers: dict[str, list[dict]] = {}
     for entry in entries:
         facts = entry["facts"]
-        if "sums" not in facts:
+        if not all(k in facts for k in ("sums", "tosctl_sha256", "ubuntu")):
+            # Its build files did not parse; that is already this bundle's problem.
             continue
         ref = by_release.get(facts["ubuntu"])
         if ref is None:
@@ -1249,11 +1252,7 @@ def status_markdown(result: dict) -> str:
         problems = "<br>".join(f"{p['check']}: {p['problem']}" for p in row["problems"])
         notes = "<br>".join(row["notes"])
         lines.append(f"| {row['node']} | {row['status']} | {problems} | {notes} |")
-    counts = {
-        s: sum(r["status"] == s for r in result["rows"]) for s in ("accepted", "failed", "missing")
-    }
-    lines += [
-        "",
-        f"{counts['accepted']} accepted, {counts['failed']} failed, {counts['missing']} missing",
-    ]
+    states = ("accepted", "unverified", "failed", "missing")
+    counts = {s: sum(r["status"] == s for r in result["rows"]) for s in states}
+    lines += ["", ", ".join(f"{counts[s]} {s}" for s in states)]
     return "\n".join(lines) + "\n"

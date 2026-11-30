@@ -362,7 +362,8 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
 ```
 
 `<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are in your seat
-notification. Pass `--waive` to the preflight only as the coordinator recorded
+notification. Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
+here): `bundle` refuses a directory inside it, and so does `bundle --final`. Pass `--waive` to the preflight only as the coordinator recorded
 it. A preflight with a FAIL, or one run before the build (`sha256-backend` not
 PASS), is refused before anything is packed: fix it and run both again (the
 preflight refuses an existing `--out` file, so move the old report aside).

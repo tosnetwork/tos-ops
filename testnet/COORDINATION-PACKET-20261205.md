@@ -204,7 +204,7 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle --final \
   --out-dir /root/tos-bundle
 ```
 
-Send `bundle-<NODE_NAME>-final.tar` and its sha256. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
+`--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](OPERATOR.md#the-one-file-submission)). Send `bundle-<NODE_NAME>-final.tar` and its sha256. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
 
 ## 4. Seat notification templates
 

@@ -432,10 +432,13 @@ def application_rows(
     groups: dict[str, list[dict]] = {}
     for e in entries:
         groups.setdefault(e["handle"], []).append(e)
-    hosts: dict[str, set[str]] = {}
+    # Handles compare lower-cased, as the grouping does: `Alice` and `alice` are one.
+    hosts: dict[str, dict[str, str]] = {}
     for e in entries:
-        hosts.setdefault(e["fingerprint"], set()).add(e["answers"]["discord_handle"])
-    matches = sorted(sorted(h) for h in hosts.values() if len(h) > 1)
+        hosts.setdefault(e["fingerprint"], {}).setdefault(
+            e["handle"], e["answers"]["discord_handle"]
+        )
+    matches = sorted(sorted(h.values()) for h in hosts.values() if len(h) > 1)
     rows, unavailable, info = [], [], {}
     used: set[str] = set()
     for _handle, members in sorted(groups.items(), key=lambda g: g[1][0]["received_at"]):

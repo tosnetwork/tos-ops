@@ -14,18 +14,20 @@ How to apply for the TOS public testnet (December 5, 2026)
    sudo apt-get update && sudo apt-get install -y git python3
    git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
    git -C "$HOME/tos-ops" checkout --detach <PREPARATION_REVISION>
-   cd "$HOME/tos-ops"
-   sudo python3 testnet/scripts/testnet-operator.py apply
+   mkdir -p "$HOME/tos-apply"
+   sudo python3 "$HOME/tos-ops/testnet/scripts/testnet-operator.py" apply \
+     --out-dir "$HOME/tos-apply"
 
 2. Answer the questions (Discord handle, operator label, individual or
    organization, time zone, availability, independence, terms read).
    The tool detects your hardware itself and makes ONE file:
-   apply-<your label>.tar, and prints its sha256.
+   ~/tos-apply/apply-<your label>.tar, and prints its sha256. It writes
+   nothing inside the tos-ops checkout (it refuses to).
 
 3. Look inside before you send it:
 
-   tar -tvf apply-<your label>.tar
-   tar -xOf apply-<your label>.tar host.json
+   tar -tvf "$HOME/tos-apply/apply-<your label>.tar"
+   tar -xOf "$HOME/tos-apply/apply-<your label>.tar" host.json
 
 4. Send the file and its sha256 to your coordinator by Discord direct message
    before 2026-12-01 23:59 UTC. Never post it in a public channel.
@@ -53,7 +55,7 @@ Pre-build preflight lines such as `time` (NTP not yet set up), `sha256-backend` 
 
 - `--answers FILE.json` answers the questions from a file (keys: `discord_handle`, `operator_label`, `entity`, `organization` for an organization only, `time_zone`, `available_dec1_4`, `available_launch`, `independent`, `read_terms`).
 - `--ipv4-forwarding yes|no` answers, without asking, whether your provider forwards a public IPv4 address when none is on the host's interfaces.
-- `--out-dir DIR` writes the package elsewhere (default: the current directory).
+- `--out-dir DIR` is where the package goes (default: the current directory). It must exist and lie outside the tos-ops checkout: the package holds your answers, so the tool refuses a directory inside the checkout, where it could end up committed.
 
 Running `apply` again gives the same file apart from live measurements (free disk, the NTP offset in the preflight lines), so its sha256 may change. If you change an answer, send the new file: the coordinator judges your latest package received before the deadline.
 
