@@ -1,6 +1,6 @@
 # December 1–4 coordination packet · December 5, 2026 public testnet
 
-The coordinator's template for the packet the [invitation](ANNOUNCEMENT-20261205.md) promises for December 1–4, and the seat notifications sent before it. Copy it outside the repository, fill in every `<...>` field, and send the same packet to every seated operator. Fields marked **PROPOSED** are the coordinator's proposal, which the owner confirms; the others follow from the repository and the owner's decisions.
+The coordinator's template for the packet the [invitation](ANNOUNCEMENT-20261205.md) promises for December 1–4, and the seat notifications sent before it. Copy it outside the repository, fill in every `<...>` field, and send the same packet to every seated operator. The launch time, the schedule and the deadlines below were confirmed by the team on 2026-11-30; the other values follow from the repository and the team's decisions.
 
 All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator guide](OPERATOR.md), the [reward terms](VALIDATOR-REWARD-TERMS.md) and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md) on `main` stay authoritative; the packet adds the values that were open until registration closed.
 
@@ -15,7 +15,7 @@ Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the las
    python3 testnet/scripts/seat-selection.py <APPLICANTS.csv> --out <RESULT.json>
    ```
 
-   It prints the 19 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the owner announces that instead of sending seat notifications.
+   It prints the 19 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
 3. Send each applicant one of the notifications in section 4.
 
 The hardware items are the invitation's recruitment requirement: 8 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the registration form did not ask for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat.
@@ -48,7 +48,7 @@ floor_GiB    = ceil10( size_GB x 1.15 x 10^9 / 2^30 + 20 )
 | 15–16 | 17–18 | 12 | 114.9 | 143.0 | 150 |
 | 17–19 | 19–21 | 13–14 | 121.6–128.3 | 150.2–157.4 | 160 |
 
-`seat-selection.py` prints the floor for its E with the same formula. Seat selection uses the announced 160 GiB whatever E is (owner decision, 2026-11-29). The packet floor is what the preflight checks: set `host_requirements.roles.validator.min_disk_free_gib` to it in the profile change of section 5. The CEREMONY.md section 8 measurement in the first 48 h can raise it.
+`seat-selection.py` prints the floor for its E with the same formula. Seat selection uses the announced 160 GiB whatever E is (team decision, 2026-11-29). The packet floor is what the preflight checks: set `host_requirements.roles.validator.min_disk_free_gib` to it in the profile change of section 5. The CEREMONY.md section 8 measurement in the first 48 h can raise it.
 
 ## 3. The packet
 
@@ -68,11 +68,11 @@ Send this, filled in, to every seated operator by the time in section 3.4. Send 
 | Your node name and operator label | `<node name>`, `<operator label>` | Unique per operator |
 | Coordinator contact | `<handle>` | One named person, plus the official channel for urgent problems |
 
-### 3.2 Launch time and the first election (PROPOSED: T = 2026-12-05 00:00:00 UTC)
+### 3.2 Launch time and the first election (T = 2026-12-05 00:00:00 UTC)
 
 T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the profile's 24 h schedule (ConfigParam 15: 86400 / 43200 / 7200 / 21600, initial set 86400 s):
 
-| Event | Offset | Time (PROPOSED T) |
+| Event | Offset | Time |
 | --- | --- | --- |
 | Genesis, team validators produce blocks | T | 2026-12-05 00:00 (09:00 JST) |
 | Activation deadline for external validators | T + 6 h | 2026-12-05 06:00 (15:00 JST) |
@@ -86,7 +86,7 @@ T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the 
 
 Every later election k (for term k, starting at S = T + 24 h × k) opens at S − 12 h, closes at S − 2 h, and its stake is recoverable at S + 30 h. Validators keep running after the end of the test until the coordinator confirms that they have no current or pending duties (the election service keeps staking, so the term after the end is also elected).
 
-Why 00:00 UTC (PROPOSED): the first election window (12:00–22:00 UTC) covers the afternoon and evening in Europe and Africa, the daytime in the Americas and the evening and early morning in Asia, and the handover at 09:00 JST falls in the coordinator's working day.
+Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoon and evening in Europe and Africa, the daytime in the Americas and the evening and early morning in Asia, and the handover at 09:00 JST falls in the coordinator's working day.
 
 ### 3.3 Global config and checksum delivery
 
@@ -96,7 +96,7 @@ Why 00:00 UTC (PROPOSED): the first election window (12:00–22:00 UTC) covers t
    - in a direct message to each operator from their coordinator.
 3. The operator checks that the two copies match each other and the downloaded file (`sha256sum global-config.json`), then activates with `install-node.sh activate --sha256 <PUBLISHED_SHA256>` ([OPERATOR.md](OPERATOR.md), section 5). The installer refuses any other digest. A mismatch means stop and tell the coordinator; do not activate.
 
-### 3.4 Day-by-day schedule, December 1–4 (PROPOSED)
+### 3.4 Day-by-day schedule, December 1–4
 
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ A seat whose operator has not confirmed by Dec 2 12:00, or whose preflight still
 
 ### 3.5 Operator steps and deadlines
 
-| # | Step | Guide | Deadline (PROPOSED) |
+| # | Step | Guide | Deadline |
 | --- | --- | --- | --- |
 | 1 | Confirm the seat and your availability for T and the first election window | Section 4 | Dec 2 12:00 |
 | 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Dec 2 23:59 |
