@@ -9,7 +9,7 @@
 - the entity that makes the payment;
 - the services agreement between that entity and each participant.
 
-If that review requires it, the team may change the eligibility, documentation or payment terms for any jurisdiction, and will announce the change. After December 5, 2026, section 8 limits such changes.
+If settling them requires it, the team may change the eligibility, documentation or payment terms for any jurisdiction, and will announce the change. After December 5, 2026, section 8 limits such changes.
 
 **This policy is not legal, tax or financial advice.** Ask your own advisers about your situation.
 
@@ -18,8 +18,8 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 ## 1. Definitions
 
 - **Campaign:** the public testnet validator campaign described in the invitation.
-- **Participant:** an individual whose registration the coordinator has accepted. Companies and other entities may not register.
-- **Operator:** the person who actually controls a validator host and its consensus key. One operator is one participant, however many hosts, wallets, pools or validators they run.
+- **Participant:** an individual, or an organization (a company or other legal entity), whose registration the coordinator has accepted. An organization registers and takes part through one individual who is authorised to act for it.
+- **Operator:** the individual who actually controls a validator host and its consensus key, for themselves or for the organization they act for. One operator is one participant, however many hosts, wallets, pools or validators they run.
 - **Paying entity:** the legal entity that will pay the reward and sign the services terms with each participant. It will be named in the final version of this policy.
 - **Reward:** 1,000 mainnet TOS per qualified participant, on the conditions below.
 - **Team:** the core contributors who run the campaign, together with the paying entity and its affiliates.
@@ -46,18 +46,19 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 **Limits.**
 - At most 19 participants can receive the reward in this campaign: one for each of the 19 external validator seats.
 - A participant can receive the reward only once, however many validators they operate.
+- One reward per individual or organization. An individual who acts for an organization in this campaign cannot also claim the reward as an individual, and an organization cannot claim it more than once through different individuals.
 
 ## 3. Eligibility
 
-You may take part, and may receive the reward, only if all of the following are true:
+You may take part, and may receive the reward, only if all of the following are true. "You" means the participant: the individual, or the organization together with the individual who acts for it.
 
-1. You are an individual who has reached the age of majority where you live, and at least 18 years old. Persons under that age may not register, even with a guardian's consent.
+1. The individual who registers, whether for themselves or for an organization, has reached the age of majority where they live, and is at least 18 years old. Persons under that age may not register, even with a guardian's consent. An organization must be validly formed and existing under the law of the place where it is registered, and the individual must be authorised to act for it.
 2. You can enter into a binding agreement under the law that applies to you.
-3. You are not:
+3. You are not (and, for an organization, neither it nor anyone who owns or controls it is):
    - a person on a sanctions list maintained by the United Nations, the United States (including the U.S. Treasury's OFAC lists), the European Union or the United Kingdom; or
-   - a person located in or ordinarily resident in a country or region subject to country-wide or region-wide sanctions under any of those regimes. At the date of this policy these include Cuba, Iran, North Korea, and the Crimea, so-called Donetsk People's Republic and so-called Luhansk People's Republic regions of Ukraine. The paying entity publishes the current list with the claim instructions.
-4. Taking part, and receiving and holding the reward, are lawful for you where you live and where you are a tax resident.
-5. You are not a member, employee or contractor of the team, the paying entity or any coordinator of this campaign, other than under this campaign's services terms. You are not an immediate family or household member of one, and you have no access to non-public information that gives an unfair advantage in qualifying. You are not participating on behalf of one of them, and you are not registering an identity for someone else.
+   - a person located in, ordinarily resident in or (for an organization) organised in a country or region subject to country-wide or region-wide sanctions under any of those regimes. At the date of this policy these include Cuba, Iran, North Korea, and the Crimea, so-called Donetsk People's Republic and so-called Luhansk People's Republic regions of Ukraine. The paying entity publishes the current list with the claim instructions.
+4. Taking part, and receiving and holding the reward, are lawful for you where you live (for an organization, where it is registered) and where you are a tax resident.
+5. You are not a member, employee or contractor of the team, the paying entity or any coordinator of this campaign, other than under this campaign's services terms. You are not an immediate family or household member of one, and you have no access to non-public information that gives an unfair advantage in qualifying. An organization is not the team, the paying entity or one of their affiliates. You are not participating on behalf of one of them, and you are not registering an identity for someone else; registering for an organization you are authorised to act for is not registering for someone else.
 6. You meet the identity and tax documentation requirements in section 4 before payment.
 
 **U.S. persons are not excluded.** U.S. citizens and U.S. tax residents may register and take part. To receive the reward, they must meet every condition in this policy, including any tax documentation the law requires under section 4.
@@ -71,8 +72,8 @@ The paying entity may refuse a registration or a payment, or delay a payment, wh
 Before any reward is paid, each qualified participant must complete the steps below. They are collected only after mainnet launch, through a channel the team announces. They are never collected before then, and never through a direct message.
 
 1. **Identity verification.**
-   - Verify your identity with the verification provider the paying entity names.
-   - This is how one-reward-per-person is enforced, and how sanctions screening is done.
+   - Verify your identity with the verification provider the paying entity names. For an organization, this covers the organization and the individual who acts for it.
+   - This is how one reward per individual or organization is enforced, and how sanctions screening is done.
    - Only identity documents go to the provider. Never send a private key, mnemonic, consensus seed or vault credential to anyone.
 2. **Sanctions screening.** Your identity and your payment address are screened against the lists in section 3. A participant or address that fails screening is not paid.
 3. **Tax documentation.**
@@ -116,7 +117,7 @@ The team does not give tax advice and makes no representation about how the rewa
 
 The paying entity may disqualify a participant, withhold or reclaim a reward, and exclude them from future campaigns, if the participant does any of the following. It gives notice and its reasons, unless the law forbids it. The participant:
 
-- registers more than one identity, or registers for another person (Sybil or duplicate participation);
+- registers more than one identity, registers for another person, or claims both for an organization and as an individual (Sybil or duplicate participation);
 - colludes with other participants, or fabricates or alters test evidence, logs or results;
 - attacks, disrupts or exploits the testnet, other participants' hosts or the team's infrastructure. Security issues must be reported privately, as described in the [TOS security policy](https://github.com/tosnetwork/tos/blob/main/SECURITY.md);
 - asks for, shares or uses anyone else's keys or credentials;
@@ -135,7 +136,7 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 
 - **What is collected for the test:** your operator name, contact handle, time zone, VPS public IP address and the public records you send.
 - **What is collected for payment:** identity documentation, and tax documentation only where the law requires it (section 4), collected by the verification provider and the paying entity.
-- **What it is used for:** running the test, verifying results, enforcing one reward per person, sanctions screening, tax compliance, and paying rewards. Nothing else.
+- **What it is used for:** running the test, verifying results, enforcing one reward per individual or organization, sanctions screening, tax compliance, and paying rewards. Nothing else.
 - **How long it is kept:**
   - Test data needed to decide and pay rewards is kept until your reward is paid or forfeited, and is then deleted on request. If you give up the reward, you can ask for deletion sooner.
   - Identity and tax records are kept for as long as the law requires.
