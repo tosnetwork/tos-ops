@@ -53,6 +53,7 @@ testnet/
 │   ├── install-node.sh           prepare | activate one node (root)
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
+│   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
 │   ├── watch-testnet.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
@@ -374,6 +375,50 @@ tos build has no standalone ML-DSA-44 verifier, and `verify` refuses without it.
 The tests replay recorded epoch-5 captures; those that run the real verifier are
 skipped when the package is missing. Node agreement is detection, not a proof
 chain from an authenticated anchor.
+
+### Tallying signers per validator (uptime samples)
+
+`signer-tally.py` measures the uptime samples of the individual reward
+acceptance rules: a 600-block window at every 00/04/08/12/16/20 UTC, plus each
+term's handover. A sample counts for a validator when it is a member of a set
+the window's headers select (ConfigParam 34 at `prev_key_block_seqno`) and its
+signature is in at least one verified finality certificate in the window. It
+reuses `check-handover.py`'s request path, read-only allow-list, spacing,
+journal and certificate verification.
+
+```bash
+testnet/scripts/signer-tally.py schedule --from 2026-12-06T00:00:00Z --to 2026-12-19T00:00:00Z \
+    --handover UTIME_SINCE_TERM_2 ...
+testnet/scripts/signer-tally.py collect --from ... --to ... [--handover ...] \
+    --rpc URL1 --rpc URL2 --genesis-config global.config.json --root epoch/samples
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" testnet/scripts/signer-tally.py tally \
+    --root epoch/samples --ledger epoch/signer-tally.jsonl --genesis-config global.config.json
+testnet/scripts/signer-tally.py summary --ledger epoch/signer-tally.jsonl \
+    --from ... --to ... [--handover ...] --roster roster.json --excuses excuses.json
+```
+
+`collect` (read-only, at least two team nodes) writes each sample to
+`ROOT/<sample id>/collection.json` with its journal and skips a sample already
+collected; `collect --start UNIXTIME [--kind handover]` takes one sample.
+`tally` is offline and also takes a `check-handover.py collect` directory as the
+handover sample of its boundary time (`--sample DIR`). It judges a sample only
+when every node agrees on the zero state, the block at the start time, every
+header and the selected set bytes; then every node's certificate is verified
+against the header-selected set, and a rejected or missing certificate gives no
+signer. Each judged sample is one canonical line in the append-only ledger: a
+re-run with identical data leaves it unchanged, and any difference is refused.
+Records carry each validator's id, pool (`-1:<id>`), consensus key id and ADNL
+address, `in_set` and `signed_any`.
+
+`summary` reports per validator the assessed, counted, missed, pending and
+excused samples, the percentage and the A2 status (PASS, FAIL, or PENDING while
+a sample is unjudged). The roster (`{"schema": "tos-signer-tally-roster/1",
+"validators": [{"name": ..., "pool": "-1:<id>"}]}`) adds seated pools that were
+never elected. Excuses come only from the coordinator's file
+(`{"schema": "tos-signer-tally-excuses/1", "excuses": [{"sample": ID,
+"exception": "X1".."X6", "validators": "all" | [pool, id or roster name],
+"reason": ..., "evidence": ...}]}`); nothing is excused by inference. Keep the
+roster, excuses and ledger outside the tree.
 
 ## Alerts
 
