@@ -54,9 +54,9 @@ def test_synthetic_list_seats_waiting_list_and_reasons():
     # Registration order, not CSV order: op-07 registered after op-12.
     assert seated[:6] == ["op-01", "op-02", "op-03", "op-04", "op-05", "op-06"]
     assert seated[6:12] == ["op-08", "op-09", "op-10", "op-11", "op-12", "op-07"]
-    assert len(seated) == 19 and seated[-1] == "op-19"
-    assert [a["name"] for a in result["waiting_list"]] == ["op-20", "op-21", "just-in-time"]
-    assert [a["position"] for a in result["waiting_list"]] == [1, 2, 3]
+    assert len(seated) == 20 and seated[-1] == "op-20"
+    assert [a["name"] for a in result["waiting_list"]] == ["op-21", "just-in-time"]
+    assert [a["position"] for a in result["waiting_list"]] == [1, 2]
     reasons = {a["name"]: a["failed"] for a in result["ineligible"]}
     assert set(reasons) == {
         "low-cpu",
@@ -82,8 +82,10 @@ def test_synthetic_list_seats_waiting_list_and_reasons():
         "judged: one seat per operator"
     ]
     assert reasons["not-stated"] == ["vCPU count not stated", "free disk not stated"]
-    assert result["external_validators"] == 19
+    assert result["external_validators"] == 20
     assert result["recruitment_gate"]["passes"] is True
+    # N = 1 + 20: the team's one validator and 20 external ones.
+    assert result["disk_floor"]["validators"] == 21
     assert result["disk_floor"]["floor_gib"] == 160
 
 
@@ -250,7 +252,8 @@ def test_missing_column_refuses(tmp_path):
 
 def test_seat_count_and_disk_threshold_bounds():
     with pytest.raises(seat.SelectionError, match="--seats"):
-        seat.select(rows(), seats=20)
+        seat.select(rows(), seats=21)
+    assert len(seat.select(rows(), seats=20)["seats"]) == 20
     with pytest.raises(seat.SelectionError, match="--seats"):
         seat.select(rows(), seats=0)
     with pytest.raises(seat.SelectionError, match="below the announced"):
@@ -286,7 +289,7 @@ def test_main_writes_a_new_json_file_only(tmp_path, capsys):
     out = tmp_path / "result.json"
     assert seat.main([str(APPLICANTS), "--out", str(out)]) == 0
     written = json.loads(out.read_text())
-    assert written["external_validators"] == 19
+    assert written["external_validators"] == 20
     assert "recruitment gate: 22 qualified" in capsys.readouterr().out
     assert seat.main([str(APPLICANTS), "--out", str(out)]) == 2
     assert "File exists" in capsys.readouterr().err
@@ -294,6 +297,12 @@ def test_main_writes_a_new_json_file_only(tmp_path, capsys):
 
 def test_render_lists_every_section():
     text = seat.render(seat.select(rows()))
-    for heading in ("SEATS (19):", "WAITING LIST (3):", "NOT ELIGIBLE (13):", "E = 19"):
+    for heading in (
+        "SEATS (20):",
+        "WAITING LIST (2):",
+        "NOT ELIGIBLE (13):",
+        "E = 20",
+        "disk floor for N = 21: 160 GiB",
+    ):
         assert heading in text
     assert io.StringIO(text).readline().startswith("35 applicants")

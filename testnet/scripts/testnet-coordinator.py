@@ -9,13 +9,16 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
 
   plan --external-validators E [--write FILE]
       Print what the profile's election parameters imply for E external
-      validators (testnet_lib.election_plan): the team stake multiple and
-      stake, every pool's principal and funding, the bootstrap wallet, the
-      genesis supply and the resulting weight split, after checking that a
-      team-only election concludes and that E external pools are all elected
-      with the team's stakes counted in full. Refused when no such plan
-      exists. The ceremony copies elections.external_validators,
-      elections.team_stake_multiple, elections.bootstrap_wallet_tos and
+      validators (testnet_lib.election_plan): the stake every pool places (one
+      unit, the team's validator included), every pool's principal and
+      funding, the bootstrap wallet (one team pool and E external pools), the
+      genesis supply, the resulting weight split and how many validators may
+      be offline before the elected set stalls, after checking that a
+      team-only election concludes and that the team pool and E external
+      pools are all elected with every stake counted in full. E is at most
+      elections.max_external_validators (20: 21 seats less the team's one);
+      a larger E is refused. The ceremony copies
+      elections.external_validators, elections.bootstrap_wallet_tos and
       genesis.total_supply_tos from it into the profile; --write FILE writes
       a copy of the profile with them set (a new file only).
 
@@ -23,7 +26,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
            [--external RECORD ...] RECORD [RECORD ...]
       Check the operator records (testnet-operator.py record): the positional
       ones are the genesis set, exactly genesis.validators of them in
-      validator index order (the team's validators); each --external one is
+      validator index order (the team's validator); each --external one is
       a registered external validator, exactly elections.external_validators
       of them, which stands from the first election and is not in the zero
       state. Pack validator-pq.pub from the genesis set: with tos
@@ -36,8 +39,8 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       must be exactly the staking pools recorded there. Writes
       genesis-set.json (the genesis set) and genesis-records.json (every
       registered record, the genesis set first): onboarding accepts a pool
-      genesis-records.json names, and stakes a team multiple for one in
-      genesis-set.json. No two records may share an identity or a host. After
+      genesis-records.json names, and onboards one in genesis-set.json as a
+      team pool, over SSH. No two records may share an identity or a host. After
       a reset, pass every earlier epoch's genesis-records.json with
       --previous: all epochs share global id 2, so no validator id, consensus
       key id or ADNL id may be reused. Wallet keys are checked by genesis,
@@ -173,7 +176,6 @@ def cmd_plan(args: argparse.Namespace) -> None:
     plan = lib.election_plan(profile, external=args.external_validators)
     settings = {
         "elections.external_validators": plan["external_validators"],
-        "elections.team_stake_multiple": plan["team_stake_multiple"],
         "elections.bootstrap_wallet_tos": plan["bootstrap_wallet_tos"],
         "genesis.total_supply_tos": plan["total_supply_tos"],
     }
