@@ -276,15 +276,22 @@ def outcome(entry: dict[str, Any]) -> str:
 
 
 def result_of(entry: Any, what: str) -> Any:
-    """The JSON-RPC result recorded in a collected entry, or Reject."""
+    """The JSON-RPC result recorded in a collected entry, or Reject.
+
+    Every method this tool reads answers an object; a null or any other
+    non-object result is refused like an error, so a node that answers
+    `result: null` is never skipped silently by an agreement check."""
     if not isinstance(entry, dict):
         raise Reject(f"{what}: not collected")
     if "transport_error" in entry:
         raise Reject(f"{what}: transport error {entry['transport_error']}")
     try:
-        return lib.rpc_result(entry.get("answer"), "node", entry.get("method", "?"))
+        result = lib.rpc_result(entry.get("answer"), "node", entry.get("method", "?"))
     except lib.TestnetError as exc:
         raise Reject(f"{what}: {exc}") from exc
+    if not isinstance(result, dict):
+        raise Reject(f"{what}: the result is {type(result).__name__}, not an object")
+    return result
 
 
 def maybe(entry: Any) -> Any:
@@ -756,6 +763,69 @@ def ranges(seqnos: list[int]) -> list[list[int]]:
     return out
 
 
+def agreed_sets(
+    collection: dict[str, Any], names: list[str], failures: list[str]
+) -> tuple[dict[int, dict[str, Any]], dict[str, Any], dict[int, int]]:
+    """Every collected set source's ConfigParam 34, byte-identical on every node and
+    decoded. A substitute read (see `supplement`) must be recorded and must be the
+    first agreed non-key block naming the source.
+
+    Returns the decoded sets by source seqno (each with its base64 `boc`), their
+    report rows and the substitutions (source -> the block it was read at). Each
+    problem is appended to `failures`, and a source with one is left out."""
+
+    def node_result(entry: Any, what: str) -> Any:
+        try:
+            return result_of(entry, what)
+        except Reject as exc:
+            failures.append(str(exc))
+            return None
+
+    substitutions = {
+        int(x["source"]): int(x["read_at"]) for x in collection.get("substitutions", [])
+    }
+    sets: dict[int, dict[str, Any]] = {}
+    set_report: dict[str, Any] = {}
+    sources = {int(k) for n in names for k in (collection["config34"].get(n) or {})}
+    for k in sorted(sources):
+        cells = set()
+        for n in names:
+            entry = (collection["config34"].get(n) or {}).get(str(k))
+            found = node_result(entry, f"{n} ConfigParam 34 at {k}")
+            if found is None:
+                continue
+            read_at = (entry.get("params") or {}).get("seqno")
+            if read_at != k:
+                if entry.get("substituted_for") != k or substitutions.get(k) != read_at:
+                    failures.append(
+                        f"{n}: ConfigParam 34 for source {k} was read at {read_at}, not recorded as a substitution"
+                    )
+                elif substitute_block(collection, k) != read_at:
+                    failures.append(
+                        f"source {k}: substitute block {read_at} is not the first agreed non-key block naming it"
+                    )
+            cells.add(((found.get("config") or {}).get("bytes")))
+        if len(cells) != 1 or None in cells:
+            failures.append(f"ConfigParam 34 at source {k} differs or is missing across nodes")
+            continue
+        boc = next(iter(cells))
+        try:
+            sets[k] = {"boc": boc, **decode_set(boc)}
+        except Reject as exc:
+            failures.append(f"ConfigParam 34 at source {k}: {exc}")
+            continue
+        set_report[str(k)] = {
+            "utime_since": sets[k]["utime_since"],
+            "utime_until": sets[k]["utime_until"],
+            "total": sets[k]["total"],
+            "total_weight": str(sets[k]["total_weight"]),
+            "threshold": str(threshold(sets[k]["total_weight"])),
+            "boc_sha256": hashlib.sha256(b64(boc)).hexdigest(),
+            "read_at": substitutions.get(k, k),
+        }
+    return sets, set_report, substitutions
+
+
 def verify(
     collection: dict[str, Any], genesis_config: dict[str, Any], verify_fn: VerifyFn, global_id: int
 ) -> dict:
@@ -841,48 +911,7 @@ def verify(
             failures.append(f"block {s}: shard tops differ across nodes or are missing")
 
     # Validator sets: byte-identical on every node, decoded here.
-    substitutions = {
-        int(x["source"]): int(x["read_at"]) for x in collection.get("substitutions", [])
-    }
-    sets: dict[int, dict[str, Any]] = {}
-    set_report: dict[str, Any] = {}
-    sources = {int(k) for n in names for k in (collection["config34"].get(n) or {})}
-    for k in sorted(sources):
-        cells = set()
-        for n in names:
-            entry = (collection["config34"].get(n) or {}).get(str(k))
-            found = node_result(entry, f"{n} ConfigParam 34 at {k}")
-            if found is None:
-                continue
-            read_at = (entry.get("params") or {}).get("seqno")
-            if read_at != k:
-                if entry.get("substituted_for") != k or substitutions.get(k) != read_at:
-                    failures.append(
-                        f"{n}: ConfigParam 34 for source {k} was read at {read_at}, not recorded as a substitution"
-                    )
-                elif substitute_block(collection, k) != read_at:
-                    failures.append(
-                        f"source {k}: substitute block {read_at} is not the first agreed non-key block naming it"
-                    )
-            cells.add(((found.get("config") or {}).get("bytes")))
-        if len(cells) != 1 or None in cells:
-            failures.append(f"ConfigParam 34 at source {k} differs or is missing across nodes")
-            continue
-        boc = next(iter(cells))
-        try:
-            sets[k] = {"boc": boc, **decode_set(boc)}
-        except Reject as exc:
-            failures.append(f"ConfigParam 34 at source {k}: {exc}")
-            continue
-        set_report[str(k)] = {
-            "utime_since": sets[k]["utime_since"],
-            "utime_until": sets[k]["utime_until"],
-            "total": sets[k]["total"],
-            "total_weight": str(sets[k]["total_weight"]),
-            "threshold": str(threshold(sets[k]["total_weight"])),
-            "boc_sha256": hashlib.sha256(b64(boc)).hexdigest(),
-            "read_at": substitutions.get(k, k),
-        }
+    sets, set_report, substitutions = agreed_sets(collection, names, failures)
     post_cells: dict[str, str | None] = {}
     for p in ("32", "34"):
         cells = set()

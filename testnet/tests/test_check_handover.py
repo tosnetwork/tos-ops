@@ -322,6 +322,31 @@ def test_missing_answer_fails():
     assert has(report, "node-1/230381 getMasterchainBlockSignatures")
 
 
+def null_result(entry):
+    entry["answer"] = {"jsonrpc": "2.0", "id": 1, "result": None}
+
+
+def test_null_results_from_one_node_fail():
+    """A node answering `result: null` must not drop out of the agreement checks."""
+    c = collection("normal")
+    null_result(c["heads"]["node-4"])
+    null_result(c["boundary_lookups"]["node-4"])
+    for b in c["blocks"]["node-4"].values():
+        null_result(b["header"])
+    null_result(c["config34"]["node-4"]["230378"])
+    null_result(c["post_handover"]["node-4"]["32"])
+    report = run(c)
+    assert report["result"] == "FAIL"
+    for what in (
+        "node-4 getMasterchainInfo",
+        "node-4 boundary lookupBlock",
+        "node-4/230378 getBlockHeader",
+        "node-4 ConfigParam 34 at 230378",
+        "node-4 post-handover ConfigParam 32",
+    ):
+        assert has(report, f"{what}: the result is NoneType, not an object"), what
+
+
 def test_verify_refuses_without_the_mldsa_package(monkeypatch):
     import sys
 
