@@ -64,11 +64,12 @@ def cert(c, node, seqno):
 
 
 def sample(name="normal", kind="scheduled", first=None, start=None):
-    """A fixture capture re-cut as this tool's own collection: blocks first..end,
+    """A fixture capture re-cut as this tool's own collection: blocks first..end
+    (default: from the second block, so the first is the block before the window),
     the start lookup made at `start` (default: the first block's gen_utime)."""
     c = collection(name)
     lo, hi = c["range"]
-    first = lo if first is None else first
+    first = lo + 1 if first is None else first
     if start is None:
         start = c["blocks"]["node-1"][str(first)]["header"]["answer"]["result"]["gen_utime"]
     lookups = {}
@@ -85,6 +86,7 @@ def sample(name="normal", kind="scheduled", first=None, start=None):
         "rpc": c["rpc"],
         "heads": c["heads"],
         "start_lookups": lookups,
+        "previous_headers": {n: c["blocks"][n][str(first - 1)]["header"] for n in c["nodes"]},
         "blocks": {
             n: {
                 str(s): {
@@ -133,23 +135,23 @@ def test_scheduled_window_across_two_sets_counts_either_set():
     record, failures = judge(sample())
     assert failures == []
     assert record["sample"]["kind"] == "scheduled"
-    assert record["range"] == [230375, 230381] and record["blocks"] == 7
-    assert record["assessed_blocks"] == 7
+    assert record["range"] == [230376, 230381] and record["blocks"] == 6
+    assert record["assessed_blocks"] == 6
     assert sorted(record["validators"]) == ALL
     assert all(v["counted"] for v in record["validators"].values())
     assert record["validators"][RARE]["signed_blocks"] == 1
-    assert record["validators"][vid("5e7lGX")]["signed_blocks"] == 7
-    assert record["validators"][vid("H9Ldhs")]["signed_blocks"] == 6
+    assert record["validators"][vid("5e7lGX")]["signed_blocks"] == 6
+    assert record["validators"][vid("H9Ldhs")]["signed_blocks"] == 5
     assert record["validators"][RARE]["pool"] == f"-1:{RARE}"
     assert len(record["validators"][RARE]["key_ids"]) == 1
     assert [
         (r["source"], r["first"], r["last"], r["assessed"]) for r in record["elected_sets"]
     ] == [
-        (228172, 230375, 230378, True),
+        (228172, 230376, 230378, True),
         (230378, 230379, 230381, True),
     ]
     assert record["elected_set_hash"] is None  # two terms in the window
-    assert record["certificates"] == {"expected": 28, "verified": 28, "missing": 0, "rejected": []}
+    assert record["certificates"] == {"expected": 24, "verified": 24, "missing": 0, "rejected": []}
     assert record["global_id"] == GLOBAL_ID
     assert record["zero_state"] == list(st.ch.zero_state(GENESIS))
 
@@ -173,8 +175,8 @@ def test_handover_sample_assesses_only_the_incoming_set():
 
 
 def test_handover_sample_without_the_incoming_set_is_unjudgeable():
-    c = sample(kind="handover", first=230375, start=INCOMING_SINCE)
-    c["range"], c["window_blocks"] = [230375, 230378], 4
+    c = handover()
+    c["range"], c["window_blocks"] = [KEY_BLOCK, KEY_BLOCK], 1
     for n in NODES:
         for s in ("230379", "230380", "230381"):
             del c["blocks"][n][s]
@@ -242,7 +244,7 @@ def test_block_whose_certificates_are_all_forged_is_unjudgeable():
     for n in NODES:
         flip(cert(c, n, KEY_BLOCK), 1)
     record, failures = judge(c)
-    assert record is None and "1 of 7 blocks have no verified certificate" in failures[0]
+    assert record is None and "1 of 6 blocks have no verified certificate" in failures[0]
 
 
 def test_signer_outside_the_set_is_not_counted():
@@ -291,7 +293,7 @@ def test_missing_certificate_on_every_node_is_pending_not_missed():
         error_answer(c["blocks"][n][str(KEY_BLOCK)]["signatures"])
     record, failures = judge(c)
     assert record is None
-    assert "1 of 7 blocks have no verified certificate from any node (230378)" in failures[0]
+    assert "1 of 6 blocks have no verified certificate from any node (230378)" in failures[0]
 
 
 def test_sparse_certificates_are_pending():
@@ -301,7 +303,7 @@ def test_sparse_certificates_are_pending():
             if s != "230379":
                 error_answer(b["signatures"])
     record, failures = judge(c)
-    assert record is None and "6 of 7 blocks" in failures[0]
+    assert record is None and "5 of 6 blocks" in failures[0]
 
 
 def test_missing_certificate_on_some_nodes_is_judged():
@@ -325,7 +327,7 @@ def test_window_without_any_certificate_is_unjudgeable():
 
 def test_a_verifier_that_rejects_everything_counts_nobody():
     record, failures = judge(sample(), lambda pk, msg, sig: False)
-    assert record is None and "7 of 7 blocks" in failures[0]
+    assert record is None and "6 of 6 blocks" in failures[0]
 
 
 # ---------------------------------------------------------------- unjudgeable samples
@@ -370,7 +372,7 @@ def test_differing_set_bytes_are_unjudgeable():
 def test_start_lookup_disagreement_is_unjudgeable():
     c = sample()
     c["start_lookups"]["node-2"] = copy.deepcopy(
-        collection("normal")["blocks"]["node-2"]["230376"]["lookup"]
+        collection("normal")["blocks"]["node-2"]["230377"]["lookup"]
     )
     c["start_lookups"]["node-2"]["params"] = {"unixtime": c["sample"]["start"]}
     record, failures = judge(c)
@@ -384,6 +386,50 @@ def test_relabelled_sample_is_unjudgeable():
     record, failures = judge(c)
     assert record is None
     assert any("not made at the sample start time" in f for f in failures)
+
+
+@pytest.mark.parametrize("hours", [4, -4])
+def test_relabel_with_rewritten_lookups_is_bound_by_chain_time(hours):
+    """Relabel the sample and every start lookup's unixtime: the chain's own
+    gen_utime of the window's first block (and the one before) still refuses it."""
+    for c in (handover(), sample()):
+        start = c["sample"]["start"] + hours * 3600
+        c["sample"] = st.make_sample(c["sample"]["kind"], start)
+        for n in NODES:
+            c["start_lookups"][n]["params"]["unixtime"] = start
+        record, failures = judge(c)
+        assert record is None
+        assert any("does not start at the sample start" in f for f in failures), failures
+
+
+def test_start_inside_the_second_of_the_first_block_is_judged():
+    """gen_utime has whole seconds: the start may equal both neighbours' second."""
+    c = sample()  # blocks 230375 and 230376 were both generated at the same second
+    record, failures = judge(c)
+    assert failures == [] and record["first_gen_utime"] == c["sample"]["start"]
+
+
+def test_block_before_the_window_must_be_agreed_and_linked():
+    c = sample()
+    error_answer(c["previous_headers"]["node-3"])
+    record, failures = judge(c)
+    assert record is None and any("node-3/230375 getBlockHeader" in f for f in failures)
+    c = sample()
+    del c["previous_headers"]
+    record, failures = judge(c)
+    assert record is None and any("block before the window" in f for f in failures)
+    c = sample()
+    other = collection("normal")["blocks"]["node-1"]["230377"]["header"]
+    for n in NODES:
+        c["previous_headers"][n] = copy.deepcopy(other)
+    record, failures = judge(c)
+    assert record is None and any("block before the window" in f for f in failures)
+    c = sample()
+    for n in NODES:
+        header = c["blocks"][n]["230376"]["header"]["answer"]["result"]
+        header["prev_blocks"][0]["root_hash"] = base64.b64encode(b"\x02" * 32).decode()
+    record, failures = judge(c)
+    assert record is None and any("does not name block 230375" in f for f in failures)
 
 
 def test_malformed_collections_are_refused():

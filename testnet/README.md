@@ -407,7 +407,11 @@ collected; `collect --start UNIXTIME [--kind handover]` takes one sample.
 window is centred on the boundary). It judges a sample only when every node
 agrees on the zero state, the block at the start time (looked up at exactly the
 sample start), every header and the selected set bytes, and every block has at
-least one verified certificate; otherwise the sample stays PENDING, so a team
+least one verified certificate. Chain time binds the window to its start: the
+block before the window was generated at or before the start, the first block
+at or after it, and the first block names that block as its predecessor, so a
+capture relabelled to another time is refused. Otherwise the sample stays
+PENDING, so a team
 node's missing answers never turn into a missed sample. Every node's certificate
 is verified against the header-selected set; a rejected one gives no signer.
 Each judged sample is one canonical line in the append-only ledger: a
@@ -469,6 +473,12 @@ sample that is not collected in time can never be judged. Therefore:
    `--root`, since `collect` refuses a non-empty sample directory, and keep the
    failed directory as evidence. A sample already in the ledger cannot be
    replaced: `tally` refuses any different collection for it.
+5. **Expect PENDING from team-node glitches, and re-collect promptly.** The
+   rule is strict: one block whose certificate no team node served verified
+   (a timeout, a restart, a pruned answer) makes the whole sample PENDING. Check
+   the unit's result after every run and re-collect a PENDING sample at once,
+   while its certificates are still retained (step 4); hours later on the public
+   profile is still possible, the next day is not.
 
 Example only: a user unit and timer on the coordinator. No script installs
 them; review the paths and the two RPC URLs (for example SSH tunnels to two team

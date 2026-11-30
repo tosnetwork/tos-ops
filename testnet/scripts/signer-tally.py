@@ -26,7 +26,8 @@ than 0.6 s apart) and request journal as `check-handover.py collect`. For each
 sample it waits until the wall clock passes the start time, finds the block at
 the start time on every node (the nodes must agree on it once every head is 5
 blocks past it), and reads --blocks consecutive masterchain blocks from there
-on every node: the finality certificate and the header; then ConfigParam 34 at
+on every node: the finality certificate and the header, plus the header of the
+block before the window; then ConfigParam 34 at
 every set source the headers and certificates name (with check-handover's
 substitution when a node has garbage-collected a key block's state). Each
 sample lands in ROOT/<sample id>/collection.json with its journal; a sample
@@ -39,7 +40,10 @@ own certificate verification (`verify_certificate`, `agreed_sets`, ML-DSA-44
 through the `dilithium-py` package, tested with 1.1.0). The sample is judged
 only when every node reports the zero state of the global config, the same block
 at the start time (looked up at exactly the sample start), and the same header
-for every block in the range, the ConfigParam 34 each header selects
+for every block in the range; chain time binds the window to the sample start
+(the block before the window was generated at or before the start, the window's
+first block at or after it, and the first block names that block as its predecessor,
+so relabelling a capture to another time fails); the ConfigParam 34 each header selects
 (prev_key_block_seqno) is byte-identical on every node, and every block in the
 window has at least one verified certificate. Otherwise it is unjudgeable
 (PENDING): nothing is written and the failures are printed. A team node that
@@ -250,7 +254,10 @@ def collect_sample(
     started = ch.utc(now())
 
     lookups, lo = ch.boundary_block(nodes, start, zero, clock, sleep, deadline)
+    if lo < 2:
+        raise TallyError("the window starts at the first block: no block before it to bind to")
     hi = lo + args.blocks - 1
+    previous = {n.name: n.call("getBlockHeader", **ch.mc_params(lo - 1)) for n in nodes}
     while True:
         heads = {n.name: n.call("getMasterchainInfo") for n in nodes}
         if ch.lowest_head(heads, zero) >= hi + ch.HEAD_MARGIN:
@@ -311,6 +318,7 @@ def collect_sample(
         "rpc": {n.name: n.url for n in nodes},
         "started_utc": started,
         "start_lookups": lookups,
+        "previous_headers": previous,
         "heads": heads,
         "blocks": blocks,
         "config34": config34,
@@ -460,6 +468,45 @@ def judge(
                 )
         if len(ids) != 1 or next(iter(ids))[2] != str(s) or len(fields) != 1:
             failures.append(f"block {s}: headers differ across nodes or name another block")
+
+    # Chain time binds the window to its start: the block before the window was
+    # generated at or before the start and the window's first block at or after it
+    # (gen_utime has whole seconds and several blocks share one; lookupBlock by
+    # time answers one of the blocks of that second), and the first block's
+    # header names that block as its predecessor.
+    before_ids, before_times = set(), set()
+    for n in names:
+        header = node_result(
+            (collection.get("previous_headers") or {}).get(n), f"{n}/{lo - 1} getBlockHeader"
+        )
+        if not isinstance(header, dict):
+            continue
+        try:
+            before_ids.add(ch.full_id(header.get("id")))
+        except Reject as exc:
+            failures.append(f"{n}/{lo - 1}: {exc}")
+            continue
+        before_times.add(header.get("gen_utime"))
+    if len(before_ids) != 1 or next(iter(before_ids))[2] != str(lo - 1) or len(before_times) != 1:
+        failures.append("nodes disagree on the block before the window, or it was not collected")
+    elif lo in headers:
+        before, first = next(iter(before_times)), headers[lo].get("gen_utime")
+        if not (is_int(before) and is_int(first) and before <= sample["start"] <= first):
+            failures.append(
+                f"the window does not start at the sample start {sample['start']} in chain "
+                f"time (block {lo - 1} at {before}, block {lo} at {first})"
+            )
+        links = headers[lo].get("prev_blocks")
+        try:
+            linked = (
+                isinstance(links, list)
+                and len(links) == 1
+                and ch.full_id(links[0]) == next(iter(before_ids))
+            )
+        except Reject:
+            linked = False
+        if not linked:
+            failures.append(f"block {lo} does not name block {lo - 1} as its predecessor")
 
     # The sets the headers select, byte-identical on every node.
     wanted = {
