@@ -58,8 +58,9 @@ Subcommands, in ceremony order:
            (crypto/smartcont/single-nominator-pool/single-nominator-code.hex
            in --tos-root, default /var/lib/tos-build/tos, the same file the
            coordinator pins), its validator role is op-NAME, its owner role
-           is --owner, and it holds two stakes (elections.stake_tos) above
-           its storage reserve;
+           is --owner, and it holds a stake (elections.stake_tos) above its
+           storage reserve (the coordinator sends the second unit after
+           election 1);
         3. activates op-NAME (`tosctl wallet activate`: the wallet deploys
            itself from the fee money the coordinator sent; nothing else is
            sent) unless it is active, refusing while it holds no fee money;
@@ -510,9 +511,10 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         )
     if owner != expected_owner:
         raise lib.TestnetError(f"the pool's owner is {owner}, not {expected_owner}")
-    if pool_balance - POOL_STORAGE_NANOTOS < 2 * stake:
+    # Staged funding: onboarding sends one stake; the second unit follows election 1.
+    if pool_balance - POOL_STORAGE_NANOTOS < stake:
         raise lib.TestnetError(
-            f"the pool holds {pool_balance / NANO:.9f} TOS, less than two stakes of "
+            f"the pool holds {pool_balance / NANO:.9f} TOS, less than a stake of "
             f"{stake / NANO:.9f} and its reserve: the coordinator has not sent the principal yet"
         )
 

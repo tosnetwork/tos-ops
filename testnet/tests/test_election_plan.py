@@ -49,14 +49,18 @@ def credit(p, stake_tos):
 
 def expected_bootstrap(p, external):
     """The bootstrap wallet, summed here independently of election_plan: one team
-    pool and `external` external pools, every one funded alike."""
+    pool and `external` external pools, every one funded alike: at onboarding one
+    stake (pool_tos) with the reserve and the deployment, and after election 1 the
+    second unit (staged funding)."""
     e = p["elections"]
     pools = 1 + external
     owner = e["pool_tos"] + e["pool_owner_reserve_tos"] + e["pool_deploy_tos"]
-    transfers = 2 * pools + 1
+    # fund-op-, fund-owner- and fund-second- per pool, and the sweep.
+    transfers = 3 * pools + 1
     fees = -(-transfers * e["bootstrap_transfer_fee_nanotos"] // NANO)
     margin = e["bootstrap_margin_tos_per_pool"] * pools
-    return pools * (e["operator_funding_tos"] + owner) + margin + fees
+    second = e["second_unit_tos"]
+    return pools * (e["operator_funding_tos"] + owner + second) + margin + fees
 
 
 def online_needed(validators):
@@ -125,8 +129,11 @@ def test_a_profile_with_the_team_multiple_model_is_refused(key, value):
 def test_no_external_validator_leaves_the_team_alone():
     plan = lib.election_plan(profile(), external=0)
     assert plan["team_validators"] == 1 and plan["unit_stake_tos"] == 10002
-    assert plan["pool_principal_tos"] == 20010 and plan["owner_funding_tos"] == 20017
-    assert plan["bootstrap_transfers"] == 3 and plan["bootstrap_transfer_fees_tos"] == 1
+    # Staged funding: one stake (10,002 and 6 TOS of headroom) at onboarding, the
+    # second unit after election 1; the totals are those of two units up front.
+    assert plan["pool_principal_tos"] == 10008 and plan["owner_funding_tos"] == 10015
+    assert plan["second_unit_tos"] == 10002
+    assert plan["bootstrap_transfers"] == 4 and plan["bootstrap_transfer_fees_tos"] == 1
     assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 0) == 20041
     assert plan["bootstrap_margin_tos"] == 13
     assert plan["total_supply_tos"] == 21041
@@ -168,7 +175,7 @@ def test_five_external_validators():
 def test_twenty_external_validators_fill_the_set():
     plan = lib.election_plan(profile(), external=20)
     assert plan["bootstrap_wallet_tos"] == expected_bootstrap(profile(), 20) == 420841
-    assert plan["bootstrap_transfers"] == 43
+    assert plan["bootstrap_transfers"] == 64
     assert abs(plan["team_weight_percent"] - 100 / 21) < 1e-9
     assert plan["external_finalizes_alone"] is True
     live = plan["liveness"]
@@ -269,6 +276,34 @@ def test_a_pool_staking_n_units_takes_exactly_one_equal_seat(units):
     assert len(elected) == 21 and len({m["weight"] for m in elected}) == 1
     big = next(m for m in elected if m["label"] == "big")
     assert big["stake_nanotos"] <= limits["max_stake_tos"] * NANO
+
+
+def test_election_one_funding_covers_one_pool_per_owner():
+    """Staged funding: before election 1's result an owner holds one stake (in its
+    pool) and the reserve, never a second stake for a second pool; the second unit
+    follows election 1."""
+    e = profile()["elections"]
+    amounts = lib.pool_amounts(profile(), False)
+    spare = amounts["owner_funding"] - amounts["principal"] - amounts["deploy"]
+    assert spare == e["pool_owner_reserve_tos"] * NANO < amounts["stake"]
+    assert amounts["stake"] <= amounts["principal"] < 2 * amounts["stake"]
+    # 7 owners pooling everything they hold beside their own pools fund no seat.
+    assert 7 * spare < amounts["stake"]
+
+
+@pytest.mark.parametrize(
+    "key, value, match",
+    [
+        ("pool_tos", 20010, "less than\ntwo|less than two"),
+        ("pool_tos", 10001, "one stake"),
+        ("second_unit_tos", 10003, "must be elections.stake_tos"),
+    ],
+)
+def test_staged_funding_amounts_are_checked(key, value, match):
+    p = profile()
+    p["elections"][key] = value
+    with pytest.raises(lib.TestnetError, match=match):
+        lib.election_plan(p, required=False)
 
 
 @pytest.mark.parametrize("cartel", [7, 8, 12, 20])
@@ -464,8 +499,10 @@ def test_pool_amounts_are_the_same_for_team_and_external_pools():
     p = planned(4)
     team, other = lib.pool_amounts(p, True), lib.pool_amounts(p, False)
     assert team == other
-    assert other["stake"] == 10002 * NANO and other["principal"] == 20010 * NANO
-    assert other["owner_funding"] == (20010 + 5 + 2) * NANO
+    assert other["stake"] == 10002 * NANO and other["principal"] == 10008 * NANO
+    assert other["owner_funding"] == (10008 + 5 + 2) * NANO
+    # The second unit is a separate step after election 1.
+    assert other["second_unit"] == 10002 * NANO
     assert team["max_factor"] == "3.0" and other["max_factor"] == "3.0"
     # An external pool needs no plan; a team pool does.
     assert lib.pool_amounts(profile(), False) == other

@@ -427,8 +427,8 @@ deployment.
 | # | Who | Runs | Waits for | The other side checks |
 |---|-----|------|-----------|-----------------------|
 | 1 | Coordinator | `testnet-elections.py onboard --no-host` ([§8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)): fee money to your operator wallet, the pool owner's funding and activation, the pool's deployment from the owner, the stake principal | each step's prerequisite on chain on two of its own nodes | — |
-| 2 | Coordinator | stops with exit status 3 and sends you your exact command, pool and owner | the pool deployed with two stakes | you check the pool on your own node (step 3) |
-| 3 | Operator | `testnet-operator.py onboard` on your host (below) | the pool active with the pinned code, its owner and validator roles as given, two stakes in it, fee money in your wallet | — |
+| 2 | Coordinator | stops with exit status 3 and sends you your exact command, pool and owner | the pool deployed with its first stake | you check the pool on your own node (step 3) |
+| 3 | Operator | `testnet-operator.py onboard` on your host (below) | the pool active with the pinned code, its owner and validator roles as given, a stake in it, fee money in your wallet | — |
 | 4 | Operator | sends the printed JSON summary | — | the coordinator reads the chain, not the summary |
 | 5 | Coordinator | the same `onboard --no-host` again | your operator wallet active with fee money, the pool unchanged | its own steps are done; your node's binding and election task stay **unverified** until the pool's stake appears in the Elector at the next election |
 
@@ -449,8 +449,9 @@ result is already there, so a rerun changes nothing:
    `crypto/smartcont/single-nominator-pool/single-nominator-code.hex` in the
    tos checkout `build-tosctl.sh` used, `/var/lib/tos-build/tos`, or
    `--tos-root`; the same file the coordinator pins), its validator role is
-   your operator wallet, its owner is `--owner` (required), and it holds two
-   stakes above its reserve. Before the coordinator's step 2 this refuses with
+   your operator wallet, its owner is `--owner` (required), and it holds a
+   stake above its reserve (the coordinator sends your pool's second unit after
+   election 1's result, for election 2 on; you do nothing for it). Before the coordinator's step 2 this refuses with
    "has not deployed it yet" or "has not sent the principal yet"; past step 1
    nothing is changed, rerun it later;
 3. it activates the operator wallet (`tosctl wallet activate`: the wallet

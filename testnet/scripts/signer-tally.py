@@ -848,6 +848,12 @@ def parse_excuses(
                 f"excuse for {sid}: only a stall exception (X1, X5) records samples as missed"
             )
         who = row.get("validators")
+        if who == "all" and effect == "missed":
+            # Recording everyone as missed is never a stall ruling: X1 excuses
+            # those online at the onset, so each missed validator is named.
+            raise TallyError(
+                f'excuse for {sid}: "effect": "missed" must name its validators, not "all"'
+            )
         if who == "all":
             ids = sorted(everyone)
         elif isinstance(who, list) and who:

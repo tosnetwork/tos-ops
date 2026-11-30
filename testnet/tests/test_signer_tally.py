@@ -750,6 +750,11 @@ def test_a_stall_records_the_validators_it_does_not_excuse_as_missed():
         ({"effect": "counted"}, "effect must be"),
         ({"effect": "missed"}, "only a stall exception"),
         ({"exception": "X1", "effect": "missed"}, "the ledger judged this sample"),
+        (
+            {"exception": "X1", "effect": "missed", "validators": "all"},
+            'must name its validators, not "all"',
+        ),
+        ({"exception": "X5", "effect": "missed", "validators": "all"}, 'not "all"'),
     ],
 )
 def test_summary_refuses_bad_excuses(change, match):

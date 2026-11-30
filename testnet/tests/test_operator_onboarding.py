@@ -296,7 +296,7 @@ def test_the_deployment_needs_the_owner_to_keep_the_principal(external, monkeypa
 def test_without_the_principal_the_coordinator_does_not_reach_the_hand_off(external, monkeypatch):
     b = external
     monkeypatch.setattr(elections, "send_principal", lambda *args, **kwargs: None)
-    with pytest.raises(lib.TestnetError, match="less than two stakes") as info:
+    with pytest.raises(lib.TestnetError, match="less than a stake") as info:
         coordinator(b)
     assert not isinstance(info.value, elections.WaitingForOperator)
     # And the operator's script refuses too: the pool is deployed but not funded.

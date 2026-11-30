@@ -105,9 +105,10 @@ ceremony has set elections.external_validators.
       from the pinned code, the owner and the operator wallet) with
       pool_deploy_tos from the operator wallet; configure the pool and the
       binding in tosctl on the host; have the owner send the principal
-      (pool_tos); check that the pool holds two of its
-      stakes and that the node reports custody for the pool's id;
-      enable-elections.sh with the pool's stake.
+      (pool_tos: one stake and the pool's headroom); check that the pool holds
+      a stake and that the node reports custody for the pool's id;
+      enable-elections.sh with the pool's stake. The second unit follows
+      election 1 (second-unit, below).
 
       Every step that moves value is an operation (testnet_ops.py; ids
       fund-op-, fund-owner-, activate-owner-, deploy-pool-, principal-NAME)
@@ -137,12 +138,35 @@ ceremony has set elections.external_validators.
       and principal-. Each is refused until its prerequisite reads on both
       validators (the owner active, the pool deployed with the pinned code and
       the two roles). Then it reads the operator's outcome on chain only: the
-      pool still has its code and roles and holds two stakes, and the operator
+      pool still has its code and roles and holds a stake, and the operator
       wallet is active with at least a stake order and its fee. Until the
       operator wallet is active it prints the operator's command
       (testnet-operator.py onboard on their host) and exits 3; rerun it after
       the operator reports done. The node's binding and the election task show
       on chain at the next election, as the pool's stake in the Elector.
+
+  second-unit --name NAME --ceremony DIR --tos-root DIR --fift PATH
+          --rpc URL --confirm-rpc URL
+      Staged funding (owner decision 68). Onboarding funds one stake; this
+      sends NAME's second unit (elections.second_unit_tos), the stake for the
+      overlapping second election, and only once election 1's result is final:
+      refused until both validators show the Elector's first election finished
+      (its open election marked finished, or a past election recorded), and
+      until NAME's principal- is settled. Two journaled operations:
+      fund-second-NAME (bootstrap wallet to the pool owner) and
+      principal2-NAME (the owner to the verified pool). Run it for every
+      onboarded pool between election 1's close and election 2's opening
+      (T + 22 h to T + 36 h); a rerun skips settled operations. The sweep
+      waits for both.
+
+  participants --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
+      Lists every participant of the Elector's open election, read on both
+      validators (they must agree), with its stake, and flags any that is not
+      a registered seat (DIR/genesis-records.json: the team pool and every
+      seated external pool). Exit 0 when every participant is registered, 1
+      when any is flagged or no election is open. Run it before each election
+      closes. A flag cannot be blocked on chain: the coordinator announces it in
+      the official channel and records it.
 
   withdraw --name NAME --id ID [--new] --ceremony DIR --tos-root DIR --fift PATH
           --rpc URL --confirm-rpc URL (--amount TOS | --all)
@@ -1404,7 +1428,9 @@ SWEEP_ID = "sweep-bootstrap"
 # the sweep nothing refills an operator before its first returned stake, so each
 # must already hold this and the fee allowance.
 FIRST_RECOVERY_NANOTOS = 203_224_039
-ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal")
+# Onboarding's steps and, after election 1, the second unit's (second-unit): the
+# sweep waits for all of them for every pool it keeps.
+ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal", "fund-second", "principal2")
 
 
 def network_check():
@@ -1968,19 +1994,22 @@ def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
     return result
 
 
-def pool_holds_two_stakes(operations, pool: str, stake_nanotos: int) -> None:
-    """The pool holds two stakes above its storage reserve, read on both validators."""
+def pool_holds_a_stake(operations, pool: str, stake_nanotos: int) -> None:
+    """The pool holds a stake above its storage reserve, read on both validators.
+
+    Staged funding (owner decision 68): onboarding sends one stake; the second unit
+    follows election 1 (second-unit), so a pool never holds two before then."""
     available = operations.balance(pool) - POOL_STORAGE_NANOTOS
-    if available < 2 * stake_nanotos:
+    if available < stake_nanotos:
         raise lib.TestnetError(
-            f"the pool holds {available / NANO:.9f} TOS above its reserve, less than two stakes "
+            f"the pool holds {available / NANO:.9f} TOS above its reserve, less than a stake "
             f"of {stake_nanotos / NANO:.9f}"
         )
 
 
 def staking_readiness(operations, host, pool: str, stake_nanotos: int) -> None:
-    """Ready to stand: the pool holds two stakes and the node signs for the pool."""
-    pool_holds_two_stakes(operations, pool, stake_nanotos)
+    """Ready to stand: the pool holds a stake and the node signs for the pool."""
+    pool_holds_a_stake(operations, pool, stake_nanotos)
     check_custody(host, pool)
 
 
@@ -2203,7 +2232,7 @@ def onboard(
 
     send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
 
-    step(f"readiness: two {role} stakes in the pool, the node bound to the pool")
+    step(f"readiness: a {role} stake in the pool, the node bound to the pool")
     staking_readiness(operations, host, pool, amounts["stake"])
 
     step(
@@ -2370,8 +2399,8 @@ def onboard_external(
     The coordinator's own steps, each a journaled operation: fund-op-,
     fund-owner-, activate-owner-, deploy-pool- (from the owner) and principal-.
     Then the operator's outcome is checked from chain state on both validators
-    only: the pool still has the pinned code and the two roles and holds two
-    stakes, and the operator wallet is active with fee money. Raises
+    only: the pool still has the pinned code and the two roles and holds a
+    stake, and the operator wallet is active with fee money. Raises
     WaitingForOperator, naming the operator's command, until it is."""
     name = args.name
     if not SAFE_NAME.match(name):
@@ -2419,9 +2448,9 @@ def onboard_external(
     )
     send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
 
-    step("readiness on chain: the pool's code, roles and two stakes")
+    step("readiness on chain: the pool's code, roles and its first stake")
     verify_pool_both(operations, args.tos_root, pool, owner, operator)
-    pool_holds_two_stakes(operations, pool, amounts["stake"])
+    pool_holds_a_stake(operations, pool, amounts["stake"])
 
     step("the operator's steps, read on chain")
     state = operations.state(operator)
@@ -2462,6 +2491,167 @@ def onboard_external(
         "coordinator steps settled and the operator wallet is active; the host's binding and "
         "election task stay UNVERIFIED until the pool's stake appears in the Elector"
     )
+    return result
+
+
+# ---------------------------------------------------------------- staged funding, registry
+
+SECOND_FUND_STEP = "fund-second"
+SECOND_PRINCIPAL_STEP = "principal2"
+
+
+def decode_open_election(shared, data: lib.Cell) -> dict | None:
+    """The Elector's open election (elector-code.fc pack_elect: elect_at, elect_close,
+    min_stake, total_stake, members keyed by the account that sent the stake,
+    failed, finished), or None when there is none."""
+    s = lib.Slice(data)
+    if not s.bits(1):
+        return None
+    e = lib.Slice(s.take_ref())
+    elect_at, elect_close = e.bits(32), e.bits(32)
+    shared.coins(e)
+    total = shared.coins(e)
+    members = shared.read_dict(e, 256)
+    failed, finished = bool(e.bits(1)), bool(e.bits(1))
+    if not e.end():
+        raise lib.TestnetError("trailing data in the Elector's open election")
+    return {
+        "election_id": elect_at,
+        "elect_close": elect_close,
+        "total_stake_nanotos": total,
+        "participants": {f"{k:064x}": shared.coins(v) for k, v in members.items()},
+        "failed": failed,
+        "finished": finished,
+    }
+
+
+def elector_state(operations: ops.Operations) -> dict:
+    """The open election and the past election ids, as both validators serve them."""
+    shared = network_check()
+
+    def read(node):
+        info = node.account(ELECTOR)
+        try:
+            data = lib.parse_boc(base64.b64decode(info.get("data") or "", validate=True))
+        except (ValueError, lib.TestnetError) as exc:
+            raise ops.Unknown(f"{node.url}: Elector data unavailable: {exc}") from exc
+        return {
+            "open": decode_open_election(shared, data),
+            "past": sorted(p["election_id"] for p in shared.decode_elector(data)["past"]),
+        }
+
+    return operations.both(read)
+
+
+def first_election_final(state: dict) -> bool:
+    """Election 1's result is final: the Elector finished its open election, or has
+    recorded a past election (the result installed)."""
+    return bool(state["past"]) or bool(state["open"] and state["open"]["finished"])
+
+
+def second_unit(
+    args: argparse.Namespace, operations: ops.Operations, global_id: int, profile: dict
+) -> dict:
+    """Staged funding (owner decision 68): the second unit of NAME's pool, only after
+    election 1's result is final. fund-second-NAME (bootstrap wallet to the owner),
+    then principal2-NAME (the owner to the verified pool)."""
+    name = args.name
+    if not SAFE_NAME.match(name):
+        raise lib.TestnetError(f"not a node name: {name!r}")
+    pool, owner, operator = recorded_staking(Path(args.ceremony), name, args.tos_root)
+    role = genesis_staking_account(Path(args.ceremony), pool)
+    amounts = lib.pool_amounts(profile, role == "team")
+    steps = journal_steps(operations, name)
+    step, settled, require = steps
+    second = amounts["second_unit"]
+    operations.check_network()
+    require(f"principal-{name}")
+    if not settled(f"{SECOND_FUND_STEP}-{name}"):
+        state = elector_state(operations)
+        if not first_election_final(state):
+            raise lib.TestnetError(
+                "election 1's result is not final yet (the Elector's open election is not "
+                "finished and no past election is recorded): the second unit is funded only "
+                "after it, so no owner can field a second pool in election 1"
+            )
+    fund_from_bootstrap(
+        args,
+        operations,
+        global_id,
+        steps,
+        f"{SECOND_FUND_STEP}-{name}",
+        owner,
+        second,
+        f"pool-owner-{name}",
+    )
+
+    def prerequisites() -> None:
+        require(f"{SECOND_FUND_STEP}-{name}")
+        verify_pool_both(operations, args.tos_root, pool, owner, operator)
+        balance = operations.balance(owner)
+        if balance < second + ops.FEE_ALLOWANCE_NANOTOS // 10:
+            raise lib.TestnetError(
+                f"the pool owner holds {balance / NANO:.9f} TOS, less than the second unit "
+                "and its fee"
+            )
+
+    if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
+        step(f"the pool owner sends the second unit, {second // NANO} TOS, to the pool")
+    owner_transfer(
+        args,
+        operations,
+        global_id,
+        name,
+        f"{SECOND_PRINCIPAL_STEP}-{name}",
+        "principal",
+        pool,
+        second,
+        None,
+        prerequisites,
+    )
+    result = {
+        "name": name,
+        "pool": pool,
+        "second_unit_nanotos": second,
+        "pool_nanotos": operations.balance(pool),
+    }
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
+    """Every participant of the open election against the seat registry
+    (genesis-records.json: the team pool and every seated external pool)."""
+    registered = registered_validator_ids(Path(args.ceremony))
+    pools = read_pools(Path(args.ceremony))
+    names = {str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in pools.items()}
+    state = elector_state(operations)
+    election = state["open"]
+    if election is None:
+        raise lib.TestnetError("no election is open in the Elector")
+    rows = []
+    for account, stake in sorted(election["participants"].items()):
+        rows.append(
+            {
+                "pool": f"-1:{account}",
+                "name": names.get(account),
+                "stake_nanotos": stake,
+                "registered": account in registered,
+            }
+        )
+    flagged = [r["pool"] for r in rows if not r["registered"]]
+    result = {
+        "election_id": election["election_id"],
+        "elect_close": election["elect_close"],
+        "finished": election["finished"],
+        "participants": rows,
+        "registered_not_participating": sorted(
+            names.get(i) or f"-1:{i}" for i in registered - set(election["participants"])
+        ),
+        "flagged": flagged,
+        "status": "FLAG" if flagged else "OK",
+    }
+    print(json.dumps(result, indent=2))
     return result
 
 
@@ -3995,6 +4185,9 @@ def main(argv: list[str] | None = None) -> int:
     p_owner_fund.add_argument("--amount", required=True)
     p_owner_fund.add_argument("--purpose", required=True, help="a label for the journal record")
     p_owner_fund.add_argument("--dry-run", action="store_true")
+    p_second = sub.add_parser("second-unit", parents=[common])
+    p_second.add_argument("--name", required=True)
+    sub.add_parser("participants", parents=[common])
     p_pool = sub.add_parser("pool")
     for flag in ("--name", "--operator", "--ceremony", "--tos-root", "--fift"):
         p_pool.add_argument(flag, required=True)
@@ -4140,6 +4333,11 @@ def main(argv: list[str] | None = None) -> int:
                 top_up(args, operations, global_id)
             elif args.command == "owner-fund":
                 owner_fund(args, operations, global_id)
+            elif args.command == "second-unit":
+                second_unit(args, operations, global_id, profile)
+            elif args.command == "participants":
+                if participants(args, operations)["status"] != "OK":
+                    return 1
             elif args.command in ("reconcile", "record", "resubmit", "baseline", "retry"):
                 manual(args, operations)
             elif onboard_mode(args) == "no-host":

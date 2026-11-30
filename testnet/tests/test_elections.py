@@ -99,7 +99,9 @@ BOOTSTRAP_TRANSFER_FEES_NANOTOS = 28_622_334
 
 def check_election_amounts(e):
     assert e["stake_tos"] == 10002
-    assert e["pool_tos"] >= 2 * e["stake_tos"]
+    # Staged funding: one stake at onboarding, the second unit after election 1.
+    assert e["stake_tos"] <= e["pool_tos"] < 2 * e["stake_tos"]
+    assert e["second_unit_tos"] == e["stake_tos"]
     # The principal reaches the pool from its offline owner, never through the
     # operator wallet on the host, which gets fee money only.
     assert e["operator_funding_tos"] < e["stake_tos"]
@@ -1064,11 +1066,13 @@ def test_the_node_must_sign_for_the_pool_before_elections_are_enabled(boarding):
     assert "enable-elections.sh" in b["host"].commands[-1]
 
 
-def test_a_pool_short_of_two_stakes_is_not_ready(boarding, monkeypatch):
+def test_a_pool_short_of_its_first_stake_is_not_ready(boarding, monkeypatch):
     b = boarding
     profile = lib.load_profile()
-    profile["elections"]["stake_tos"] = profile["elections"]["pool_tos"] // 2 + 1
-    with pytest.raises(lib.TestnetError, match="less than two stakes"):
+    # Above everything the pool holds: the principal and what is left of its deployment.
+    e = profile["elections"]
+    e["stake_tos"] = e["pool_tos"] + e["pool_deploy_tos"] + 1
+    with pytest.raises(lib.TestnetError, match="less than a stake"):
         elections.onboard(b["args"], b["ops"], 2, profile)
     assert not any("enable-elections" in c for c in b["host"].commands)
 
