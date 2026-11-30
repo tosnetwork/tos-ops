@@ -300,6 +300,9 @@ python3 /opt/tos-testnet/scripts/preflight.py --inventory hosts.json --accept-ne
 It checks, per host:
 
 - SSH, Ubuntu 24.04 LTS or a later LTS release, and x86-64-v2 on x86_64;
+- on a validator, hardware SHA-256 acceleration: the CPU flags (not waivable)
+  and, once the node is built, the backend its `test-pq-slhdsa-vectors` selects
+  (a WARN, "not yet verifiable, re-run after build", until then);
 - CPUs, memory and free disk against the role floors in `network/profile.json`;
 - whether the public address is on an interface;
 - NTP;

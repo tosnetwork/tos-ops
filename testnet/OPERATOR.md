@@ -199,7 +199,13 @@ production capacity guarantee. See [profile](network/profile.json) and
      --role validator --public-ip <PUBLIC_IPV4> --out /tmp/preflight-<NODE_NAME>.json
    ```
 
-   It checks for Ubuntu 24.04 LTS or a later LTS release, the architecture and x86-64-v2 instructions, CPUs,
+   It checks for Ubuntu 24.04 LTS or a later LTS release, the architecture and x86-64-v2 instructions,
+   hardware SHA-256 acceleration (`sha256`: the CPU flags `sha_ni`, `ssse3`, `sse4_1`, `sse4_2` on
+   x86-64, `aes`, `pmull`, `sha1`, `sha2` on arm64; a FAIL that cannot be waived, because a hypervisor
+   that hides them makes the node fall back silently to the portable path; and, once §3's build is
+   done, `sha256-backend`: the built `test-pq-slhdsa-vectors` must select the hardware backend
+   with `TOS_REQUIRE_SHA_NI=1` or `TOS_REQUIRE_ARMV8_SHA2=1`, and before the build it reads
+   "not yet verifiable, re-run after build"), CPUs,
    memory and free disk against the validator floors, whether the public address
    is on an interface (a WARN behind NAT), NTP (ntpsec's ntpd with a selected
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules

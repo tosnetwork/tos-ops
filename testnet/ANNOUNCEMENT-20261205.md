@@ -173,7 +173,7 @@ The team may declare this external-participation milestone **successful only whe
 
 **How seats are assigned if more than 19 operators register.** The 21-validator limit is fixed for this test, so only 19 external seats exist. After registration closes on November 30:
 
-1. **Hardware first.** An applicant qualifies only if the details they shared at registration meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms this during December 1–4. An applicant whose host does not pass it loses the seat.
+1. **Hardware first.** An applicant qualifies only if the details they shared at registration meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms the host during December 1–4, including the SHA-256 acceleration: it fails a validator host whose CPU flags lack it and, once the node is built, checks that the built node selects the hardware backend. An applicant whose host does not pass it loses the seat.
 2. **Then registration order.** Qualified applicants are ranked by the time their registration reached the coordinator, earliest first. The first 19 receive seats.
 3. **Then the waiting list.** Every other qualified applicant goes on a waiting list in the same order. If a seated operator withdraws, fails the local preflight, or is not ready for the first election, the next applicant on the list is offered the seat. The coordinator tells each applicant whether they have a seat or a waiting-list position before December 5.
 
@@ -321,7 +321,9 @@ After the coordinator announces the end of the test on December 19:
 - After the coordinator has compared your release checksums, you may remove `/var/lib/tos-build` to free space.
 
 **How do I check that my CPU has the required SHA-256 acceleration?**
-- On x86-64, `grep -m1 -o sha_ni /proc/cpuinfo` must print `sha_ni`. The preflight does not check this, so run the command yourself.
+- The preflight checks it. Its `sha256` line fails unless `/proc/cpuinfo` shows the hardware SHA-256 features: `sha_ni`, `ssse3`, `sse4_1` and `sse4_2` on x86-64; `aes`, `pmull`, `sha1` and `sha2` on arm64. A failure cannot be waived: some hypervisors hide these flags from the VM, and the node then falls back silently to the slower portable SHA-256 path. Ask your provider for a CPU type that exposes them.
+- After the build, its `sha256-backend` line runs the built node's SHA-256 test and must show the hardware backend (`sha-ni` on x86-64). Before the build that line reads "not yet verifiable, re-run after build"; run the preflight again once the build has finished and send that report.
+- To look before you rent or prepare a host: on x86-64, `grep -m1 -o -w sha_ni /proc/cpuinfo` must print `sha_ni`.
 - On arm64, confirm the supported build with the coordinator before preparing the host.
 
 **My time zone is not UTC. Do I need to change it?**
