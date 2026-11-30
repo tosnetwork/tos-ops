@@ -14,7 +14,7 @@ A seated operator qualifies when **all** of the following are PASS:
 | --- | --- | --- | --- |
 | A1 | Onboarded in time | The Elector accepted the pool's stake in election 1 (for term 1), or in election 2 when election 1 was missed for an excused reason (section 4) | The test is about external validators carrying the network from the first elected term. |
 | A2 | Uptime | **At least 85 %** of the assessed samples (section 2) show the validator elected **and** signing | 15 % of about 91 samples is 13: one outage of up to about a day, including a missed election and so one term out of the set (7 samples), fits; a second such outage or chronic absence does not. |
-| A3 | No early stop | The validator and election service keep running until the coordinator confirms the release (section 3, R8) | Stopping a validator that is still in a set can halt the network. |
+| A3 | No early stop | The validator keeps signing until the coordinator confirms the release. New staking stops only when the coordinator says so, following the leaving procedure in [OPERATOR.md §9](OPERATOR.md#9-incidents-leaving-and-retirement) (section 3, R8). | Stopping a validator that is still in a set can halt the network, and every new stake renews its duties, so release needs a coordinated stop of new staking first. |
 | A4 | Requested tests | R1–R8 in section 3 are PASS | Ties the reward to the [per-cycle test plan](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle). |
 | A5 | Evidence and feedback | At least **4** cycle reports and the final feedback (section 5) | Enough reports to cover the first term, the first stake recovery and the last week. |
 
@@ -62,7 +62,7 @@ Each item cites the [test plan for each election cycle](ANNOUNCEMENT-20261205.md
 | R5 | **Clock** | Every cycle report includes the `check-clock.py` line from the report's UTC time; any `clock NOT OK` was reported to the coordinator when seen | Every report |
 | R6 | **Mandatory upgrades** announced in the official channel | Applied by the announced deadline, in the slot the coordinator scheduled | Every mandatory upgrade |
 | R7 | **Incident reporting** | A node outage, failed election step or low disk was reported with the UTC time, node name, pool address and last head, at the latest in the next cycle report | Every incident |
-| R8 | **End of test** | Last cycle report sent; validator and election service kept running until the coordinator confirmed no current or pending duties and recovered stakes; host retired with `retire-host.sh` as instructed | Required |
+| R8 | **End of test and leaving**, following the leaving procedure in [OPERATOR.md §9](OPERATOR.md#9-incidents-leaving-and-retirement) | Last cycle report sent. New staking stopped when the coordinator said so, and not before. The validator kept signing through all current and pending duties until the coordinator confirmed that none remain and the held stakes are recovered. The host was then retired with `retire-host.sh` as instructed. **FAIL** if the validator stopped signing before the release, or if new staking stopped before the coordinator's instruction (an excused case under section 4 aside). | Required |
 
 An item the coordinator did not schedule for a participant (for example R4) is recorded NOT APPLICABLE and does not block qualification.
 
