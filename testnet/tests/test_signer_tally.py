@@ -348,6 +348,48 @@ def test_missing_header_is_unjudgeable():
     assert record is None and any("node-4/230377" in f for f in failures)
 
 
+def null_result(entry):
+    entry["answer"] = {"jsonrpc": "2.0", "id": 1, "result": None}
+
+
+def test_null_results_from_one_node_are_pending():
+    """One node's head, previous header and every window header answered with
+    `result: null`: the other nodes alone must not satisfy the agreement checks."""
+    c = sample()
+    null_result(c["heads"]["node-4"])
+    null_result(c["previous_headers"]["node-4"])
+    for b in c["blocks"]["node-4"].values():
+        null_result(b["header"])
+    record, failures = judge(c)
+    assert record is None
+    for what in ("node-4 getMasterchainInfo", "node-4/230375 getBlockHeader"):
+        assert f"{what}: the result is NoneType, not an object" in failures, what
+    assert all(f"node-4/{s} getBlockHeader" in "".join(failures) for s in range(230376, 230382))
+
+
+@pytest.mark.parametrize("read", ["start lookup", "ConfigParam 34"])
+def test_null_identity_reads_are_pending(read):
+    c = sample()
+    if read == "start lookup":
+        null_result(c["start_lookups"]["node-2"])
+    else:
+        null_result(c["config34"]["node-2"]["230378"])
+    record, failures = judge(c)
+    assert record is None and any("NoneType, not an object" in f for f in failures)
+
+
+def test_null_certificate_counts_as_missing_for_that_node():
+    c = sample()
+    null_result(c["blocks"]["node-2"][str(KEY_BLOCK)]["signatures"])
+    record, failures = judge(c)
+    assert failures == [] and record["certificates"]["missing"] == 1
+    c = sample()
+    for n in NODES:
+        null_result(c["blocks"][n][str(KEY_BLOCK)]["signatures"])
+    record, failures = judge(c)
+    assert record is None and "(230378)" in failures[0]
+
+
 def test_other_zero_state_is_unjudgeable():
     genesis = copy.deepcopy(GENESIS)
     genesis["validator"]["zero_state"]["root_hash"] = base64.b64encode(b"\x01" * 32).decode()

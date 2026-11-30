@@ -276,15 +276,22 @@ def outcome(entry: dict[str, Any]) -> str:
 
 
 def result_of(entry: Any, what: str) -> Any:
-    """The JSON-RPC result recorded in a collected entry, or Reject."""
+    """The JSON-RPC result recorded in a collected entry, or Reject.
+
+    Every method this tool reads answers an object; a null or any other
+    non-object result is refused like an error, so a node that answers
+    `result: null` is never skipped silently by an agreement check."""
     if not isinstance(entry, dict):
         raise Reject(f"{what}: not collected")
     if "transport_error" in entry:
         raise Reject(f"{what}: transport error {entry['transport_error']}")
     try:
-        return lib.rpc_result(entry.get("answer"), "node", entry.get("method", "?"))
+        result = lib.rpc_result(entry.get("answer"), "node", entry.get("method", "?"))
     except lib.TestnetError as exc:
         raise Reject(f"{what}: {exc}") from exc
+    if not isinstance(result, dict):
+        raise Reject(f"{what}: the result is {type(result).__name__}, not an object")
+    return result
 
 
 def maybe(entry: Any) -> Any:
