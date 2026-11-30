@@ -2,7 +2,7 @@
 
 **Public testnet validator campaign, December 5–19, 2026.**
 
-**Status: draft, under legal review.** This policy is the single set of rules for every participant, in every country. It will be finalised and published before testing begins on December 5, 2026. Until then, any part of it may change. No conclusion has yet been reached that the campaign, the reward or the TOS token complies with the law of any particular jurisdiction. The following matters are still under review:
+**Status: draft.** This policy is the single set of rules for every participant, in every country. It will be finalised and published before testing begins on December 5, 2026. Until then, any part of it may change. No conclusion has yet been reached that the campaign, the reward or the TOS token complies with the law of any particular jurisdiction. The following matters are not yet settled:
 
 - the legal classification of the TOS token;
 - the structure of the reward source;
@@ -173,7 +173,7 @@ The following will be settled and stated here before December 5, 2026:
 - the services terms that each qualified participant accepts before payment;
 - the identity verification provider;
 - the data controller for personal data, and how to contact it;
-- the outcome of the legal review of the TOS token's classification, the reward source and the payment structure, together with any jurisdiction-specific changes that review requires.
+- the TOS token's classification, the reward source and the payment structure, together with any jurisdiction-specific changes the law requires.
 
 ## 13. Contact
 
