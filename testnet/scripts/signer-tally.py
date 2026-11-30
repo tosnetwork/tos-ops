@@ -82,7 +82,13 @@ summary reads the ledger and, per validator, counts the samples: counted,
 missed (not in any set, or in a set and absent from every verified
 certificate), pending (an expected sample with no judged record) and excused.
 Excuses come only from --excuses, a file the coordinator writes (exceptions
-X1-X6 of the acceptance rules), never inferred. With --from/--to the expected
+X1-X6 of the acceptance rules), never inferred. An X1 or X5 entry may carry
+"effect": "missed" instead of the default "excused": during a network-wide stall
+no block is made, so its samples have no judged record and would stay pending;
+for a validator the stall exception does not excuse (offline when the stall
+began), the coordinator records those samples as missed this way, with the
+reason and evidence. Such an entry is refused for a sample the ledger has
+judged. With --from/--to the expected
 samples are the schedule. Without them the summary covers only the samples in
 the ledger and is not a decision: every A2 status is NO_SCHEDULE. Validators
 are those of every assessed sample plus the --roster entries (a seated pool
@@ -140,6 +146,10 @@ GRID_SECONDS = 4 * 3600
 MAX_SAMPLES = 10000
 KINDS = ("scheduled", "handover")
 EXCEPTIONS = ("X1", "X2", "X3", "X4", "X5", "X6")
+# A network-wide stall (X1) and the restart that ends one (X5): their entries may
+# record a validator's stalled samples as missed rather than excused.
+STALL_EXCEPTIONS = ("X1", "X5")
+EXCUSE_EFFECTS = ("excused", "missed")
 DEFAULT_THRESHOLD = 85
 HEX_ID = re.compile(r"^[0-9a-f]{64}$")
 
@@ -830,6 +840,13 @@ def parse_excuses(
         for field, value in (("reason", reason), ("evidence", evidence)):
             if not isinstance(value, str) or not value.strip():
                 raise TallyError(f"excuse for {sid}: {field} is required")
+        effect = row.get("effect", "excused")
+        if effect not in EXCUSE_EFFECTS:
+            raise TallyError(f'excuse for {sid}: effect must be "excused" or "missed"')
+        if effect == "missed" and exception not in STALL_EXCEPTIONS:
+            raise TallyError(
+                f"excuse for {sid}: only a stall exception (X1, X5) records samples as missed"
+            )
         who = row.get("validators")
         if who == "all":
             ids = sorted(everyone)
@@ -840,7 +857,12 @@ def parse_excuses(
         for vid in ids:
             if (sid, vid) in out:
                 raise TallyError(f"excuse for {sid}: validator {vid[:16]} is excused twice")
-            out[(sid, vid)] = {"exception": exception, "reason": reason, "evidence": evidence}
+            out[(sid, vid)] = {
+                "exception": exception,
+                "reason": reason,
+                "evidence": evidence,
+                "effect": effect,
+            }
     return out
 
 
@@ -882,8 +904,23 @@ def summarize(
         rows = {"counted": [], "missed": [], "pending": [], "excused": []}
         for sample in samples:
             sid = sample["id"]
-            if (sid, vid) in excused:
-                rows["excused"].append({"sample": sid, **excused[(sid, vid)]})
+            entry = excused.get((sid, vid))
+            if entry is not None and entry["effect"] == "missed":
+                if sid in by_id:
+                    raise TallyError(
+                        f"excuse for {sid}: the ledger judged this sample; a stall "
+                        "entry records only samples without a judged record as missed"
+                    )
+                rows["missed"].append(
+                    {
+                        "sample": sid,
+                        "why": f"{entry['exception']}: {entry['reason']}",
+                        "evidence": entry["evidence"],
+                    }
+                )
+                continue
+            if entry is not None:
+                rows["excused"].append({"sample": sid, **entry})
                 continue
             record = by_id.get(sid)
             if record is None:

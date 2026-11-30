@@ -1398,6 +1398,12 @@ M += [
         "    return 3 * weight > 2 * total\n",
     ),
     (
+        "P24 a max stake above one credited unit is accepted",
+        LIB,
+        '    if limits["max_stake_tos"] != unit_cap:\n',
+        '    if limits["max_stake_tos"] < unit_cap:\n',
+    ),
+    (
         "P25 the printed operator command separates the addresses",
         EL,
         '        f"--pool={pool} --owner={owner}"\n',

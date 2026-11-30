@@ -688,6 +688,55 @@ def test_summary_excuses_come_from_the_file_only():
     assert st.summarize(records, grid(4))["validators"][A]["missed"] == 1
 
 
+def test_a_stall_records_the_validators_it_does_not_excuse_as_missed():
+    """Samples in a network-wide stall have no judged record. The coordinator's
+    X1 entries excuse the validators that were online when it began and record
+    the stalled samples as missed for one that was offline then."""
+    records = [synthetic(T0 + i * GRID, {A: (True, True), B: (True, i != 1)}) for i in range(2)]
+    schedule = grid(4)
+    stalled = [s["id"] for s in schedule[2:]]
+    excuses = {"schema": st.EXCUSES_SCHEMA, "excuses": []}
+    for sid in stalled:
+        excuses["excuses"].append(
+            {
+                "sample": sid,
+                "exception": "X1",
+                "validators": [A],
+                "reason": "network-wide stall",
+                "evidence": "announcement; last certificates before the halt",
+            }
+        )
+        excuses["excuses"].append(
+            {
+                "sample": sid,
+                "exception": "X1",
+                "validators": [B],
+                "effect": "missed",
+                "reason": "offline when the stall began",
+                "evidence": "no signature in the hour before the halt",
+            }
+        )
+    out = st.summarize(records, schedule, excuses=excuses)
+    v = out["validators"]
+    assert (v[A]["counted"], v[A]["excused"], v[A]["pending"], v[A]["uptime_a2"]) == (
+        2,
+        2,
+        0,
+        "PASS",
+    )
+    assert (v[B]["counted"], v[B]["missed"], v[B]["pending"], v[B]["uptime_a2"]) == (
+        1,
+        3,
+        0,
+        "FAIL",
+    )
+    assert v[B]["detail"]["missed"][1]["why"] == "X1: offline when the stall began"
+    assert "hour before the halt" in v[B]["detail"]["missed"][1]["evidence"]
+    # Without the entries the stalled samples stay pending for both.
+    plain = st.summarize(records, schedule)["validators"]
+    assert plain[A]["pending"] == plain[B]["pending"] == 2
+
+
 @pytest.mark.parametrize(
     "change, match",
     [
@@ -698,6 +747,9 @@ def test_summary_excuses_come_from_the_file_only():
         ({"validators": ["-1:" + "d" * 64]}, "unknown validator"),
         ({"validators": []}, "non-empty list"),
         ({"validators": [A, A]}, "excused twice"),
+        ({"effect": "counted"}, "effect must be"),
+        ({"effect": "missed"}, "only a stall exception"),
+        ({"exception": "X1", "effect": "missed"}, "the ledger judged this sample"),
     ],
 )
 def test_summary_refuses_bad_excuses(change, match):

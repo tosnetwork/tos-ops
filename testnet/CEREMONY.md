@@ -112,17 +112,20 @@ pool that stakes more gains no weight: its stake counts only up to the smallest
 elected one. Team onboarding still probes the host's tosctl on a throwaway copy
 of its configuration for `elections.max_factor` before any value moves.
 
-The Elector maximizes the counted total, so with `min_validators` 1 a single
-stake larger than all the others counted together would be elected alone.
-Pool owners are funded for one pool's principal each (20,010 TOS), against
-(1 + E) x 10,002 TOS for the full set, so this needs owners to pool funds, or a
-very small E: at E = 1 an external pool staking its whole principal at once
-(20,010 TOS) instead of the fixed one-unit order would outweigh both unit
-stakes together. Onboarding configures a fixed one-unit stake on every host.
+**One seat per pool, whatever it stakes.** The Elector caps every stake at
+ConfigParam 17's `max_stake` before it chooses the set, and then maximizes k x
+the k-th stake. With the template's 10,000,000 TOS cap, owners pooling their
+principal (20,010 TOS each) into one pool would be elected alone once 8 of 20
+did so. `max_stake` is therefore **10,003 TOS**, the smallest whole TOS above
+one credited unit (10,002.1788215): every pool counts at most one unit and takes
+exactly one equal seat, so even all 20 owners pooling cannot exclude the team.
+A cartel is bounded by its seat count: with 21 validators, 8 can halt the
+network (the stall above), but finalizing needs 14. `election_plan` refuses any
+other `max_stake_tos`.
 
 The election limits are genesis values (`genesis.validator_num`,
 `genesis.stake_limits`): ConfigParam 16 is 21 / 21 / 1 (an election the team's
-one pool alone stands in concludes), and ConfigParam 17 is 10,000 / 10,000,000 /
+one pool alone stands in concludes), and ConfigParam 17 is 10,000 / **10,003** /
 **10,000** / **1**. The template's `min_total_stake` of 40,000 TOS would
 postpone a team-only election, whose one unit stake is 10,002.1788215 TOS in
 the Elector; 10,000 is the floor at which one minimum stake still elects.

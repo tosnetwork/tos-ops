@@ -416,7 +416,7 @@ def test_the_december_genesis_set_and_limits_reach_the_zero_state(tmp_path, exte
     }
     assert genesis_set["config_param_17"] == {
         "min_stake_nanotos": 10_000 * NANO,
-        "max_stake_nanotos": 10_000_000 * NANO,
+        "max_stake_nanotos": 10_003 * NANO,
         "min_total_stake_nanotos": 10_000 * NANO,
         "max_factor": 1 << 16,
     }

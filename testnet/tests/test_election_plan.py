@@ -78,7 +78,7 @@ def test_the_repository_profile_is_the_decided_configuration():
     }
     assert g["stake_limits"] == {
         "min_stake_tos": 10000,
-        "max_stake_tos": 10000000,
+        "max_stake_tos": 10003,
         "min_total_stake_tos": 10000,
         "max_factor": 1,
     }
@@ -246,12 +246,57 @@ def test_a_larger_stake_buys_no_weight_at_max_factor_one():
     assert len(elected) == 4 and len({m["weight"] for m in elected}) == 1
     big = next(m for m in elected if m["label"] == "big")
     assert big["true_stake_nanotos"] == credit(p, 10_002)
-    # The Elector maximizes the counted total, so a single stake larger than all
-    # the others counted together would be elected alone (at any max factor, with
-    # min_validators 1). No pool owner is funded for that: each gets one pool's
-    # principal (20,010 TOS), against 21 x 10,002 for a full set.
-    elected, _ = lib.simulate_election([("big", credit(p, 50_000), factor)] + others, limits)
+    # Without the max_stake cap a single stake larger than all the others counted
+    # together would be elected alone: the Elector maximizes k x the k-th stake.
+    uncapped = dict(limits, max_stake_tos=10_000_000)
+    elected, _ = lib.simulate_election([("big", credit(p, 50_000), factor)] + others, uncapped)
     assert [m["label"] for m in elected] == ["big"]
+    # With the profile's cap it takes one equal seat.
+    elected, _ = lib.simulate_election([("big", credit(p, 50_000), factor)] + others, limits)
+    assert len(elected) == 4 and len({m["weight"] for m in elected}) == 1
+
+
+@pytest.mark.parametrize("units", [1, 2, 8, 40, 400])
+def test_a_pool_staking_n_units_takes_exactly_one_equal_seat(units):
+    """max_stake caps every stake to one credited unit before the Elector chooses."""
+    p = profile()
+    limits = lib.genesis_limits(p)
+    factor = 3 * lib.MAX_FACTOR_ONE
+    others = [("ext-%d" % i, credit(p, 10_002), factor) for i in range(20)]
+    elected, _ = lib.simulate_election(
+        [("big", credit(p, 10_002 * units), factor)] + others, limits
+    )
+    assert len(elected) == 21 and len({m["weight"] for m in elected}) == 1
+    big = next(m for m in elected if m["label"] == "big")
+    assert big["stake_nanotos"] <= limits["max_stake_tos"] * NANO
+
+
+@pytest.mark.parametrize("cartel", [7, 8, 12, 20])
+def test_pooled_owners_are_bounded_by_their_seat_count(cartel):
+    """`cartel` of 20 external owners pool their whole principal (20,010 TOS each)
+    into one pool. With the template's 10,000,000 cap the pool wins alone from 8;
+    with the profile's cap it takes one seat and everyone else standing is elected,
+    the team included."""
+    p = profile()
+    limits = lib.genesis_limits(p)
+    factor = 3 * lib.MAX_FACTOR_ONE
+    rest = [("team-0", credit(p, 10_002), factor)] + [
+        ("ext-%d" % i, credit(p, 10_002), factor) for i in range(20 - cartel)
+    ]
+    pooled = [("cartel", 20_010 * cartel * NANO, factor)]
+    elected, _ = lib.simulate_election(pooled + rest, limits)
+    assert len(elected) == 1 + len(rest) and "team-0" in [m["label"] for m in elected]
+    assert len({m["weight"] for m in elected}) == 1
+    uncapped, _ = lib.simulate_election(pooled + rest, dict(limits, max_stake_tos=10_000_000))
+    assert (len(uncapped) == 1) is (cartel >= 8)
+
+
+@pytest.mark.parametrize("cap", [10_002, 10_004, 10_000_000])
+def test_a_max_stake_other_than_one_credited_unit_is_refused(cap):
+    p = profile()
+    p["genesis"]["stake_limits"]["max_stake_tos"] = cap
+    with pytest.raises(lib.TestnetError, match="max_stake_tos .* must be 10003"):
+        lib.election_plan(p, required=False)
 
 
 def test_the_team_alone_elects_itself_and_holds_everything():
@@ -291,7 +336,10 @@ def test_the_credit_model_is_the_rehearsed_elector_record():
 def test_the_simulation_reproduces_the_rehearsed_weights():
     """The simulation is the Elector's: at the rehearsal's max factor 10 it gives
     the rehearsed ConfigParam 34 weights exactly."""
-    limits = dict(lib.genesis_limits(profile()), max_factor=10, min_validators=2)
+    # The rehearsal's limits: max factor 10, the template's 10,000,000 max stake.
+    limits = dict(
+        lib.genesis_limits(profile()), max_factor=10, min_validators=2, max_stake_tos=10_000_000
+    )
     members = [("team-%d" % i, REHEARSED_CREDITS[0], 10 * lib.MAX_FACTOR_ONE) for i in range(2)]
     members += [("ext-%d" % i, REHEARSED_CREDITS[1], 3 * lib.MAX_FACTOR_ONE) for i in range(2)]
     elected, _ = lib.simulate_election(members, limits)
@@ -367,7 +415,7 @@ def test_max_external_validators_is_the_seats_beside_the_genesis_set():
 
 
 def test_the_simulation_follows_the_elector_on_a_dropped_small_stake():
-    limits = lib.genesis_limits(profile())
+    limits = dict(lib.genesis_limits(profile()), max_stake_tos=10_000_000)
     one = lib.MAX_FACTOR_ONE
     # At max factor 1 a small stake drags every stake down to it; the Elector
     # leaves it out when the total is larger without it.
@@ -484,7 +532,7 @@ def test_the_patch_replaces_exactly_the_genesis_set_lines():
         "#!/usr/bin/create-state -s",
         "TM$20041 constant main_wallet_genesis_balance",
         "21 21 1 config.validator_num!",
-        "TM$10000 TM$10000000 TM$10000 sg~1 config.validator_stake_limits!",
+        "TM$10000 TM$10003 TM$10000 sg~1 config.validator_stake_limits!",
         "{ file>B",
         '  dup Blen 1376 <> abort"PQ manifest must contain exactly 1 1376-byte records"',
         "  {",

@@ -806,8 +806,6 @@ def _plan_for(
     external,
 ) -> dict[str, Any]:
     team = limits["validators"]
-    if unit > limits["max_stake_tos"]:
-        raise TestnetError(f"a stake of {unit} TOS exceeds max_stake_tos")
     # Every pool, team or external, holds two unit stakes (the first and the
     # overlapping second election) in pool_tos. Every pool owner may deploy its
     # own pool (onboard --no-host), so each owner gets the deployment on top of
@@ -827,6 +825,18 @@ def _plan_for(
     team_f16 = int(team_factor * MAX_FACTOR_ONE)
     external_f16 = int(external_factor * MAX_FACTOR_ONE)
     unit_credit = elector_credit(unit * NANOTOS, surplus)
+    # The Elector caps every stake at max_stake before it chooses the set, and
+    # then maximizes k x the k-th stake: an uncapped stake of more than k units
+    # (owners pooling their principal into one pool) would be elected alone.
+    # max_stake is therefore the smallest whole TOS that holds one credited
+    # unit, so any pool counts at most one unit and takes exactly one equal seat.
+    unit_cap = -(-unit_credit // NANOTOS)
+    if limits["max_stake_tos"] != unit_cap:
+        raise TestnetError(
+            f"genesis.stake_limits.max_stake_tos {limits['max_stake_tos']} must be {unit_cap}, "
+            f"the smallest whole TOS above one credited unit ({unit_credit / NANOTOS} TOS): "
+            "a larger cap lets pooled stakes outweigh the rest and be elected alone"
+        )
     team_members = [(f"team-{i}", unit_credit, team_f16) for i in range(team)]
     external_members = [(f"external-{i}", unit_credit, external_f16) for i in range(external)]
     alone, why = simulate_election(team_members, limits)
@@ -914,6 +924,7 @@ def _plan_for(
         "unit_credit_nanotos": unit_credit,
         "external_max_factor": max_factor_text(external_factor),
         "config_param_17_max_factor": limits["max_factor"],
+        "config_param_17_max_stake_tos": limits["max_stake_tos"],
     }
 
 
