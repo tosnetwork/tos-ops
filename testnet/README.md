@@ -380,9 +380,12 @@ chain from an authenticated anchor.
 
 `signer-tally.py` measures the uptime samples of the individual reward
 acceptance rules: a 600-block window at every 00/04/08/12/16/20 UTC, plus each
-term's handover. A sample counts for a validator when it is a member of a set
-the window's headers select (ConfigParam 34 at `prev_key_block_seqno`) and its
-signature is in at least one verified finality certificate in the window. It
+term's handover. A scheduled sample counts for a validator when it is a member
+of a set the window's headers select (ConfigParam 34 at `prev_key_block_seqno`)
+and its signature is in at least one verified finality certificate in the
+window. A handover sample starts at the block at the incoming set's
+`utime_since` and assesses only that set and the blocks it selects: a signature
+on the outgoing set's last blocks gives no credit for the new term. It
 reuses `check-handover.py`'s request path, read-only allow-list, spacing,
 journal and certificate verification.
 
@@ -400,19 +403,22 @@ testnet/scripts/signer-tally.py summary --ledger epoch/signer-tally.jsonl \
 `collect` (read-only, at least two team nodes) writes each sample to
 `ROOT/<sample id>/collection.json` with its journal and skips a sample already
 collected; `collect --start UNIXTIME [--kind handover]` takes one sample.
-`tally` is offline and also takes a `check-handover.py collect` directory as the
-handover sample of its boundary time (`--sample DIR`). It judges a sample only
-when every node agrees on the zero state, the block at the start time, every
-header and the selected set bytes; then every node's certificate is verified
-against the header-selected set, and a rejected or missing certificate gives no
-signer. Each judged sample is one canonical line in the append-only ledger: a
+`tally` is offline and refuses a `check-handover.py collect` directory (its
+window is centred on the boundary). It judges a sample only when every node
+agrees on the zero state, the block at the start time (looked up at exactly the
+sample start), every header and the selected set bytes, and every block has at
+least one verified certificate; otherwise the sample stays PENDING, so a team
+node's missing answers never turn into a missed sample. Every node's certificate
+is verified against the header-selected set; a rejected one gives no signer.
+Each judged sample is one canonical line in the append-only ledger: a
 re-run with identical data leaves it unchanged, and any difference is refused.
 Records carry each validator's id, pool (`-1:<id>`), consensus key id and ADNL
 address, `in_set` and `signed_any`.
 
 `summary` reports per validator the assessed, counted, missed, pending and
 excused samples, the percentage and the A2 status (PASS, FAIL, or PENDING while
-a sample is unjudged). The roster (`{"schema": "tos-signer-tally-roster/1",
+a sample is unjudged); without `--from`/`--to` it covers only the ledger, is
+marked `"decision": false` and gives every validator `NO_SCHEDULE`. The roster (`{"schema": "tos-signer-tally-roster/1",
 "validators": [{"name": ..., "pool": "-1:<id>"}]}`) adds seated pools that were
 never elected. Excuses come only from the coordinator's file
 (`{"schema": "tos-signer-tally-excuses/1", "excuses": [{"sample": ID,

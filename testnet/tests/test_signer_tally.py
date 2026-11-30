@@ -1,11 +1,13 @@
 """signer-tally.py against the recorded epoch-5 handover fixture of check-handover.
 
 The fixture (data/handover/epoch5-handovers.json, see test_check_handover.py) holds
-two four-node captures of seven blocks each. In `normal`, three validators sign
-every certificate and the fourth (prefix Fe3qhN) signs only block 230378, so a
-change to that one block decides whether that validator counts. The recorded
-verifier accepts exactly the signatures ML-DSA-44 accepted; the `mldsa` test runs
-the real verifier and is skipped when dilithium-py is not installed.
+two four-node captures of seven blocks each, re-cut here into this tool's own
+sample collections. In `normal`, three validators sign every certificate and the
+fourth (prefix Fe3qhN, RARE below) signs only block 230378: the key block, the
+outgoing set's last block, which installs the incoming set at 1792933200. Both
+sets have the same members. The recorded verifier accepts exactly the signatures
+ML-DSA-44 accepted; the `mldsa` tests run the real verifier and are skipped when
+dilithium-py is not installed.
 """
 
 import argparse
@@ -34,6 +36,8 @@ spec.loader.exec_module(st)
 mldsa = pytest.mark.skipif(not HAS_MLDSA, reason="dilithium-py (ML-DSA-44) is not installed")
 NODES = ["node-1", "node-2", "node-3", "node-4"]
 GENESIS = FIXTURE["global_config"]
+INCOMING_SINCE = 1792933200  # utime_since of the incoming set in `normal`
+KEY_BLOCK = 230378
 
 
 def vid(prefix):
@@ -59,29 +63,35 @@ def cert(c, node, seqno):
     return c["blocks"][node][str(seqno)]["signatures"]["answer"]["result"]
 
 
-def as_sample(c, kind="scheduled"):
-    """A check-handover collection re-cut as this tool's own sample collection,
-    starting at the first block of its range."""
+def sample(name="normal", kind="scheduled", first=None, start=None):
+    """A fixture capture re-cut as this tool's own collection: blocks first..end,
+    the start lookup made at `start` (default: the first block's gen_utime)."""
+    c = collection(name)
     lo, hi = c["range"]
-    start = c["blocks"]["node-1"][str(lo)]["header"]["answer"]["result"]["gen_utime"]
+    first = lo if first is None else first
+    if start is None:
+        start = c["blocks"]["node-1"][str(first)]["header"]["answer"]["result"]["gen_utime"]
     lookups = {}
     for n in c["nodes"]:
-        entry = copy.deepcopy(c["blocks"][n][str(lo)]["lookup"])
+        entry = copy.deepcopy(c["blocks"][n][str(first)]["lookup"])
         entry["params"] = {"workchain": -1, "shard": st.ch.SHARD, "unixtime": start}
         lookups[n] = entry
     return {
         "schema": st.SCHEMA,
         "sample": st.make_sample(kind, start),
-        "window_blocks": hi - lo + 1,
-        "range": [lo, hi],
+        "window_blocks": hi - first + 1,
+        "range": [first, hi],
         "nodes": c["nodes"],
         "rpc": c["rpc"],
         "heads": c["heads"],
         "start_lookups": lookups,
         "blocks": {
             n: {
-                s: {"signatures": b["signatures"], "header": b["header"]}
-                for s, b in c["blocks"][n].items()
+                str(s): {
+                    "signatures": c["blocks"][n][str(s)]["signatures"],
+                    "header": c["blocks"][n][str(s)]["header"],
+                }
+                for s in range(first, hi + 1)
             }
             for n in c["nodes"]
         },
@@ -90,161 +100,222 @@ def as_sample(c, kind="scheduled"):
     }
 
 
+def handover():
+    return sample(kind="handover", first=KEY_BLOCK, start=INCOMING_SINCE)
+
+
+def incoming_only():
+    """A scheduled window of the incoming set alone, where RARE signs nothing."""
+    return sample(first=KEY_BLOCK + 1)
+
+
 def error_answer(entry):
     entry["answer"] = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32004, "message": "gone"}}
+
+
+def forge_rare_into(c, node, seqno):
+    """Replace one signer of `seqno` on `node` with RARE, carrying RARE's genuine
+    signature over another block (230378): a forged credit for RARE."""
+    donor = next(
+        x
+        for x in cert(collection("normal"), node, KEY_BLOCK)["signatures"]
+        if x["validator_id"].startswith("Fe3qhN")
+    )
+    sigs = cert(c, node, seqno)["signatures"]
+    target = next(x for x in sigs if x["validator_id"].startswith("H9Ldhs"))
+    target.update(copy.deepcopy(donor))
 
 
 # ---------------------------------------------------------------- judged samples
 
 
-def test_handover_collection_is_a_handover_sample():
-    record, failures = judge(collection("normal"))
+def test_scheduled_window_across_two_sets_counts_either_set():
+    record, failures = judge(sample())
     assert failures == []
-    assert record["sample"]["kind"] == "handover"
-    assert record["sample"]["id"].startswith("handover-")
+    assert record["sample"]["kind"] == "scheduled"
     assert record["range"] == [230375, 230381] and record["blocks"] == 7
+    assert record["assessed_blocks"] == 7
     assert sorted(record["validators"]) == ALL
-    assert all(
-        v["in_set"] and v["signed_any"] and v["counted"] for v in record["validators"].values()
-    )
+    assert all(v["counted"] for v in record["validators"].values())
     assert record["validators"][RARE]["signed_blocks"] == 1
     assert record["validators"][vid("5e7lGX")]["signed_blocks"] == 7
     assert record["validators"][vid("H9Ldhs")]["signed_blocks"] == 6
     assert record["validators"][RARE]["pool"] == f"-1:{RARE}"
     assert len(record["validators"][RARE]["key_ids"]) == 1
-    assert [(r["source"], r["first"], r["last"]) for r in record["elected_sets"]] == [
-        (228172, 230375, 230378),
-        (230378, 230379, 230381),
+    assert [
+        (r["source"], r["first"], r["last"], r["assessed"]) for r in record["elected_sets"]
+    ] == [
+        (228172, 230375, 230378, True),
+        (230378, 230379, 230381, True),
     ]
-    # Two terms in the window: no single elected-set hash.
-    assert record["elected_set_hash"] is None
+    assert record["elected_set_hash"] is None  # two terms in the window
     assert record["certificates"] == {"expected": 28, "verified": 28, "missing": 0, "rejected": []}
+    assert record["global_id"] == GLOBAL_ID
+    assert record["zero_state"] == list(st.ch.zero_state(GENESIS))
 
 
-def test_own_sample_collection_is_judged():
-    c = as_sample(collection("extended_term"))
+def test_handover_sample_assesses_only_the_incoming_set():
+    """RARE signed only the outgoing set's key block: no credit for the new term."""
+    record, failures = judge(handover())
+    assert failures == []
+    assert record["sample"]["id"] == "handover-20261025T130000Z"
+    assert [
+        (r["source"], r["first"], r["last"], r["assessed"]) for r in record["elected_sets"]
+    ] == [
+        (228172, 230378, 230378, False),
+        (230378, 230379, 230381, True),
+    ]
+    assert record["assessed_blocks"] == 3
+    assert record["elected_set_hash"] == record["elected_sets"][1]["set_hash"]
+    rare = record["validators"][RARE]
+    assert (rare["in_set"], rare["signed_any"], rare["counted"]) == (True, False, False)
+    assert all(record["validators"][v]["counted"] for v in OTHERS)
+
+
+def test_handover_sample_without_the_incoming_set_is_unjudgeable():
+    c = sample(kind="handover", first=230375, start=INCOMING_SINCE)
+    c["range"], c["window_blocks"] = [230375, 230378], 4
+    for n in NODES:
+        for s in ("230379", "230380", "230381"):
+            del c["blocks"][n][s]
     record, failures = judge(c)
+    assert record is None and "incoming set did not take over" in failures[0]
+
+
+def test_extended_term_window_is_judged():
+    record, failures = judge(sample("extended_term"))
     assert failures == [], failures
-    assert record["sample"]["kind"] == "scheduled"
     assert record["collection_schema"] == st.SCHEMA
     assert all(v["counted"] for v in record["validators"].values())
     assert len(record["elected_sets"]) == 2
 
 
-def test_single_set_window_has_one_elected_set_hash():
-    c = as_sample(collection("normal"))
-    c["range"] = [230379, 230381]
-    c["window_blocks"] = 3
-    for n in NODES:
-        c["start_lookups"][n] = copy.deepcopy(collection("normal")["blocks"][n]["230379"]["lookup"])
-        c["start_lookups"][n]["params"] = {"unixtime": c["sample"]["start"]}
-    record, failures = judge(c)
+def test_absent_from_every_verified_certificate_is_missed():
+    """Every block has a verified certificate and RARE is in none: missed."""
+    record, failures = judge(incoming_only())
     assert failures == []
     assert record["elected_set_hash"] == record["elected_sets"][0]["set_hash"]
-    assert record["validators"][RARE]["in_set"] is True
-    assert record["validators"][RARE]["signed_any"] is False
-    assert record["validators"][RARE]["counted"] is False
+    rare = record["validators"][RARE]
+    assert (rare["in_set"], rare["signed_any"], rare["counted"]) == (True, False, False)
 
 
 @mldsa
 def test_real_mldsa_verifier_agrees():
-    record, failures = judge(collection("normal"), st.ch.mldsa44_verifier())
+    record, failures = judge(sample(), st.ch.mldsa44_verifier())
     assert failures == [] and all(v["counted"] for v in record["validators"].values())
+    record, _ = judge(handover(), st.ch.mldsa44_verifier())
+    assert record["validators"][RARE]["counted"] is False
 
 
 # ---------------------------------------------------------------- red controls
 
 
 def test_forged_signature_is_not_counted():
-    c = collection("normal")
-    for n in NODES:
-        sigs = cert(c, n, 230378)["signatures"]
-        flip(
-            cert(c, n, 230378),
-            next(i for i, x in enumerate(sigs) if x["validator_id"].startswith("Fe3qhN")),
-        )
+    c = incoming_only()
+    forge_rare_into(c, "node-2", 230380)
     record, failures = judge(c)
     assert failures == []
-    assert record["validators"][RARE]["in_set"] is True
-    assert record["validators"][RARE]["signed_any"] is False
     assert record["validators"][RARE]["counted"] is False
+    assert [r[:2] for r in record["certificates"]["rejected"]] == [["node-2", 230380]]
+    assert "does not verify" in record["certificates"]["rejected"][0][2]
     assert all(record["validators"][v]["counted"] for v in OTHERS)
-    assert len(record["certificates"]["rejected"]) == 4
-    assert all("does not verify" in r[2] for r in record["certificates"]["rejected"])
 
 
 @mldsa
 def test_forged_signature_is_not_counted_with_real_mldsa():
-    c = collection("normal")
-    for n in NODES:
-        flip(cert(c, n, 230378), 1)
+    c = incoming_only()
+    forge_rare_into(c, "node-2", 230380)
     record, _ = judge(c, st.ch.mldsa44_verifier())
     assert record["validators"][RARE]["counted"] is False
 
 
 def test_forged_certificate_on_one_node_leaves_the_others():
-    c = collection("normal")
-    flip(cert(c, "node-2", 230378), 1)
+    c = sample()
+    flip(cert(c, "node-2", KEY_BLOCK), 1)
     record, _ = judge(c)
     assert record["validators"][RARE]["counted"] is True
-    assert [r[:2] for r in record["certificates"]["rejected"]] == [["node-2", 230378]]
+    assert [r[:2] for r in record["certificates"]["rejected"]] == [["node-2", KEY_BLOCK]]
 
 
-def test_a_verifier_that_rejects_everything_counts_nobody():
-    record, failures = judge(collection("normal"), lambda pk, msg, sig: False)
-    assert record is None and "no verified certificate" in failures[0]
+def test_block_whose_certificates_are_all_forged_is_unjudgeable():
+    c = sample()
+    for n in NODES:
+        flip(cert(c, n, KEY_BLOCK), 1)
+    record, failures = judge(c)
+    assert record is None and "1 of 7 blocks have no verified certificate" in failures[0]
 
 
 def test_signer_outside_the_set_is_not_counted():
-    c = collection("normal")
+    c = incoming_only()
     foreign = base64.b64encode(b"\x07" * 32).decode()
-    for n in NODES:
-        sigs = cert(c, n, 230378)["signatures"]
-        rare = next(x for x in sigs if x["validator_id"].startswith("Fe3qhN"))
-        rare["validator_id"] = foreign
+    target = next(
+        x for x in cert(c, "node-3", 230379)["signatures"] if x["validator_id"].startswith("H9Ldhs")
+    )
+    target["validator_id"] = foreign
     record, failures = judge(c)
     assert failures == []
     assert "0707070707070707" not in "".join(record["validators"])
-    assert record["validators"][RARE]["counted"] is False
-    assert all(
-        "signer not in the validator set" in r[2] for r in record["certificates"]["rejected"]
-    )
+    assert record["certificates"]["rejected"] == [
+        ["node-3", 230379, "signer not in the validator set"]
+    ]
 
 
 def test_certificate_judged_against_the_header_selected_set_only():
-    """A certificate whose own set source names another set is not counted."""
-    c = collection("normal")
-    for n in NODES:
-        cert(c, n, 230378)["verification"]["validator_set_source"]["seqno"] = 230378
+    c = sample()
+    cert(c, "node-4", KEY_BLOCK)["verification"]["validator_set_source"]["seqno"] = KEY_BLOCK
     record, _ = judge(c)
-    assert record["validators"][RARE]["counted"] is False
-    assert all(
-        "differs from the header-selected set" in r[2] for r in record["certificates"]["rejected"]
-    )
+    assert record["certificates"]["rejected"][0][:2] == ["node-4", KEY_BLOCK]
+    assert "differs from the header-selected set" in record["certificates"]["rejected"][0][2]
 
 
-def test_certificate_with_another_session_commitment_is_not_counted():
-    c = collection("normal")
-    for n in NODES:
-        cert(c, n, 230378)["cc_seqno"] += 1
+def test_certificate_with_inconsistent_unsigned_fields_is_not_counted():
+    c = sample()
+    cert(c, "node-1", 230379)["cc_seqno"] += 1
     record, _ = judge(c)
-    assert record["validators"][RARE]["counted"] is False
+    assert record["certificates"]["rejected"][0][:2] == ["node-1", 230379]
 
 
-def test_missing_certificate_counts_as_not_signed():
-    c = collection("normal")
+def test_two_session_ids_for_one_catchain_seqno_are_unjudgeable():
+    c = sample()
+    raw = bytearray(base64.b64decode(cert(c, "node-2", 230380)["session_id"]))
+    raw[0] ^= 1
+    cert(c, "node-2", 230380)["session_id"] = base64.b64encode(bytes(raw)).decode()
+    record, failures = judge(c, lambda pk, msg, sig: True)
+    assert record is None and "more than one session id" in failures[0]
+
+
+def test_missing_certificate_on_every_node_is_pending_not_missed():
+    """Certificates carry a quorum subset: a block without one cannot show absence."""
+    c = sample()
     for n in NODES:
-        error_answer(c["blocks"][n]["230378"]["signatures"])
+        error_answer(c["blocks"][n][str(KEY_BLOCK)]["signatures"])
+    record, failures = judge(c)
+    assert record is None
+    assert "1 of 7 blocks have no verified certificate from any node (230378)" in failures[0]
+
+
+def test_sparse_certificates_are_pending():
+    c = sample()
+    for n in NODES:
+        for s, b in c["blocks"][n].items():
+            if s != "230379":
+                error_answer(b["signatures"])
+    record, failures = judge(c)
+    assert record is None and "6 of 7 blocks" in failures[0]
+
+
+def test_missing_certificate_on_some_nodes_is_judged():
+    c = sample()
+    for n in NODES[1:]:
+        error_answer(c["blocks"][n][str(KEY_BLOCK)]["signatures"])
     record, failures = judge(c)
     assert failures == []
-    assert record["validators"][RARE]["in_set"] is True
-    assert record["validators"][RARE]["counted"] is False
-    assert record["certificates"]["missing"] == 4
-    assert all(record["validators"][v]["counted"] for v in OTHERS)
+    assert record["certificates"]["missing"] == 3
+    assert record["validators"][RARE]["counted"] is True
 
 
 def test_window_without_any_certificate_is_unjudgeable():
-    c = collection("normal")
+    c = sample()
     for n in NODES:
         for s in c["blocks"][n].values():
             error_answer(s["signatures"])
@@ -252,11 +323,16 @@ def test_window_without_any_certificate_is_unjudgeable():
     assert record is None and "cannot be judged" in failures[0]
 
 
+def test_a_verifier_that_rejects_everything_counts_nobody():
+    record, failures = judge(sample(), lambda pk, msg, sig: False)
+    assert record is None and "7 of 7 blocks" in failures[0]
+
+
 # ---------------------------------------------------------------- unjudgeable samples
 
 
 def test_nodes_disagreeing_on_a_header_are_unjudgeable():
-    c = collection("normal")
+    c = sample()
     c["blocks"]["node-3"]["230376"]["header"]["answer"]["result"]["gen_utime"] += 1
     record, failures = judge(c)
     assert record is None
@@ -264,27 +340,26 @@ def test_nodes_disagreeing_on_a_header_are_unjudgeable():
 
 
 def test_missing_header_is_unjudgeable():
-    c = collection("normal")
+    c = sample()
     error_answer(c["blocks"]["node-4"]["230377"]["header"])
     record, failures = judge(c)
     assert record is None and any("node-4/230377" in f for f in failures)
 
 
 def test_other_zero_state_is_unjudgeable():
-    c = collection("normal")
     genesis = copy.deepcopy(GENESIS)
     genesis["validator"]["zero_state"]["root_hash"] = base64.b64encode(b"\x01" * 32).decode()
-    record, failures = st.judge(c, genesis, recorded, GLOBAL_ID)
+    record, failures = st.judge(sample(), genesis, recorded, GLOBAL_ID)
     assert record is None and any("zero state differs" in f for f in failures)
 
 
 def test_other_global_id_is_unjudgeable():
-    record, failures = st.judge(collection("normal"), GENESIS, recorded, GLOBAL_ID + 1)
+    record, failures = st.judge(sample(), GENESIS, recorded, GLOBAL_ID + 1)
     assert record is None and any("global id" in f for f in failures)
 
 
 def test_differing_set_bytes_are_unjudgeable():
-    c = collection("normal")
+    c = sample()
     entry = c["config34"]["node-2"]["230378"]["answer"]["result"]["config"]
     entry["bytes"] = c["config34"]["node-2"]["228172"]["answer"]["result"]["config"]["bytes"]
     record, failures = judge(c)
@@ -293,7 +368,7 @@ def test_differing_set_bytes_are_unjudgeable():
 
 
 def test_start_lookup_disagreement_is_unjudgeable():
-    c = as_sample(collection("normal"))
+    c = sample()
     c["start_lookups"]["node-2"] = copy.deepcopy(
         collection("normal")["blocks"]["node-2"]["230376"]["lookup"]
     )
@@ -302,19 +377,34 @@ def test_start_lookup_disagreement_is_unjudgeable():
     assert record is None and "nodes disagree on the block at the sample start time" in failures
 
 
+def test_relabelled_sample_is_unjudgeable():
+    """A capture relabelled to another start time: its lookups were made elsewhere."""
+    c = handover()
+    c["sample"] = st.make_sample("handover", INCOMING_SINCE + 4 * 3600)
+    record, failures = judge(c)
+    assert record is None
+    assert any("not made at the sample start time" in f for f in failures)
+
+
 def test_malformed_collections_are_refused():
-    c = as_sample(collection("normal"))
+    c = sample()
     c["window_blocks"] = 600
     with pytest.raises(st.TallyError, match="window size"):
         judge(c)
-    c = as_sample(collection("normal"))
+    c = sample()
     c["sample"]["id"] = "scheduled-forged"
     with pytest.raises(st.TallyError, match="not well formed"):
         judge(c)
-    c = collection("normal")
+    c = sample()
     c["nodes"] = ["node-1"]
     with pytest.raises(st.TallyError, match="two distinct nodes"):
         judge(c)
+    c = sample()
+    c["rpc"] = {n: "http://same.invalid/" for n in NODES}
+    with pytest.raises(st.TallyError, match="distinct RPC URLs"):
+        judge(c)
+    with pytest.raises(st.TallyError, match="check-handover collection"):
+        judge(collection("normal"))
     with pytest.raises(st.TallyError, match="collection"):
         judge({"schema": "other", "range": [1, 2]})
 
@@ -331,21 +421,20 @@ def write_sample(tmp_path, name, c):
 
 def test_ledger_rerun_is_identical_and_altered_data_is_refused(tmp_path):
     ledger = tmp_path / "tally.jsonl"
-    d = write_sample(tmp_path, "a", collection("normal"))
+    d = write_sample(tmp_path, "a", incoming_only())
     first = st.tally([d], ledger, GENESIS, recorded, GLOBAL_ID)
     assert first[0]["result"] == "appended"
     before = ledger.read_bytes()
     assert st.tally([d], ledger, GENESIS, recorded, GLOBAL_ID)[0]["result"] == "unchanged"
     assert ledger.read_bytes() == before
     # The same sample with altered data: a different result is never written.
-    altered = collection("normal")
-    for n in NODES:
-        flip(cert(altered, n, 230378), 1)
+    altered = incoming_only()
+    forge_rare_into(altered, "node-2", 230380)
     d2 = write_sample(tmp_path, "b", altered)
     with pytest.raises(st.TallyError, match="already recorded with a different result"):
         st.tally([d2], ledger, GENESIS, recorded, GLOBAL_ID)
     # Altered bytes that do not change the signer outcome are refused as well.
-    subtle = collection("normal")
+    subtle = incoming_only()
     subtle["finished_utc"] = "2099-01-01T00:00:00Z"
     d3 = write_sample(tmp_path, "c", subtle)
     with pytest.raises(st.TallyError, match="append-only"):
@@ -356,7 +445,7 @@ def test_ledger_rerun_is_identical_and_altered_data_is_refused(tmp_path):
 
 def test_ledger_refuses_one_collection_under_two_sample_ids(tmp_path):
     ledger = tmp_path / "tally.jsonl"
-    record, _ = judge(collection("normal"))
+    record, _ = judge(handover())
     assert st.append_record(ledger, record) == "appended"
     other = copy.deepcopy(record)
     other["sample"] = st.make_sample("scheduled", record["sample"]["start"])
@@ -366,7 +455,7 @@ def test_ledger_refuses_one_collection_under_two_sample_ids(tmp_path):
 
 def test_unjudgeable_sample_writes_nothing(tmp_path):
     ledger = tmp_path / "tally.jsonl"
-    c = collection("normal")
+    c = sample()
     c["blocks"]["node-3"]["230376"]["header"]["answer"]["result"]["gen_utime"] += 1
     d = write_sample(tmp_path, "a", c)
     out = st.tally([d], ledger, GENESIS, recorded, GLOBAL_ID)
@@ -375,7 +464,7 @@ def test_unjudgeable_sample_writes_nothing(tmp_path):
 
 def test_corrupt_ledger_is_refused(tmp_path):
     ledger = tmp_path / "tally.jsonl"
-    record, _ = judge(collection("normal"))
+    record, _ = judge(sample())
     st.append_record(ledger, record)
     ledger.write_text(ledger.read_text().rstrip("\n"))
     with pytest.raises(st.TallyError, match="incomplete"):
@@ -428,14 +517,18 @@ GRID = st.GRID_SECONDS
 A, B, C = "a" * 64, "b" * 64, "c" * 64
 
 
+def grid(n):
+    return st.schedule(T0, T0 + n * GRID, [])
+
+
 def test_summary_counts_threshold_and_pending():
     # 20 samples: A signs all, B misses 3 (17/20 = 85 %: PASS), C misses 4 (80 %: FAIL).
     records = [
         synthetic(T0 + i * GRID, {A: (True, True), B: (True, i >= 3), C: (True, i >= 4)})
         for i in range(20)
     ]
-    expected = st.schedule(T0, T0 + 20 * GRID, [])
-    out = st.summarize(records, expected)
+    out = st.summarize(records, grid(20))
+    assert out["decision"] is True
     v = out["validators"]
     assert (v[A]["counted"], v[A]["assessed"], v[A]["uptime_a2"]) == (20, 20, "PASS")
     assert (v[B]["counted"], v[B]["missed"], v[B]["required"], v[B]["uptime_a2"]) == (
@@ -447,7 +540,7 @@ def test_summary_counts_threshold_and_pending():
     assert v[B]["percent"] == 85.0
     assert (v[C]["counted"], v[C]["uptime_a2"]) == (16, "FAIL")
     # Two more expected samples with no record: pending, never PASS.
-    longer = st.schedule(T0, T0 + 22 * GRID, [])
+    longer = grid(22)
     out = st.summarize(records, longer)
     assert out["pending_samples"] == [s["id"] for s in longer[20:]]
     assert out["validators"][A]["uptime_a2"] == "PENDING"
@@ -456,13 +549,21 @@ def test_summary_counts_threshold_and_pending():
     assert out["validators"][C]["uptime_a2"] == "FAIL"
 
 
+def test_summary_without_a_schedule_is_not_a_decision():
+    records = [synthetic(T0, {A: (True, True)})]
+    out = st.summarize(records)
+    assert out["decision"] is False
+    assert out["validators"][A]["uptime_a2"] == "NO_SCHEDULE"
+    assert out["validators"][A]["counted"] == 1
+
+
 def test_summary_not_elected_is_missed_and_roster_adds_never_elected_pools():
     records = [
         synthetic(T0, {A: (True, True)}),
         synthetic(T0 + GRID, {A: (True, True), B: (False, False)}),
     ]
     roster = {"schema": st.ROSTER_SCHEMA, "validators": [{"name": "op-c", "pool": f"-1:{C}"}]}
-    out = st.summarize(records, roster=roster)
+    out = st.summarize(records, grid(2), roster=roster)
     v = out["validators"]
     assert v[C]["name"] == "op-c" and v[C]["missed"] == 2 and v[C]["uptime_a2"] == "FAIL"
     assert v[B]["detail"]["missed"][0]["why"] == "not in the elected set"
@@ -490,13 +591,13 @@ def test_summary_excuses_come_from_the_file_only():
             },
         ],
     }
-    out = st.summarize(records, excuses=excuses)
+    out = st.summarize(records, grid(4), excuses=excuses)
     v = out["validators"]
     assert (v[A]["assessed"], v[A]["counted"], v[A]["excused"]) == (3, 3, 1)
     assert (v[B]["assessed"], v[B]["counted"], v[B]["excused"]) == (2, 2, 2)
     assert v[B]["detail"]["excused"][1]["exception"] == "X3"
     # Without the file nothing is excused.
-    assert st.summarize(records)["validators"][A]["missed"] == 1
+    assert st.summarize(records, grid(4))["validators"][A]["missed"] == 1
 
 
 @pytest.mark.parametrize(
@@ -522,7 +623,7 @@ def test_summary_refuses_bad_excuses(change, match):
     }
     row.update(change)
     with pytest.raises(st.TallyError, match=match):
-        st.summarize(records, excuses={"schema": st.EXCUSES_SCHEMA, "excuses": [row]})
+        st.summarize(records, grid(1), excuses={"schema": st.EXCUSES_SCHEMA, "excuses": [row]})
 
 
 def test_summary_refuses_bad_roster_and_threshold():
@@ -541,14 +642,12 @@ def test_summary_refuses_bad_roster_and_threshold():
 # ---------------------------------------------------------------- collection, with fakes
 
 
-def test_collect_then_tally(tmp_path):
-    fake = FakeNodes()
+def collect_args(tmp_path, fake, kind):
     config = tmp_path / "global.config.json"
     config.write_text(json.dumps(GENESIS))
-    boundary = fake.c["boundary"]
-    args = argparse.Namespace(
-        start=[boundary],
-        kind="scheduled",
+    return argparse.Namespace(
+        start=[fake.c["boundary"]],
+        kind=kind,
         from_=None,
         to=None,
         handover=None,
@@ -560,10 +659,16 @@ def test_collect_then_tally(tmp_path):
         max_wait=900,
         lock_dir=None,
     )
-    wall = Clock(boundary + 60.0)
+
+
+@pytest.mark.parametrize("kind, rare_counted", [("scheduled", True), ("handover", False)])
+def test_collect_then_tally(tmp_path, kind, rare_counted):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, kind)
+    wall = Clock(fake.c["boundary"] + 60.0)
     kwargs = dict(transport=fake, clock=wall, sleep=wall.sleep, now=wall, pacer_factory=fake.pacer)
     done = st.collect(args, **kwargs)
-    assert done[0]["range"] == [230378, 230381]
+    assert done[0]["range"] == [KEY_BLOCK, 230381]
     assert {m for _, m, _ in fake.calls} <= st.ch.READ_ONLY_METHODS
     sample_dir = args.root / done[0]["sample"]
     lines = (sample_dir / "journal.jsonl").read_text().splitlines()
@@ -575,27 +680,25 @@ def test_collect_then_tally(tmp_path):
     ledger = tmp_path / "tally.jsonl"
     out = st.tally([sample_dir], ledger, GENESIS, recorded, GLOBAL_ID)
     assert out[0]["result"] == "appended"
-    assert out[0]["counted"] == ALL
-    record = st.read_ledger(ledger)[0]
-    assert record["validators"][RARE]["signed_blocks"] == 1
-    assert record["elected_set_hash"] is None
+    assert (RARE in out[0]["counted"]) is rare_counted
+    assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
 
 
 def test_collect_refuses_partial_directory_and_bad_arguments(tmp_path):
     fake = FakeNodes()
-    sample = st.make_sample("scheduled", fake.c["boundary"])
-    out = tmp_path / sample["id"]
+    one = st.make_sample("scheduled", fake.c["boundary"])
+    out = tmp_path / one["id"]
     out.mkdir()
     (out / "journal.jsonl").write_text("")
     args = argparse.Namespace(rpc=list(fake.urls), blocks=4, genesis_config=None, lock_dir=None)
     with pytest.raises(st.TallyError, match="not empty"):
-        st.collect_sample(args, sample, out)
+        st.collect_sample(args, one, out)
     args.blocks = st.MAX_WINDOW + 1
     with pytest.raises(st.TallyError, match="--blocks"):
-        st.collect_sample(args, sample, tmp_path / "new")
+        st.collect_sample(args, one, tmp_path / "new")
     args.blocks, args.rpc = 4, [args.rpc[0]]
     with pytest.raises(st.TallyError, match="two distinct"):
-        st.collect_sample(args, sample, tmp_path / "new")
+        st.collect_sample(args, one, tmp_path / "new")
 
 
 # ---------------------------------------------------------------- command line
@@ -604,17 +707,29 @@ def test_collect_refuses_partial_directory_and_bad_arguments(tmp_path):
 def test_cli_tally_and_summary(tmp_path, capsys):
     config = tmp_path / "global.config.json"
     config.write_text(json.dumps(GENESIS))
-    d = write_sample(tmp_path, "handover", collection("normal"))
+    d = write_sample(tmp_path, "handover", handover())
     ledger = tmp_path / "tally.jsonl"
     argv = ["tally", "--sample", str(d), "--ledger", str(ledger), "--genesis-config", str(config)]
     assert st.main(argv + ["--global-id", str(GLOBAL_ID)], verify_fn=recorded) == 0
     assert json.loads(capsys.readouterr().out)[0]["result"] == "appended"
+    # 13:00 UTC is off the 4-hour grid: [13:00, 16:00] holds the handover sample
+    # and the 16:00 scheduled sample, which has no record.
+    for end, others in ((INCOMING_SINCE + 1, "PASS"), (INCOMING_SINCE + 3 * 3600 + 1, "PENDING")):
+        window = ["--from", str(INCOMING_SINCE), "--to", str(end)]
+        window += ["--handover", str(INCOMING_SINCE)]
+        assert st.main(["summary", "--ledger", str(ledger)] + window) == 0
+        summary = json.loads(capsys.readouterr().out)
+        assert summary["decision"] is True
+        assert sorted(summary["validators"]) == ALL
+        status = {v: row["uptime_a2"] for v, row in summary["validators"].items()}
+        # RARE signed only the outgoing key block: missed, and cannot reach 85 %.
+        assert status == {**{v: others for v in OTHERS}, RARE: "FAIL"}
     assert st.main(["summary", "--ledger", str(ledger)]) == 0
-    summary = json.loads(capsys.readouterr().out)
-    assert sorted(summary["validators"]) == ALL
-    assert all(v["uptime_a2"] == "PASS" for v in summary["validators"].values())
+    assert json.loads(capsys.readouterr().out)["decision"] is False
     assert st.main(["summary", "--ledger", str(ledger), "--from", "1"]) == 2
     assert "go together" in json.loads(capsys.readouterr().out)["refused"]
+    assert st.main(argv + ["--global-id", "0"], verify_fn=recorded) == 2
+    assert "--global-id" in json.loads(capsys.readouterr().out)["refused"]
     assert (
         st.main(["schedule", "--from", "2026-12-06T00:00:00Z", "--to", "2026-12-07T00:00:00Z"]) == 0
     )

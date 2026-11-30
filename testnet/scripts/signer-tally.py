@@ -32,30 +32,41 @@ substitution when a node has garbage-collected a key block's state). Each
 sample lands in ROOT/<sample id>/collection.json with its journal; a sample
 already collected is skipped, and a partial directory is refused.
 
-tally is offline. It reads a sample's collection.json (this tool's, or a
-`check-handover.py collect` collection, which is then the handover sample of
-its boundary time) and judges it with check-handover's own certificate
-verification (`verify_certificate`, `agreed_sets`, ML-DSA-44 through the
-`dilithium-py` package, tested with 1.1.0). The sample is judged only when every
-node reports the zero state of the global config, the same block at the start
-time, and the same header for every block in the range, and the ConfigParam 34
-each header selects (prev_key_block_seqno) is byte-identical on every node.
-Otherwise it is unjudgeable: nothing is written and the failures are printed.
+tally is offline. It reads a sample's collection.json, written by collect (a
+`check-handover.py collect` collection is refused: its window is centred on the
+boundary, not anchored at the term start), and judges it with check-handover's
+own certificate verification (`verify_certificate`, `agreed_sets`, ML-DSA-44
+through the `dilithium-py` package, tested with 1.1.0). The sample is judged
+only when every node reports the zero state of the global config, the same block
+at the start time (looked up at exactly the sample start), and the same header
+for every block in the range, the ConfigParam 34 each header selects
+(prev_key_block_seqno) is byte-identical on every node, and every block in the
+window has at least one verified certificate. Otherwise it is unjudgeable
+(PENDING): nothing is written and the failures are printed. A team node that
+fails to serve a certificate therefore never turns into a missed sample:
+certificates carry a quorum subset, so sparse coverage would give false misses.
 
 In a judged sample, each node's certificate for each block is verified against
 the set that block's header selects, never against the set the node says it
 used. A certificate counts only when every signature verifies, every signer is
 a member of that set, the signed weight reaches ceil(2/3) of the total, it names
-the agreed block, its set source names the same set bytes, and its session
-commitment equals the header's. A rejected or missing certificate contributes
-no signer. A window with no verified certificate at all is unjudgeable (a
-measurement problem, not an outage of every validator).
+the agreed block and its set source names the same set bytes. The signatures
+commit to the block (through the candidate) and to the session id; the
+certificate's cc_seqno and validator_set_hash are unsigned fields of the RPC
+answer, so comparing them with the header only checks the node's report for
+consistency, and every certificate of one cc_seqno in the window must carry the
+same session id. A rejected certificate contributes no signer.
 
-A validator is listed in a sample when it is a member of at least one set the
-window's headers select (in_set); signed_any is true when its signature is in
-at least one verified certificate in the window; the sample counts for it when
-both hold. A validator is identified by its validator id (the pool's account id;
-the pool is -1:<id>), its consensus key id and its ADNL address.
+Membership. In a scheduled sample a validator is listed when it is a member of
+at least one set the window's headers select (in_set); signed_any is true when
+its signature is in at least one verified certificate in the window. In a
+handover sample only the incoming set counts: the set whose utime_since equals
+the sample start, and only the blocks that set selects (the window also holds
+the outgoing set's last blocks, up to the key block that installs the incoming
+set). A window with no block of that set is unjudgeable. The sample counts for
+a validator when in_set and signed_any both hold. A validator is identified by
+its validator id (the pool's account id; the pool is -1:<id>), its consensus
+key id and its ADNL address.
 
 tally appends one canonical JSON line per judged sample to the ledger. The
 ledger is append-only: a sample already recorded with the identical line is
@@ -68,7 +79,8 @@ missed (not in any set, or in a set and absent from every verified
 certificate), pending (an expected sample with no judged record) and excused.
 Excuses come only from --excuses, a file the coordinator writes (exceptions
 X1-X6 of the acceptance rules), never inferred. With --from/--to the expected
-samples are the schedule; without them, the samples in the ledger. Validators
+samples are the schedule. Without them the summary covers only the samples in
+the ledger and is not a decision: every A2 status is NO_SCHEDULE. Validators
 are those of every assessed sample plus the --roster entries (a seated pool
 that was never elected is assessed and misses every sample). Assessed = counted
 + missed + pending; the uptime requirement holds when counted * 100 >=
@@ -332,30 +344,28 @@ def collect(args: argparse.Namespace, **kwargs: Any) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- judging
 
 
-def window_of(collection: dict[str, Any]) -> tuple[dict[str, Any], int, int, dict[str, Any], int]:
-    """The sample, the block range, the start lookups and the expected first seqno
-    offset of a collection of either schema."""
+def window_of(collection: dict[str, Any]) -> tuple[dict[str, Any], int, int]:
+    """The sample and the block range of a collection; refuses any other schema."""
+    schema = collection.get("schema")
+    if schema == ch.SCHEMA:
+        raise TallyError(
+            "a check-handover collection is centred on the boundary, not anchored at the "
+            "term start: collect the handover sample with `collect --kind handover`"
+        )
+    if schema != SCHEMA:
+        raise TallyError(f"not a {SCHEMA} collection")
     lo, hi = (collection.get("range") or [None, None])[:2]
     if not is_int(lo) or not is_int(hi) or lo < 1 or hi < lo or hi - lo + 1 > MAX_WINDOW:
         raise TallyError("the collection has no valid block range")
-    schema = collection.get("schema")
-    if schema == SCHEMA:
-        sample = collection.get("sample")
-        if not isinstance(sample, dict):
-            raise TallyError("the collection names no sample")
-        expected = make_sample(sample.get("kind"), sample.get("start"))
-        if sample != expected:
-            raise TallyError(f"the collection's sample {sample!r} is not well formed")
-        if collection.get("window_blocks") != hi - lo + 1:
-            raise TallyError("the collection's range does not match its window size")
-        return sample, lo, hi, collection.get("start_lookups") or {}, lo
-    if schema == ch.SCHEMA:
-        span = collection.get("span")
-        if not is_int(span) or hi - lo != 2 * span:
-            raise TallyError("the handover collection's range does not match its span")
-        sample = make_sample("handover", collection.get("boundary"))
-        return sample, lo, hi, collection.get("boundary_lookups") or {}, lo + span
-    raise TallyError(f"not a {SCHEMA} or {ch.SCHEMA} collection")
+    sample = collection.get("sample")
+    if not isinstance(sample, dict):
+        raise TallyError("the collection names no sample")
+    expected = make_sample(sample.get("kind"), sample.get("start"))
+    if sample != expected:
+        raise TallyError(f"the collection's sample {sample!r} is not well formed")
+    if collection.get("window_blocks") != hi - lo + 1:
+        raise TallyError("the collection's range does not match its window size")
+    return sample, lo, hi
 
 
 def set_identities(boc: str) -> dict[str, Any]:
@@ -380,10 +390,14 @@ def judge(
     global_id: int,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """(the ledger record, []) for a judged sample, or (None, failures)."""
-    sample, lo, hi, lookups, anchor = window_of(collection)
+    sample, lo, hi = window_of(collection)
+    lookups = collection.get("start_lookups") or {}
     names = collection.get("nodes")
     if not isinstance(names, list) or len(names) < 2 or len(set(names)) != len(names):
         raise TallyError("the collection has fewer than two distinct nodes")
+    urls = [(collection.get("rpc") or {}).get(n) for n in names]
+    if any(not isinstance(u, str) or not u for u in urls) or len(set(urls)) != len(urls):
+        raise TallyError("the collection's nodes do not have distinct RPC URLs")
     zero = ch.zero_state(genesis_config)
     seqnos = list(range(lo, hi + 1))
     failures: list[str] = []
@@ -410,10 +424,7 @@ def judge(
         found = node_result(entry, f"{n} start lookupBlock")
         if found is None:
             continue
-        if (
-            collection.get("schema") == SCHEMA
-            and (entry.get("params") or {}).get("unixtime") != sample["start"]
-        ):
+        if (entry.get("params") or {}).get("unixtime") != sample["start"]:
             failures.append(f"{n}: the start lookup was not made at the sample start time")
         try:
             starts.add(ch.full_id(found))
@@ -421,7 +432,7 @@ def judge(
             failures.append(f"{n}: start lookupBlock: {exc}")
     if len(starts) != 1:
         failures.append("nodes disagree on the block at the sample start time")
-    elif int(next(iter(starts))[2]) != anchor:
+    elif int(next(iter(starts))[2]) != lo:
         failures.append("the range is not anchored at the block at the sample start time")
 
     # Headers, compared across every node.
@@ -489,6 +500,7 @@ def judge(
 
     # Every certificate against its header-selected set.
     signed: dict[str, set[int]] = {}
+    sessions: dict[Any, set[Any]] = {}
     verified, missing, rejected = 0, 0, []
     verified_blocks: set[int] = set()
     for s in seqnos:
@@ -508,20 +520,30 @@ def judge(
                     raise Reject(
                         f"certificate set source {source} differs from the header-selected set {k}"
                     )
+                # Unsigned RPC fields: a consistency check of the node's report only.
                 if (cert.get("cc_seqno"), cert.get("validator_set_hash")) != (
                     header.get("catchain_seqno"),
                     header.get("validator_list_hash_short"),
                 ):
-                    raise Reject("certificate session commitment differs from the header")
+                    raise Reject("certificate cc_seqno/validator_set_hash differ from the header")
             except Reject as exc:
                 rejected.append([n, s, str(exc)])
                 continue
             verified += 1
             verified_blocks.add(s)
+            sessions.setdefault(cert.get("cc_seqno"), set()).add(cert.get("session_id"))
             for index in facts["signers"]:
                 signed.setdefault(identities[k]["members"][index]["id"], set()).add(s)
-    if not verified_blocks:
-        return None, ["no verified certificate in the window: the sample cannot be judged"]
+    unverified = [s for s in seqnos if s not in verified_blocks]
+    if unverified:
+        spans = ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in ch.ranges(unverified))
+        return None, [
+            f"{len(unverified)} of {len(seqnos)} blocks have no verified certificate from any "
+            f"node ({spans}): the sample cannot be judged"
+        ]
+    split = sorted(str(cc) for cc, ids in sessions.items() if len(ids) != 1)
+    if split:
+        return None, [f"catchain seqno {cc} has more than one session id" for cc in split]
 
     runs: list[dict[str, Any]] = []
     for s in seqnos:
@@ -530,7 +552,6 @@ def judge(
             runs[-1]["last"] = s
         else:
             runs.append({"source": k, "first": s, "last": s})
-    validators: dict[str, dict[str, Any]] = {}
     for run in runs:
         k = run["source"]
         run.update(
@@ -541,8 +562,22 @@ def judge(
                 "utime_until": sets[k]["utime_until"],
                 "members": len(identities[k]["members"]),
                 "total_weight": str(sets[k]["total_weight"]),
+                # A handover sample assesses only the incoming set: the one whose
+                # term starts at the sample start.
+                "assessed": sample["kind"] != "handover"
+                or sets[k]["utime_since"] == sample["start"],
             }
         )
+    assessed_runs = [run for run in runs if run["assessed"]]
+    if not assessed_runs:
+        return None, [
+            "no block in the window is selected by a set whose utime_since is the sample "
+            "start: the incoming set did not take over in this window"
+        ]
+    assessed_blocks = {s for run in assessed_runs for s in range(run["first"], run["last"] + 1)}
+    validators: dict[str, dict[str, Any]] = {}
+    for run in assessed_runs:
+        k = run["source"]
         for member in identities[k]["members"].values():
             row = validators.setdefault(
                 member["id"],
@@ -554,15 +589,17 @@ def judge(
                     row[field] = sorted(row[field] + [value])
     for vid, row in validators.items():
         row["in_set"] = row["in_set_blocks"] > 0
-        row["signed_blocks"] = len(signed.get(vid, ()))
+        row["signed_blocks"] = len(signed.get(vid, set()) & assessed_blocks)
         row["signed_any"] = row["signed_blocks"] > 0
         row["counted"] = row["in_set"] and row["signed_any"]
-    hashes = {run["set_hash"] for run in runs}
+    hashes = {run["set_hash"] for run in assessed_runs}
     record = {
         "schema": RECORD_SCHEMA,
         "sample": sample,
         "collection_schema": collection["schema"],
         "collection_sha256": hashlib.sha256(canonical(collection)).hexdigest(),
+        "global_id": global_id,
+        "zero_state": list(zero),
         "nodes": len(names),
         "range": [lo, hi],
         "blocks": len(seqnos),
@@ -578,7 +615,7 @@ def judge(
             "missing": missing,
             "rejected": rejected,
         },
-        "blocks_with_verified_certificate": len(verified_blocks),
+        "assessed_blocks": len(assessed_blocks),
         "substitutions": [{"source": k, "read_at": v} for k, v in sorted(substitutions.items())],
         "validators": dict(sorted(validators.items())),
     }
@@ -815,7 +852,9 @@ def summarize(
         counted, missed, pending = len(rows["counted"]), len(rows["missed"]), len(rows["pending"])
         assessed = counted + missed + pending
         required = -(-threshold_percent * assessed // 100)
-        if assessed == 0:
+        if expected is None:
+            status = "NO_SCHEDULE"
+        elif assessed == 0:
             status = "PENDING"
         elif pending == 0:
             status = "PASS" if counted >= required else "FAIL"
@@ -836,6 +875,7 @@ def summarize(
         }
     return {
         "schema": SUMMARY_SCHEMA,
+        "decision": expected is not None,
         "threshold_percent": threshold_percent,
         "samples": len(samples),
         "judged": sum(1 for s in samples if s["id"] in by_id),
