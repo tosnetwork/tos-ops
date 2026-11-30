@@ -81,6 +81,33 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
   person named in your seat notification) by Discord direct message. It holds
   public information only. testnet_bundle.py has the full description.
 
+FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
+
+  sudo python3 testnet/scripts/testnet-operator.py apply [--answers FILE.json]
+
+  Step by step: asks the questions it cannot detect (Discord handle, operator
+  label, individual or organization, time zone, availability, independence,
+  terms read) and asks again on a bad answer; reads the host facts with
+  preflight.py's read-only facts script and the disk's rotational flag; judges
+  them with the preflight floors (pre-build) and removes every IPv4 address;
+  scans for private material and any IPv4 address; writes apply-<label>.tar
+  (deterministic) and prints its sha256.
+  Collected (testnet_apply.APPLY_FILES): manifest.json, answers.json (your
+  answers), host.json (OS, architecture, vCPUs, CPU model, RAM and visible
+  memory, disk type and free GiB, public IPv4 yes/no, SHA-256 flags, a hashed
+  host fingerprint), preflight.json (pre-build result without addresses).
+  Never collected: no IP address, no wallet, no key, no seed or mnemonic, no
+  vault credential, no password, no shell history, no environment variables,
+  no other file, and no real name, e-mail address or ID document.
+  What you see:
+    apply-<label>.tar  sha256=<64 hex>
+    contents: manifest.json, answers.json, host.json, preflight.json
+    detected: Ubuntu 24.04 x86_64, 8 vCPUs, ... SHA-256 acceleration yes
+    inspect it with: tar -tvf apply-<label>.tar; tar -xOf apply-<label>.tar host.json
+  Send it privately to your coordinator by Discord direct message before
+  2026-12-01 23:59 UTC. testnet_apply.py has the full description; APPLY.md
+  the short guide.
+
 Subcommands, in ceremony order:
 
   pregenesis-config OUT

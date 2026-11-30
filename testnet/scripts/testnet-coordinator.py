@@ -1,14 +1,98 @@
 #!/usr/bin/env python3
 """The coordinator's side of the public testnet genesis ceremony.
 
+FOR APPLICANTS AND OPERATORS: what happens to the files you send
+
+  Your application package (apply-<label>.tar) and your bundles
+  (bundle-<node>.tar, bundle-<node>-final.tar) are read here, in memory, never
+  unpacked to disk and never published as they are. testnet_apply.py and
+  testnet_bundle.py list every file and field they hold and everything they
+  never hold; the same allowlists are enforced again here, and a package with
+  any other file, a link, or anything that looks like private material is
+  refused.
+
+  Step by step:
+    1. apply-file stamps each application package with the time it reached the
+       coordinator (your machine's clock is not used) and files it privately.
+    2. intake-apply checks every package, groups packages of one Discord handle
+       or one host (identical host fingerprint), runs seat-selection.py on them
+       (hardware first, then receipt time; the latest package before the
+       deadline counts), creates each seat's pool owner (roster) and writes one
+       notification per applicant: seat (with your node name, operator label
+       and pool owner address), waiting list, or not eligible with the reasons.
+    3. intake checks every Dec 3 bundle: the preflight (no FAIL; sha256,
+       sha256-backend and disk PASS; only the waivers the coordinator
+       recorded), the clock line, your checksums against the team's reference
+       build for your Ubuntu release, record.json, that your pool derives from
+       your operator wallet and your seat's pool owner, that the node is
+       seated, and that no wallet, pool, ADNL id, consensus key or IPv4 is
+       shared with another bundle. With --final it checks the Dec 4 bundles
+       against the announced final revision, profile.json and global config.
+    4. What becomes public: only record.json (in genesis-records.json) and the
+       pool, owner and operator wallet addresses (in pools.json). Your Discord
+       handle, answers, hardware and preflight stay with the coordinator.
+
+  What the coordinator sees, and what you may get back:
+    | node   | status   | problems                                    | notes |
+    | ext-01 | accepted |                                             | checksums equal the team's Ubuntu 24.04 reference |
+    | ext-02 | failed   | pool: the pool in record.json ... is not ... |       |
+    Hello,
+
+    your bundle for ext-02 (sha256 <64 hex>) was checked and is not accepted yet:
+
+     - the pool in record.json (-1:<hex>) is not the pool of your pool owner ...
+       Fix: Use the pool owner address from your seat notification exactly ...
+
+  Send everything privately to your coordinator by Discord direct message.
+  Nobody will ever ask you for a key, a seed, a password or a payment.
+
+COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
+
+  apply-file PACKAGE --into DIR [--received ISO8601]
+      Check and file one received application package with its receipt time
+      (default: now).
+
+  intake-apply DIR --out NEW_DIR [--deadline 2026-12-02T00:00:00Z] [--seats 20]
+               [--coordinator HANDLE] [--ceremony DIR --tos-root DIR --fift PATH]
+      Build seat-selection.py's applicant table from the filed packages, run it
+      (seats, waiting list, ineligible with reasons, the recruitment gate),
+      write applicants.csv, seats.json, selection.txt and the notifications;
+      with --ceremony also the roster (roster.json) and its pool owners.
+      Exit 1 when the recruitment gate fails. Personal data: keep NEW_DIR
+      outside the repository.
+
+  roster --seats RESULT.json --out ROSTER.json --ceremony DIR --tos-root DIR --fift PATH
+         [--labels FILE] [--vacate NODE]... [--promote APPLICANT]...
+      Node names (ext-NN), operator labels and one pool owner per seat
+      (testnet-elections.py's offline owner wallet, made before any bundle so
+      the owner address goes into the seat notification). Rerun with --vacate
+      and --promote for waiting-list promotions; a node name is never reused.
+
+  reference --release DIR [--tosctl-build-info FILE] --out REF.json
+      A team reference build (release SHA256SUMS, BUILD-INFO, tosctl digest)
+      for one Ubuntu release, checked against the release files.
+
+  intake DIR --roster ROSTER.json --tos-commit COMMIT --tos-root DIR --out NEW_DIR
+         [--reference REF.json]... [--waivers FILE] [--reply-by TEXT]
+         [--register --ceremony DIR --fift PATH]
+         [--final --accepted INTAKE.json --prep-revision C --final-revision C
+          --profile-sha256 H --global-config-sha256 H]
+      Check every bundle-<node>.tar in DIR (filed under the seat that sent it)
+      and write status.md, status.json, replies/<node>.txt (ready to send) and,
+      for Dec 3, accepted/<node>.json and intake.json (E and the accepted
+      records). --register records the accepted pools in the ceremony through
+      `testnet-elections.py pool` (run it once, when the records close). A
+      release with no team reference is compared among its bundles. Exit 1
+      unless every seat is accepted.
+
 Every output is public except main-wallet.pk, and nothing is ever overwritten:
 a ceremony that has to change an input starts again in a new directory.
 wallets.json (wallet label -> public key or address) is only ever extended:
 testnet-elections.py adds the operator and load-test wallets to it, and a
 later reset reads it through --previous-ceremony to refuse reused wallet keys.
 
-  plan --external-validators E [--write FILE]
-      Print what the profile's election parameters imply for E external
+  plan --external-validators E | --intake INTAKE.json [--write FILE]
+      (--intake takes E from intake's accepted count.) Print what the profile's election parameters imply for E external
       validators (testnet_lib.election_plan): the stake every pool places (one
       unit, the team's validator included), every pool's principal and
       funding, the bootstrap wallet (one team pool and E external pools), the
@@ -23,7 +107,8 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       a copy of the profile with them set (a new file only).
 
   manifest --ceremony DIR --tos-root DIR [--previous FILE ...]
-           [--external RECORD ...] RECORD [RECORD ...]
+           [--external RECORD ... | --intake INTAKE.json] RECORD [RECORD ...]
+      (--intake gives intake's accepted records as the --external ones.)
       Check the operator records (testnet-operator.py record): the positional
       ones are the genesis set, exactly genesis.validators of them in
       validator index order (the team's validator); each --external one is
@@ -450,25 +535,38 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     notices = out / "notifications"
     notices.mkdir()
     by_applicant = {e["applicant"]: (n, e) for n, e in nodes.items()}
+
+    def handle(name: str) -> str:
+        """The Discord handle as the applicant wrote it (a row name may carry a suffix)."""
+        return info[name]["answers"]["discord_handle"] if name in info else name
+
+    # One notification per Discord handle: a handle's superseded applications get none.
+    notified = {handle(a["name"]).lower() for a in result["seats"] + result["waiting_list"]}
     for seat in result["seats"]:
         node, entry = by_applicant.get(seat["name"], ("<node name>", {}))
         text = ta.seat_notice(
-            seat,
+            dict(seat, name=handle(seat["name"])),
             node,
             entry.get("operator_label", "<operator label>"),
             entry.get("pool_owner", "<pool owner address>"),
             args.coordinator,
         )
-        lib.write_new(notices / f"seat-{ta.file_name(seat['name'])}.txt", text.encode(), 0o600)
-    for waiting in result["waiting_list"]:
-        text = ta.waiting_notice(waiting, args.coordinator)
         lib.write_new(
-            notices / f"waiting-{ta.file_name(waiting['name'])}.txt", text.encode(), 0o600
+            notices / f"seat-{ta.file_name(handle(seat['name']))}.txt", text.encode(), 0o600
         )
-    for applicant in result["ineligible"]:
-        text = ta.ineligible_notice(applicant, args.coordinator)
-        name = f"not-eligible-{ta.file_name(applicant['name'])}.txt"
-        lib.write_new(notices / name, text.encode(), 0o600)
+    for waiting in result["waiting_list"]:
+        text = ta.waiting_notice(dict(waiting, name=handle(waiting["name"])), args.coordinator)
+        lib.write_new(
+            notices / f"waiting-{ta.file_name(handle(waiting['name']))}.txt", text.encode(), 0o600
+        )
+    # The judged application first, so a handle is told its own reasons, not "same operator".
+    for applicant in sorted(result["ineligible"], key=lambda a: bool(a.get("duplicate"))):
+        who = handle(applicant["name"])
+        if who.lower() in notified:
+            continue
+        notified.add(who.lower())
+        text = ta.ineligible_notice(dict(applicant, name=who), args.coordinator)
+        lib.write_new(notices / f"not-eligible-{ta.file_name(who)}.txt", text.encode(), 0o600)
     print(
         f"wrote {out}: applicants.csv, seats.json, selection.txt, labels.json"
         f"{', roster.json' if nodes else ''} and notifications/ (personal data: keep it outside "
