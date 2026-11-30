@@ -76,7 +76,11 @@ def test_synthetic_list_seats_waiting_list_and_reasons():
     assert reasons["low-cpu"] == ["6 vCPUs, need 8"]
     assert reasons["low-ram"] == ["8 GB RAM, need 12", "7.7 GiB OS-visible memory, need 11"]
     assert reasons["small-disk"] == ["150 GiB free disk, need 160"]
-    assert reasons["second-account"] == ["same operator as op-05: one seat per operator"]
+    # second-account applied earlier than op-05, the same operator's later application.
+    assert reasons["second-account"] == [
+        "same operator as op-05, whose latest complete application before the deadline is "
+        "judged: one seat per operator"
+    ]
     assert reasons["not-stated"] == ["vCPU count not stated", "free disk not stated"]
     assert result["external_validators"] == 19
     assert result["recruitment_gate"]["passes"] is True
@@ -142,10 +146,11 @@ def test_tie_is_reported_and_broken_by_row_order(tmp_path):
         ([good("a", duplicate_of="a")], "the row itself"),
         (
             [
-                good("a", "2026-11-24T00:00:00Z", duplicate_of="b"),
-                good("b", "2026-11-25T00:00:00Z"),
+                good("a"),
+                good("b", duplicate_of="a"),
+                good("c", duplicate_of="b"),
             ],
-            "must mark the later registration",
+            "itself a duplicate",
         ),
         ([good("a", independent="")], "independent must be yes or no"),
         ([good("a", sha256_accel="maybe")], "sha256_accel"),
@@ -155,6 +160,85 @@ def test_tie_is_reported_and_broken_by_row_order(tmp_path):
 def test_input_errors_refuse(tmp_path, table, message):
     with pytest.raises(seat.SelectionError, match=message):
         seat.select(seat.read_applicants(write(tmp_path, table)))
+
+
+def judged(tmp_path, table, **kwargs):
+    result = seat.select(seat.read_applicants(write(tmp_path, table)), **kwargs)
+    seated = {a["name"]: a for a in result["seats"]}
+    waiting = {a["name"]: a for a in result["waiting_list"]}
+    ineligible = {a["name"]: a["failed"] for a in result["ineligible"]}
+    return result, seated, waiting, ineligible
+
+
+@pytest.mark.parametrize("anchor_on_latest", [False, True])
+def test_the_latest_complete_application_is_judged_with_its_own_time(tmp_path, anchor_on_latest):
+    """An operator who corrected their details: the later application counts, ranked by its time."""
+    first = good("op-a-1", "2026-11-24T00:00:00Z", vcpu="4")
+    latest = good("op-a-2", "2026-11-26T00:00:00Z")
+    if anchor_on_latest:
+        first["duplicate_of"] = "op-a-2"
+    else:
+        latest["duplicate_of"] = "op-a-1"
+    table = [first, good("op-b", "2026-11-25T00:00:00Z"), latest]
+    result, seated, _, ineligible = judged(tmp_path, table)
+    assert list(seated) == ["op-b", "op-a-2"]
+    assert seated["op-a-2"]["registered_at"] == "2026-11-26T00:00:00Z"
+    assert seated["op-a-2"]["failed"] == []
+    assert ineligible["op-a-1"][-1].startswith("same operator as op-a-2, whose latest complete")
+    # One operator, two rows: the gate counts it once.
+    assert result["recruitment_gate"]["distinct_independent_applicants"] == 2
+
+
+def test_a_later_application_that_fails_the_hardware_is_still_the_one_judged(tmp_path):
+    table = [
+        good("op-a-1", "2026-11-24T00:00:00Z"),
+        good("op-a-2", "2026-11-26T00:00:00Z", disk_free_gib="120", duplicate_of="op-a-1"),
+    ]
+    _, seated, _, ineligible = judged(tmp_path, table)
+    assert seated == {}
+    assert ineligible["op-a-2"] == ["120 GiB free disk, need 160"]
+    assert "same operator as op-a-2" in ineligible["op-a-1"][-1]
+
+
+def test_an_application_after_the_deadline_does_not_replace_one_in_time(tmp_path):
+    table = [
+        good("op-a-1", "2026-11-29T00:00:00Z"),
+        good("op-a-2", "2026-11-30T15:00:00Z", duplicate_of="op-a-1"),
+    ]
+    _, seated, _, ineligible = judged(tmp_path, table)
+    assert list(seated) == ["op-a-1"]
+    assert seated["op-a-1"]["registered_at"] == "2026-11-29T00:00:00Z"
+    assert ineligible["op-a-2"][0] == "registered at 2026-11-30T15:00:00Z, after the deadline"
+    assert "same operator as op-a-1" in ineligible["op-a-2"][-1]
+
+
+def test_an_operator_with_every_application_late_is_judged_on_the_latest(tmp_path):
+    table = [
+        good("op-a-1", "2026-11-30T16:00:00Z"),
+        good("op-a-2", "2026-12-01T00:00:00Z", duplicate_of="op-a-1"),
+    ]
+    _, seated, _, ineligible = judged(tmp_path, table)
+    assert seated == {}
+    assert ineligible["op-a-2"] == ["registered at 2026-12-01T00:00:00Z, after the deadline"]
+    assert "same operator as op-a-2" in ineligible["op-a-1"][-1]
+
+
+def test_three_applications_by_one_operator_judge_only_the_latest_in_time(tmp_path):
+    table = [
+        good("op-a-1", "2026-11-24T00:00:00Z"),
+        good("op-a-2", "2026-11-27T00:00:00Z", duplicate_of="op-a-1"),
+        good("op-a-3", "2026-11-25T00:00:00Z", duplicate_of="op-a-1"),
+    ]
+    _, seated, _, ineligible = judged(tmp_path, table)
+    assert list(seated) == ["op-a-2"]
+    assert set(ineligible) == {"op-a-1", "op-a-3"}
+
+
+def test_the_docstring_describes_free_text_applications_not_a_form():
+    doc = seat.__doc__
+    assert "registration form" not in doc
+    assert "free text" in doc
+    assert "latest complete application before --deadline is judged" in doc
 
 
 def test_missing_column_refuses(tmp_path):

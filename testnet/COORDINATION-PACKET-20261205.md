@@ -6,9 +6,11 @@ All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator g
 
 ## 1. Seat selection (coordinator, December 1)
 
-Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the last minute was 23:59 JST). Seats follow the invitation's rule ("How seats are assigned"): hardware first, then registration order, then the waiting list; 19 external seats, one per operator.
+Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the last minute was 23:59 JST). Seats follow the invitation's rule ("How seats are assigned"): hardware first, then application order, then the waiting list; 19 external seats, one per operator.
 
-1. Put the registrations in a CSV outside the repository with the columns `seat-selection.py` documents (name, registration time with its UTC offset, OS, architecture, vCPUs, RAM, OS-visible memory if stated, disk type, free disk, public IPv4, SHA-256 acceleration, independence, duplicate). Use the time each registration reached the coordinator. Mark `duplicate_of` on every later registration by the same operator, and `independent=no` for the team's own members, contractors and nodes.
+Applications arrived as free text in Discord (or the recruitment channel), not through a form. An application counts from the operator's **complete application**: the message that includes all the requested hardware details (OS, architecture, CPU count, memory and free disk). An earlier question or partial message, such as "my CPU lacks SHA-NI, is that OK?", is not an application, and its time does not count.
+
+1. Put the complete applications in a CSV outside the repository, one row each, with the columns `seat-selection.py` documents (name, application time with its UTC offset, OS, architecture, vCPUs, RAM, OS-visible memory if stated, disk type, free disk, public IPv4, SHA-256 acceleration, independence, duplicate). `registered_at` is the time the complete application reached the coordinator (its Discord message time). If one operator sent several complete applications, for example to correct a detail, give each its own row and link them with `duplicate_of` (blank on one of the operator's rows, that row's name on the others): the script judges the **latest complete application before the deadline**, ranked by its own time, and lists the others as not eligible. Mark `independent=no` for the team's own members, contractors and nodes.
 2. Run the worksheet, keeping its output outside the repository too (it holds personal data):
 
    ```bash
@@ -18,7 +20,7 @@ Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the las
    It prints the 19 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
 3. Send each applicant one of the notifications in section 4.
 
-The hardware items are the invitation's recruitment requirement: 8 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the registration form did not ask for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
+The hardware items are the invitation's recruitment requirement: 8 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the invitation did not ask applicants for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
 
 ## 2. Disk floor for the actual set size
 
@@ -168,10 +170,11 @@ Subject: TOS public testnet (December 5, 2026): your validator seat is confirmed
 
 Hello <operator name>,
 
-Thank you for registering. Your registration meets the hardware requirement, and
+Thank you for registering. Your application meets the hardware requirement, and
 you have external validator seat <n> of 19 for the TOS public testnet that starts
 on December 5, 2026. Seats were assigned by the published rule: hardware first,
-then the time your registration reached us.
+then the time your complete application reached us (your latest one before the
+deadline, if you sent more than one).
 
 Please reply by 2026-12-02 12:00 UTC (21:00 JST) to confirm that you will take
 the seat and that you can be reachable at genesis, <T in UTC>, and during the
@@ -206,13 +209,13 @@ Subject: TOS public testnet (December 5, 2026): you are on the waiting list, pos
 
 Hello <operator name>,
 
-Thank you for registering. Your registration meets the hardware requirement, but
-all 19 external validator seats went to qualified applicants whose registrations
-reached us earlier. You are number <p> on the waiting list.
+Thank you for registering. Your application meets the hardware requirement, but
+all 19 external validator seats went to qualified applicants whose complete
+applications reached us earlier. You are number <p> on the waiting list.
 
 How the waiting list works: if a seated operator withdraws, fails the local
 preflight, or does not send their records in time, the seat is offered to the
-first applicant on the list, then the next, in registration order. Seats can be
+first applicant on the list, then the next, in application order. Seats can be
 offered until 2026-12-03 12:00 UTC (21:00 JST). If we offer you one, you will have
 <12> hours to accept it, and you then follow the same steps and deadlines as the
 other seated operators, with less time: please keep your VPS available until
@@ -233,8 +236,8 @@ Subject: TOS public testnet (December 5, 2026): your registration does not meet 
 Hello <operator name>,
 
 Thank you for registering. Seats in this test are assigned first by the hardware
-requirement published in the invitation, and the details you sent at registration
-do not meet it:
+requirement published in the invitation, and the details in your application
+(your latest complete one before the deadline) do not meet it:
 
 <one line per failed item from the worksheet, for example:
  - 6 vCPUs; the requirement is 8 or more
@@ -245,8 +248,8 @@ to the OS); an SSD/NVMe with at least 160 GiB free; a public IPv4 address or
 approved UDP forwarding; hardware SHA-256 acceleration; Linux (Ubuntu 24.04 or
 26.04 LTS) on x86-64 or arm64.
 
-If we recorded a detail differently from what you sent at registration, reply by
-2026-12-01 23:59 UTC with your original registration message and we will check
+If we recorded a detail differently from what you sent in that application, reply
+by 2026-12-01 23:59 UTC with a link to or copy of that message and we will check
 it again. Changes made to a host after the registration deadline cannot be
 taken into account for this test.
 

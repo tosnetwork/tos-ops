@@ -32,5 +32,5 @@ riscv,2026-11-23T01:40:00Z,Ubuntu 24.04,riscv64,8,16,15.6,nvme,230,yes,yes,yes,
 late,2026-11-30T15:00:00Z,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,yes,
 just-in-time,2026-11-30T23:59:59+09:00,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,yes,
 team-member,2026-11-23T01:45:00Z,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,no,
-second-account,2026-11-24T01:50:00Z,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,yes,op-05
+second-account,2026-11-23T01:50:00Z,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,yes,op-05
 not-stated,2026-11-23T01:55:00Z,Ubuntu 24.04,x86_64,,16,15.6,nvme,,yes,yes,yes,

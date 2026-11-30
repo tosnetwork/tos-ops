@@ -54,6 +54,7 @@ testnet/
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
+│   ├── seat-selection.py         coordinator, offline: the external seats and waiting list from the complete applications
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
 │   ├── watch-testnet.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
@@ -376,6 +377,21 @@ tos build has no standalone ML-DSA-44 verifier, and `verify` refuses without it.
 The tests replay recorded epoch-5 captures; those that run the real verifier are
 skipped when the package is missing. Node agreement is detection, not a proof
 chain from an authenticated anchor.
+
+### Assigning the external seats
+
+`seat-selection.py` applies the invitation's seat rule (hardware first, then
+application order, then the waiting list) to a CSV the coordinator keeps
+outside the repository. Applications arrive as free text in Discord, not
+through a form. One row is one **complete application**: the message that
+includes all the requested hardware details. Its `registered_at` is that
+message's time, not the time of an earlier question or partial message. When
+one operator sent several complete applications (for example to correct a
+detail), the rows are linked with `duplicate_of` and the **latest complete
+application before the deadline** is judged, ranked by its own time; the
+operator's other rows are not eligible. The script's docstring lists the
+columns; [COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)
+section 1 is the procedure.
 
 ### Tallying signers per validator (uptime samples)
 
