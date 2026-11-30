@@ -6,7 +6,7 @@ All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator g
 
 ## 1. Seat selection (coordinator, December 1)
 
-Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the last minute was 23:59 JST). Seats follow the invitation's rule ("How seats are assigned"): hardware first, then application order, then the waiting list; 19 external seats, one per operator.
+Registration closed at 2026-11-30 15:00:00 UTC (00:00 JST on December 1; the last minute was 23:59 JST). Seats follow the invitation's rule ("How seats are assigned"): hardware first, then application order, then the waiting list; 20 external seats, one per operator (21 validators less the team's one; owner decision 65, 2026-11-30).
 
 Applications arrived as free text in Discord (or the recruitment channel), not through a form. An application counts from the operator's **complete application**: the message that includes all the requested hardware details (OS, architecture, CPU count, memory and free disk). An earlier question or partial message, such as "my CPU lacks SHA-NI, is that OK?", is not an application, and its time does not count.
 
@@ -17,14 +17,14 @@ Applications arrived as free text in Discord (or the recruitment channel), not t
    python3 testnet/scripts/seat-selection.py <APPLICANTS.csv> --out <RESULT.json>
    ```
 
-   It prints the 19 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
+   It prints the 20 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
 3. Send each applicant one of the notifications in section 4.
 
 The hardware items are the invitation's recruitment requirement: 8 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the invitation did not ask applicants for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
 
 ## 2. Disk floor for the actual set size
 
-The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) is for N = 21 validators. The packet's floor is set from the registered set, N = 2 + E ([CEREMONY.md](CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
+The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) is for N = 21 validators. The packet's floor is set from the registered set, N = 1 + E, the team's one validator and E external ones ([CEREMONY.md](CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
 
 Each finality certificate and each masterchain block proof carries k = ceil(2N/3) ML-DSA-44 signatures of 2,420 bytes. The two signature-dependent rates are scaled linearly in k between the measured 4-validator values (k = 3) and the full-set estimate (k = 14):
 
@@ -43,12 +43,14 @@ floor_GiB    = ceil10( size_GB x 1.15 x 10^9 / 2^30 + 20 )
 
 | E | N | k | size (GB) | need (GiB) | floor (GiB free) |
 | --- | --- | --- | --- | --- | --- |
-| 5 | 7 | 5 | 67.9 | 92.7 | 100 |
-| 8 | 10 | 7 | 81.3 | 107.1 | 110 |
-| 11 | 13 | 9 | 94.8 | 121.5 | 130 |
-| 14 | 16 | 11 | 108.2 | 135.9 | 140 |
-| 15–16 | 17–18 | 12 | 114.9 | 143.0 | 150 |
-| 17–19 | 19–21 | 13–14 | 121.6–128.3 | 150.2–157.4 | 160 |
+| 5 | 6 | 4 | 61.2 | 85.6 | 90 |
+| 6–8 | 7–9 | 5–6 | 67.9–74.6 | 92.7–99.9 | 100 |
+| 9 | 10 | 7 | 81.3 | 107.1 | 110 |
+| 10–11 | 11–12 | 8 | 88.0 | 114.3 | 120 |
+| 12–14 | 13–15 | 9–10 | 94.8–101.5 | 121.5–128.7 | 130 |
+| 15 | 16 | 11 | 108.2 | 135.9 | 140 |
+| 16–17 | 17–18 | 12 | 114.9 | 143.0 | 150 |
+| 18–20 | 19–21 | 13–14 | 121.6–128.3 | 150.2–157.4 | 160 |
 
 `seat-selection.py` prints the floor for its E with the same formula. Seat selection uses the announced 160 GiB whatever E is (team decision, 2026-11-29). The packet floor is what the preflight checks: set `host_requirements.roles.validator.min_disk_free_gib` to it in the profile change of section 5. The CEREMONY.md section 8 measurement in the first 48 h can raise it.
 
@@ -71,10 +73,10 @@ The final ceremony revision differs from the preparation revision only in `testn
 | Global id | 2 | `network/profile.json` |
 | AUTH network tag | rule `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=<9>`, value `<SHA-256 of the rule>` | Recompute with `testnet_lib.derive_auth_network_tag`; for epoch 9 it is `99556af086d422bbcdec8d40f0bafee0fe5330ac8858f5ae319c470d4f8c74f3` |
 | `tos` commit | `<40-character commit>` | At or after the v2026.12 release commit `b4d6c8e8a08651ea9132c9a3196316226740d251`, which contains ConfigParam 84 (tos #513), the T16 lock caps (#515), the max factor 1–100 (#511), `wallet send --valid-until` (#521), the static GSL release (#526) and the kqueue fix (#527). Use the release tag unless a later main commit is required. |
-| `tos-ops` preparation revision (Dec 1) | `<40-character commit>` | Current `main` on Dec 1, at or after tos-ops #123 (so it contains #108, #111, #113 and #114). The E-dependent profile values are still `null`. |
+| `tos-ops` preparation revision (Dec 1) | `<40-character commit>` | Current `main` on Dec 1, at or after tos-ops #123 (so it contains #108, #111, #113 and #114) and at or after the one-team-validator change of owner decision 65 (genesis set of 1, 20 external seats, equal stakes). The E-dependent profile values are still `null`. |
 | `tos-ops` final ceremony revision (Dec 4 12:00) | `<40-character commit>`, with the SHA-256 of its `testnet/network/profile.json` | The preparation revision plus the section 5 profile change, merged to `main`. It differs from the preparation revision only in `testnet/network/profile.json` and Markdown. |
 | Release | `v2026.12` or `<later tag>` | arm64 operators: arm64 acceptance of the release is still owed; confirm the arm64 build with the coordinator before preparing the host |
-| Disk floor | Preparation: 160 GiB free (N = 21). Final: `<floor>` GiB free for N = `<2 + E>` | Section 2. The final floor is never above 160 GiB, so a host that passed the preflight on the preparation revision still meets it. |
+| Disk floor | Preparation: 160 GiB free (N = 21). Final: `<floor>` GiB free for N = `<1 + E>` | Section 2. The final floor is never above 160 GiB, so a host that passed the preflight on the preparation revision still meets it. |
 | Your node name and operator label | `<node name>`, `<operator label>` | Unique per operator |
 | Coordinator contact | `<handle>` | One named person, plus the official channel for urgent problems |
 
@@ -84,7 +86,7 @@ T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the 
 
 | Event | Offset | Time |
 | --- | --- | --- |
-| Genesis, team validators produce blocks | T | 2026-12-05 00:00 (09:00 JST) |
+| Genesis, the team's one validator produces blocks | T | 2026-12-05 00:00 (09:00 JST) |
 | Activation deadline for external validators | T + 6 h | 2026-12-05 06:00 (15:00 JST) |
 | First election opens | T + 12 h | 2026-12-05 12:00 (21:00 JST) |
 | Onboarding summary due | T + 20 h | 2026-12-05 20:00 (12-06 05:00 JST) |
@@ -110,9 +112,9 @@ Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoo
 
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
-| Dec 1 (Tue) | By 12:00 (21:00 JST): seat selection (section 1) and seat notifications (section 4) to every applicant; packet sections 3.1 and 3.2, with the preparation revision, to seated operators | Reply to the seat notification; prepare the VPS (OS, disk, firewalls); install the tos-ops bundle at the preparation revision; start the build |
+| Dec 1 (Tue) | By 12:00 (21:00 JST): seat selection (section 1) and seat notifications (section 4) to every applicant; packet sections 3.1 and 3.2, with the preparation revision, to seated operators. Start the reference builds on both team hosts (section 5, step 5) | Reply to the seat notification; prepare the VPS (OS, disk, firewalls); install the tos-ops bundle at the preparation revision; start the build |
 | Dec 2 (Wed) | Answer questions; send external UDP probes to each host that asks; offer vacated seats to the waiting list | By 12:00 (21:00 JST): confirm the seat. By 23:59 (12-03 08:59 JST): send the preflight report (`preflight.py --local`, which checks the SHA-256 acceleration) and the clock line |
-| Dec 3 (Thu) | Compare release checksums; derive each pool from the operator wallet address and send the pool address; by 12:00 (21:00 JST): last waiting-list promotion | By 12:00: build done, send the preflight report run after the build (build directory kept), the release checksums (`SHA256SUMS`, `BUILD-INFO`, `TOSCTL-BUILD-INFO`) and the operator wallet address. By 23:59 (12-04 08:59 JST): send `record.json` |
+| Dec 3 (Thu) | Compare each operator's release checksums with the team's reference build for the same Ubuntu release (the team full node's; section 5, step 5); derive each pool from the operator wallet address and send the pool address; by 12:00 (21:00 JST): last waiting-list promotion | By 12:00: build done, send the preflight report run after the build (build directory kept), the release checksums (`SHA256SUMS`, `BUILD-INFO`, `TOSCTL-BUILD-INFO`) and the operator wallet address. By 23:59 (12-04 08:59 JST): send `record.json` |
 | Dec 4 (Fri) | By 06:00: profile change (section 5) reviewed and merged, which makes the final ceremony revision; manifest, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3) | Verify the checksums; update to the final ceremony revision (section 3.5, step 9); prepare activation; confirm availability for T and the first election window |
 | Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund pools; check each operator's onboarding on chain | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
 
@@ -171,10 +173,16 @@ Subject: TOS public testnet (December 5, 2026): your validator seat is confirmed
 Hello <operator name>,
 
 Thank you for registering. Your application meets the hardware requirement, and
-you have external validator seat <n> of 19 for the TOS public testnet that starts
+you have external validator seat <n> of 20 for the TOS public testnet that starts
 on December 5, 2026. Seats were assigned by the published rule: hardware first,
 then the time your complete application reached us (your latest one before the
 deadline, if you sent more than one).
+
+This test checks real decentralization: the team runs one validator with the
+same stake and weight as yours, so the network moves only while two thirds of
+the elected validators are online. If more than a third are offline at once,
+the network halts and is restarted from a new genesis. Please keep your node up
+and tell us before any planned downtime.
 
 Please reply by 2026-12-02 12:00 UTC (21:00 JST) to confirm that you will take
 the seat and that you can be reachable at genesis, <T in UTC>, and during the
@@ -210,7 +218,7 @@ Subject: TOS public testnet (December 5, 2026): you are on the waiting list, pos
 Hello <operator name>,
 
 Thank you for registering. Your application meets the hardware requirement, but
-all 19 external validator seats went to qualified applicants whose complete
+all 20 external validator seats went to qualified applicants whose complete
 applications reached us earlier. You are number <p> on the waiting list.
 
 How the waiting list works: if a seated operator withdraws, fails the local
@@ -272,11 +280,14 @@ These follow [CEREMONY.md](CEREMONY.md), "Stake, weight and funding" and section
      --write <PLANNED-PROFILE.json>
    ```
 
-   It refuses when no safe plan exists. Copy the four `set_in_profile` values into `network/profile.json`: `elections.external_validators`, `elections.team_stake_multiple`, `elections.bootstrap_wallet_tos` and `genesis.total_supply_tos` (at E = 19: 19, `"10"`, 780,877 and 781,877).
+   It refuses when no plan exists, and for E above 20. Copy the three `set_in_profile` values into `network/profile.json`: `elections.external_validators`, `elections.bootstrap_wallet_tos` and `genesis.total_supply_tos` (at E = 20: 20, 420,841 and 421,841; at E = 5: 5, 120,241 and 121,241). Every pool, the team's included, stakes one unit; the plan's `liveness` gives the stall threshold to announce (at E = 20: 14 of 21 validators must be online, 8 offline at once halt the network).
 2. In the same profile change:
    - `host_requirements.roles.validator.min_disk_free_gib`: the floor from section 2, and the matching sentence in the `host_requirements` note;
    - `genesis.auth_network_tag`: `campaign_epoch`, `rule` and `value` for the new epoch (section 3.1), and the note;
    - `genesis.source_date_epoch`: T, and `status` and `status_note` for the new epoch.
 3. Review and merge the profile change. Its merge commit on `main` is the final ceremony revision. Before sending it, check that `git diff --name-only <PREPARATION_REVISION> <FINAL_CEREMONY_REVISION> -- testnet` lists only `testnet/network/profile.json` and Markdown, and record the SHA-256 of its `testnet/network/profile.json` for section 3.3. If `main` gained other changes since the preparation revision, do not send that merge commit. Either commit the profile change directly on top of the preparation revision, push that commit and send it, or list the extra files in the Dec 4 message with what operators must do about them.
-4. Pools, manifest (`--external` once per accepted record), genesis with `TOS_AUTH_NETWORK_TAG` set, global config, then publish (section 3.3).
-5. The team's two validator hosts need the pinned release, including a `tosctl` with tos #511 (team onboarding probes for max factor 10.0 and refuses an older one), and disks of at least 200 GB that pass the packet floor without a waiver.
+4. Pools (one for the team's validator and one per accepted record), manifest (the team validator's record as the only positional record, the genesis set of 1; `--external` once per accepted record), genesis with `TOS_AUTH_NETWORK_TAG` set, global config, then publish (section 3.3). On Dec 5 onboard the team pool with `testnet-elections.py onboard --host --ssh-key` like any team host; it stakes one unit with max factor 3.0, the same as every external pool.
+5. The team runs two hosts, each with a disk of at least 200 GB that passes the packet floor without a waiver, both on the pinned release:
+   - **Team validator** (O1): the genesis set. `install-node.sh prepare --role validator`, a record and a pool like every validator, activated with `--genesis-ceremony`.
+   - **Team full node** (O2): does not validate, registers no record and no pool. `install-node.sh prepare --role fullnode` and `activate --role fullnode` with the same global config; its operator JSON-RPC on loopback 8081 is the second team node that `signer-tally.py collect` and `check-handover.py` read through an SSH tunnel (they refuse fewer than two agreeing team nodes), beside the team validator's. Bring it up and synchronized before the first sample (term 1, T + 24 h).
+   - **Reference builds** (Dec 1–2): both team hosts run Ubuntu 24.04 and build the pinned `tos` commit with `build-node-binaries.sh` and `build-tosctl.sh` exactly as operators do (OPERATOR.md §3; `--role fullnode` builds the same five binaries as `--role validator`). The two `SHA256SUMS` must agree with each other; the full node's is the reference that operators' 24.04 checksums are compared with on Dec 3. A 26.04 reference needs a 26.04 build host; until one exists, 26.04 operators' checksums are compared with each other and recorded as such.

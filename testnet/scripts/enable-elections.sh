@@ -6,10 +6,10 @@
 # Sets tosctl's election policy from network/profile.json: a fixed stake of
 # elections.stake_tos and tosctl's default max factor
 # (elections.external_max_factor) for an external pool, or, for a team pool,
-# --stake-tos (the team multiple of the unit) and --max-factor
-# (elections.max_factor). Refuses unless tosctl accepted the max factor and
-# its configuration reads it back, so a tosctl that rejects a team pool's
-# factor stops here instead of staking with a capped one. Enables elections for
+# --stake-tos (the same unit) and --max-factor (elections.max_factor). Refuses
+# unless tosctl accepted the max factor and its configuration reads it back, so
+# a tosctl that rejects a pool's factor stops here instead of staking with
+# another one. Enables elections for
 # node NAME, turns tosctl's explorer indexer off (indexer_enabled: false),
 # installs systemd/tos-testnet-elections.service and starts it. The task and
 # every tosctl call here run as the non-login user tos-ctl (created if missing).

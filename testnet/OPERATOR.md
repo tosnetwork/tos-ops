@@ -4,20 +4,21 @@
 
 Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
-seat: on December 5, 2026 the genesis validator set is the team's two
-validators, and an external validator registers its public record and pool
+seat: on December 5, 2026 the genesis validator set is the team's one
+validator, and an external validator (up to 20 seats) registers its public record and pool
 before genesis (registration closes on November 30), is written to the
 ceremony's `genesis-records.json` but not to the zero state, and stands from the
 first election (open from T + 12 h to T + 22 h; the elected set takes office at
 T + 24 h). Each elected set then serves 24 h, and each election is open for 10 h
 ending 2 h before its term (all times UTC). Your
 pool stakes one unit (`elections.stake_tos`, 10,002 TOS), funded by the
-coordinator. The two team pools stake (E+1)/2 units each for E external
-validators, so the team holds a little over half of the weight and the external
-validators together never two thirds. A block is final with at least two thirds
-of the weight, so with both team validators up the chain needs about a third of
-the external validators online (7 of 19 at E = 19), and with one team validator
-down most of them (16 of 19); see [Liveness](CEREMONY.md#liveness-what-keeps-blocks-final). The coordinator handles genesis, staking
+coordinator. The team's one pool stakes the same unit, so every elected
+validator carries the same weight. A block is final with at least two thirds
+of the weight, so two thirds of the elected validators must be online: with all
+21 seats filled, 14 of them, and an eighth validator offline at once halts the
+network. A halted network makes no key block, so it cannot elect again by
+itself and is restarted from a new genesis; see
+[Liveness](CEREMONY.md#liveness-what-keeps-blocks-final). The coordinator handles genesis, staking
 funds and its side of election onboarding. You administer the host alone, run
 every step on it yourself, and hold its consensus key and operator wallet. The
 coordinator never logs in to your host.

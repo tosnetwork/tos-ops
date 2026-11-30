@@ -3,12 +3,11 @@
 and drive load through a post-quantum high-volume wallet.
 
 The registered validators are every record in the ceremony's
-genesis-records.json: the genesis set (genesis-set.json, the team's validators,
+genesis-records.json: the genesis set (genesis-set.json, the team's validator,
 in the zero state) and the external validators registered before genesis, who
-stand from the first election. A pool's amounts follow from which it is
-(testnet_lib.pool_amounts): an external pool stakes elections.stake_tos, a team
-pool elections.team_stake_multiple times that, which the ceremony sets with
-elections.external_validators.
+stand from the first election. Every pool stakes elections.stake_tos
+(testnet_lib.pool_amounts); a team pool is onboarded over SSH and only once the
+ceremony has set elections.external_validators.
 
   fund    --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
           --to ADDRESS --amount TOS --label LABEL [--id ID] [--dry-run]
@@ -96,8 +95,8 @@ elections.external_validators.
           --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
           [--previous-ceremony DIR]...
       For one validator whose pool `pool` recorded and genesis-records.json
-      names as a validator id (a team pool, in genesis-set.json, stakes the
-      team multiple), in order, stopping at the first failure:
+      names as a validator id (the team pool is the one in genesis-set.json),
+      in order, stopping at the first failure:
       init-operator.sh on the host, refusing unless its operator wallet is the
       recorded op-NAME; fund it from the bootstrap wallet with fee money only
       (operator_funding_tos) and activate it; fund the pool owner with the
@@ -106,7 +105,7 @@ elections.external_validators.
       from the pinned code, the owner and the operator wallet) with
       pool_deploy_tos from the operator wallet; configure the pool and the
       binding in tosctl on the host; have the owner send the principal
-      (pool_tos, or the team pool's); check that the pool holds two of its
+      (pool_tos); check that the pool holds two of its
       stakes and that the node reports custody for the pool's id;
       enable-elections.sh with the pool's stake.
 
@@ -128,8 +127,8 @@ elections.external_validators.
           --rpc URL --confirm-rpc URL [--previous-ceremony DIR]...
       For a validator whose host only its operator touches: nothing here logs
       in to it. It takes an external pool, one genesis-records.json names that
-      is not in the genesis set (a team pool is onboarded over SSH, since its
-      host must stake the team multiple). The coordinator's steps, as the same
+      is not in the genesis set (the team pool is onboarded over SSH, on the
+      team's own host). The coordinator's steps, as the same
       journaled operations:
       fund-op- (fee money to the recorded operator wallet, which may still be
       undeployed), fund-owner-, activate-owner-, deploy-pool- (kind
@@ -1604,7 +1603,7 @@ def sweep_prerequisites(
     ceremony = Path(args.ceremony)
     pools = read_pools(ceremony)
     journal = operations.journal
-    # Both team pools and every external pool the bootstrap wallet funded: each must
+    # Every team pool and every external pool the bootstrap wallet funded: each must
     # have stood in two elected sets, unless an exclusion record says why not. A
     # registered external that was never funded left its allocation in the wallet,
     # and the sweep burns it.
@@ -2383,8 +2382,8 @@ def onboard_external(
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     if genesis_staking_account(ceremony, pool) == "team":
         raise lib.TestnetError(
-            f"{name}'s pool {pool} is in the genesis set: a team pool stakes the team multiple, "
-            "which testnet-operator.py onboard does not set; onboard it with --host and --ssh-key"
+            f"{name}'s pool {pool} is in the genesis set: the team pool runs on a team host "
+            "and is onboarded with --host and --ssh-key, not by testnet-operator.py onboard"
         )
     amounts = lib.pool_amounts(profile, team=False)
     steps = journal_steps(operations, name)
