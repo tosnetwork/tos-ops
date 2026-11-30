@@ -484,8 +484,9 @@ def validator_schedule(profile: dict[str, Any]) -> dict[str, int]:
             f"the first election would open {lead} s after genesis; operators need at least "
             f"{MIN_FIRST_ELECTION_LEAD_SECONDS} s to fund and deposit their stakes"
         )
-    # Each pool holds two stakes (elections.pool_tos): the one frozen for the current
-    # term and the one placed in the overlapping next election. A stake placed for a
+    # Each pool holds two stakes from election 2 on (elections.pool_tos and, after
+    # election 1, elections.second_unit_tos): the one frozen for the current term
+    # and the one placed in the overlapping next election. A stake placed for a
     # term is frozen until the term ends plus stake_held_for, and the election after
     # next opens elections_start_before before the term after next, i.e. at the term's
     # start + 2 x elected_for - elections_start_before. The first stake must be back
@@ -722,8 +723,20 @@ def election_plan(
         )
     unit = _whole(e.get("stake_tos"), "elections.stake_tos", 1)
     pool_tos = _whole(e.get("pool_tos"), "elections.pool_tos", 1)
-    if pool_tos < 2 * unit:
-        raise TestnetError("elections.pool_tos must hold two stakes of elections.stake_tos")
+    # Staged funding (owner decision 68): onboarding sends one stake (pool_tos, a
+    # unit and the pool's headroom); the second unit goes out only once election
+    # 1's result is final, so no owner can field a second pool in election 1.
+    if not unit <= pool_tos < 2 * unit:
+        raise TestnetError(
+            "elections.pool_tos must hold one stake of elections.stake_tos and less than "
+            "two: the second unit is funded only after election 1 (second_unit_tos)"
+        )
+    second = _whole(e.get("second_unit_tos"), "elections.second_unit_tos", 1)
+    if second != unit:
+        raise TestnetError(
+            f"elections.second_unit_tos {second} must be elections.stake_tos {unit}: the "
+            "second unit is the stake for the overlapping second election"
+        )
     reserve = _whole(e.get("pool_owner_reserve_tos"), "elections.pool_owner_reserve_tos")
     deploy = _whole(e.get("pool_deploy_tos"), "elections.pool_deploy_tos", 1)
     operator = _whole(e.get("operator_funding_tos"), "elections.operator_funding_tos", 1)
@@ -806,19 +819,21 @@ def _plan_for(
     external,
 ) -> dict[str, Any]:
     team = limits["validators"]
-    # Every pool, team or external, holds two unit stakes (the first and the
-    # overlapping second election) in pool_tos. Every pool owner may deploy its
-    # own pool (onboard --no-host), so each owner gets the deployment on top of
-    # its reserve: what it keeps for a withdrawal is then the reserve however the
-    # pool was deployed.
+    # Every pool, team or external, gets one stake at onboarding (pool_tos: a unit
+    # and the pool's headroom) and its second unit, the stake for the overlapping
+    # second election, only once election 1's result is final (staged funding,
+    # owner decision 68: in election 1 no owner can fund a second pool). Every
+    # pool owner may deploy its own pool (onboard --no-host), so each owner gets
+    # the deployment on top of its reserve: what it keeps for a withdrawal is then
+    # the reserve however the pool was deployed.
     owner = pool_tos + reserve + deploy
     pools = team + external
-    # fund-op- and fund-owner- for every pool, and the sweep.
-    transfers = 2 * pools + 1
+    # fund-op-, fund-owner- and fund-second- for every pool, and the sweep.
+    transfers = 3 * pools + 1
     fees = -(-transfers * transfer_fee // NANOTOS)
     # The margin covers a retried funding transfer or a fee rise; both are per pool.
     margin_total = margin * pools
-    bootstrap = pools * (operator + owner) + margin_total + fees
+    bootstrap = pools * (operator + owner + unit) + margin_total + fees
     # `factor` is (team max factor, external max factor, the Elector's credit
     # surplus over the stake amount).
     team_factor, external_factor, surplus = factor
@@ -889,6 +904,8 @@ def _plan_for(
         "unit_stake_tos": unit,
         "pool_principal_tos": pool_tos,
         "owner_funding_tos": owner,
+        "second_unit_tos": unit,
+        "second_unit_after": "election 1's result is final (testnet-elections.py second-unit)",
         "operator_funding_tos": operator,
         "bootstrap_transfers": transfers,
         "bootstrap_transfer_fees_tos": fees,
@@ -953,8 +970,10 @@ def _partial_election(team_members, external_members, limits) -> dict[str, Any]:
 
 def pool_amounts(profile: dict[str, Any], team: bool) -> dict[str, int]:
     """One pool's onboarding amounts in nanotos: {"stake", "principal", "owner_funding",
-    "operator_funding", "deploy"}, and "max_factor", the decimal its tosctl election
-    task stakes with. Every pool stakes the unit amounts; a team pool stakes with
+    "operator_funding", "deploy", "second_unit"}, and "max_factor", the decimal its
+    tosctl election task stakes with. "principal" is the first stake (and the pool's
+    headroom) sent at onboarding; "second_unit" goes out only once election 1's
+    result is final (staged funding). Every pool stakes the unit amounts; a team pool stakes with
     elections.max_factor and only once the ceremony's plan is set (the genesis set
     exists only then), an external pool with tosctl's default and without a plan."""
     e = profile["elections"]
@@ -971,6 +990,7 @@ def pool_amounts(profile: dict[str, Any], team: bool) -> dict[str, int]:
         "owner_funding": (principal + int(e["pool_owner_reserve_tos"]) + deploy) * NANOTOS,
         "operator_funding": int(e["operator_funding_tos"]) * NANOTOS,
         "deploy": deploy * NANOTOS,
+        "second_unit": int(e["second_unit_tos"]) * NANOTOS,
         "max_factor": factor,
     }
 

@@ -90,10 +90,34 @@ def validator_set(validator_ids: list[str], since: int, until: int, weight: int 
     return lib.cell_from_bits(head, [hashmap(entries, 16)])
 
 
-def elector_data(past: list[dict]) -> lib.Cell:
-    """The Elector's data as network_check.decode_elector reads it: no open election,
-    no credits, and `past` elections, each {election_id, set (a validator_set cell),
-    members: {validator id: (stake, banned)}}."""
+def open_election(elect: dict) -> lib.Cell:
+    """The Elector's open election (elector-code.fc pack_elect): {election_id,
+    participants: {sending account hex: stake nanotos}, finished: bool}. Each member
+    value starts with its stake, as the Elector stores it, then time, max factor,
+    key id and ADNL address (the public key reference is left out here)."""
+    members = {
+        int(account, 16): (
+            coins_bits(stake) + bits(1000, 32) + bits(1 << 16, 32) + bits(0, 256) + bits(0, 256),
+            [],
+        )
+        for account, stake in elect.get("participants", {}).items()
+    }
+    value = bits(elect["election_id"], 32) + bits(elect["election_id"] - 7200, 32)
+    value += coins_bits(10_000 * 10**9) + coins_bits(sum(elect.get("participants", {}).values()))
+    refs = []
+    if members:
+        value += "1"
+        refs.append(hashmap(members, 256))
+    else:
+        value += "0"
+    value += "0" + ("1" if elect.get("finished") else "0")
+    return lib.cell_from_bits(value, refs)
+
+
+def elector_data(past: list[dict], elect: dict | None = None) -> lib.Cell:
+    """The Elector's data as network_check.decode_elector reads it: the open election
+    `elect` if given (open_election), no credits, and `past` elections, each
+    {election_id, set (a validator_set cell), members: {validator id: (stake, banned)}}."""
     elections = {}
     for election in past:
         members = {
@@ -113,8 +137,8 @@ def elector_data(past: list[dict]) -> lib.Cell:
             value += "0"
         value += coins_bits(sum(s for s, _ in election["members"].values())) + coins_bits(0) + "0"
         elections[election["election_id"]] = (value, refs)
-    head = "0" + "0"
-    refs = []
+    head = ("1" if elect else "0") + "0"
+    refs = [open_election(elect)] if elect else []
     if elections:
         head += "1"
         refs.append(hashmap(elections, 32))

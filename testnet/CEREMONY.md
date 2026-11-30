@@ -123,6 +123,20 @@ A cartel is bounded by its seat count: with 21 validators, 8 can halt the
 network (the stall above), but finalizing needs 14. `election_plan` refuses any
 other `max_stake_tos`.
 
+**Staged funding and the decentralization assumption (owner decision 68).** On
+equal stakes the Elector takes the earliest submissions, so seats, not stake,
+are what a group can gather. Onboarding therefore funds each pool with **one**
+stake (`pool_tos`, 10,008 TOS: a unit and the pool's headroom); the second unit
+(`second_unit_tos`, 10,002), which every pool needs from election 2 on, is sent
+only after election 1's result is final (`testnet-elections.py second-unit`,
+section 8.1). With both units up front, 7 colluding owners could each field a
+second pool in election 1 and hold 14 of 21 seats, enough to finalize alone.
+**The test assumes fewer than 7 of the 20 owners collude; with staged funding,
+election 1 cannot be captured by funding alone.** Every election is also
+checked against the seat registry before it closes (`participants`, under
+Liveness below). The bootstrap wallet still holds both units for every pool, so
+its total is unchanged; it makes one more transfer per pool.
+
 The election limits are genesis values (`genesis.validator_num`,
 `genesis.stake_limits`): ConfigParam 16 is 21 / 21 / 1 (an election the team's
 one pool alone stands in concludes), and ConfigParam 17 is 10,000 / **10,003** /
@@ -692,6 +706,24 @@ closes without it, record it: the set then runs on the external validators
 alone, and the team pool stands again in the next election.
 No monitor raises this today (see [Known limits](#known-limits)).
 
+**Seat registry check, every election.** In the same window, before it closes,
+list every participant of the open election against the registered seats
+(`genesis-records.json`: the team pool and every seated external pool):
+
+```bash
+python3 /opt/tos-testnet/scripts/testnet-elections.py participants "${C[@]}"
+```
+
+(`C` is the common argument list of section 8.1.) It reads the Elector on both
+validators and exits 0 when every participant is a registered seat, and 1 when
+any is flagged (`"status": "FLAG"`, `flagged` lists the pools) or no election is
+open. It also lists registered seats that have not staked. A flag cannot be
+blocked on chain: the Elector accepts any stake that meets its limits. The
+coordinator announces it at once in the official channel (the unregistered
+pool, its stake, the election), records it in the decision log, and rechecks
+before the window closes; an unregistered pool that is elected is part of what
+the test measures, and no reward follows from it.
+
 **An election that does not conclude is a stall at its close, not at the
 handover.** If no ConfigParam 36 (the next set) appears when the window closes,
 at H + 22 h for a handover due at H + 24 h, the election failed (too few stakes,
@@ -745,9 +777,11 @@ and a stake is held 6 h after its term ends. The genesis set is valid for
 Every registered validator, the team's one and each external one, must be
 onboarded (operator wallets and pool owners funded, pools deployed and holding
 the principal) before its first window closes, and stakes through overlapping
-elections (Production-Node.md section 9). A pool holds two stakes: the one
-frozen for the current term (until the term ends plus 6 h) and the one in the
-next election. The stake placed for a term starting at S returns at S + 30 h,
+elections (Production-Node.md section 9). From election 2 on a pool holds two
+stakes: the one frozen for the current term (until the term ends plus 6 h) and
+the one in the next election. Onboarding funds the first; the second unit is
+sent after election 1's result is final and before election 2 opens (T + 22 h
+to T + 36 h; `second-unit`, section 8.1). The stake placed for a term starting at S returns at S + 30 h,
 before the election after next opens at S + 36 h, so two are enough;
 `testnet_lib.validator_schedule` refuses any schedule where
 `stake_held_for + elections_start_before` exceeds `elected_for`. A rehearsal of
@@ -838,10 +872,23 @@ and runs nothing on the host. The operator runs the host-side steps
 | 1b | | `fund-owner-<name>`, `activate-owner-<name>` | the owner's credit settled |
 | 1c | | `deploy-pool-<name>` (kind `owner-deploy-pool`): `pool_deploy_tos` with the pool's StateInit, from the owner | the owner active on both validators, and keeping the principal, both fees and a withdrawal message |
 | 1d | | `principal-<name>`: `pool_tos` from the owner | the pool active with the pinned code and the two roles |
-| 2 | Coordinator | exits with status 3 and prints the operator's command; sends it, the pool and the owner through the agreed channel | the pool holds two stakes above its reserve |
-| 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, two stakes in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
+| 2 | Coordinator | exits with status 3 and prints the operator's command; sends it, the pool and the owner through the agreed channel | the pool holds a stake above its reserve |
+| 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, a stake in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
 | 4 | Operator | sends the printed JSON summary | (informational: the coordinator decides from the chain) |
-| 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and two stakes unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
+| 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and stake unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
+| 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded pool, team and external | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
+
+**The second unit, `second-unit`.** Staged funding (owner decision 68):
+
+```bash
+python3 /opt/tos-testnet/scripts/testnet-elections.py second-unit --name node-1 "${C[@]}"
+```
+
+Run it for every onboarded pool once election 1 closes with a result. It is
+refused before then, and before the pool's `principal-` is settled; a rerun
+sends nothing. A pool without its second unit by election 2's close (T + 46 h)
+misses election 2: its first stake is frozen until T + 54 h. A coordinator delay
+that costs a pool an election is exception X2. The sweep waits for both operations of every pool it keeps.
 
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
@@ -907,8 +954,8 @@ steps, in order:
 2. it funds the pool's **owner** with the principal, a reserve and the deployment
    (the pool's principal + `pool_owner_reserve_tos` + `pool_deploy_tos`) and
    activates it; the owner's key stays on the coordinator (below). The principal
-   is two stakes and the pool's headroom: `pool_tos` for one unit, and for a team
-   pool `pool_tos` + 2 x (team stake - `stake_tos`);
+   is one stake and the pool's headroom (`pool_tos`); the second unit follows
+   election 1 (`second-unit`, above);
 3. it deploys the pool with 2 TOS from the operator wallet;
 4. it configures the pool and the binding in tosctl on the host
    (`config pool add --address --owner`, `config bind add --pool`);

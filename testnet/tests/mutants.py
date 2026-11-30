@@ -953,10 +953,34 @@ M = [
         "    if False:",
     ),
     (
-        "E21 a pool short of two stakes is ready",
+        "E21 a pool short of its first stake is ready",
         EL,
-        "    if available < 2 * stake_nanotos:",
+        "    if available < stake_nanotos:",
         "    if False:",
+    ),
+    (
+        "E22 the second unit goes out before election 1 is final",
+        EL,
+        "        if not first_election_final(state):\n",
+        "        if False:\n",
+    ),
+    (
+        "E23 a participant outside the seat registry is not flagged",
+        EL,
+        '    flagged = [r["pool"] for r in rows if not r["registered"]]\n',
+        "    flagged = []\n",
+    ),
+    (
+        "E24 the sweep does not wait for the second unit",
+        EL,
+        'ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal", "fund-second", "principal2")',
+        'ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal")',
+    ),
+    (
+        "E25 onboarding funds two stakes up front",
+        LIB,
+        "    if not unit <= pool_tos < 2 * unit:\n",
+        "    if not unit <= pool_tos:\n",
     ),
     (
         "E17 the host's operator wallet not compared with the recorded one",
@@ -2420,9 +2444,9 @@ M += [
         '    if False:\n        raise lib.TestnetError(\n            f"the operator wallet',
     ),
     (
-        "NH5 hand-off before the pool holds two stakes",
+        "NH5 hand-off before the pool holds its first stake",
         EL,
-        '    pool_holds_two_stakes(operations, pool, amounts["stake"])\n',
+        '    pool_holds_a_stake(operations, pool, amounts["stake"])\n',
         "",
     ),
     (
@@ -2446,7 +2470,7 @@ M += [
     (
         "OB3 the host configures a pool without the principal",
         OPERATOR,
-        "    if pool_balance - POOL_STORAGE_NANOTOS < 2 * stake:",
+        "    if pool_balance - POOL_STORAGE_NANOTOS < stake:",
         "    if False:",
     ),
     (

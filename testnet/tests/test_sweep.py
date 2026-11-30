@@ -109,6 +109,9 @@ class Sweep:
                 ("fund-op", BOOT),
                 ("fund-owner", BOOT),
                 ("principal", owner_of(name)),
+                # Staged funding: the second unit, after election 1.
+                ("fund-second", BOOT),
+                ("principal2", owner_of(name)),
             ):
                 journal.append(
                     f"{step}-{name}", {"state": "planned", "kind": "fund", "wallet": wallet}
@@ -783,6 +786,15 @@ def test_a_funded_external_that_never_stood_refuses_until_excluded(world):
     # Later checks honor the recorded exclusion without --exclude.
     found = elections.sweep_prerequisites(world.args, world.operations)
     assert found["excluded"] == {"node-4": "host never came up"}
+
+
+@pytest.mark.parametrize("name", ["node-1", "node-4"])
+def test_the_sweep_waits_for_the_second_unit(world, name):
+    """Staged funding: a pool's second unit (fund-second-, principal2-, after
+    election 1) is part of its onboarding; the sweep refuses until it settled."""
+    forget(world, name, ("principal2",))
+    with pytest.raises(lib.TestnetError, match=f"principal2-{name} is not settled"):
+        elections.sweep_prerequisites(world.args, world.operations)
 
 
 def test_a_half_onboarded_external_can_be_excluded(world):
