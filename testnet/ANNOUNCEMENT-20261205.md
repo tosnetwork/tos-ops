@@ -41,17 +41,17 @@ If you read an earlier copy, check these changes:
 
 **Eligibility, tax and terms.** One set of rules applies to every participant in every country: the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md). It is a draft and will be final before December 5. If it and this invitation differ on any matter the policy covers, the policy wins.
 
-- **U.S. persons are not excluded.** U.S. citizens and U.S. tax residents must meet the same eligibility conditions as everyone else, and before payment they provide IRS Form W-9.
+- **U.S. persons are not excluded.** U.S. citizens and U.S. tax residents must meet the same eligibility conditions as everyone else.
 - **Who cannot take part:**
   - sanctioned persons, and people located in or resident in a country or region under country-wide or region-wide sanctions (see the policy);
   - the team's own members and contractors.
 - **Before payment:**
   - identity verification, which enforces one reward per person and sanctions screening;
-  - tax documentation, for example Form W-9 or W-8BEN;
+  - a tax form, only where the law that applies to the paying entity requires one;
   - a mainnet address you control.
 
   These are collected only after mainnet launch, through an announced channel. Nobody will ever ask you for a key, a seed or a payment.
-- **Tax is your responsibility.** Many tax authorities, the U.S. IRS among them, treat tokens received for services as income at their market value when received. The paying entity may report payments to tax authorities and withhold tax where the law requires. Nothing here is legal or tax advice.
+- **Tax is your responsibility.** The campaign is open worldwide, and at this stage TOS has no market price and no value in any fiat currency. Each participant, individual or organization, reports the reward under the law of its own country or region. Many tax authorities, the U.S. IRS among them, treat tokens received for services as income at their market value when received. The paying entity may report payments to tax authorities and withhold tax where the law requires. Nothing here is legal or tax advice.
 - **No legal conclusion yet.** No conclusion has been reached that the reward complies with the law of any particular jurisdiction. The token's classification, the reward source, the paying entity and the services terms are not yet settled, and the policy may change for a jurisdiction where the law requires it.
 - **Changes to the campaign.** The team may change or cancel this campaign before December 5 by announcing it in the official channels. After that, the team changes the published rules only to correct errors or where the law requires it, and every change is announced. A change that reduces your reward or adds conditions applies only if the law requires it; if you do not accept it you may withdraw and are paid pro rata for your verified test days.
 
