@@ -18,8 +18,9 @@ WHAT IT DOES, STEP BY STEP
      sha256-backend line is a WARN until you build) and removes every IPv4
      address from the result.
   5. Scans every file for private material and refuses to package on a hit.
-  6. Writes apply-<label>.tar (fixed order, time stamps and owners: the same
-     answers on the same host give the same file) and prints its sha256.
+  6. Writes apply-<label>.tar (fixed order, time stamps and owners, so it is
+     reproducible apart from live measurements such as free disk and the NTP
+     offset) and prints its sha256.
 
 WHAT IT ASKS (answers.json)
   discord_handle        your Discord handle: how the coordinator reaches you
@@ -45,11 +46,16 @@ WHAT IS COLLECTED, AND WHY (the complete list: APPLY_FILES below)
   host.json             detected hardware: OS and version, architecture, vCPU
                         count, CPU model, RAM (GB) and OS-visible memory (GiB),
                         disk rotational flag and type, free disk on /var/lib
-                        (GiB), public IPv4 yes/no (never the address), the CPU's
-                        SHA-256 flags and whether they are all present, and a
-                        host fingerprint (a SHA-256 of /etc/machine-id with a
-                        fixed prefix: it shows two applications came from one
-                        host without revealing the id)
+                        (GiB, rounded as the preflight rounds it), public IPv4:
+                        yes (on an interface), forwarding or no (your answer
+                        when none is on an interface), or unknown, never the
+                        address; the CPU's SHA-256 flags and whether they are
+                        all present, and a host fingerprint (a SHA-256 of
+                        /etc/machine-id with a fixed prefix: the coordinator
+                        sees when two applications share a machine id, without
+                        the id itself; cloned images can share one, so it is
+                        only a hint for the coordinator and never shown to
+                        anyone else)
   preflight.json        the pre-build preflight result: PASS/WARN/FAIL and its
                         detail per check, with every IPv4 address removed
   These decide your seat: the hardware requirement first, then the time the
@@ -64,7 +70,10 @@ WHAT IS NEVER COLLECTED
       the coordinator's intake refuses any other name, a directory or a link;
     - the same private-material scan as the December 3 bundle (secret words,
       PEM private keys, a seed-phrase-like run of words), plus a refusal of
-      any IPv4 address anywhere in the package;
+      any dotted IPv4 address anywhere in the package. The scan is a
+      best-effort safety net over free text, not a proof: the allowlist and
+      the fixed file contents are the real guarantee, and your own look at
+      the tar is the last check;
     - you can inspect the tar before sending it:
         tar -tvf apply-<label>.tar                 # list the files
         tar -xOf apply-<label>.tar host.json       # print one file
@@ -91,7 +100,6 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import json
 import re
 import zoneinfo
 from typing import Any, Callable
@@ -301,7 +309,8 @@ def detect_host(facts: dict[str, str], rotational: str, machine_id: bytes, nat_a
         "ram_visible_gib": round(mem_kib / 2**20, 1),
         "disk_rotational": "1" in rota if rota else None,
         "disk_type": disk_type,
-        "disk_free_gib": int(disk_kib // 2**20),
+        # Rounded as the preflight's disk line rounds it, so the two always agree.
+        "disk_free_gib": int(f"{disk_kib / 2**20:.0f}"),
         "public_ipv4": ipv4,
         "sha256_flags": sorted(f for f in wanted if f in flags),
         "sha256_accel": bool(wanted) and all(f in flags for f in wanted),
@@ -353,8 +362,65 @@ def pack(answers: dict, host: dict, preflight: list[dict], network: str) -> byte
     return tb.pack_files(APPLY_FILES, files)
 
 
-def unpack(data: bytes) -> dict[str, Any]:
-    """Read an application package in memory; refuse anything outside the allowlist."""
+PUBLIC_IPV4_VALUES = ("yes", "no", "forwarding", "unknown")
+DISK_TYPES = ("ssd", "unknown")
+NUMBER = (int, float)
+# host.json: exactly these keys, each of these types (bool is checked apart from int).
+HOST_SCHEMA = {
+    "os": str,
+    "arch": str,
+    "vcpus": int,
+    "cpu_model": str,
+    "ram_gb": NUMBER,
+    "ram_visible_gib": NUMBER,
+    "disk_rotational": (bool, type(None)),
+    "disk_type": str,
+    "disk_free_gib": int,
+    "public_ipv4": str,
+    "sha256_flags": list,
+    "sha256_accel": bool,
+    "host_fingerprint": str,
+}
+PREFLIGHT_STATUSES = ("PASS", "WARN", "WAIVED", "FAIL")
+
+
+def check_host(host: Any) -> dict:
+    """host.json held to its exact keys, types and values."""
+    if not isinstance(host, dict) or sorted(host) != sorted(HOST_SCHEMA):
+        raise tb.BundleRefused(f"{HOST} must hold exactly the keys {sorted(HOST_SCHEMA)}")
+    for key, kind in HOST_SCHEMA.items():
+        value = host[key]
+        boolean = isinstance(value, bool)
+        if not isinstance(value, kind) or (boolean and kind in (int, NUMBER)):
+            raise tb.BundleRefused(f"{HOST}: {key} has the wrong type")
+    if host["public_ipv4"] not in PUBLIC_IPV4_VALUES or host["disk_type"] not in DISK_TYPES:
+        raise tb.BundleRefused(f"{HOST}: public_ipv4 or disk_type has an unknown value")
+    if not all(isinstance(f, str) for f in host["sha256_flags"]):
+        raise tb.BundleRefused(f"{HOST}: sha256_flags must be a list of strings")
+    if not tb.HEX64.fullmatch(host["host_fingerprint"]):
+        raise tb.BundleRefused(f"{HOST}: host_fingerprint must be 64 lower-case hex digits")
+    if host["vcpus"] < 0 or host["disk_free_gib"] < 0 or host["ram_gb"] < 0:
+        raise tb.BundleRefused(f"{HOST}: a negative amount")
+    return host
+
+
+def check_preflight(results: Any) -> list:
+    """preflight.json: a list of {check, status, detail} strings."""
+    if not isinstance(results, list):
+        raise tb.BundleRefused(f"{PREFLIGHT} must be a list")
+    for r in results:
+        if (
+            not isinstance(r, dict)
+            or sorted(r) != ["check", "detail", "status"]
+            or not all(isinstance(v, str) for v in r.values())
+            or r["status"] not in PREFLIGHT_STATUSES
+        ):
+            raise tb.BundleRefused(f"{PREFLIGHT}: each entry is {{check, status, detail}} strings")
+    return results
+
+
+def unpack(data: bytes, network: str | None = None) -> dict[str, Any]:
+    """Read an application package in memory; refuse anything outside the allowlist or schema."""
     files = tb.read_tar(data)
     extra = sorted(set(files) - set(APPLY_FILES))
     missing = sorted(set(APPLY_FILES) - set(files))
@@ -362,20 +428,21 @@ def unpack(data: bytes) -> dict[str, Any]:
         raise tb.BundleRefused(
             f"an application holds exactly {list(APPLY_FILES)}; unexpected {extra}, missing {missing}"
         )
-    try:
-        meta = json.loads(files[MANIFEST])
-    except ValueError as exc:
-        raise tb.BundleRefused(f"{MANIFEST} is not JSON") from exc
-    if not isinstance(meta, dict) or meta.get("format") != FORMAT:
+    meta = tb.load_json(files[MANIFEST], MANIFEST)
+    if not isinstance(meta, dict) or meta.get("format") != FORMAT or meta.get("kind") != KIND:
         raise tb.BundleRefused(f"{MANIFEST} is not a {FORMAT} manifest")
-    for name in APPLY_FILES[1:]:
-        entry = (meta.get("files") or {}).get(name) or {}
-        if entry.get("sha256") != hashlib.sha256(files[name]).hexdigest():
-            raise tb.BundleRefused(f"{name} does not match its SHA-256 in {MANIFEST}")
+    if network is not None and meta.get("network") != network:
+        raise tb.BundleRefused(f"{MANIFEST} is for network {meta.get('network')!r}, not {network}")
+    tb.check_manifest_files(meta, files)
     scan_application(files)
-    parsed = {name: json.loads(files[name]) for name in APPLY_FILES}
-    parsed[ANSWERS] = check_answers(parsed[ANSWERS])
-    if parsed[MANIFEST].get("operator_label") != parsed[ANSWERS]["operator_label"]:
+    parsed = {name: tb.load_json(files[name], name) for name in APPLY_FILES}
+    try:
+        parsed[ANSWERS] = check_answers(parsed[ANSWERS])
+    except lib.TestnetError as exc:
+        raise tb.BundleRefused(str(exc)) from exc
+    parsed[HOST] = check_host(parsed[HOST])
+    parsed[PREFLIGHT] = check_preflight(parsed[PREFLIGHT])
+    if meta.get("operator_label") != parsed[ANSWERS]["operator_label"]:
         raise tb.BundleRefused("the manifest and answers.json name different operator labels")
     return parsed
 
@@ -452,8 +519,16 @@ Your coordinator is {coordinator}. {NOBODY_ASKS}
 """
 
 
+def notice_reason(item: str) -> str:
+    """A failed item as the applicant may read it: never another row's name."""
+    if item.startswith("same operator as"):
+        return "another application of yours is the one judged (your latest before the deadline)"
+    return item
+
+
 def ineligible_notice(entry: dict, coordinator: str) -> str:
-    reasons = "\n".join(f" - {item}" for item in entry.get("failed") or []) or " - <reason>"
+    items = [notice_reason(item) for item in entry.get("failed") or []]
+    reasons = "\n".join(f" - {item}" for item in items) or " - <reason>"
     return f"""Subject: TOS public testnet (December 5, 2026): your application does not meet the requirement
 
 Hello {entry["name"]},

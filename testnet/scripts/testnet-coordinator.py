@@ -15,7 +15,8 @@ FOR APPLICANTS AND OPERATORS: what happens to the files you send
     1. apply-file stamps each application package with the time it reached the
        coordinator (your machine's clock is not used) and files it privately.
     2. intake-apply checks every package, groups packages of one Discord handle
-       or one host (identical host fingerprint), runs seat-selection.py on them
+       (identical host fingerprints under different handles are only listed
+       for the coordinator, never merged or told), runs seat-selection.py on them
        (hardware first, then receipt time; the latest package before the
        deadline counts), creates each seat's pool owner (roster) and writes one
        notification per applicant: seat (with your node name, operator label
@@ -82,8 +83,12 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       for Dec 3, accepted/<node>.json and intake.json (E and the accepted
       records). --register records the accepted pools in the ceremony through
       `testnet-elections.py pool` (run it once, when the records close). A
-      release with no team reference is compared among its bundles. Exit 1
-      unless every seat is accepted.
+      release with no team reference is compared among its bundles; a lone
+      bundle of such a release is `unverified` (not accepted, no reply: add a
+      reference and rerun). BUILD-INFO's Ubuntu release must be the one the
+      bundle's preflight os check found. A malformed bundle is refused by file
+      name and the others are still checked. Exit 1 unless every seat is
+      accepted.
 
 Every output is public except main-wallet.pk, and nothing is ever overwritten:
 a ceremony that has to change an input starts again in a new directory.
@@ -372,8 +377,9 @@ def utc_now() -> str:
 
 def cmd_apply_file(args: argparse.Namespace) -> None:
     """File one received application with the coordinator's own receipt time."""
-    data = Path(args.package).read_bytes()
-    parsed = ta.unpack(data)
+    data = read_received(Path(args.package))
+    profile = lib.load_profile(args.profile)
+    parsed = ta.unpack(data, profile["network"])
     selection = seat_selection_module()
     received = selection.parse_time(args.received or utc_now(), "--received")
     stamp = selection.utc_text(received)
@@ -381,7 +387,9 @@ def cmd_apply_file(args: argparse.Namespace) -> None:
     into = lib.private_dir(Path(args.into))
     for sidecar in into.glob("*.json"):
         if json.loads(sidecar.read_text()).get("sha256") == digest:
-            raise lib.TestnetError(f"this package is already filed as {sidecar.stem}.tar")
+            # The same bytes again: its first receipt time stands.
+            print(f"already filed as {sidecar.stem}.tar; nothing changed")
+            return
     label = parsed[ta.ANSWERS]["operator_label"]
     base = f"{received.strftime('%Y%m%dT%H%M%SZ')}-{label}-{digest[:12]}"
     lib.write_new(into / f"{base}.tar", data, 0o600)
@@ -396,58 +404,63 @@ def cmd_apply_file(args: argparse.Namespace) -> None:
     )
 
 
-def application_rows(entries: list[dict]) -> tuple[list[dict], list[dict], dict]:
+MAX_RECEIVED_BYTES = tb.MAX_BUNDLE_BYTES
+
+
+def read_received(path: Path) -> bytes:
+    """A received file, refused by size before it is read."""
+    if path.stat().st_size > MAX_RECEIVED_BYTES:
+        raise lib.TestnetError(f"{path} is above {MAX_RECEIVED_BYTES} bytes; not a package")
+    return path.read_bytes()
+
+
+def application_rows(
+    entries: list[dict], deadline: datetime.datetime, parse_time
+) -> tuple[list[dict], list[dict], dict, list[list[str]]]:
     """seat-selection.py rows from filed applications, and the applicants not judged there.
 
-    Applications are grouped by Discord handle and by identical host fingerprint;
-    within a group every row but one names that one in duplicate_of, so
-    seat-selection.py judges the group's latest complete application before the
-    deadline. A group whose judged application says the applicant is not available
-    is listed as not eligible here instead.
+    Applications are grouped automatically by Discord handle only: within a handle
+    every row but one names that one in duplicate_of, so seat-selection.py judges
+    the handle's latest complete application before the deadline. Availability is
+    read from that same judged package; when it says the applicant is not
+    available, the handle is listed as not eligible here instead. Identical host
+    fingerprints under different handles are only listed for the coordinator to
+    decide (strangers on one cloned image share a machine id); they are never
+    merged and never named to anyone.
     """
     entries = sorted(entries, key=lambda e: (e["received_at"], e["sha256"]))
-    parent = list(range(len(entries)))
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for key in ("handle", "fingerprint"):
-        first: dict[str, int] = {}
-        for i, e in enumerate(entries):
-            value = e[key]
-            if value in first:
-                parent[find(i)] = find(first[value])
-            else:
-                first[value] = i
-    groups: dict[int, list[int]] = {}
-    for i in range(len(entries)):
-        groups.setdefault(find(i), []).append(i)
+    groups: dict[str, list[dict]] = {}
+    for e in entries:
+        groups.setdefault(e["handle"], []).append(e)
+    hosts: dict[str, set[str]] = {}
+    for e in entries:
+        hosts.setdefault(e["fingerprint"], set()).add(e["answers"]["discord_handle"])
+    matches = sorted(sorted(h) for h in hosts.values() if len(h) > 1)
     rows, unavailable, info = [], [], {}
     used: set[str] = set()
-    for members in sorted(groups.values()):
-        latest = entries[members[-1]]
-        if not (latest["answers"]["available_dec1_4"] and latest["answers"]["available_launch"]):
+    for _handle, members in sorted(groups.items(), key=lambda g: g[1][0]["received_at"]):
+        before = [e for e in members if parse_time(e["received_at"], "received_at") < deadline]
+        judged = (before or members)[-1]
+        if not (judged["answers"]["available_dec1_4"] and judged["answers"]["available_launch"]):
+            name = judged["answers"]["discord_handle"]
             unavailable.append(
                 {
-                    "name": latest["handle"],
-                    "registered_at": latest["received_at"],
+                    "name": name,
+                    "registered_at": judged["received_at"],
                     "failed": [
                         "not available during December 1-4 or at genesis and the first "
                         "election window (as answered)"
                     ],
                 }
             )
-            info[latest["handle"]] = latest
+            info[name] = judged
             continue
         base = None
-        for i in members:
-            e = entries[i]
-            name, n = e["handle"], 2
+        for e in members:
+            written = e["answers"]["discord_handle"]
+            name, n = written, 2
             while name.lower() in used:
-                name, n = f"{e['handle']} ({n})", n + 1
+                name, n = f"{written} ({n})", n + 1
             used.add(name.lower())
             info[name] = e
             host = e["host"]
@@ -469,33 +482,57 @@ def application_rows(entries: list[dict]) -> tuple[list[dict], list[dict], dict]
                 }
             )
             base = base or name
-    return rows, unavailable, info
+    return rows, unavailable, info, matches
+
+
+def read_filed(sidecar: Path, network: str) -> dict:
+    """One filed application, checked; any problem is a refusal naming the file."""
+    meta = json.loads(sidecar.read_text())
+    data = read_received(sidecar.parent / meta["file"])
+    if hashlib.sha256(data).hexdigest() != meta["sha256"]:
+        raise lib.TestnetError("it changed after it was filed")
+    parsed = ta.unpack(data, network)
+    return {
+        "received_at": meta["received_at"],
+        "sha256": meta["sha256"],
+        "handle": parsed[ta.ANSWERS]["discord_handle"].lower(),
+        "label": parsed[ta.ANSWERS]["operator_label"],
+        "fingerprint": parsed[ta.HOST]["host_fingerprint"],
+        "answers": parsed[ta.ANSWERS],
+        "host": parsed[ta.HOST],
+    }
 
 
 def cmd_intake_apply(args: argparse.Namespace) -> int:
     selection = seat_selection_module()
-    entries = []
+    network = lib.load_profile(args.profile)["network"]
+    entries, refused = [], []
     for sidecar in sorted(Path(args.applications).glob("*.json")):
-        meta = json.loads(sidecar.read_text())
-        data = (sidecar.parent / meta["file"]).read_bytes()
-        if hashlib.sha256(data).hexdigest() != meta["sha256"]:
-            raise lib.TestnetError(f"{meta['file']} changed after it was filed")
-        parsed = ta.unpack(data)
-        entries.append(
-            {
-                "received_at": meta["received_at"],
-                "sha256": meta["sha256"],
-                "handle": parsed[ta.ANSWERS]["discord_handle"].lower(),
-                "label": parsed[ta.ANSWERS]["operator_label"],
-                "fingerprint": parsed[ta.HOST]["host_fingerprint"],
-                "answers": parsed[ta.ANSWERS],
-                "host": parsed[ta.HOST],
-            }
-        )
+        try:
+            entries.append(read_filed(sidecar, network))
+        except (
+            lib.TestnetError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            RecursionError,
+        ) as exc:
+            # One malformed package is refused by name; the others are still judged.
+            refused.append(f"{sidecar.stem}.tar: refused ({type(exc).__name__}: {str(exc)[:200]})")
+    for line in refused:
+        print(line)
     if not entries:
-        raise lib.TestnetError(f"no filed applications in {args.applications}")
-    rows, unavailable, info = application_rows(entries)
+        raise lib.TestnetError(f"no readable filed applications in {args.applications}")
+    deadline = selection.parse_time(args.deadline, "--deadline")
+    rows, unavailable, info, matches = application_rows(entries, deadline, selection.parse_time)
     out = lib.empty_dir(args.out)
+    lib.write_new(out / "refused.txt", "".join(f"{r}\n" for r in refused).encode(), 0o600)
+    lines = [f"same host fingerprint: {', '.join(m)}" for m in matches]
+    lib.write_new(out / "host-matches.txt", "".join(f"{x}\n" for x in lines).encode(), 0o600)
+    for line in lines:
+        print(f"{line} (decide yourself whether they are one operator; never tell them)")
     with open(out / "applicants.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=selection.COLUMNS)
         writer.writeheader()
@@ -504,12 +541,14 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         result = selection.select(
             selection.read_applicants(out / "applicants.csv"),
             args.seats,
-            selection.parse_time(args.deadline, "--deadline"),
+            deadline,
             args.min_disk_free_gib,
         )
     except selection.SelectionError as exc:
         raise lib.TestnetError(str(exc)) from exc
     result["ineligible"] += unavailable
+    result["host_fingerprint_matches"] = matches
+    result["refused_packages"] = refused
     lib.write_new_json(out / "seats.json", result, 0o600)
     lib.write_new(out / "selection.txt", (selection.render(result) + "\n").encode(), 0o600)
     print(selection.render(result))
@@ -568,9 +607,9 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         text = ta.ineligible_notice(dict(applicant, name=who), args.coordinator)
         lib.write_new(notices / f"not-eligible-{ta.file_name(who)}.txt", text.encode(), 0o600)
     print(
-        f"wrote {out}: applicants.csv, seats.json, selection.txt, labels.json"
-        f"{', roster.json' if nodes else ''} and notifications/ (personal data: keep it outside "
-        "the repository)"
+        f"wrote {out}: applicants.csv, seats.json, selection.txt, labels.json, refused.txt, "
+        f"host-matches.txt{', roster.json' if nodes else ''} and notifications/ (personal data: "
+        "keep it outside the repository)"
     )
     return 0 if result["recruitment_gate"]["passes"] else 1
 

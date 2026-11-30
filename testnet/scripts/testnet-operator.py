@@ -59,7 +59,8 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
   the coordinator's intake refuses any other name), by the private-material
   scan (secret words, PEM private keys, a seed-phrase-like run of words, and
   this host's actual consensus seed and vault master key in hex and base64:
-  a hit refuses to package), and by you: inspect the tar before sending it,
+  a hit refuses to package; a best-effort net over free text, not a proof),
+  and by you: inspect the tar before sending it,
     tar -tvf bundle-<NODE_NAME>.tar
     tar -xOf bundle-<NODE_NAME>.tar record.json
 
@@ -91,11 +92,13 @@ FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
   preflight.py's read-only facts script and the disk's rotational flag; judges
   them with the preflight floors (pre-build) and removes every IPv4 address;
   scans for private material and any IPv4 address; writes apply-<label>.tar
-  (deterministic) and prints its sha256.
+  (reproducible apart from live measurements such as free disk and the NTP
+  offset) and prints its sha256.
   Collected (testnet_apply.APPLY_FILES): manifest.json, answers.json (your
   answers), host.json (OS, architecture, vCPUs, CPU model, RAM and visible
-  memory, disk type and free GiB, public IPv4 yes/no, SHA-256 flags, a hashed
-  host fingerprint), preflight.json (pre-build result without addresses).
+  memory, disk type and free GiB, public IPv4 yes/forwarding/no/unknown but
+  never the address, SHA-256 flags, a hashed host fingerprint),
+  preflight.json (pre-build result without addresses).
   Never collected: no IP address, no wallet, no key, no seed or mnemonic, no
   vault credential, no password, no shell history, no environment variables,
   no other file, and no real name, e-mail address or ID document.
@@ -751,6 +754,8 @@ def release_digests(release: Path, names) -> dict[str, str]:
 def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
     """Write the bundle atomically; the same inputs always give the same bytes."""
     out_dir = Path(out_dir)
+    if not out_dir.is_dir():
+        raise lib.TestnetError(f"--out-dir {out_dir} is not a directory; create it first")
     target = out_dir / filename
     digest = hashlib.sha256(data).hexdigest()
     if target.is_symlink():
@@ -824,7 +829,12 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
     checkout = Path(args.ops_checkout)
     head = git(checkout, "rev-parse", "HEAD")
     changed = git(
-        checkout, "diff", "--name-only", args.prep_revision, args.final_revision, "--", "testnet"
+        # The whole repository: only testnet/network/profile.json and Markdown may change.
+        checkout,
+        "diff",
+        "--name-only",
+        args.prep_revision,
+        args.final_revision,
     ).splitlines()
     data = tb.build_final(
         profile=profile,

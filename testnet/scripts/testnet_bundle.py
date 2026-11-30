@@ -76,7 +76,9 @@ WHAT IS NEVER COLLECTED
       key, password or a PEM private key block; a run of 12 or more short
       lower-case words (a seed phrase); and the actual bytes of this host's
       consensus seed and vault master key, in hex and base64. A hit refuses to
-      package and names the file;
+      package and names the file. This scan is a best-effort safety net over
+      free text, not a proof: the allowlist and the fixed file contents are
+      the guarantee;
     - you can inspect the tar before sending it:
         tar -tvf bundle-<node>.tar                  # list the files
         tar -xOf bundle-<node>.tar record.json      # print one file
@@ -278,17 +280,29 @@ def preflight_problems(
         problems.append(f"the preflight report is for network {report.get('network')!r}")
     if report.get("name") != node:
         problems.append(f"the preflight report names node {report.get('name')!r}, not {node}")
-    if "validator" not in (report.get("roles") or []):
+    roles = report.get("roles")
+    if not isinstance(roles, list) or "validator" not in roles:
         problems.append("the preflight report was not run with --role validator")
     floor = profile["host_requirements"]["roles"]["validator"]["min_disk_free_gib"]
-    reported = (report.get("floor") or {}).get("min_disk_free_gib")
-    if not isinstance(reported, int) or (reported != floor if exact_floor else reported < floor):
+    floors = report.get("floor")
+    reported = floors.get("min_disk_free_gib") if isinstance(floors, dict) else None
+    if (
+        not isinstance(reported, int)
+        or isinstance(reported, bool)
+        or (reported != floor if exact_floor else reported < floor)
+    ):
         problems.append(
             f"the preflight report's disk floor is {reported} GiB, not the profile's "
             f"{floor} GiB: run it with the installed tos-ops bundle"
         )
-    results = report.get("results") if isinstance(report.get("results"), list) else []
-    status = {r.get("check"): r.get("status") for r in results if isinstance(r, dict)}
+    results = report.get("results")
+    if not isinstance(results, list) or not all(
+        isinstance(r, dict)
+        and all(isinstance(r.get(k), str) for k in ("check", "status", "detail"))
+        for r in results
+    ):
+        return problems + ["the preflight report's results are not preflight.py results"]
+    status = {r["check"]: r["status"] for r in results}
     for r in results:
         if isinstance(r, dict) and r.get("status") == "FAIL":
             problems.append(f"preflight FAIL {r.get('check')}: {r.get('detail')}")
@@ -429,15 +443,32 @@ def read_tar(data: bytes) -> dict[str, bytes]:
     return files
 
 
+def load_json(data: bytes, what: str) -> Any:
+    """JSON from a received file; anything unreadable is a refusal, never a crash."""
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise BundleRefused(f"{what} is not readable JSON") from exc
+
+
+def check_manifest_files(meta: dict, files: dict[str, bytes]) -> None:
+    """The manifest's `files` is a dict of dicts naming every other file with its SHA-256."""
+    listed = meta.get("files")
+    if not isinstance(listed, dict) or not all(isinstance(e, dict) for e in listed.values()):
+        raise BundleRefused(f"{MANIFEST}: files must map each file name to an object")
+    if sorted(listed) != sorted(n for n in files if n != MANIFEST):
+        raise BundleRefused(f"{MANIFEST} lists other files than the package holds")
+    for name, content in files.items():
+        if name != MANIFEST and listed[name].get("sha256") != hashlib.sha256(content).hexdigest():
+            raise BundleRefused(f"{name} does not match its SHA-256 in {MANIFEST}")
+
+
 def unpack(data: bytes) -> tuple[str, dict[str, bytes]]:
     """Read a bundle in memory only: allowlisted regular files, matching its manifest."""
     files = read_tar(data)
-    try:
-        meta = json.loads(files.get(MANIFEST, b""))
-    except ValueError as exc:
-        raise BundleRefused(f"the bundle has no readable {MANIFEST}") from exc
+    meta = load_json(files.get(MANIFEST, b""), MANIFEST)
     kind = meta.get("kind") if isinstance(meta, dict) else None
-    if kind not in BUNDLE_FILES or meta.get("format") != FORMAT:
+    if not isinstance(kind, str) or kind not in BUNDLE_FILES or meta.get("format") != FORMAT:
         raise BundleRefused(f"{MANIFEST} is not a {FORMAT} manifest")
     extra = sorted(set(files) - set(BUNDLE_FILES[kind]))
     missing = sorted(set(BUNDLE_FILES[kind]) - set(files))
@@ -446,16 +477,13 @@ def unpack(data: bytes) -> tuple[str, dict[str, bytes]]:
             f"a {kind} bundle holds exactly {list(BUNDLE_FILES[kind])}; "
             f"unexpected {extra}, missing {missing}"
         )
-    listed = meta.get("files") or {}
-    for name, content in files.items():
-        if name == MANIFEST:
-            continue
-        entry = listed.get(name) or {}
-        if entry.get("sha256") != hashlib.sha256(content).hexdigest():
-            raise BundleRefused(f"{name} does not match its SHA-256 in {MANIFEST}")
-    if sorted(listed) != sorted(n for n in files if n != MANIFEST):
-        raise BundleRefused(f"{MANIFEST} lists other files than the bundle holds")
+    check_manifest_files(meta, files)
     scan_private(files)
+    for name in files:
+        if name.endswith(".json"):
+            value = load_json(files[name], name)
+            if name != PREFLIGHT and not isinstance(value, dict):
+                raise BundleRefused(f"{name} must be a JSON object")
     return kind, files
 
 
@@ -560,7 +588,11 @@ ALLOWED_FINAL_CHANGE = "testnet/network/profile.json"
 
 
 def final_change_problems(changed: list[str]) -> list[str]:
-    other = [name for name in changed if name != ALLOWED_FINAL_CHANGE and not name.endswith(".md")]
+    other = [
+        name
+        for name in changed
+        if not isinstance(name, str) or (name != ALLOWED_FINAL_CHANGE and not name.endswith(".md"))
+    ]
     if other:
         return [
             f"the final ceremony revision changes {other} besides {ALLOWED_FINAL_CHANGE} and "
@@ -608,7 +640,7 @@ def build_final(
         if value != profile_sha256:
             problems.append(
                 f"{what} has SHA-256 {value}, not the announced {profile_sha256}: copy the final "
-                "revision into /opt/tos-testnet again (packet section 3.5, step 9)"
+                "revision into /opt/tos-testnet again (packet section 3.5, step 7)"
             )
     if global_config_sha256 != announced_global_config_sha256:
         problems.append(
@@ -801,6 +833,23 @@ def check_preparation_bundle(
         facts["sums"] = parse_sums(files[SUMS].decode())
         facts["tosctl_sha256"] = ctl.get("sha256")
         facts["ubuntu"] = ubuntu_release(info)
+        # BUILD-INFO is the operator's file: its Ubuntu release must be the one the
+        # preflight found on the host, so a bundle cannot pick its own reference.
+        results = report.get("results") if isinstance(report, dict) else None
+        os_seen = [
+            r["detail"]
+            for r in (results if isinstance(results, list) else [])
+            if isinstance(r, dict) and r.get("check") == "os"
+        ]
+        if not any(re.search(rf"\b{re.escape(facts['ubuntu'])}\b", str(d)) for d in os_seen):
+            problems.append(
+                Problem(
+                    "build",
+                    f"{BUILD_INFO} says Ubuntu {facts['ubuntu']}, but the preflight's os check "
+                    f"found {os_seen[0] if os_seen else 'nothing'}",
+                    FIX_BUILD,
+                )
+            )
         for what, value in ((BUILD_INFO, info), (TOSCTL_BUILD_INFO, ctl)):
             if value.get("tos_revision") != tos_commit:
                 problems.append(
@@ -908,7 +957,14 @@ def checksum_problems(entries: list[dict], references: list[dict], tos_commit: s
             for e in group
         }
         for entry in group:
-            if len(shapes) > 1:
+            if len(group) == 1:
+                entry["unverified"] = True
+                entry["notes"].append(
+                    f"unverified: no team reference for Ubuntu {release} and no other Ubuntu "
+                    f"{release} bundle to compare with; add a reference build (`reference`) "
+                    "and run the intake again"
+                )
+            elif len(shapes) > 1:
                 entry["problems"].append(
                     Problem(
                         "checksums",
@@ -984,7 +1040,7 @@ def check_final_bundle(
         final = json.loads(files[FINAL])
     except (lib.TestnetError, ValueError) as exc:
         return problems + [Problem("final", str(exc), FIX_REBUNDLE)]
-    step9 = "Follow packet section 3.5, step 9, then run testnet-operator.py bundle --final again."
+    step9 = "Follow packet section 3.5, step 7, then run testnet-operator.py bundle --final again."
     if final.get("ops_revision") != expect["final"]:
         problems.append(
             Problem(
@@ -1027,6 +1083,28 @@ def check_final_bundle(
     return problems
 
 
+def check_one_bundle(
+    entry, data, final, roster, profile, code, tos_commit, waivers, final_expect, accepted_before
+) -> None:
+    kind, files = unpack(data)
+    expected_kind = KIND_FINAL if final else KIND_PREPARATION
+    if kind != expected_kind:
+        entry["problems"].append(
+            Problem("bundle", f"this is a {kind} bundle, not a {expected_kind} one", FIX_REBUNDLE)
+        )
+        return
+    node = entry["node"]
+    if final:
+        accepted = (accepted_before or {}).get(node)
+        entry["problems"] += check_final_bundle(node, files, accepted, final_expect)
+    else:
+        problems, facts = check_preparation_bundle(
+            node, files, roster.get(node), profile, code, tos_commit, waivers
+        )
+        entry["problems"] += problems
+        entry["facts"] = facts
+
+
 def run_intake(
     bundle_dir: Path,
     roster: dict[str, dict],
@@ -1052,18 +1130,35 @@ def run_intake(
                 f"{'-final' if final else ''}.tar, named after the seat that sent it"
             )
         node = named.group(1)
-        data = path.read_bytes()
         entry = {
             "node": node,
             "file": path.name,
-            "sha256": hashlib.sha256(data).hexdigest(),
+            "sha256": None,
             "problems": [],
             "notes": [],
             "facts": {},
         }
         entries.append(entry)
+        if path.stat().st_size > MAX_BUNDLE_BYTES:
+            entry["problems"].append(
+                Problem("bundle", f"{path.name} is above {MAX_BUNDLE_BYTES} bytes", FIX_REBUNDLE)
+            )
+            continue
+        data = path.read_bytes()
+        entry["sha256"] = hashlib.sha256(data).hexdigest()
         try:
-            kind, files = unpack(data)
+            check_one_bundle(
+                entry,
+                data,
+                final,
+                roster,
+                profile,
+                code,
+                tos_commit,
+                waivers,
+                final_expect,
+                accepted_before,
+            )
         except BundleRefused as exc:
             private = "private" in str(exc) or "seed" in str(exc) or "secret" in str(exc)
             entry["problems"].append(
@@ -1073,24 +1168,23 @@ def run_intake(
                     FIX_PRIVATE if private else FIX_REBUNDLE,
                 )
             )
-            continue
-        expected_kind = KIND_FINAL if final else KIND_PREPARATION
-        if kind != expected_kind:
+        except (
+            lib.TestnetError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            RecursionError,
+        ) as exc:
+            # One malformed bundle is refused by name; the others are still checked.
             entry["problems"].append(
                 Problem(
-                    "bundle", f"this is a {kind} bundle, not a {expected_kind} one", FIX_REBUNDLE
+                    "bundle",
+                    f"{path.name} could not be read ({type(exc).__name__}: {str(exc)[:200]})",
+                    FIX_REBUNDLE,
                 )
             )
-            continue
-        if final:
-            accepted = (accepted_before or {}).get(node)
-            entry["problems"] += check_final_bundle(node, files, accepted, final_expect)
-        else:
-            problems, facts = check_preparation_bundle(
-                node, files, roster.get(node), profile, code, tos_commit, waivers
-            )
-            entry["problems"] += problems
-            entry["facts"] = facts
+            entry["facts"] = {}
     if not final:
         checksum_problems(entries, references, tos_commit)
         duplicate_problems(entries)
@@ -1102,7 +1196,13 @@ def run_intake(
     )
     rows = []
     for entry in entries:
-        status = "failed" if entry["problems"] else "accepted"
+        if entry["problems"]:
+            status = "failed"
+        elif entry.get("unverified"):
+            # Nothing the operator can fix: the coordinator needs a reference or a peer.
+            status = "unverified"
+        else:
+            status = "accepted"
         reply = (
             reply_text(entry["node"], entry["sha256"], entry["problems"], reply_by, final)
             if entry["problems"]

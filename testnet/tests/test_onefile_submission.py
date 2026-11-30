@@ -141,7 +141,7 @@ def test_apply_packages_the_answers_and_detected_hardware_only(tmp_path):
     parsed = ta.unpack(data)
     host = parsed[ta.HOST]
     assert host["vcpus"] == 8 and host["public_ipv4"] == "yes" and host["sha256_accel"]
-    assert host["disk_type"] == "ssd" and host["disk_free_gib"] == 209
+    assert host["disk_type"] == "ssd" and host["disk_free_gib"] == 210  # 209.8, as preflight
     assert "1.2.3.4" not in data.decode("utf-8", "replace")
     assert all(r["check"] != "address" for r in parsed[ta.PREFLIGHT])
     assert parsed[ta.ANSWERS]["available_launch"] is True
@@ -266,6 +266,11 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
         ("dan", "dan", 8, "m3", "2026-12-01T12:00:00Z", "y"),  # same host as cat
         ("eve", "eve", 8, "m5", "2026-12-01T13:00:00Z", "n"),  # not available
         ("fay", "fay", 8, "m6", "2026-12-02T00:00:00Z", "y"),  # after the deadline
+        # Availability is read from the judged package (latest before the deadline):
+        ("dave", "dave", 8, "m7", "2026-12-01T14:00:00Z", "n"),
+        ("dave", "dave", 8, "m7", "2026-12-02T01:00:00Z", "y"),  # late: not judged
+        ("erin", "erin", 8, "m8", "2026-12-01T15:00:00Z", "y"),
+        ("erin", "erin", 8, "m8", "2026-12-02T01:00:00Z", "n"),  # late: not judged
     ]
     for i, (handle, label, cpus, machine, received, available) in enumerate(plan):
         data, host_dir = make_application(tmp_path, handle, f"{label}{i}", cpus, machine, available)
@@ -277,32 +282,183 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
             )
             == 0
         )
-    assert coordinator.main(["apply-file", str(package), "--into", str(apps)]) == 1
+    # Filing the same bytes again changes nothing and is not an error.
+    filed = sorted(apps.iterdir())
+    assert coordinator.main(["apply-file", str(package), "--into", str(apps)]) == 0
+    assert sorted(apps.iterdir()) == filed
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "2"]) == 1
+    # Exit 1: four qualified independent applicants, below the recruitment gate of five.
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "3"]) == 1
     seats = json.loads((out / "seats.json").read_text())
-    # cat and dan applied from one host: like two applications of one operator, the
-    # latest (dan) is judged and the other is not eligible.
-    assert [s["name"] for s in seats["seats"]] == ["ann (2)", "dan"]
+    # cat and dan share a machine id but are different handles: never merged.
+    assert [s["name"] for s in seats["seats"]] == ["cat", "ann (2)", "dan"]
+    assert [w["name"] for w in seats["waiting_list"]] == ["erin"]
+    assert seats["host_fingerprint_matches"] == [["cat", "dan"]]
+    assert (out / "host-matches.txt").read_text() == "same host fingerprint: cat, dan\n"
     failed = {a["name"]: a["failed"] for a in seats["ineligible"]}
     assert any("vCPU" in f for f in failed["bob"])
-    assert any("same operator as dan" in f for f in failed["cat"])
     assert any("same operator as ann (2)" in f for f in failed["ann"])
     assert any("not available" in f for f in failed["eve"])
+    assert any("not available" in f for f in failed["dave"])
     assert any("after the deadline" in f for f in failed["fay"])
     notices = sorted(p.name for p in (out / "notifications").iterdir())
     assert notices == [
         "not-eligible-bob.txt",
-        "not-eligible-cat.txt",
+        "not-eligible-dave.txt",
         "not-eligible-eve.txt",
         "not-eligible-fay.txt",
         "seat-ann.txt",
+        "seat-cat.txt",
         "seat-dan.txt",
+        "waiting-erin.txt",
     ]
     text = (out / "notifications" / "seat-ann.txt").read_text()
     assert text.split("\n")[2] == "Hello ann,"
     assert "2026-12-02 18:00 UTC" in text and "<pool owner address>" in text
     assert "<coordinator handle>" in text
+    # No notice names another applicant.
+    handles = {"ann", "bob", "cat", "dan", "eve", "fay", "dave", "erin"}
+    for path in (out / "notifications").iterdir():
+        own = path.stem.split("-")[-1]
+        body = path.read_text()
+        assert not [h for h in handles - {own} if re.search(rf"\b{h}\b", body)], path.name
+
+
+def test_intake_apply_refuses_a_malformed_package_by_name_and_judges_the_rest(tmp_path):
+    apps = tmp_path / "apps"
+    data, host_dir = make_application(tmp_path, "ann", "ann")
+    (host_dir / "a.tar").write_bytes(data)
+    assert coordinator.main(["apply-file", str(host_dir / "a.tar"), "--into", str(apps)]) == 0
+    files = tb.read_tar(data)
+    files[ta.HOST] = b"{}"
+    meta = json.loads(files[ta.MANIFEST])
+    meta["files"][ta.HOST]["sha256"] = hashlib.sha256(b"{}").hexdigest()
+    files[ta.MANIFEST] = tb.json_bytes(meta)
+    bad = tb.pack_files(ta.APPLY_FILES, files)
+    with pytest.raises(tb.BundleRefused, match="exactly the keys"):
+        ta.unpack(bad)
+    # A malformed package that got filed anyway (an older tool) is refused by name.
+    (apps / "z-bad.tar").write_bytes(bad)
+    sidecar = {
+        "received_at": "2026-12-01T10:00:00Z",
+        "sha256": hashlib.sha256(bad).hexdigest(),
+        "file": "z-bad.tar",
+    }
+    (apps / "z-bad.json").write_text(json.dumps(sidecar))
+    out = tmp_path / "out"
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "2"])
+    assert "z-bad.tar: refused" in (out / "refused.txt").read_text()
+    assert [s["name"] for s in json.loads((out / "seats.json").read_text())["seats"]] == ["ann"]
+
+
+def tar_of(files: dict, symlink: str | None = None) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        if symlink:
+            info = tarfile.TarInfo(symlink)
+            info.type, info.linkname = tarfile.SYMTYPE, "/etc/shadow"
+            tar.addfile(info)
+    return out.getvalue()
+
+
+def app_with_host(host: bytes) -> bytes:
+    answers = tb.json_bytes(ta.check_answers(ANSWERS))
+    files = {ta.ANSWERS: answers, ta.HOST: host, ta.PREFLIGHT: b"[]"}
+    files[ta.MANIFEST] = tb.json_bytes(
+        {
+            "format": ta.FORMAT,
+            "kind": ta.KIND,
+            "operator_label": "node-one",
+            "network": "tos-public-testnet",
+            "files": {n: {"sha256": hashlib.sha256(d).hexdigest()} for n, d in files.items()},
+        }
+    )
+    return tar_of(files)
+
+
+DEEP = b"[" * 100000 + b"]" * 100000
+
+
+def manifest_of(**fields) -> bytes:
+    return json.dumps({"format": tb.FORMAT, **fields}).encode()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        tar_of(
+            {
+                "manifest.json": manifest_of(kind="final", files=["x"]),
+                "wallet-address.txt": b"a",
+                "final.json": b"{}",
+            }
+        ),
+        tar_of(
+            {
+                "manifest.json": manifest_of(
+                    kind="final", files={"wallet-address.txt": "x", "final.json": "y"}
+                ),
+                "wallet-address.txt": b"a",
+                "final.json": b"{}",
+            }
+        ),
+        tar_of({"manifest.json": manifest_of(kind=["final"])}),
+        tar_of({"manifest.json": DEEP}),
+        tar_of({}, symlink="manifest.json"),
+        tar_of({"../manifest.json": b"{}"}),
+    ],
+    ids=["files-list", "entry-string", "kind-list", "deep-json", "symlink", "traversal"],
+)
+def test_a_malformed_bundle_is_refused_not_a_crash(data):
+    with pytest.raises(tb.BundleRefused):
+        tb.unpack(data)
+
+
+def test_a_bundle_with_a_non_object_json_file_is_refused(code):
+    files = tb.read_tar(make_bundle(code))
+    files[tb.POOL] = b"[1, 2]\n"
+    meta = json.loads(files[tb.MANIFEST])
+    meta["files"][tb.POOL]["sha256"] = hashlib.sha256(files[tb.POOL]).hexdigest()
+    files[tb.MANIFEST] = tb.json_bytes(meta)
+    with pytest.raises(tb.BundleRefused, match="JSON object"):
+        tb.unpack(tb.pack_files(tb.BUNDLE_FILES["preparation"], files))
+
+
+def good_host(**change) -> bytes:
+    return json.dumps(dict(ta.detect_host(lib_facts(FACTS), "0", b"m"), **change)).encode()
+
+
+@pytest.mark.parametrize(
+    "host",
+    [b"[1]", b"{}", DEEP, good_host(vcpus="8"), good_host(public_ipv4="maybe")],
+    ids=["list", "empty", "deep", "vcpus-string", "ipv4-value"],
+)
+def test_a_malformed_application_is_refused_not_a_crash(host):
+    with pytest.raises(tb.BundleRefused):
+        ta.unpack(app_with_host(host))
+
+
+def test_an_application_for_another_network_is_refused():
+    data = app_with_host(good_host())
+    assert ta.unpack(data, "tos-public-testnet")[ta.HOST]["vcpus"] == 8
+    with pytest.raises(tb.BundleRefused, match="network"):
+        ta.unpack(data, "another-network")
+
+
+def test_redact_removes_every_dotted_ipv4():
+    assert ta.redact("1.2.3.4 on eth0, 10.0.0.5:30001 and 192.168.1.1") == (
+        "<ipv4> on eth0, <ipv4>:30001 and <ipv4>"
+    )
+    assert ta.redact("ubuntu 24.04 x86_64, version 1.2.3") == "ubuntu 24.04 x86_64, version 1.2.3"
+
+
+def test_host_disk_is_rounded_like_the_preflight_line():
+    facts = dict(lib_facts(FACTS), disk_free_kib=str(int(209.6 * 2**20)))
+    assert ta.detect_host(facts, "0", b"m")["disk_free_gib"] == 210
 
 
 def test_a_changed_filed_application_is_refused(tmp_path):
@@ -328,7 +484,15 @@ def preflight_report(node, ip, **change):
         "roles": ["validator"],
         "floor": {"min_cpus": 4, "min_memory_gib": 11, "min_disk_free_gib": 160},
         "waive": {},
-        "results": [{"host": node, "check": c, "status": "PASS", "detail": "ok"} for c in checks],
+        "results": [
+            {
+                "host": node,
+                "check": c,
+                "status": "PASS",
+                "detail": "ubuntu 24.04 x86_64" if c == "os" else "ok",
+            }
+            for c in checks
+        ],
         "passed": True,
     }
     report.update(change)
@@ -389,6 +553,15 @@ def make_bundle(
     )
     inputs.update(change)
     return tb.build_preparation(**inputs)
+
+
+def test_the_pool_derivation_matches_the_pools_own_init_fif(code):
+    # Pinned from crypto/smartcont/single-nominator-pool/init.fif run with fift on the
+    # pinned code: owner -1:00..00, validator -1:ff..ff.
+    owner, validator = "-1:" + "0" * 64, "-1:" + "f" * 64
+    assert tb.pool_address(code, owner, validator) == (
+        "-1:8b8fb7f2ca9b35d5d53d56e5a3702ca4d037d7847238e7839411466fff8cbdf0"
+    )
 
 
 def test_the_bundle_derives_the_pool_locally_like_the_ceremony(code):
@@ -641,6 +814,48 @@ def test_intake_refuses_a_bundle_with_private_material_or_extra_files(code, tmp_
     rows = intake(tmp_path, code, {"ext-01": extra, "ext-02": leaked}, roster("ext-01", "ext-02"))
     assert "unexpected ['notes.txt']" in failing(rows, "ext-01", "bundle")
     assert "Do not send this file again" in failing(rows, "ext-02", "private")
+
+
+def test_a_single_bundle_without_reference_is_unverified(code, tmp_path):
+    rows = intake(
+        tmp_path, code, {"ext-01": ok_bundle(code, "ext-01")}, roster("ext-01"), references=[]
+    )
+    assert rows["ext-01"]["status"] == "unverified" and rows["ext-01"]["reply"] is None
+    assert "unverified" in rows["ext-01"]["notes"][0]
+
+
+def test_intake_refuses_build_info_for_another_ubuntu_than_the_host(code, tmp_path):
+    other = BUILD_INFO.replace("Ubuntu 24.04.3 LTS", "Ubuntu 26.04 LTS").encode()
+    rows = intake(
+        tmp_path, code, {"ext-01": ok_bundle(code, "ext-01", build_info=other)}, roster("ext-01")
+    )
+    assert "says Ubuntu 26.04, but the preflight" in failing(rows, "ext-01", "build")
+
+
+def test_one_malformed_bundle_does_not_stop_the_intake(code, tmp_path):
+    files = tb.read_tar(ok_bundle(code, "ext-01"))
+    report = json.loads(files[tb.PREFLIGHT])
+    report["floor"] = [160]
+    report["results"] = "everything passed"
+    files[tb.PREFLIGHT] = tb.json_bytes(report)
+    meta = json.loads(files[tb.MANIFEST])
+    meta["files"][tb.PREFLIGHT]["sha256"] = hashlib.sha256(files[tb.PREFLIGHT]).hexdigest()
+    files[tb.MANIFEST] = tb.json_bytes(meta)
+    broken = tb.pack_files(tb.BUNDLE_FILES["preparation"], files)
+    bundles = {"ext-01": broken, "ext-02": ok_bundle(code, "ext-02", "1.2.3.5")}
+    rows = intake(tmp_path, code, bundles, roster("ext-01", "ext-02"))
+    failing(rows, "ext-01", "preflight")
+    assert rows["ext-02"]["status"] == "accepted"
+
+
+def test_an_oversized_bundle_is_refused_before_it_is_read(code, tmp_path):
+    rows = intake(tmp_path, code, {"ext-01": b"\0" * (tb.MAX_BUNDLE_BYTES + 1)}, roster("ext-01"))
+    assert "above" in failing(rows, "ext-01", "bundle")
+
+
+def test_bundle_needs_an_existing_out_dir(tmp_path):
+    with pytest.raises(lib.TestnetError, match="not a directory"):
+        operator.write_bundle(tmp_path / "missing", "bundle-x.tar", b"x")
 
 
 def test_intake_refuses_a_misnamed_file(code, tmp_path):

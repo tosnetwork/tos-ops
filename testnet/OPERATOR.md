@@ -407,7 +407,9 @@ consensus seed, no vault file or vault master key, no password, no shell
 history, no environment variables, no other file, and no real name, e-mail
 address or ID document. The tool packs only the files above and refuses to
 package a file that contains secret words, a PEM private key, a seed-phrase-like
-run of words, or this host's actual consensus seed or vault key.
+run of words, or this host's actual consensus seed or vault key. That scan is
+a best-effort safety net over free text, not a proof; the fixed file list is
+the guarantee, and your own look inside the tar is the last check.
 
 **December 4:** after updating to the final ceremony revision
 ([packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines)),
