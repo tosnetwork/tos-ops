@@ -54,6 +54,13 @@ floor_GiB    = ceil10( size_GB x 1.15 x 10^9 / 2^30 + 20 )
 
 Send this, filled in, to every seated operator by the time in section 3.4. Send the global config checksum separately as section 3.3 describes.
 
+The packet names two tos-ops revisions, because the profile depends on E, and E is fixed only when the records close (Dec 3 23:59):
+
+- The **preparation revision** goes out on Dec 1 with sections 3.1 and 3.2. Operators install it and use it to build, run the preflight, create the operator wallet and create `record.json`. Its profile still has the E-dependent values unset (`null`), and its validator disk floor is the full-set 160 GiB.
+- The **final ceremony revision** goes out on Dec 4 at 12:00 with the genesis files (section 3.3). It adds the section 5 profile change. Operators update to it before activation (section 3.5, step 9).
+
+The final ceremony revision differs from the preparation revision only in `testnet/network/profile.json` (and in Markdown, if documentation changed). It sets the E values, the disk floor for N, the AUTH tag and the genesis time. The `tos` commit is the same in both, so the binaries and `tosctl` are not rebuilt. If anything else has to change, the Dec 4 message says exactly which files changed and what operators must do; otherwise nothing else changes.
+
 ### 3.1 Network and pinned commits
 
 | Field | Value | Constraint |
@@ -62,9 +69,10 @@ Send this, filled in, to every seated operator by the time in section 3.4. Send 
 | Global id | 2 | `network/profile.json` |
 | AUTH network tag | rule `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=<9>`, value `<SHA-256 of the rule>` | Recompute with `testnet_lib.derive_auth_network_tag`; for epoch 9 it is `99556af086d422bbcdec8d40f0bafee0fe5330ac8858f5ae319c470d4f8c74f3` |
 | `tos` commit | `<40-character commit>` | At or after the v2026.12 release commit `b4d6c8e8a08651ea9132c9a3196316226740d251`, which contains ConfigParam 84 (tos #513), the T16 lock caps (#515), the max factor 1–100 (#511), `wallet send --valid-until` (#521), the static GSL release (#526) and the kqueue fix (#527). Use the release tag unless a later main commit is required. |
-| `tos-ops` commit | `<40-character commit>` | Current `main` at packet time, at or after tos-ops #123 (contains #108, #111, #113, #114) and the profile change of section 5 |
+| `tos-ops` preparation revision (Dec 1) | `<40-character commit>` | Current `main` on Dec 1, at or after tos-ops #123 (so it contains #108, #111, #113 and #114). The E-dependent profile values are still `null`. |
+| `tos-ops` final ceremony revision (Dec 4 12:00) | `<40-character commit>`, with the SHA-256 of its `testnet/network/profile.json` | The preparation revision plus the section 5 profile change, merged to `main`. It differs from the preparation revision only in `testnet/network/profile.json` and Markdown. |
 | Release | `v2026.12` or `<later tag>` | arm64 operators: arm64 acceptance of the release is still owed; confirm the arm64 build with the coordinator before preparing the host |
-| Disk floor | `<floor>` GiB free for N = `<2 + E>` | Section 2 |
+| Disk floor | Preparation: 160 GiB free (N = 21). Final: `<floor>` GiB free for N = `<2 + E>` | Section 2. The final floor is never above 160 GiB, so a host that passed the preflight on the preparation revision still meets it. |
 | Your node name and operator label | `<node name>`, `<operator label>` | Unique per operator |
 | Coordinator contact | `<handle>` | One named person, plus the official channel for urgent problems |
 
@@ -84,26 +92,26 @@ T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the 
 | Term 13 takes office | T + 13 × 24 h | 2026-12-18 00:00 (09:00 JST) |
 | End of the test (14 days) | T + 14 × 24 h | 2026-12-19 00:00 (09:00 JST) |
 
-Every later election k (for term k, starting at S = T + 24 h × k) opens at S − 12 h, closes at S − 2 h, and its stake is recoverable at S + 30 h. Validators keep running after the end of the test until the coordinator confirms that they have no current or pending duties (the election service keeps staking, so the term after the end is also elected).
+Every later election k (for term k, starting at S = T + 24 h × k) opens at S − 12 h, closes at S − 2 h, and its stake is recoverable at S + 30 h. At the end of the test the election service would keep staking, and each new stake renews the validator's duties. So the coordinator tells each operator when to stop new staking, following the leaving procedure in [OPERATOR.md §9](OPERATOR.md#9-incidents-leaving-and-retirement). The validator keeps signing through its current and pending duties until the coordinator confirms that none remain and the held stakes are recovered ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), R8).
 
 Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoon and evening in Europe and Africa, the daytime in the Americas and the evening and early morning in Asia, and the handover at 09:00 JST falls in the coordinator's working day.
 
 ### 3.3 Global config and checksum delivery
 
 1. After genesis (section 5), the coordinator publishes the public genesis files: `global-config.json`, the zero state, `genesis.json` and `genesis-records.json`, as one archive at `<URL>`.
-2. The coordinator sends the SHA-256 of `global-config.json`, and the zero state's root and file hashes, **over a second channel**, separate from the one carrying the files:
+2. The coordinator sends, **over a second channel** separate from the one carrying the files, the SHA-256 of `global-config.json`, the zero state's root and file hashes, the final ceremony revision and the SHA-256 of its `testnet/network/profile.json`:
    - in the official channel's announcement post, from the coordinator's account; **and**
    - in a direct message to each operator from their coordinator.
-3. The operator checks that the two copies match each other and the downloaded file (`sha256sum global-config.json`), then activates with `install-node.sh activate --sha256 <PUBLISHED_SHA256>` ([OPERATOR.md](OPERATOR.md), section 5). The installer refuses any other digest. A mismatch means stop and tell the coordinator; do not activate.
+3. The operator checks that the two copies match each other and the downloaded file (`sha256sum global-config.json`), updates to the final ceremony revision (section 3.5, step 9), then activates with `install-node.sh activate --sha256 <PUBLISHED_SHA256>` ([OPERATOR.md](OPERATOR.md), section 5). The installer refuses any other digest. A mismatch means stop and tell the coordinator; do not activate.
 
 ### 3.4 Day-by-day schedule, December 1–4
 
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
-| Dec 1 (Tue) | By 12:00 (21:00 JST): seat selection (section 1) and seat notifications (section 4) to every applicant; packet sections 3.1 and 3.2 to seated operators | Reply to the seat notification; prepare the VPS (OS, disk, firewalls); install the pinned tos-ops bundle; start the build |
+| Dec 1 (Tue) | By 12:00 (21:00 JST): seat selection (section 1) and seat notifications (section 4) to every applicant; packet sections 3.1 and 3.2, with the preparation revision, to seated operators | Reply to the seat notification; prepare the VPS (OS, disk, firewalls); install the tos-ops bundle at the preparation revision; start the build |
 | Dec 2 (Wed) | Answer questions; send external UDP probes to each host that asks; offer vacated seats to the waiting list | By 12:00 (21:00 JST): confirm the seat. By 23:59 (12-03 08:59 JST): send the preflight report (`preflight.py --local`), the clock line and, on x86-64, the `sha_ni` check |
 | Dec 3 (Thu) | Compare release checksums; derive each pool from the operator wallet address and send the pool address; by 12:00 (21:00 JST): last waiting-list promotion | By 12:00: build done, send the operator wallet address. By 23:59 (12-04 08:59 JST): send `record.json` |
-| Dec 4 (Fri) | By 06:00: profile change (section 5) reviewed and merged; manifest, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksum (section 3.3) | Verify the checksum; prepare activation; confirm availability for T and the first election window |
+| Dec 4 (Fri) | By 06:00: profile change (section 5) reviewed and merged, which makes the final ceremony revision; manifest, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3) | Verify the checksums; update to the final ceremony revision (section 3.5, step 9); prepare activation; confirm availability for T and the first election window |
 | Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund pools; check each operator's onboarding on chain | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
 
 A seat whose operator has not confirmed by Dec 2 12:00, or whose preflight still fails or whose `record.json` has not arrived by Dec 3 23:59, is vacated and offered to the next applicant on the waiting list. Promotions stop at Dec 3 12:00: after that a promoted applicant cannot finish the preflight, build and record before the manifest. E is the number of `record.json` files accepted by Dec 3 23:59, and it is fixed when the manifest is built; after genesis, a vacated seat cannot be refilled (onboarding requires the pool in `genesis-records.json`).
@@ -114,15 +122,38 @@ A seat whose operator has not confirmed by Dec 2 12:00, or whose preflight still
 | --- | --- | --- | --- |
 | 1 | Confirm the seat and your availability for T and the first election window | Section 4 | Dec 2 12:00 |
 | 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Dec 2 23:59 |
-| 3 | Install the pinned tos-ops bundle; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Dec 2 23:59 |
+| 3 | Install the tos-ops bundle at the preparation revision; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Dec 2 23:59 |
 | 4 | Preflight report, no FAIL; SHA-256 acceleration confirmed | OPERATOR.md §2 | Dec 2 23:59 |
 | 5 | Build the pinned `tos` commit and `tosctl`; keep `/var/lib/tos-build` until the checksums are compared | [OPERATOR.md §3](OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Dec 3 12:00 |
 | 6 | Operator wallet (`init-operator.sh --wallet-only`); send the public address | [Invitation](ANNOUNCEMENT-20261205.md#create-your-first-operator-wallet) | Dec 3 12:00 |
 | 7 | Check the pool address uses your wallet; create and send `record.json` | [OPERATOR.md §4](OPERATOR.md#4-staking-account-and-public-record) | Dec 3 23:59 |
 | 8 | Verify the global config checksum from both channels | Section 3.3 | Before activation |
-| 9 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
-| 10 | Run `testnet-operator.py onboard`; send the summary | [OPERATOR.md §6](OPERATOR.md#6-onboard-for-elections) | T + 20 h |
-| 11 | Confirm stake acceptance and, at T + 24 h, active-set membership; send the first cycle report | [Test plan](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle) | Within 24 h of the end of term 1 |
+| 9 | Update the bundle to the final ceremony revision and verify it (below). Do not rebuild. | Section 3, below | Before activation, at the latest T + 6 h; Dec 4 recommended |
+| 10 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
+| 11 | Run `testnet-operator.py onboard`; send the summary | [OPERATOR.md §6](OPERATOR.md#6-onboard-for-elections) | T + 20 h |
+| 12 | Confirm stake acceptance and, at T + 24 h, active-set membership; send the first cycle report | [Test plan](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle) | Within 24 h of the end of term 1 |
+
+**Step 9: update to the final ceremony revision.** In the checkout from [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight), step 1, run the following. Both values come from the Dec 4 message.
+
+```bash
+PREP_COMMIT='<PREPARATION_REVISION>'
+FINAL_COMMIT='<FINAL_CEREMONY_REVISION>'
+git -C "$HOME/tos-ops" fetch origin
+git -C "$HOME/tos-ops" diff --name-only "$PREP_COMMIT" "$FINAL_COMMIT" -- testnet
+git -C "$HOME/tos-ops" checkout --detach "$FINAL_COMMIT"
+git -C "$HOME/tos-ops" rev-parse HEAD
+sudo cp -a "$HOME/tos-ops/testnet/." /opt/tos-testnet/
+sudo chown -R root:root /opt/tos-testnet
+sha256sum /opt/tos-testnet/network/profile.json
+```
+
+Check three things:
+
+- The `diff --name-only` output lists only `testnet/network/profile.json`, apart from Markdown files. If it lists anything else, the Dec 4 message must say what to do about it; if it does not, stop and ask the coordinator.
+- `rev-parse` prints the final ceremony revision.
+- The `profile.json` SHA-256 equals the one sent over both channels (section 3.3).
+
+Do not rerun the build or `install-node.sh prepare`: the `tos` commit, the binaries, `tosctl`, the operator wallet and `record.json` stay as they are.
 
 Send every output privately to your coordinator. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
 
@@ -152,10 +183,12 @@ December 1-4. Please confirm these items with it:
 <list from the worksheet's "confirm" and notes for this applicant, or "none">
 
 Your node name is <node name> and your operator label is <operator label>.
-The coordination packet with the pinned commits, the disk floor and the full
-schedule follows <in this message / by 2026-12-01 12:00 UTC>. The steps and their
-deadlines are in that packet; the first ones are the preflight report by
-2026-12-02 23:59 UTC and your operator wallet address by 2026-12-03 12:00 UTC.
+The coordination packet follows <in this message / by 2026-12-01 12:00 UTC>. It has
+the pinned tos commit, the tos-ops preparation revision to build and prepare
+with, the disk floor and the full schedule. The final ceremony revision follows
+with the genesis files on 2026-12-04 12:00 UTC. The steps and their deadlines
+are in the packet; the first ones are the preflight report by 2026-12-02 23:59
+UTC and your operator wallet address by 2026-12-03 12:00 UTC.
 
 Your coordinator is <coordinator handle>. Send every report and record to them
 privately. The TOS team never logs in to your VPS, and nobody will ever ask you
@@ -241,6 +274,6 @@ These follow [CEREMONY.md](CEREMONY.md), "Stake, weight and funding" and section
    - `host_requirements.roles.validator.min_disk_free_gib`: the floor from section 2, and the matching sentence in the `host_requirements` note;
    - `genesis.auth_network_tag`: `campaign_epoch`, `rule` and `value` for the new epoch (section 3.1), and the note;
    - `genesis.source_date_epoch`: T, and `status` and `status_note` for the new epoch.
-3. Review and merge the profile change; it is part of the pinned tos-ops commit.
+3. Review and merge the profile change. Its merge commit on `main` is the final ceremony revision. Before sending it, check that `git diff --name-only <PREPARATION_REVISION> <FINAL_CEREMONY_REVISION> -- testnet` lists only `testnet/network/profile.json` and Markdown, and record the SHA-256 of its `testnet/network/profile.json` for section 3.3. If `main` gained other changes since the preparation revision, do not send that merge commit. Either commit the profile change directly on top of the preparation revision, push that commit and send it, or list the extra files in the Dec 4 message with what operators must do about them.
 4. Pools, manifest (`--external` once per accepted record), genesis with `TOS_AUTH_NETWORK_TAG` set, global config, then publish (section 3.3).
 5. The team's two validator hosts need the pinned release, including a `tosctl` with tos #511 (team onboarding probes for max factor 10.0 and refuses an older one), and disks of at least 200 GB that pass the packet floor without a waiver.
