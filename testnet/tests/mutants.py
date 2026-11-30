@@ -2491,6 +2491,30 @@ M += [
         '    if os.geteuid() != 0:\n        raise lib.TestnetError("run --local as root',
         '    if False:\n        raise lib.TestnetError("run --local as root',
     ),
+    (
+        "SH1 preflight passes a validator without the SHA-256 flags",
+        PREFLIGHT,
+        "    if missing:\n        flag_result = Result(",
+        "    if False:\n        flag_result = Result(",
+    ),
+    (
+        "SH2 preflight accepts any SHA-256 backend",
+        PREFLIGHT,
+        '        if rc == "0" and backend == need.backend:',
+        '        if rc == "0":',
+    ),
+    (
+        "SH3 preflight passes an unbuilt SHA-256 backend",
+        PREFLIGHT,
+        '            "WARN",\n            f"{NOT_YET_VERIFIABLE}: no built',
+        '            "PASS",\n            f"{NOT_YET_VERIFIABLE}: no built',
+    ),
+    (
+        "SH4 preflight reads only the x86-64 cpuinfo line",
+        PREFLIGHT,
+        "grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo",
+        "grep -m1 -E '^(flags)[[:space:]]*:' /proc/cpuinfo",
+    ),
     # Review fixes: settlement of pool deployments, the no-SSH guard, the listener's
     # sources, successors of a failed team-host deployment and the operator's checks.
     (

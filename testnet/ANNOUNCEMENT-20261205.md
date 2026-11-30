@@ -35,18 +35,19 @@ If you read an earlier copy, check these changes:
 
 **External-participation success threshold.** The technical milestone requires **at least five independent external operators** to successfully synchronize nodes, have their stakes accepted by the Elector, enter an elected validator set, and actually perform validation duties during an elected term. One operator counts once regardless of how many VPS instances, wallets, pools, or validators they operate. The coordinator verifies the results against chain records and supporting operational evidence. See the [external participation milestone](#external-participation-milestone).
 
-**Individual reward is a separate determination.** The announced reward is **1,000 mainnet TOS per qualified individual**, paid **after the mainnet launch**, and not paid in testnet tokens. Registering, preparing hardware, or appearing in an election does not automatically qualify anyone. Individual eligibility requires approved onboarding, participation during the assigned **14-day test**, acceptable node uptime and synchronization, completion of requested tests, and supporting evidence/feedback. The team will publish the exact uptime threshold, acceptance method, exceptions and claim instructions **before testing begins on December 5**. Until those rules and the individual's results are verified, individual reward qualification is pending. A person running multiple nodes cannot claim more than one participation reward. The collective success threshold does not by itself determine anyone's individual reward outcome.
+**Individual reward is a separate determination.** The announced reward is **1,000 mainnet TOS per qualified participant**, an individual or an organization, paid **after the mainnet launch**, and not paid in testnet tokens. Registering, preparing hardware, or appearing in an election does not automatically qualify anyone. Individual eligibility requires approved onboarding, participation during the assigned **14-day test**, acceptable node uptime and synchronization, completion of requested tests, and supporting evidence/feedback. The team will publish the exact uptime threshold, acceptance method, exceptions and claim instructions **before testing begins on December 5**. Until those rules and the participant's results are verified, individual reward qualification is pending. A participant running multiple nodes cannot claim more than one participation reward, and an individual who takes part for an organization cannot also claim one as an individual. The collective success threshold does not by itself determine anyone's individual reward outcome.
 
-**Where the reward comes from.** The reward is funded from the staking rewards that validators operated by the TOS team earn on mainnet. It is not a new issuance or an allocation from the genesis supply, and it does not change the token economics. It is paid out as those rewards accrue, so payment starts after mainnet launch and may arrive in instalments; mainnet has no fixed launch date, and if it has not launched by December 31, 2027, or the paying entity announces before then that it will not launch, no reward is payable. **At most 19 individuals can receive the reward in this campaign: one for each external validator seat.**
+**Where the reward comes from.** The reward is funded from the staking rewards that validators operated by the TOS team earn on mainnet. It is not a new issuance or an allocation from the genesis supply, and it does not change the token economics. It is paid out as those rewards accrue, so payment starts after mainnet launch and may arrive in instalments; mainnet has no fixed launch date, and if it has not launched by December 31, 2027, or the paying entity announces before then that it will not launch, no reward is payable. **At most 19 participants can receive the reward in this campaign: one for each external validator seat.**
 
 **Eligibility, tax and terms.** One set of rules applies to every participant in every country: the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md). It is a draft and will be final before December 5. If it and this invitation differ on any matter the policy covers, the policy wins.
 
 - **U.S. persons are not excluded.** U.S. citizens and U.S. tax residents must meet the same eligibility conditions as everyone else.
+- **Who can take part:** individuals and organizations, one reward each (see the policy).
 - **Who cannot take part:**
   - sanctioned persons, and people located in or resident in a country or region under country-wide or region-wide sanctions (see the policy);
   - the team's own members and contractors.
 - **Before payment:**
-  - identity verification, which enforces one reward per person and sanctions screening;
+  - identity verification, which enforces one reward per individual or organization and sanctions screening;
   - a tax form, only where the law that applies to the paying entity requires one;
   - a mainnet address you control.
 
@@ -57,7 +58,7 @@ If you read an earlier copy, check these changes:
 
 **Costs and key safety.** No TOS purchase or mainnet deposit is required. Testnet TOS has no value, and the testnet may be paused, reset or ended early. Participants cover their own VPS and networking costs unless separately agreed. Never send the coordinator, support staff, or other participants your mnemonic, consensus seed, wallet private key or vault credentials.
 
-**Your data.** The team keeps your operator name, contact handle, time zone, VPS public IP address and the public records you send, only for the purposes in section 9 of the [policy](VALIDATOR-REWARD-TERMS.md): running this test, verifying results, one reward per person, sanctions screening, tax compliance and paying rewards. Public chain data stays public. Test data needed for rewards is kept until your reward is paid or forfeited; see section 9 of the policy for deletion.
+**Your data.** The team keeps your operator name, contact handle, time zone, VPS public IP address and the public records you send, only for the purposes in section 9 of the [policy](VALIDATOR-REWARD-TERMS.md): running this test, verifying results, one reward per individual or organization, sanctions screening, tax compliance and paying rewards. Public chain data stays public. Test data needed for rewards is kept until your reward is paid or forfeited; see section 9 of the policy for deletion.
 
 ## Start here
 
@@ -173,8 +174,8 @@ The team may declare this external-participation milestone **successful only whe
 
 **How seats are assigned if more than 19 operators register.** The 21-validator limit is fixed for this test, so only 19 external seats exist. After registration closes on November 30:
 
-1. **Hardware first.** An applicant qualifies only if the details they shared at registration meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms this during December 1–4. An applicant whose host does not pass it loses the seat.
-2. **Then registration order.** Qualified applicants are ranked by the time their registration reached the coordinator, earliest first. The first 19 receive seats.
+1. **Hardware first.** An applicant qualifies only if the details in their complete application (the message with every detail step 1 of [Register and prepare your VPS](#register-and-prepare-your-vps) asks for) meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms the host during December 1–4, including the SHA-256 acceleration: it fails a validator host whose CPU flags lack it and, once the node is built, checks that the built node selects the hardware backend. An applicant whose host does not pass it loses the seat.
+2. **Then registration order.** Qualified applicants are ranked by the time their complete application reached the coordinator, earliest first; an earlier question or partial message does not count. If you sent more than one complete application, for example to correct a detail, your latest one before the deadline is judged, and its time is the one ranked. The first 19 receive seats.
 3. **Then the waiting list.** Every other qualified applicant goes on a waiting list in the same order. If a seated operator withdraws, fails the local preflight, or is not ready for the first election, the next applicant on the list is offered the seat. The coordinator tells each applicant whether they have a seat or a waiting-list position before December 5.
 
 One operator holds at most one seat. Waiting-list applicants who are not seated before genesis take no part in this test's milestone or reward.
@@ -321,7 +322,9 @@ After the coordinator announces the end of the test on December 19:
 - After the coordinator has compared your release checksums, you may remove `/var/lib/tos-build` to free space.
 
 **How do I check that my CPU has the required SHA-256 acceleration?**
-- On x86-64, `grep -m1 -o sha_ni /proc/cpuinfo` must print `sha_ni`. The preflight does not check this, so run the command yourself.
+- The preflight checks it. Its `sha256` line fails unless `/proc/cpuinfo` shows the hardware SHA-256 features: `sha_ni`, `ssse3`, `sse4_1` and `sse4_2` on x86-64; `aes`, `pmull`, `sha1` and `sha2` on arm64. A failure cannot be waived: some hypervisors hide these flags from the VM, and the node then falls back silently to the slower portable SHA-256 path. Ask your provider for a CPU type that exposes them.
+- After the build, its `sha256-backend` line runs the built node's SHA-256 test and must show the hardware backend (`sha-ni` on x86-64). Before the build that line reads "not yet verifiable, re-run after build"; run the preflight again once the build has finished and send that report.
+- To look before you rent or prepare a host: on x86-64, `grep -m1 -o -w sha_ni /proc/cpuinfo` must print `sha_ni`.
 - On arm64, confirm the supported build with the coordinator before preparing the host.
 
 **My time zone is not UTC. Do I need to change it?**

@@ -54,6 +54,7 @@ testnet/
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
+│   ├── seat-selection.py         coordinator, offline: the external seats and waiting list from the complete applications
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
 │   ├── watch-testnet.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
@@ -145,7 +146,8 @@ control ports by number, so the host firewall keeps it closed and it needs its c
 key. Reach all three over SSH.
 QUIC always uses the ADNL port plus 1000; open both.
 
-The validator preflight floors are 4 CPUs, 11 GiB MemTotal and 160 GiB free
+The validator preflight floors are 4 CPUs, 11 GiB MemTotal and 160 GiB free,
+the free space measured after the build with `/var/lib/tos-build` kept
 (a 250 GB SSD or NVMe recommended, 200 GB at least; the estimate for a full 21-validator set is in
 `network/profile.json` `retention` and `host_requirements`); use NVMe with adequate endurance and a static IPv4. These are minimum admission
 checks, not a capacity guarantee. The proposed production profile is separate. Virtual machines are fine. The public testnet's
@@ -218,7 +220,7 @@ minute idle, 31 MB a minute at ~6.4M gas per block, back to about 750 MB after
 each election. These are observations, not disk bounds. One host, on the host:
 
 ```bash
-sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 15 --cpu-sample 3
+sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 20 --cpu-sample 3
 ```
 
 It prints free space, `consensus/` size and session count, the validator
@@ -375,6 +377,21 @@ tos build has no standalone ML-DSA-44 verifier, and `verify` refuses without it.
 The tests replay recorded epoch-5 captures; those that run the real verifier are
 skipped when the package is missing. Node agreement is detection, not a proof
 chain from an authenticated anchor.
+
+### Assigning the external seats
+
+`seat-selection.py` applies the invitation's seat rule (hardware first, then
+application order, then the waiting list) to a CSV the coordinator keeps
+outside the repository. Applications arrive as free text in Discord, not
+through a form. One row is one **complete application**: the message that
+includes all the requested hardware details. Its `registered_at` is that
+message's time, not the time of an earlier question or partial message. When
+one operator sent several complete applications (for example to correct a
+detail), the rows are linked with `duplicate_of` and the **latest complete
+application before the deadline** is judged, ranked by its own time; the
+operator's other rows are not eligible. The script's docstring lists the
+columns; [COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)
+section 1 is the procedure.
 
 ### Tallying signers per validator (uptime samples)
 

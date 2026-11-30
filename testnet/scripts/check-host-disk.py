@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report a testnet host's validator disk and process health; refuse when free space is low.
 
-  check-host-disk.py [--db /var/lib/tos/validator] [--min-free-gib 15]
+  check-host-disk.py [--db /var/lib/tos/validator] [--min-free-gib 20]
                      [--unit tos-testnet-validator]
                      [--rpc http://127.0.0.1:8081/jsonRPC]
                      [--metrics http://127.0.0.1:9100/metrics]
@@ -32,7 +32,8 @@ GC point never passes the last key block (an election result or a new term):
 `consensus/` grows about 10 MB a minute idle with four validators (about 31 MB
 a minute under a ~6.4M gas per block load) and shrinks after key blocks.
 Exits 1 when free space is below --min-free-gib, so the operator acts before
-the disk fills. The other fields are reported, not judged; watch-testnet.py
+the disk fills. The default, 20 GiB, is the stop level watch-testnet.py,
+load-guard.py and the operator guide use. The other fields are reported, not judged; watch-testnet.py
 judges them across samples.
 """
 
@@ -50,6 +51,9 @@ import urllib.request
 from pathlib import Path
 
 GIB = 1 << 30
+# The free-space stop level, the same as watch-testnet.py's and load-guard.py's
+# (a test keeps them equal).
+MIN_FREE_GIB = 20.0
 
 # Exporter series reported as-is, keyed by the field name in the report.
 METRICS = {
@@ -290,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--db", type=Path, default=Path("/var/lib/tos/validator"))
-    parser.add_argument("--min-free-gib", type=float, default=15.0)
+    parser.add_argument("--min-free-gib", type=float, default=MIN_FREE_GIB)
     parser.add_argument("--unit", default="tos-testnet-validator", help="'' to skip")
     parser.add_argument("--rpc", default="http://127.0.0.1:8081/jsonRPC", help="'' to skip")
     parser.add_argument("--metrics", default="http://127.0.0.1:9100/metrics", help="'' to skip")

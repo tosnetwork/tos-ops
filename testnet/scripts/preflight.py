@@ -46,8 +46,20 @@ Per host, against network/profile.json `host_requirements`:
   ssh       the host answers as the inventory user
   os        Ubuntu 24.04 LTS or a later LTS release on x86_64 or aarch64
   cpu       enough CPUs; on x86_64 the x86-64-v2 instructions the build targets
+  sha256    validator only: /proc/cpuinfo shows the hardware SHA-256 features
+            (x86_64: sha_ni, ssse3, sse4_1, sse4_2; aarch64: aes, pmull, sha1,
+            sha2). FAIL without them, and not waivable: the node does not check
+            its backend at start-up, so a CPU or a hypervisor that hides them
+            makes it verify silently on the slower portable SHA-256 path.
+  sha256-backend
+            validator only: once build-node-binaries.sh has built the node, its
+            test-pq-slhdsa-vectors (same commit and configuration) runs with
+            TOS_REQUIRE_SHA_NI=1 (x86_64) or TOS_REQUIRE_ARMV8_SHA2=1 (aarch64)
+            and must select the hardware backend; before the build it is a WARN,
+            "not yet verifiable, re-run after build"
   memory    MemTotal at or above the role's floor
-  disk      free space for /var/lib at or above the role's floor
+  disk      free space for /var/lib at or above the role's floor, measured after
+            the build with the build tree kept under /var/lib/tos-build
   address   the inventory address is on an interface (WARN if not: NAT then
             needs UDP forwarding and, for two nodes behind one NAT, hairpinning)
   time      the clock is NTP-synchronised
@@ -101,7 +113,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -109,6 +121,33 @@ import testnet_lib as lib  # noqa: E402
 
 ROLES = ("validator", "fullnode", "dht")
 X86_64_V2 = ("cx16", "lahf_lm", "popcnt", "sse4_1", "sse4_2", "ssse3")
+
+
+class Sha256Host(NamedTuple):
+    """What a validator needs on one architecture to verify with hardware SHA-256."""
+
+    # The features /proc/cpuinfo must list (its `flags` line on x86_64, its
+    # `Features` line on aarch64).
+    cpu_flags: tuple[str, ...]
+    # The variable that makes test-pq-slhdsa-vectors fail unless this backend
+    # is the one selected, and the name it prints for it.
+    require_env: str
+    backend: str
+
+
+# A validator must verify with the hardware SHA-256 backend of its architecture
+# (the tos repository's doc/Validator.md, "CPU instruction set"; the same flags as
+# fetch-release.py's VALIDATOR_HOSTS, a test keeps them equal). The node does not
+# check this at start-up: a hypervisor that hides a flag makes it fall back,
+# silently, to the portable path.
+SHA256_HOSTS = {
+    "x86_64": Sha256Host(("sha_ni", "ssse3", "sse4_1", "sse4_2"), "TOS_REQUIRE_SHA_NI", "sha-ni"),
+    "aarch64": Sha256Host(("aes", "pmull", "sha1", "sha2"), "TOS_REQUIRE_ARMV8_SHA2", "armv8-sha2"),
+}
+# Where build-node-binaries.sh leaves the backend test program and its vectors.
+SLHDSA_TEST_GLOB = "/var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors"
+SLHDSA_VECTORS = "/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt"
+NOT_YET_VERIFIABLE = "not yet verifiable, re-run after build"
 PROBE_REPEATS = 3
 CAPTURE_SECONDS = 20
 PROBE_MAGIC_BPF = "udp[8:4] = 0x50524f42"  # "PROB" at the start of the UDP payload
@@ -126,7 +165,24 @@ echo "os_version=$VERSION_ID"
 echo "arch=$(uname -m)"
 echo "cpus=$(nproc)"
 echo "cpu_model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')"
-echo "cpu_flags=$(grep -m1 '^flags' /proc/cpuinfo | cut -d: -f2-)"
+# x86_64 lists the CPU's features on a `flags` line, aarch64 on a `Features` line.
+echo "cpu_flags=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo | cut -d: -f2-)"
+# The SHA-256 backend the built node selects on this host: build-node-binaries.sh's
+# test-pq-slhdsa-vectors, which fails unless the required hardware backend is in use.
+case "$(uname -m)" in
+  x86_64) req=TOS_REQUIRE_SHA_NI ;;
+  aarch64) req=TOS_REQUIRE_ARMV8_SHA2 ;;
+  *) req= ;;
+esac
+t=$(ls -td /var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors 2>/dev/null | head -n 1)
+v=/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt
+echo "slhdsa_test=$t"
+[ -f "$v" ] && echo "slhdsa_vectors=$v"
+if [ -n "$req" ] && [ -n "$t" ] && [ -x "$t" ] && [ -f "$v" ]; then
+  out=$(env "$req=1" timeout 30 "$t" "$v" 2>&1)
+  echo "slhdsa_rc=$?"
+  echo "slhdsa_backend=$(printf '%s\n' "$out" | sed -n 's/^SLH-DSA SHA-256 backend: //p' | head -n 1)"
+fi
 echo "mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 d=/var/lib; [ -d /var/lib/tos ] && d=/var/lib/tos
 echo "disk_free_kib=$(df -Pk "$d" | awk 'NR==2 {print $4}')"
@@ -320,6 +376,65 @@ def is_lts(version: tuple[int, int]) -> bool:
     return month == 4 and year % 2 == 0
 
 
+def sha256_results(host: Host, arch: str, facts: dict[str, str]) -> list[Result]:
+    """The validator's hardware SHA-256 checks; neither can be waived."""
+    need = SHA256_HOSTS.get(arch)
+    if need is None:
+        return [
+            Result(
+                host.name, "sha256", "FAIL", f"no hardware SHA-256 backend is supported on {arch!r}"
+            )
+        ]
+    flags = set(facts.get("cpu_flags", "").split())
+    missing = [f for f in need.cpu_flags if f not in flags]
+    if missing:
+        flag_result = Result(
+            host.name,
+            "sha256",
+            "FAIL",
+            f"hardware SHA-256 acceleration is not visible: /proc/cpuinfo lacks {missing}. "
+            "A validator must verify with the hardware backend; the node does not check it "
+            "and falls back silently to the portable path when the CPU or the hypervisor "
+            "hides these flags. Use a CPU type that exposes them (ask the provider).",
+        )
+    else:
+        flag_result = Result(host.name, "sha256", "PASS", f"{' '.join(need.cpu_flags)} visible")
+
+    test = facts.get("slhdsa_test", "")
+    if not test:
+        backend_result = Result(
+            host.name,
+            "sha256-backend",
+            "WARN",
+            f"{NOT_YET_VERIFIABLE}: no built test-pq-slhdsa-vectors "
+            f"({SLHDSA_TEST_GLOB}; build-node-binaries.sh --role validator builds it)",
+        )
+    elif not facts.get("slhdsa_vectors"):
+        backend_result = Result(
+            host.name,
+            "sha256-backend",
+            "WARN",
+            f"{NOT_YET_VERIFIABLE}: {SLHDSA_VECTORS} is missing",
+        )
+    else:
+        rc = facts.get("slhdsa_rc", "")
+        backend = facts.get("slhdsa_backend", "")
+        run = f"{test} with {need.require_env}=1"
+        if rc == "0" and backend == need.backend:
+            backend_result = Result(
+                host.name, "sha256-backend", "PASS", f"{backend} selected ({run})"
+            )
+        else:
+            backend_result = Result(
+                host.name,
+                "sha256-backend",
+                "FAIL",
+                f"{run} exited {rc or '?'} with backend {backend or 'not printed'}, "
+                f"not {need.backend}: the node would verify on the portable SHA-256 path",
+            )
+    return [flag_result, backend_result]
+
+
 def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Result]:
     req = profile["host_requirements"]
     floor = role_floor(host.roles, profile)
@@ -368,6 +483,8 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
         )
     else:
         add("cpu", cpus >= floor["min_cpus"], cpu_detail + f" (need {floor['min_cpus']})")
+    if "validator" in host.roles:
+        out.extend(sha256_results(host, arch, facts))
 
     mem_gib = int(facts.get("mem_kib") or 0) / 1048576
     add(

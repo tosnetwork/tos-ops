@@ -24,9 +24,14 @@ GOOD_FACTS = {
     "arch": "x86_64",
     "cpus": "6",
     "cpu_model": "Intel Xeon Processor (Icelake)",
-    "cpu_flags": "fpu cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx2",
+    "cpu_flags": "fpu cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx2 sha_ni",
+    # The built node's backend test (build-node-binaries.sh), run after the build.
+    "slhdsa_test": "/var/lib/tos-build/build-" + "a" * 40 + "/crypto/pq/test-pq-slhdsa-vectors",
+    "slhdsa_vectors": "/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt",
+    "slhdsa_rc": "0",
+    "slhdsa_backend": "sha-ni",
     "mem_kib": str(int(11.6 * 1048576)),
-    # A 250 GB disk before the build: above the 160 GiB validator floor.
+    # A 250 GB disk after the build, with the build tree kept: above the 160 GiB floor.
     "disk_free_kib": str(220 * 1048576),
     "ipv4": "203.0.113.10 ",
     "ntp": "yes",
@@ -103,6 +108,198 @@ def test_a_profile_without_a_parseable_minimum_is_refused():
 def test_each_floor_fails_when_not_met(key, value, check):
     facts = dict(GOOD_FACTS, **{key: value})
     assert statuses(preflight.evaluate_host(host(), facts, PROFILE))[check] == "FAIL"
+
+
+# ---------------------------------------------------------------- hardware SHA-256
+
+X86_CPUINFO = (
+    "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel Xeon Processor (Icelake)\n"
+    "flags\t\t: fpu vme cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx2 {extra}\n"
+    "bugs\t\t: spectre_v1\n\nprocessor\t: 1\nflags\t\t: fpu\n"
+)
+ARM_CPUINFO = (
+    "processor\t: 0\nBogoMIPS\t: 50.00\n"
+    "Features\t: fp asimd evtstrm {extra} crc32 atomics\n"
+    "CPU implementer\t: 0x41\n"
+)
+
+
+def cpuinfo_flags(tmp_path, text):
+    """The facts script's cpu_flags line, run on a fake /proc/cpuinfo."""
+    line = next(
+        line for line in preflight.FACTS_SCRIPT.splitlines() if line.startswith('echo "cpu_flags=')
+    )
+    fake = tmp_path / "cpuinfo"
+    fake.write_text(text)
+    proc = subprocess.run(
+        ["bash", "-c", line.replace("/proc/cpuinfo", str(fake))],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return preflight.parse_facts(proc.stdout)["cpu_flags"]
+
+
+def sha256_checks(facts, roles=("validator",)):
+    return {
+        r.check: r
+        for r in preflight.evaluate_host(host(roles=roles), facts, PROFILE)
+        if "sha256" in r.check
+    }
+
+
+ARM_FACTS = {
+    "arch": "aarch64",
+    "slhdsa_backend": "armv8-sha2",
+}
+
+
+@pytest.mark.parametrize(
+    "arch,cpuinfo,extra,status",
+    [
+        ("x86_64", X86_CPUINFO, "sha_ni", "PASS"),
+        # A hypervisor that passes the CPU model but not the SHA extension.
+        ("x86_64", X86_CPUINFO, "", "FAIL"),
+        ("aarch64", ARM_CPUINFO, "aes pmull sha1 sha2", "PASS"),
+        ("aarch64", ARM_CPUINFO, "aes pmull sha1", "FAIL"),
+        ("aarch64", ARM_CPUINFO, "sha2", "FAIL"),
+    ],
+)
+def test_the_sha256_check_reads_the_cpu_features_of_a_fake_cpuinfo(
+    tmp_path, arch, cpuinfo, extra, status
+):
+    flags = cpuinfo_flags(tmp_path, cpuinfo.format(extra=extra))
+    facts = dict(GOOD_FACTS, cpu_flags=flags, **(ARM_FACTS if arch == "aarch64" else {}))
+    result = sha256_checks(facts)["sha256"]
+    assert result.status == status, result.detail
+    if status == "FAIL":
+        assert "silently" in result.detail and "portable" in result.detail
+
+
+def test_the_x86_64_sha256_check_names_every_missing_flag(tmp_path):
+    flags = cpuinfo_flags(tmp_path, X86_CPUINFO.format(extra="").replace(" ssse3", ""))
+    result = sha256_checks(dict(GOOD_FACTS, cpu_flags=flags))["sha256"]
+    assert result.status == "FAIL"
+    assert "['sha_ni', 'ssse3']" in result.detail
+
+
+def test_an_unsupported_architecture_fails_the_sha256_check():
+    result = sha256_checks(dict(GOOD_FACTS, arch="riscv64"))["sha256"]
+    assert result.status == "FAIL"
+
+
+def test_only_a_validator_needs_hardware_sha256():
+    facts = dict(GOOD_FACTS, cpu_flags="fpu cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3")
+    assert sha256_checks(facts, roles=("dht",)) == {}
+    assert sha256_checks(facts)["sha256"].status == "FAIL"
+
+
+def test_the_sha256_check_cannot_be_waived():
+    for check in ("sha256", "sha256-backend"):
+        with pytest.raises(lib.TestnetError, match="can be waived"):
+            preflight.load_waivers({"name": "v1", "waive": {check: REASON}})
+
+
+def test_the_sha256_flags_match_the_release_fetcher():
+    spec = importlib.util.spec_from_file_location(
+        "fetch_release_rule", SCRIPTS / "fetch-release.py"
+    )
+    fetch = importlib.util.module_from_spec(spec)
+    sys.modules["fetch_release_rule"] = fetch
+    spec.loader.exec_module(fetch)
+    assert preflight.SHA256_HOSTS["x86_64"].cpu_flags == fetch.VALIDATOR_HOSTS["x86_64"].cpu_flags
+    assert preflight.SHA256_HOSTS["aarch64"].cpu_flags == fetch.VALIDATOR_HOSTS["arm64"].cpu_flags
+
+
+@pytest.mark.parametrize(
+    "facts,status,text",
+    [
+        ({"slhdsa_test": ""}, "WARN", preflight.NOT_YET_VERIFIABLE),
+        ({"slhdsa_vectors": ""}, "WARN", preflight.NOT_YET_VERIFIABLE),
+        ({}, "PASS", "sha-ni selected"),
+        ({"slhdsa_rc": "1"}, "FAIL", "portable"),
+        ({"slhdsa_backend": "portable"}, "FAIL", "portable"),
+        ({"slhdsa_rc": ""}, "FAIL", "exited ?"),
+        (dict(ARM_FACTS, cpu_flags="fp asimd aes pmull sha1 sha2"), "PASS", "armv8-sha2"),
+        # An arm64 host on which the x86-64 backend name would be wrong.
+        (dict(ARM_FACTS, cpu_flags="aes pmull sha1 sha2", slhdsa_backend="sha-ni"), "FAIL", ""),
+    ],
+)
+def test_the_backend_check_runs_only_after_the_build(facts, status, text):
+    results = sha256_checks(dict(GOOD_FACTS, **facts))
+    assert results["sha256-backend"].status == status, results["sha256-backend"].detail
+    assert text in results["sha256-backend"].detail
+
+
+def test_before_the_build_the_report_still_passes_but_says_to_rerun():
+    facts = {k: v for k, v in GOOD_FACTS.items() if not k.startswith("slhdsa_")}
+    facts["slhdsa_test"] = ""
+    results = preflight.evaluate_host(host(), facts, PROFILE)
+    found = statuses(results)
+    assert found["sha256"] == "PASS" and found["sha256-backend"] == "WARN"
+    assert "FAIL" not in found.values()
+    assert "re-run after build" in next(r.detail for r in results if r.check == "sha256-backend")
+
+
+def sha256_facts_section(arch, build, vectors):
+    """The facts script's backend section, pointed at a fake build tree."""
+    script = preflight.FACTS_SCRIPT
+    start = script.index('case "$(uname -m)"')
+    end = script.index("\nfi\n", start) + 4
+    section = script[start:end].replace("$(uname -m)", arch)
+    section = section.replace("/var/lib/tos-build/build-*", f"{build}/build-*")
+    section = section.replace(preflight.SLHDSA_VECTORS, str(vectors))
+    assert preflight.SLHDSA_TEST_GLOB in script[start:end]
+    return section
+
+
+FAKE_TEST = """#!/bin/sh
+# Prints its backend, and fails as test-pq-slhdsa-vectors does when the
+# required one is not selected.
+echo "SLH-DSA SHA-256 backend: $FAKE_BACKEND"
+[ -f "$1" ] || exit 2
+if [ "$TOS_REQUIRE_SHA_NI" = 1 ] && [ "$FAKE_BACKEND" != sha-ni ]; then exit 1; fi
+if [ "$TOS_REQUIRE_ARMV8_SHA2" = 1 ] && [ "$FAKE_BACKEND" != armv8-sha2 ]; then exit 1; fi
+echo "ok"
+"""
+
+
+@pytest.mark.parametrize(
+    "arch,backend,status",
+    [
+        ("x86_64", "sha-ni", "PASS"),
+        ("x86_64", "portable", "FAIL"),
+        ("aarch64", "armv8-sha2", "PASS"),
+        ("aarch64", "portable", "FAIL"),
+    ],
+)
+def test_the_facts_script_runs_the_built_backend_test(tmp_path, monkeypatch, arch, backend, status):
+    test = tmp_path / ("build-" + "b" * 40) / "crypto/pq/test-pq-slhdsa-vectors"
+    test.parent.mkdir(parents=True)
+    test.write_text(FAKE_TEST)
+    test.chmod(0o755)
+    vectors = tmp_path / "slh-verify-vectors.txt"
+    vectors.write_text("# fixture\n")
+    monkeypatch.setenv("FAKE_BACKEND", backend)
+    proc = subprocess.run(
+        ["bash", "-c", sha256_facts_section(arch, tmp_path, vectors)],
+        capture_output=True,
+        text=True,
+    )
+    facts = preflight.parse_facts(proc.stdout)
+    assert facts["slhdsa_test"] == str(test)
+    flags = "fpu cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 sha_ni aes pmull sha1 sha2"
+    result = sha256_checks(dict(GOOD_FACTS, **facts, arch=arch, cpu_flags=flags))
+    assert result["sha256-backend"].status == status, result["sha256-backend"].detail
+
+
+def test_the_facts_script_reports_a_missing_build(tmp_path):
+    section = sha256_facts_section("x86_64", tmp_path, tmp_path / "absent.txt")
+    proc = subprocess.run(["bash", "-c", section], capture_output=True, text=True)
+    facts = preflight.parse_facts(proc.stdout)
+    assert facts == {"slhdsa_test": ""}
+    result = sha256_checks({**GOOD_FACTS, "slhdsa_test": ""})
+    assert result["sha256-backend"].status == "WARN"
 
 
 @pytest.mark.parametrize("source", ["ntpd:0", "chrony:0", "none:0", ""])

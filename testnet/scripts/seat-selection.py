@@ -1,33 +1,47 @@
 #!/usr/bin/env python3
-"""Assign the external validator seats from the registration list (coordinator, offline).
+"""Assign the external validator seats from the applications (coordinator, offline).
 
   seat-selection.py APPLICANTS.csv [--seats 19] [--deadline 2026-11-30T15:00:00Z]
                     [--min-disk-free-gib 160] [--out RESULT.json]
 
+Applications arrive as free text in Discord (or the recruitment channel), not
+through a form. One CSV row is one complete application: the message that
+includes all the requested details (operator name, OS, architecture, CPU count,
+memory and free disk). An earlier question or partial message is not an
+application and gets no row; its time does not count.
+
 Applies the seat rule of the December 5, 2026 invitation (ANNOUNCEMENT-20261205.md,
 "How seats are assigned"):
 
-  1. Hardware first. An applicant qualifies only if the details shared at
-     registration meet the recruitment requirement: 8 vCPUs or more, 12 GB RAM
-     or more (at least 11 GiB OS-visible when stated), an SSD/NVMe with at least
-     160 GiB free, a public IPv4 address (or approved UDP forwarding), hardware
-     SHA-256 acceleration, and Linux on x86-64 or arm64.
-  2. Then registration order: qualified applicants ranked by the time their
-     registration reached the coordinator, earliest first (CSV row order breaks
-     an exact tie, and the tie is reported). The first --seats receive seats.
+  1. Hardware first. An applicant qualifies only if the details in their
+     complete application meet the recruitment requirement: 8 vCPUs or more,
+     12 GB RAM or more (at least 11 GiB OS-visible when stated), an SSD/NVMe with
+     at least 160 GiB free, a public IPv4 address (or approved UDP forwarding),
+     hardware SHA-256 acceleration, and Linux on x86-64 or arm64.
+  2. Then application order: qualified applicants ranked by the time their
+     complete application reached the coordinator, earliest first (CSV row order
+     breaks an exact tie, and the tie is reported). The first --seats receive
+     seats.
   3. Every other qualified applicant goes on the waiting list in the same order.
 
-One operator holds at most one seat: a row whose duplicate_of names another
-applicant is not eligible. An applicant who is not independent (the team's own
-members and contractors, or a node the team controls) is not eligible and does
-not count for the recruitment gate. A registration at or after --deadline
-(2026-11-30 23:59 JST is the last minute, so the default is 15:00:00 UTC) is
-not eligible.
+One operator holds at most one seat and has one application judged. When an
+operator sent several complete applications (for example to correct a detail),
+or applied under several names, the rows are linked with duplicate_of and the
+latest complete application before --deadline is judged, ranked by its own
+time; every other row of that operator is not eligible. With none before the
+deadline, the latest one is judged and fails on the deadline. An applicant who
+is not independent (the team's own members and contractors, or a node the team
+controls) is not eligible and does not count for the recruitment gate. An
+application at or after --deadline (2026-11-30 23:59 JST is the last minute, so
+the default is 15:00:00 UTC) is not eligible.
 
 The CSV has a header row with these columns (order free, extra columns ignored):
 
   name             the operator name used in the coordinator's records (unique)
-  registered_at    ISO 8601 with a UTC offset, e.g. 2026-11-24T08:15:00Z
+  registered_at    when the complete application reached the coordinator: ISO
+                   8601 with a UTC offset, e.g. 2026-11-24T08:15:00Z (the
+                   Discord message time; not an earlier question or partial
+                   message)
   os               as stated, e.g. "Ubuntu 24.04"
   arch             x86_64 / amd64 / aarch64 / arm64
   vcpu             integer
@@ -38,15 +52,17 @@ The CSV has a header row with these columns (order free, extra columns ignored):
   public_ipv4      yes / no / forwarding (approved UDP forwarding) / unknown
   sha256_accel     yes / no / unknown
   independent      yes / no
-  duplicate_of     blank, or the name of the first registration by the same operator
-                   (set on every later registration; the first one is judged)
+  duplicate_of     blank on one row of each operator; on each of that operator's
+                   other rows, the name of that row. Which row carries the blank
+                   does not matter: the latest complete application before the
+                   deadline is judged.
 
-The registration form asked for OS, architecture, CPU count, memory and free
+The invitation asked applicants for OS, architecture, CPU count, memory and free
 disk; a missing value there disqualifies. Disk type, public IPv4 and SHA-256
 acceleration were not all asked, so "unknown" keeps the applicant eligible and
 lists the item under "confirm", for the December 1-4 preflight
-(preflight.py --local; on x86-64 `grep -m1 -o sha_ni /proc/cpuinfo`). A
-confirmed "no" disqualifies. A Linux other than Ubuntu 24.04/26.04 LTS is
+(preflight.py --local, whose sha256 check fails a host without the hardware
+SHA-256 flags). A confirmed "no" disqualifies. A Linux other than Ubuntu 24.04/26.04 LTS is
 eligible with a note: the host must be reinstalled on a supported LTS release
 before the preflight.
 
@@ -282,6 +298,34 @@ def select(
         parse_time(row["registered_at"], f"row {i + 2} ({row['name']})")
         for i, row in enumerate(rows)
     ]
+    # The rows of one operator: the row without duplicate_of that the others name.
+    groups: dict[int, list[int]] = {}
+    for index, row in enumerate(rows):
+        what = f"row {index + 2} ({row['name']})"
+        duplicate = row["duplicate_of"].strip()
+        anchor = index
+        if duplicate:
+            if duplicate.lower() not in names:
+                raise SelectionError(f"{what}: duplicate_of {duplicate!r} names no applicant")
+            anchor = names[duplicate.lower()]
+            if anchor == index:
+                raise SelectionError(f"{what}: duplicate_of names the row itself")
+            if rows[anchor]["duplicate_of"].strip():
+                raise SelectionError(
+                    f"{what}: duplicate_of names {duplicate}, itself a duplicate; name the "
+                    "operator's row that has no duplicate_of"
+                )
+        groups.setdefault(anchor, []).append(index)
+    # One application per operator is judged: the latest complete one before the
+    # deadline (the operator may correct details), ranked by its own time. With
+    # none before the deadline, the latest one is judged and fails on the deadline.
+    judged_row: dict[int, int] = {}
+    for members in groups.values():
+        in_time = [i for i in members if moments[i] < deadline]
+        pick = max(in_time or members, key=lambda i: (moments[i], i))
+        for i in members:
+            judged_row[i] = pick
+
     judged = []
     for index, row in enumerate(rows):
         what = f"row {index + 2} ({row['name']})"
@@ -291,23 +335,12 @@ def select(
             raise SelectionError(f"{what}: independent must be yes or no")
         if independent == "no":
             failed.append("not independent (team member, contractor or team-controlled node)")
-        duplicate = row["duplicate_of"].strip()
+        duplicate = judged_row[index] != index
         if duplicate:
-            if duplicate.lower() not in names:
-                raise SelectionError(f"{what}: duplicate_of {duplicate!r} names no applicant")
-            other = names[duplicate.lower()]
-            if other == index:
-                raise SelectionError(f"{what}: duplicate_of names the row itself")
-            if (moments[other], other) > (moments[index], index):
-                raise SelectionError(
-                    f"{what}: duplicate_of must mark the later registration; "
-                    f"{duplicate} registered after this row"
-                )
-            if rows[other]["duplicate_of"].strip():
-                raise SelectionError(
-                    f"{what}: duplicate_of names {duplicate}, itself a duplicate; name the first"
-                )
-            failed.append(f"same operator as {duplicate}: one seat per operator")
+            failed.append(
+                f"same operator as {rows[judged_row[index]]['name']}, whose latest complete "
+                "application before the deadline is judged: one seat per operator"
+            )
         judged.append(
             {
                 "row": index + 2,
@@ -315,7 +348,7 @@ def select(
                 "registered_at": utc_text(registered),
                 "_moment": registered,
                 "independent": independent == "yes",
-                "duplicate": bool(duplicate),
+                "duplicate": duplicate,
                 "failed": failed,
                 "confirm": confirm,
                 "notes": notes,
@@ -390,10 +423,24 @@ def render(result: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("applicants", type=Path)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="One row per complete application (the free-text message with every "
+        "requested hardware detail); registered_at is that message's time. Rows of one "
+        "operator are linked with duplicate_of, and the latest complete application "
+        "before --deadline is judged. See the module docstring for the columns.",
+    )
+    parser.add_argument(
+        "applicants",
+        type=Path,
+        help="CSV of the complete applications, kept outside the repository",
+    )
     parser.add_argument("--seats", type=int, default=MAX_SEATS)
-    parser.add_argument("--deadline", default=DEFAULT_DEADLINE)
+    parser.add_argument(
+        "--deadline",
+        default=DEFAULT_DEADLINE,
+        help="applications at or after this time are not eligible (default %(default)s)",
+    )
     parser.add_argument("--min-disk-free-gib", type=float, default=MIN_DISK_FREE_GIB)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)

@@ -20,7 +20,9 @@
 # Steps: install the prerequisites from tos BUILD.md; install clang-21 with
 # tos scripts/install-llvm-toolchain.sh, which checks the apt.llvm.org key
 # committed in tos; clone tos at --rev with its submodules; configure a
-# production Release build; build the role's targets; write
+# production Release build; build the role's targets (a validator also builds
+# test-pq-slhdsa-vectors, which stays in the build tree for preflight.py's
+# SHA-256 backend check and is not in the release); write
 # /var/lib/tos-build/release-<rev>/ with the binaries, SHA256SUMS and
 # BUILD-INFO. Install them with `install-node.sh binaries --release <dir> --rev <commit>`.
 #
@@ -106,6 +108,14 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja "${STATIC_GSL[@]}" \
 echo "building ${TARGETS[*]} with $JOBS jobs"
 cmake --build "$BUILD" --parallel "$JOBS" --target "${TARGETS[@]}" >"$WORK/build-$REV.log" 2>&1 \
   || die "build failed; see $WORK/build-$REV.log"
+if [ "$ROLE" = validator ]; then
+  # Not part of the release: preflight.py runs it from this build tree, built
+  # from the same commit and configuration as the node, to show which SHA-256
+  # backend the node selects on this host (tos doc/Validator.md, "CPU
+  # instruction set"; the node does not check it at start-up).
+  cmake --build "$BUILD" --parallel "$JOBS" --target test-pq-slhdsa-vectors >>"$WORK/build-$REV.log" 2>&1 \
+    || die "building test-pq-slhdsa-vectors failed; see $WORK/build-$REV.log"
+fi
 
 STATIC_GSL_FLAG=""
 if [ "${#STATIC_GSL[@]}" -gt 0 ]; then

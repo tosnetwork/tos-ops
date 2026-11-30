@@ -100,14 +100,21 @@ it is not a no-signing check and requires signing permission.
 
 **Operator prerequisites:** dedicated host, static public IPv4 or verified UDP
 forwarding/hairpin NAT, provider console access, root administration and enough
-NVMe endurance. The current validator preflight floors are **4 CPUs, 11 GiB
-MemTotal, 160 GiB free** on Ubuntu 24.04 LTS or a later LTS release, on a recommended **250 GB SSD or
+NVMe endurance. For the December 2026 public testnet the
+[invitation's](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) recruitment
+requirement governs: **8 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
+free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
+current validator preflight floors are lower for CPUs: **4 CPUs, 11 GiB
+MemTotal, 160 GiB free** on Ubuntu 24.04 or 26.04 LTS, so passing them alone
+does not meet the 8 vCPU requirement. Use a recommended **250 GB SSD or
 NVMe** (200 GB at least): a full 21-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
 about 30 h, the archive about 54 h; CEREMONY.md section 8 has the
-arithmetic), and the load guard and the stall rules stop at 20 GiB free. Free
-space is checked before you build: remove the build tree under
-`/var/lib/tos-build` once the coordinator has compared your checksums. These are installation floors, not a
+arithmetic), and the load guard and the stall rules stop at 20 GiB free. The
+160 GiB free is measured **after the build**, with the build directory kept
+under `/var/lib/tos-build` and the system installed: run the preflight (step 3)
+again once §3's build has finished and send that report. After the coordinator
+has compared your checksums you may remove `/var/lib/tos-build` to free space. These are installation floors, not a
 production capacity guarantee. See [profile](network/profile.json) and
 [hardware proposal](../production/Hardware-and-Hosting.md).
 
@@ -199,13 +206,24 @@ production capacity guarantee. See [profile](network/profile.json) and
      --role validator --public-ip <PUBLIC_IPV4> --out /tmp/preflight-<NODE_NAME>.json
    ```
 
-   It checks for Ubuntu 24.04 LTS or a later LTS release, the architecture and x86-64-v2 instructions, CPUs,
+   It checks for Ubuntu 24.04 or 26.04 LTS (it also admits a later LTS release, which needs the
+   coordinator's confirmation first), the architecture and x86-64-v2 instructions,
+   hardware SHA-256 acceleration (`sha256`: the CPU flags `sha_ni`, `ssse3`, `sse4_1`, `sse4_2` on
+   x86-64, `aes`, `pmull`, `sha1`, `sha2` on arm64; a FAIL that cannot be waived, because a hypervisor
+   that hides them makes the node fall back silently to the portable path; and, once §3's build is
+   done, `sha256-backend`: the built `test-pq-slhdsa-vectors` must select the hardware backend
+   with `TOS_REQUIRE_SHA_NI=1` or `TOS_REQUIRE_ARMV8_SHA2=1`, and before the build it reads
+   "not yet verifiable, re-run after build"), CPUs,
    memory and free disk against the validator floors, whether the public address
    is on an interface (a WARN behind NAT), NTP (ntpsec's ntpd with a selected
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program
    holds those ports. Expected: no FAIL. Fix every FAIL and rerun with a new
-   `--out` file. Send the JSON report to the coordinator. If the coordinator
+   `--out` file. Send the JSON report to the coordinator. The report that
+   counts is the one run **after §3's build**, with `/var/lib/tos-build` still
+   in place: only then is the free disk measured with the build installed and
+   `sha256-backend` verifiable. If you send one before the build, rerun it after
+   the build and send that one too. If the coordinator
    recorded a floor waiver for this host, pass it exactly as given:
    `--waive memory="<REASON>"`. A waiver in your report is only your claim: the
    coordinator compares the report's `waive` entries with its own recorded
@@ -471,7 +489,7 @@ coordinator.
 **Operator daily and after every restart/rotation:**
 
 ```bash
-sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 15 --cpu-sample 3
+sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 20 --cpu-sample 3
 systemctl is-active tos-testnet-validator tos-testnet-elections
 sudo journalctl -u tos-testnet-elections --since '-1 hour' --no-pager
 sudo journalctl -u tos-testnet-validator --since '-1 hour' --no-pager
