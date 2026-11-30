@@ -418,13 +418,98 @@ address, `in_set` and `signed_any`.
 `summary` reports per validator the assessed, counted, missed, pending and
 excused samples, the percentage and the A2 status (PASS, FAIL, or PENDING while
 a sample is unjudged); without `--from`/`--to` it covers only the ledger, is
-marked `"decision": false` and gives every validator `NO_SCHEDULE`. The roster (`{"schema": "tos-signer-tally-roster/1",
-"validators": [{"name": ..., "pool": "-1:<id>"}]}`) adds seated pools that were
-never elected. Excuses come only from the coordinator's file
-(`{"schema": "tos-signer-tally-excuses/1", "excuses": [{"sample": ID,
-"exception": "X1".."X6", "validators": "all" | [pool, id or roster name],
-"reason": ..., "evidence": ...}]}`); nothing is excused by inference. Keep the
-roster, excuses and ledger outside the tree.
+marked `"decision": false` and gives every validator `NO_SCHEDULE`. The roster
+(`{"schema": "tos-signer-tally-roster/1", "validators": [{"name": ...,
+"pool": "-1:<id>"}]}`) adds seated pools that were never elected. Excuses come
+only from the coordinator's file (`{"schema": "tos-signer-tally-excuses/1",
+"excuses": [{"sample": ID, "exception": "X1".."X6", "validators": "all" |
+[pool, id or roster name], "reason": ..., "evidence": ...}]}`); nothing is
+excused by inference. Keep the roster, excuses and ledger outside the tree.
+
+#### Coordinator procedure: collect live, never backfill
+
+A node serves a block's finality certificate only while it keeps that block's
+consensus data, and the ConfigParam 34 of a set source only while it keeps that
+state. On the public profile that is about 24 h (`retention`, state_ttl 86400);
+on the local PQ network certificates were already gone after about 1 h. A
+sample that is not collected in time can never be judged. Therefore:
+
+1. **Collect live.** `collect` runs from a timer at every sample time (00, 04,
+   08, 12, 16 and 20 UTC) and at each handover, against two team nodes, with the
+   same `--lock-dir` as `check-handover.py collect` so the per-node spacing holds
+   across both. It waits for the window itself; a 600-block window takes about
+   12 minutes of reads per node at the 0.6 s spacing.
+
+   ```bash
+   SLOT=$(( $(date -u +%s) / 14400 * 14400 ))   # the 4-hour slot that just began
+   testnet/scripts/signer-tally.py collect --start "$SLOT" \
+       --rpc URL1 --rpc URL2 --genesis-config global.config.json \
+       --root epoch/signer-tally/samples --lock-dir epoch/rpc-locks
+   ```
+
+   For a handover, read the incoming set's `utime_since` (ConfigParam 36 after
+   the election closes) and start the collection before the term begins; it
+   waits for the start time:
+
+   ```bash
+   testnet/scripts/signer-tally.py collect --start UTIME_SINCE --kind handover \
+       --rpc URL1 --rpc URL2 --genesis-config global.config.json \
+       --root epoch/signer-tally/samples --lock-dir epoch/rpc-locks
+   ```
+
+2. **Tally right after collecting** (the example unit below does both), so an
+   unjudgeable sample is seen while it can still be collected again.
+3. **A missed collection stays PENDING.** If the timer did not run, a team node
+   was down or `collect` refused, the sample has no record and `summary` shows
+   it as pending. Never backfill a sample past the retention window; an excuse
+   (for example X2, a team-caused outage) is the coordinator's decision, written
+   to the excuses file with its evidence.
+4. **Re-collect only inside the retention window**, and only a sample that has
+   no ledger record (its collection failed or was unjudgeable): use a new
+   `--root`, since `collect` refuses a non-empty sample directory, and keep the
+   failed directory as evidence. A sample already in the ledger cannot be
+   replaced: `tally` refuses any different collection for it.
+
+Example only: a user unit and timer on the coordinator. No script installs
+them; review the paths and the two RPC URLs (for example SSH tunnels to two team
+validators) before copying them to `~/.config/systemd/user/`. In a unit file
+`%%` is a literal `%` and `$$` a literal `$`.
+
+```ini
+# tos-signer-tally.service (example)
+[Unit]
+Description=TOS testnet uptime sample of the current 4-hour slot (read-only)
+
+[Service]
+Type=oneshot
+Environment=OPS=%h/tos-ops TN=%h/tos-testnet
+ExecStart=/bin/sh -c 'set -e; \
+  slot=$$(( $$(date -u +%%s) / 14400 * 14400 )); \
+  id=scheduled-$$(date -u -d "@$$slot" +%%Y%%m%%dT%%H%%M%%SZ); \
+  "$OPS/testnet/scripts/signer-tally.py" collect --start "$$slot" \
+    --rpc URL1 --rpc URL2 --genesis-config "$TN/global.config.json" \
+    --root "$TN/signer-tally/samples" --lock-dir "$TN/rpc-locks"; \
+  exec "$TOS_ROOT/.venv/bin/python" "$OPS/testnet/scripts/signer-tally.py" tally \
+    --sample "$TN/signer-tally/samples/$$id" --ledger "$TN/signer-tally/ledger.jsonl" \
+    --genesis-config "$TN/global.config.json"'
+
+# tos-signer-tally.timer (example)
+[Timer]
+OnCalendar=*-*-* 00/4:00:30 UTC
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+```
+
+`Persistent=false` is deliberate: a slot missed while the coordinator was off
+is not run late as if it were live; it stays pending (step 3). The unit tallies
+only the sample it collected, so one unjudgeable sample does not fail every
+later run, and earlier samples are not verified again. Set `TOS_ROOT`
+in the unit's environment to the checkout whose venv has `dilithium-py`. A
+failed run (a refused collection, or `tally` exiting 1 on an unjudgeable
+sample) shows as a failed unit in `systemctl --user list-units --failed`.
 
 ## Alerts
 
