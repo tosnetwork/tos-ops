@@ -1,0 +1,113 @@
+# Individual reward acceptance rules · December 5–19, 2026 public testnet
+
+**Status: PROPOSED. The owner confirms every number marked PROPOSED before December 5, 2026.** Until then this document is a draft, and nobody's reward qualification can be decided under it. It is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
+
+These rules decide only whether a participant's **testing work** qualifies. Who may take part and be paid (age, sanctions, team members, identity and tax documents, one reward per person, at most 19 rewards) is set by the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
+
+All times are UTC. "Term k" is the k-th elected validator set: it takes office at T + 24 h × k, where T is the genesis time in the coordination packet ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)). A 14-day test has 13 terms.
+
+## 1. Summary
+
+A seated operator qualifies when **all** of the following are PASS:
+
+| # | Requirement | PROPOSED threshold | Rationale |
+| --- | --- | --- | --- |
+| A1 | Onboarded in time | The Elector accepted the pool's stake in election 1 (for term 1), or in election 2 when election 1 was missed for an excused reason (section 4) | The test is about external validators carrying the network from the first elected term. |
+| A2 | Uptime | **At least 85 %** of the assessed samples (section 2) show the validator elected **and** signing | 15 % of about 91 samples is 13: one outage of up to about a day, including a missed election and so one term out of the set (7 samples), fits; a second such outage or chronic absence does not. |
+| A3 | No early stop | The validator and election service keep running until the coordinator confirms the release (section 3, R8) | Stopping a validator that is still in a set can halt the network. |
+| A4 | Requested tests | R1–R8 in section 3 are PASS | Ties the reward to the [per-cycle test plan](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle). |
+| A5 | Evidence and feedback | At least **4** cycle reports and the final feedback (section 5) | Enough reports to cover the first term, the first stake recovery and the last week. |
+
+Each requirement is recorded as PASS, FAIL or PENDING. Missing evidence stays PENDING, never PASS. A participant is QUALIFIED only when A1–A5 are all PASS.
+
+## 2. Uptime: what is measured and how
+
+### 2.1 What chain data can show
+
+The coordinator reads the chain only through the team's own nodes (it never touches an operator's host). From them it can verify, per validator:
+
+1. **Accepted stake.** The Elector's record of the pool's stake for an identified election ([CEREMONY.md](CEREMONY.md), section 8.1 and "Election task history").
+2. **Elected-set membership.** ConfigParam 34 at each term-start key block, and ConfigParam 32 after it. `check-handover.py collect` and `verify` already read and compare these across at least two nodes.
+3. **Signing.** Every masterchain block has a finality certificate holding ceil(2N/3) ML-DSA-44 signatures from the set the block's header names. `check-handover.py verify` checks every signature against that set and computes the signer list of each certificate. A signature from a validator in a verified certificate proves that the validator was online, synchronized and voting at that block.
+
+A certificate carries a quorum, not every member, so one certificate without a validator's signature proves nothing. The measure is therefore **coverage over a window**: whether a validator signed at least one verified certificate among many consecutive blocks.
+
+What chain data cannot show: a validator's local head, restarts, disk or clock. Those come from the operator's own reports (section 5) and count as supporting evidence, not as uptime.
+
+### 2.2 Samples (PROPOSED)
+
+- **Sample window:** 600 consecutive masterchain blocks (about 5 minutes at about 2 blocks a second), read from at least two team nodes that agree on every block.
+- **Schedule:** one window at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC every day, from the start of term 1 to the end of the test. That is 6 a day, 78 for 13 terms. Each term's handover window (`check-handover.py`, started at the term's `utime_since`) is an additional sample for that term: about 91 samples in all.
+- **A sample counts for a validator** when its pool is in that block range's validator set (the header-selected ConfigParam 34) and its signature is in at least one verified certificate in the window.
+- **Assessed samples** are all samples from the start of term 1 to the end of the test, minus excused samples (section 4). A sample in a term the validator was **not elected** to is assessed and counts as missed unless the non-election is excused: an offline validator leaves the set at the next election, and that must not hide the outage.
+- **Uptime = counted samples / assessed samples.** The threshold is 85 % (A2). Example: with 91 assessed samples, at least 78 must count (ceil(0.85 × 91) = 78).
+- **Rationale for 4 h and 600 blocks:** a 4 h grid catches any outage longer than 4 h, and the 600-block window makes it very unlikely that a validator that is voting is absent from every certificate. A shorter grid adds RPC load on the team nodes without changing the result for real outages.
+
+### 2.3 Tooling status (blocking before term 1)
+
+- Available now: `check-handover.py collect` and `verify` (handover samples, membership, signature verification), the Elector and ConfigParam reads in `testnet-elections.py`, and `watch-testnet.py` for chain progress.
+- **Owed before 2026-12-06 00:00 UTC (term 1 starts):** a read-only per-validator signer tally that writes each sample's signer list (by validator id) to a report. `check-handover.py verify` computes the signers of each certificate but does not record them in `report.json`, and it requires the range to cross a handover, so it cannot judge the 4-hourly samples. `check-validator-keys.py` has a coverage gate, but it is pinned to the epoch-6 four-member zero state. The tally must reuse the same certificate verification and read only through team nodes.
+- If the tally is not ready in time, the samples are still collected (the raw certificates and headers), and they are judged when it is. Uptime stays PENDING until then.
+
+## 3. Requested tests (from the per-cycle test plan)
+
+Each item cites the [test plan for each election cycle](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle).
+
+| # | Requested test | PASS when | PROPOSED |
+| --- | --- | --- | --- |
+| R1 | **First cycle**: onboarding, stake acceptance and the first handover | A cycle report for term 1 (or term 2 under an excused A1) with stake acceptance, the handover result and the active-set membership | First cycle, as the plan says |
+| R2 | **First stake recovery**: the cycle after the first, without reconfiguring the wallet | A cycle report that records the recovery of the term-1 stake (due at the start of term 2 + 6 h) as PASS, or the coordinator's on-chain reason it is still held | Second cycle, as the plan says |
+| R3 | **Read check before and after a handover**, as separate runs | Both runs reported with UTC time, successes/20, median and p95, first and last heads | At least once during the test |
+| R4 | **Coordinated performance window**, when the coordinator schedules one while the validator is elected | Local snapshot just before and after the window, and the read check when requested, in a report | Every window scheduled for an elected validator; not applicable otherwise |
+| R5 | **Clock** | Every cycle report includes the `check-clock.py` line from the report's UTC time; any `clock NOT OK` was reported to the coordinator when seen | Every report |
+| R6 | **Mandatory upgrades** announced in the official channel | Applied by the announced deadline, in the slot the coordinator scheduled | Every mandatory upgrade |
+| R7 | **Incident reporting** | A node outage, failed election step or low disk was reported with the UTC time, node name, pool address and last head, at the latest in the next cycle report | Every incident |
+| R8 | **End of test** | Last cycle report sent; validator and election service kept running until the coordinator confirmed no current or pending duties and recovered stakes; host retired with `retire-host.sh` as instructed | Required |
+
+An item the coordinator did not schedule for a participant (for example R4) is recorded NOT APPLICABLE and does not block qualification.
+
+## 4. Exceptions
+
+An excused sample is removed from the assessed samples (it neither counts nor counts against). Excuses are recorded with the reason and the evidence.
+
+| # | Exception | Effect |
+| --- | --- | --- |
+| X1 | **Network-wide stall**: the masterchain does not advance during the window, or an election closes with no next validator set, from the moment the coordinator announces the stall until it announces that the network continues | Excused for every validator |
+| X2 | **Team-caused outage**: a team validator, DHT host or the coordinator's node is down so that the sample cannot be read, or the coordinator's funding, pool deployment or stake-principal transfer for that pool came after the window it was needed for | Excused for every affected validator |
+| X3 | **Coordinator-scheduled downtime**: an upgrade slot, restart or recovery exercise the coordinator scheduled for that validator | Excused for that validator, inside the scheduled slot plus 1 h |
+| X4 | **Election outcome not caused by the operator**: the stake was submitted in the window but not elected for a reason the coordinator traces to the Elector or the configuration (for example a postponed election) | Excused for the terms affected |
+| X5 | **Restart from a new genesis**: the samples between the announced stall and the new genesis | Excused for everyone; assessment continues on the new network after the new seat confirmation |
+| X6 | **Test ended early by the team** | The thresholds apply to the period that ran |
+
+**Not excused:** a VPS provider outage, a host reboot, a full disk, a clock fault, a missed upgrade, or a maintenance period the operator chose. The 15 % allowance in A2 covers these. Telling the coordinator before planned maintenance is still required (R7), because it lets the coordinator check quorum.
+
+A validator whose operator reports show its services active and its head agreeing with a reference node, but which is absent from every certificate in a sample, can ask for a review within the dispute period (section 6). The coordinator then checks whether the absence was shared by other validators at the same time (a measurement problem, excused for all affected) or not (the sample stays missed).
+
+## 5. Evidence and feedback
+
+- **Cycle reports:** the [report template](ANNOUNCEMENT-20261205.md#send-one-report-per-observed-cycle), plus the `check-clock.py` line (R5). PROPOSED: **at least 4 reports**, of which one covers the first cycle (R1), one the first stake recovery (R2), and one a term that starts on or after 2026-12-15. Send each within 24 h of the end of the cycle it describes.
+- **Final feedback:** by **2026-12-22 23:59 UTC** (PROPOSED, three days after the end), a short written note: what failed or was unclear, which documentation step needed help, time spent preparing and operating, and anything that should change before mainnet. Any format; plain text is fine.
+- **Send privately** to your coordinator, as for the other records. Never include a mnemonic, consensus seed, wallet key, vault credential or password.
+- Evidence is judged against chain records: a report that contradicts the chain is corrected by the chain, and fabricated or altered evidence disqualifies (policy section 7).
+
+## 6. Decision, disputes and claim
+
+1. **Per-participant record.** For each seated operator the coordinator records A1–A5, R1–R8, the counted and assessed samples, every excuse with its reason, and the evidence references (public block ids, election ids, report receipt times). The record holds public data and the operator name only.
+2. **Notification.** By **2027-01-05** (PROPOSED), the coordinator tells each participant their result: QUALIFIED, NOT QUALIFIED (with the failed items) or PENDING (with what is missing).
+3. **Dispute.** Within **14 days** of that notification (PROPOSED), a participant may send evidence that a sample or item was judged wrongly. The coordinator re-judges once and records the outcome; that decision is final for the testing work.
+4. **Publication.** The team publishes the number of qualified participants and the basis, without private data.
+5. **Claim.** Nothing is claimed now and nothing is collected now. After mainnet launch, the paying entity publishes the claim instructions and a claim window of at least 90 days in the official channels and notifies each qualified participant at their registered contact handle. Identity verification, sanctions screening, tax forms and the payment address are completed then, through the announced channel only ([policy](VALIDATOR-REWARD-TERMS.md) sections 4 and 6). Keep your contact handle current with your coordinator until then.
+6. **What never happens:** nobody asks for a key, seed, password or payment, in any channel, at any stage.
+
+## 7. Owner confirmation checklist
+
+| Item | Proposed value |
+| --- | --- |
+| Uptime threshold (A2) | 85 % of assessed samples (ceil(0.85 × assessed) must count) |
+| Sample window and schedule (2.2) | 600 blocks, every 4 h at 00/04/08/12/16/20 UTC, plus each handover |
+| Not elected counts as missed unless excused (2.2) | Yes |
+| Minimum cycle reports (A5) | 4, including first cycle, first recovery and one term from 2026-12-15 |
+| Final feedback deadline | 2026-12-22 23:59 UTC |
+| Result notification | by 2027-01-05 |
+| Dispute period | 14 days after notification |
+| Exceptions X1–X6 and the not-excused list | As in section 4 |
