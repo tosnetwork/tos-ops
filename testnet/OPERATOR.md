@@ -79,7 +79,8 @@ Use the revisions from the packet on every host.
   team itself operates (for example the DHT hosts) are the only ones the
   coordinator logs in to.
 - Only public records cross to the coordinator: the preflight report, the
-  operator wallet address, the genesis record and the onboarding summary. A
+  release checksums (§3), the operator wallet address, the genesis record and
+  the onboarding summary. A
   request for a seed, vault key or mnemonic is not part of onboarding.
 
 Verify commands against this installed bundle, not an older guide:
@@ -301,6 +302,13 @@ never substitute an unverified executable.
 cat /etc/tos/BUILD-INFO /etc/tos/TOSCTL-BUILD-INFO
 sudo -u tos tos-pq-consensus-key show /var/lib/tos/validator/keys/pq-consensus.seed
 ```
+
+Send the coordinator the release checksums, with the post-build preflight
+report: the release's `SHA256SUMS` and `BUILD-INFO` and
+`/etc/tos/TOSCTL-BUILD-INFO`. They hold only public digests, the commit and
+the build host's CPU and Ubuntu release. The coordinator compares them with
+other hosts built from the same commit on the same Ubuntu release; keep
+`/var/lib/tos-build` until it confirms the comparison.
 
 The node runs as `tos`, database/keys under `/var/lib/tos/validator` (0700),
 seed owner-only (0600), logs `/var/log/tos/validator` (0750). No pool-owner key
