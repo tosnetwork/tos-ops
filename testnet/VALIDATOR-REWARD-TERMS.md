@@ -60,7 +60,7 @@ You may take part, and may receive the reward, only if all of the following are 
 5. You are not a member, employee or contractor of the team, the paying entity or any coordinator of this campaign, other than under this campaign's services terms. You are not an immediate family or household member of one, and you have no access to non-public information that gives an unfair advantage in qualifying. You are not participating on behalf of one of them, and you are not registering an identity for someone else.
 6. You meet the identity and tax documentation requirements in section 4 before payment.
 
-**U.S. persons are not excluded.** U.S. citizens and U.S. tax residents may register and take part. To receive the reward, they must meet every condition in this policy, including the U.S. tax documentation in section 4.
+**U.S. persons are not excluded.** U.S. citizens and U.S. tax residents may register and take part. To receive the reward, they must meet every condition in this policy, including any tax documentation the law requires under section 4.
 
 By registering you confirm that you meet items 1 to 5 of this section. Payment-time screening (section 4) confirms it.
 
@@ -76,9 +76,9 @@ Before any reward is paid, each qualified participant must complete the steps be
    - Only identity documents go to the provider. Never send a private key, mnemonic, consensus seed or vault credential to anyone.
 2. **Sanctions screening.** Your identity and your payment address are screened against the lists in section 3. A participant or address that fails screening is not paid.
 3. **Tax documentation.**
-   - **U.S. persons for U.S. tax purposes** (including U.S. citizens wherever they live and U.S. resident aliens) provide IRS Form W-9, with a taxpayer identification number.
-   - **Everyone else** provides IRS Form W-8BEN, or another form, if the paying entity requests it under the law that applies to it.
-   - A participant who does not provide valid tax documentation is not paid.
+   - Participants report their own taxes (section 5). The team does not collect tax forms as a matter of course.
+   - Only where the law that applies to the paying entity requires it does the paying entity ask for a tax form, for example IRS Form W-9 from a U.S. person or Form W-8BEN from others.
+   - A participant who does not provide documentation the law requires is not paid.
 4. **Reporting and withholding.**
    - The paying entity may be required to report payments to tax authorities. For U.S. persons this may include an information return in the IRS Form 1099 series.
    - Where the law requires, it may withhold tax from the reward, for example backup withholding if the IRS notifies the paying entity that a U.S. person's taxpayer identification number is incorrect.
@@ -88,6 +88,8 @@ Before any reward is paid, each qualified participant must complete the steps be
 5. **Payment address.** You provide a mainnet address that you control. A payment sent to the address you gave is final. The team cannot recover tokens sent to a wrong or lost address.
 
 ## 5. Taxes
+
+**Self-reporting.** The campaign is open worldwide. At this stage TOS has no market price and no value in any fiat currency. Each participant, whether an individual or an organization, is responsible for determining whether the reward must be reported or taxed under the law of its own country or region, and for reporting it there. The reward is paid only after mainnet launch, and its tax treatment is judged when it is received, so it may differ from today.
 
 **You alone are responsible for the taxes on the reward.** That includes income tax, social contributions (for U.S. individuals paid as contractors, this can include self-employment tax), value added or sales tax, and any tax due when you later sell, exchange or dispose of the reward. Ask your own tax adviser.
 
@@ -132,7 +134,7 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 ## 9. Personal data
 
 - **What is collected for the test:** your operator name, contact handle, time zone, VPS public IP address and the public records you send.
-- **What is collected for payment:** identity and tax documentation, collected by the verification provider and the paying entity.
+- **What is collected for payment:** identity documentation, and tax documentation only where the law requires it (section 4), collected by the verification provider and the paying entity.
 - **What it is used for:** running the test, verifying results, enforcing one reward per person, sanctions screening, tax compliance, and paying rewards. Nothing else.
 - **How long it is kept:**
   - Test data needed to decide and pay rewards is kept until your reward is paid or forfeited, and is then deleted on request. If you give up the reward, you can ask for deletion sooner.
