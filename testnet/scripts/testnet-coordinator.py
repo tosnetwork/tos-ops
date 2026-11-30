@@ -537,7 +537,8 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         print(line)
     if not entries:
         raise lib.TestnetError(f"no readable filed applications in {args.applications}")
-    deadline = selection.parse_time(args.deadline, "--deadline")
+    # One deadline for both paths: seat-selection.py's own default, passed explicitly.
+    deadline = selection.parse_time(args.deadline or selection.DEFAULT_DEADLINE, "--deadline")
     rows, unavailable, info, matches = application_rows(entries, deadline, selection.parse_time)
     out = lib.empty_dir(args.out)
     lib.write_new(out / "refused.txt", "".join(f"{r}\n" for r in refused).encode(), 0o600)
@@ -1157,7 +1158,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("intake-apply")
     p.add_argument("applications", type=Path, help="the directory apply-file filed into")
     p.add_argument("--out", type=Path, required=True, help="a new directory for the results")
-    p.add_argument("--deadline", default=ta.APPLICATION_DEADLINE)
+    p.add_argument(
+        "--deadline",
+        help="packages received at or after it are late (default: seat-selection.py's "
+        "DEFAULT_DEADLINE, 2026-12-02T00:00:00Z: the last minute is 2026-12-01 23:59 UTC)",
+    )
     p.add_argument("--seats", type=int, default=20)
     p.add_argument("--min-disk-free-gib", type=float, default=160)
     p.add_argument("--coordinator", default="<coordinator handle>")

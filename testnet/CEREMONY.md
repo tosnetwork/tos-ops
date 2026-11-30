@@ -15,7 +15,7 @@ The December 5, 2026 network has two kinds of registered validator:
   checksum comparison. It registers no record and no pool.
 - **External validators** (E of them, at most `elections.max_external_validators`
   = 20, the 21-validator limit less the team's one): operators who register a
-  record and a pool before genesis (registration closes on November 30)
+  record and a pool before genesis (application packages close on December 1, 23:59 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
   ([Onboarding an operator-run host](#onboarding-an-operator-run-host)) and stand
@@ -51,7 +51,7 @@ eighth stops the chain.
 E is known only when registration closes, so the profile ships with
 `elections.external_validators`, `elections.bootstrap_wallet_tos` and
 `genesis.total_supply_tos` set to `null`, and `manifest`, `genesis` and team
-onboarding refuse until they are set. After November 30 the coordinator runs
+onboarding refuse until they are set. Once the bundles close (December 3, 23:59 UTC) the coordinator runs
 
 ```bash
 python3 $S/testnet-coordinator.py plan --external-validators <E>

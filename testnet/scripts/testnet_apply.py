@@ -106,6 +106,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import math
 import re
 import zoneinfo
 from typing import Any, Callable
@@ -311,8 +312,14 @@ def detect_host(facts: dict[str, str], rotational: str, machine_id: bytes, nat_a
         "arch": arch,
         "vcpus": int(number(facts.get("cpus")) or 0),
         "cpu_model": facts.get("cpu_model", ""),
+        # Usable memory from /proc/meminfo, not the provisioned amount (a 12 GB plan
+        # reads about 11.9 here). The application path judges memory only by
+        # ram_visible_gib: testnet-coordinator.py application_rows overrides the
+        # provisioned-RAM column it hands seat-selection.py.
         "ram_gb": round(mem_kib * 1024 / 1e9, 1),
-        "ram_visible_gib": round(mem_kib / 2**20, 1),
+        # Truncated, never rounded up: 10.96 GiB must not read 11.0 and pass the
+        # 11 GiB floor the unrounded Dec 3 preflight then fails.
+        "ram_visible_gib": math.floor(mem_kib / 2**20 * 10) / 10,
         "disk_rotational": "1" in rota if rota else None,
         "disk_type": disk_type,
         # Rounded as the preflight's disk line rounds it, so the two always agree.
@@ -453,7 +460,6 @@ def unpack(data: bytes, network: str | None = None) -> dict[str, Any]:
     return parsed
 
 
-APPLICATION_DEADLINE = "2026-12-02T00:00:00Z"  # the last minute is 2026-12-01 23:59 UTC
 SEAT_CONFIRM_BY = "2026-12-02 18:00 UTC"
 BUNDLE_BY = "2026-12-03 12:00 UTC"
 FINAL_ON = "2026-12-04, after the final ceremony revision and the genesis files are sent"
@@ -463,7 +469,11 @@ NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payme
 
 
 def file_name(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "applicant"
+    """A file name for a handle that no other handle can share: the readable part,
+    sanitized, then a short hash of the exact handle (alice#1234 and alice_1234
+    sanitize alike but hash apart)."""
+    readable = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_.") or "applicant"
+    return f"{readable[:40]}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
 
 
 def seat_notice(seat: dict, node: str, label: str, owner: str, coordinator: str) -> str:

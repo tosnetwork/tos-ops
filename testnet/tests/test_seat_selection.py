@@ -13,6 +13,29 @@ seat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seat)
 
 APPLICANTS = DATA / "seat-selection" / "applicants.csv"
+# The synthetic applications below are from the November registration, judged at
+# its deadline (2026-11-30 23:59 JST). The script's default is now owner decision
+# 70's package deadline (test_the_default_deadline_is_decision_70s).
+REGISTRATION_DEADLINE = "2026-11-30T15:00:00Z"
+
+
+@pytest.fixture(autouse=True)
+def registration_deadline(monkeypatch):
+    monkeypatch.setattr(seat, "DEFAULT_DEADLINE", REGISTRATION_DEADLINE)
+
+
+def test_the_default_deadline_is_decision_70s(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    assert seat.DEFAULT_DEADLINE == "2026-12-02T00:00:00Z"
+    table = [good("noon", "2026-12-01T12:00:00Z"), good("late", "2026-12-02T00:00:00Z")]
+    out = tmp_path / "result.json"
+    # The manual fallback exactly as the packet runs it, without --deadline.
+    seat.main([str(write(tmp_path, table)), "--out", str(out)])
+    result = json.loads(out.read_text())
+    assert [a["name"] for a in result["seats"]] == ["noon"]
+    assert result["ineligible"][0]["failed"] == [
+        "registered at 2026-12-02T00:00:00Z, after the deadline"
+    ]
 
 
 def rows():

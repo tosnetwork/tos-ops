@@ -6,7 +6,7 @@ Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
 seat: on December 5, 2026 the genesis validator set is the team's one
 validator, and an external validator (up to 20 seats) registers its public record and pool
-before genesis (registration closes on November 30), is written to the
+before genesis (application packages close on December 1, 23:59 UTC), is written to the
 ceremony's `genesis-records.json` but not to the zero state, and stands from the
 first election (open from T + 12 h to T + 22 h; the elected set takes office at
 T + 24 h). Each elected set then serves 24 h, and each election is open for 10 h

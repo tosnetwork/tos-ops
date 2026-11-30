@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -303,25 +304,22 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
     assert any("not available" in f for f in failed["eve"])
     assert any("not available" in f for f in failed["dave"])
     assert any("after the deadline" in f for f in failed["fay"])
+    expected = {
+        "not-eligible": ["bob", "dave", "eve", "fay"],
+        "seat": ["ann", "cat", "dan"],
+        "waiting": ["erin"],
+    }
+    owner_of = {f"{kind}-{ta.file_name(h)}.txt": h for kind, hs in expected.items() for h in hs}
     notices = sorted(p.name for p in (out / "notifications").iterdir())
-    assert notices == [
-        "not-eligible-bob.txt",
-        "not-eligible-dave.txt",
-        "not-eligible-eve.txt",
-        "not-eligible-fay.txt",
-        "seat-ann.txt",
-        "seat-cat.txt",
-        "seat-dan.txt",
-        "waiting-erin.txt",
-    ]
-    text = (out / "notifications" / "seat-ann.txt").read_text()
+    assert notices == sorted(owner_of)
+    text = (out / "notifications" / f"seat-{ta.file_name('ann')}.txt").read_text()
     assert text.split("\n")[2] == "Hello ann,"
     assert "2026-12-02 18:00 UTC" in text and "<pool owner address>" in text
     assert "<coordinator handle>" in text
     # No notice names another applicant.
     handles = {"ann", "bob", "cat", "dan", "eve", "fay", "dave", "erin"}
     for path in (out / "notifications").iterdir():
-        own = path.stem.split("-")[-1]
+        own = owner_of[path.name]
         body = path.read_text()
         assert not [h for h in handles - {own} if re.search(rf"\b{h}\b", body)], path.name
 
@@ -330,18 +328,75 @@ def test_detected_memory_is_judged_by_the_os_visible_floor_only(tmp_path):
     selection = coordinator.seat_selection_module()
     assert coordinator.PROVISIONED_RAM_GB == selection.MIN_RAM_GB
     apps = tmp_path / "apps"
-    # 11.1 GiB visible is a 12 GB plan (11.9 "GB" usable): seated. 10.9 GiB: refused.
-    for handle, gib, hour in (("big", 11.1, "08"), ("small", 10.9, "09")):
-        data, host_dir = make_application(tmp_path, handle, handle, mem_kib=int(gib * 2**20))
+    # 11.1 GiB visible is a 12 GB plan (11.9 "GB" usable): seated, and so is exactly
+    # 11.0. 10.9 and 10.96 GiB are refused: 10.96 is truncated to 10.9, never rounded
+    # up to an 11.0 that the unrounded Dec 3 preflight would then fail.
+    plan = (
+        ("big", 11.1, "08"),
+        ("exact", 11.0, "09"),
+        ("small", 10.9, "10"),
+        ("near", 10.96, "11"),
+    )
+    for handle, gib, hour in plan:
+        mem_kib = math.ceil(gib * 2**20)
+        data, host_dir = make_application(tmp_path, handle, handle, mem_kib=mem_kib)
         (host_dir / "p.tar").write_bytes(data)
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
         assert coordinator.main(args + ["--received", f"2026-12-01T{hour}:00:00Z"]) == 0
     out = tmp_path / "out"
     coordinator.main(["intake-apply", str(apps), "--out", str(out)])
     seats = json.loads((out / "seats.json").read_text())
-    assert [s["name"] for s in seats["seats"]] == ["big"]
+    assert [s["name"] for s in seats["seats"]] == ["big", "exact"]
     failed = {a["name"]: a["failed"] for a in seats["ineligible"]}
     assert failed["small"] == ["10.9 GiB OS-visible memory, need 11"]
+    assert failed["near"] == ["10.9 GiB OS-visible memory, need 11"]
+
+
+def test_one_deadline_for_intake_apply_and_the_manual_csv_path(tmp_path):
+    selection = coordinator.seat_selection_module()
+    assert selection.DEFAULT_DEADLINE == "2026-12-02T00:00:00Z"  # owner decision 70
+    apps = tmp_path / "apps"
+    times = (
+        ("noon", "2026-12-01T12:00:00Z"),
+        ("last", "2026-12-01T23:59:59Z"),
+        ("late", "2026-12-02T00:00:00Z"),
+    )
+    for handle, received in times:
+        data, host_dir = make_application(tmp_path, handle, handle)
+        (host_dir / "p.tar").write_bytes(data)
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
+        assert coordinator.main(args) == 0
+    out = tmp_path / "out"
+    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    via_intake = json.loads((out / "seats.json").read_text())
+    assert via_intake["deadline"] == "2026-12-02T00:00:00Z"
+    assert [s["name"] for s in via_intake["seats"]] == ["noon", "last"]
+    assert [a["name"] for a in via_intake["ineligible"]] == ["late"]
+    # The manual fallback: seat-selection.py on the same table with its default deadline.
+    by_hand = selection.select(selection.read_applicants(out / "applicants.csv"))
+    assert by_hand["deadline"] == via_intake["deadline"]
+    assert [s["name"] for s in by_hand["seats"]] == ["noon", "last"]
+    assert [a["name"] for a in by_hand["ineligible"]] == ["late"]
+
+
+def test_notice_file_names_never_collide(tmp_path):
+    handles = ["alice#1234", "alice_1234", "_alice", "alice_", "alice"]
+    names = {ta.file_name(h) for h in handles}
+    assert len(names) == len(handles)
+    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+-[0-9a-f]{8}", n) for n in names)
+    apps = tmp_path / "apps"
+    for i, handle in enumerate(handles):
+        data, host_dir = make_application(tmp_path, handle, f"label{i}", machine=f"m{i}")
+        (host_dir / "p.tar").write_bytes(data)
+        received = f"2026-12-01T0{i}:00:00Z"
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
+        assert coordinator.main(args) == 0
+    out = tmp_path / "out"
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 0
+    notices = sorted((out / "notifications").iterdir())
+    assert len(notices) == 5
+    greeted = sorted(p.read_text().split("\n")[2] for p in notices)
+    assert greeted == sorted(f"Hello {h}," for h in handles)
 
 
 def test_roster_labels_are_unique_even_when_requests_collide(tmp_path, monkeypatch):
