@@ -255,8 +255,11 @@ interval; a disciplined VPS clock stays within a few milliseconds.
 
 ## 0.5 Preflight every host
 
-Every host is checked against the same floors before anything is installed,
-but who runs the check depends on who runs the host. The coordinator never logs
+Every host is checked against the same floors before the node is prepared,
+but who runs the check depends on who runs the host. A validator host's
+report that counts is the one run after its build, with the build tree kept
+under `/var/lib/tos-build`: the free-disk floor is measured with the build
+installed, and the SHA-256 backend check needs the built test program. The coordinator never logs
 in to a host an external operator runs: no SSH, no remote command, no tunnel.
 
 **External operators, on their own hosts** ([OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight)):

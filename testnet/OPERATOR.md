@@ -105,9 +105,11 @@ MemTotal, 160 GiB free** on Ubuntu 24.04 LTS or a later LTS release, on a recomm
 NVMe** (200 GB at least): a full 21-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
 about 30 h, the archive about 54 h; CEREMONY.md section 8 has the
-arithmetic), and the load guard and the stall rules stop at 20 GiB free. Free
-space is checked before you build: remove the build tree under
-`/var/lib/tos-build` once the coordinator has compared your checksums. These are installation floors, not a
+arithmetic), and the load guard and the stall rules stop at 20 GiB free. The
+160 GiB free is measured **after the build**, with the build directory kept
+under `/var/lib/tos-build` and the system installed: run the preflight (step 3)
+again once §3's build has finished and send that report. After the coordinator
+has compared your checksums you may remove `/var/lib/tos-build` to free space. These are installation floors, not a
 production capacity guarantee. See [profile](network/profile.json) and
 [hardware proposal](../production/Hardware-and-Hosting.md).
 
@@ -211,7 +213,11 @@ production capacity guarantee. See [profile](network/profile.json) and
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program
    holds those ports. Expected: no FAIL. Fix every FAIL and rerun with a new
-   `--out` file. Send the JSON report to the coordinator. If the coordinator
+   `--out` file. Send the JSON report to the coordinator. The report that
+   counts is the one run **after §3's build**, with `/var/lib/tos-build` still
+   in place: only then is the free disk measured with the build installed and
+   `sha256-backend` verifiable. If you send one before the build, rerun it after
+   the build and send that one too. If the coordinator
    recorded a floor waiver for this host, pass it exactly as given:
    `--waive memory="<REASON>"`. A waiver in your report is only your claim: the
    coordinator compares the report's `waive` entries with its own recorded
