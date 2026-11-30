@@ -1,0 +1,62 @@
+# How to apply · TOS public testnet, December 5, 2026
+
+A short, Discord-ready guide. The [invitation](ANNOUNCEMENT-20261205.md) has the full conditions and the [reward terms](VALIDATOR-REWARD-TERMS.md) the reward rules.
+
+**Deadline: send your application package by 2026-12-01 23:59 UTC.** Seats are notified on 2026-12-02 at 06:00 UTC, and seated operators confirm by 2026-12-02 18:00 UTC.
+
+## Copy and paste
+
+```text
+How to apply for the TOS public testnet (December 5, 2026)
+
+1. On the Linux VPS you will run the validator on (Ubuntu 24.04 or 26.04 LTS):
+
+   sudo apt-get update && sudo apt-get install -y git python3
+   git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
+   git -C "$HOME/tos-ops" checkout --detach <PREPARATION_REVISION>
+   cd "$HOME/tos-ops"
+   sudo python3 testnet/scripts/testnet-operator.py apply
+
+2. Answer the questions (Discord handle, operator label, individual or
+   organization, time zone, availability, independence, terms read).
+   The tool detects your hardware itself and makes ONE file:
+   apply-<your label>.tar, and prints its sha256.
+
+3. Look inside before you send it:
+
+   tar -tvf apply-<your label>.tar
+   tar -xOf apply-<your label>.tar host.json
+
+4. Send the file and its sha256 to your coordinator by Discord direct message
+   before 2026-12-01 23:59 UTC. Never post it in a public channel.
+
+It holds no IP address, no wallet, no key, no password and no other file.
+Nobody will ever ask you for a key, a seed, a password or a payment.
+```
+
+## What the package holds
+
+Four files, and nothing else can be added (the tool refuses, and so does the coordinator's intake):
+
+| File | What is in it |
+| --- | --- |
+| `manifest.json` | the package format, your operator label, the network, and the SHA-256 and size of each other file |
+| `answers.json` | your answers to the questions |
+| `host.json` | the detected hardware: OS and version, architecture, vCPUs, CPU model, RAM (GB) and OS-visible memory (GiB), whether the disk reports itself rotational and its type, free disk under `/var/lib` (GiB), whether a public IPv4 address is present (yes or no, never the address), the CPU's SHA-256 flags, and a host fingerprint (a SHA-256 of `/etc/machine-id`, so two applications from one host can be recognized without revealing the id) |
+| `preflight.json` | the pre-build preflight result (PASS, WARN or FAIL per check) with every IPv4 address removed |
+
+**Never collected:** no IP address, no wallet, no key, no mnemonic or seed phrase, no consensus seed, no vault file or credential, no password, no shell history, no environment variables, no other file, and no real name, e-mail address or ID document. The tool scans every file for private material and for any IPv4 address and refuses to package on a hit.
+
+Pre-build preflight lines such as `time` (NTP not yet set up), `sha256-backend` (not yet built) or `disk` may show WARN or FAIL now; seats are judged on the hardware requirement, and you fix the rest during December 2–3.
+
+## Options
+
+- `--answers FILE.json` answers the questions from a file (keys: `discord_handle`, `operator_label`, `entity`, `organization` for an organization only, `time_zone`, `available_dec1_4`, `available_launch`, `independent`, `read_terms`).
+- `--ipv4-forwarding yes|no` answers, without asking, whether your provider forwards a public IPv4 address when none is on the host's interfaces.
+- `--out-dir DIR` writes the package elsewhere (default: the current directory).
+
+Running `apply` again with the same answers on the same host gives the same file. If you change an answer, send the new file: the coordinator judges your latest package received before the deadline.
+
+## After you apply
+
+Seated applicants get a notification with their node name, operator label and pool owner address, and then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).

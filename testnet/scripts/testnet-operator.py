@@ -1,6 +1,86 @@
 #!/usr/bin/env python3
 """What a genesis validator operator runs on their own hosts.
 
+FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
+
+  sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \\
+    --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \\
+    --pool-owner <POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \\
+    --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
+
+  What it does, step by step:
+    1. reads the post-build preflight report you made (--preflight) and refuses
+       unless it has no FAIL and `sha256`, `sha256-backend` and `disk` PASS;
+    2. reads your saved check-clock.py line (--clock); it must be `clock ok:`;
+    3. checks the release binaries against SHA256SUMS and reads BUILD-INFO and
+       /etc/tos/TOSCTL-BUILD-INFO (both must name --rev);
+    4. reads your operator wallet's public address (init-operator.sh
+       --wallet-only, which creates the wallet only if it does not exist yet);
+    5. derives your staking pool locally from the pinned pool code (hash in the
+       profile), --pool-owner and that wallet address: no round-trip;
+    6. builds record.json with that pool as validator id, from config.json and
+       `tos-pq-consensus-key show` (public key only);
+    7. scans every file for private material and refuses to package on a hit;
+    8. writes bundle-<NODE_NAME>.tar (deterministic: same inputs, same sha256)
+       and prints its sha256.
+  With --final (December 4) it checks your tos-ops checkout is the final
+  ceremony revision (rev-parse; diff --name-only limited to profile.json and
+  Markdown), the installed profile.json SHA-256 and the global-config.json
+  SHA-256, and writes bundle-<NODE_NAME>-final.tar.
+
+  Exactly what is collected (testnet_bundle.BUNDLE_FILES; a test keeps this
+  list equal to the code):
+    manifest.json        node name, operator label, network, tos commit, and the
+                         SHA-256 and size of each file below
+    preflight.json       your post-build preflight report: pass/fail per check,
+                         OS, CPU model and count, CPU SHA-256 flags, memory and
+                         free disk in GiB, NTP, ufw and port state, public IPv4
+    clock.txt            the check-clock.py line: NTP daemon, sources, offset
+    SHA256SUMS           the release binaries' digests (compared with the team's
+                         reference build for your Ubuntu release)
+    BUILD-INFO           commit, build host name, CPU model, compiler, Ubuntu
+                         release, flags, build time (selects the reference)
+    TOSCTL-BUILD-INFO    commit and tosctl's SHA-256 (same comparison)
+    wallet-address.txt   your operator wallet's PUBLIC address (your pool's
+                         validator role)
+    pool.json            your pool and its public inputs: code hash, pool owner,
+                         operator wallet (the coordinator derives it again)
+    record.json          your public genesis record: operator label, pool,
+                         ADNL id, public consensus key and key id, public
+                         IPv4:port (goes into genesis-records.json)
+  The --final bundle holds only manifest.json, wallet-address.txt and final.json
+  (tos-ops revision, changed file names, profile.json and global-config.json
+  SHA-256).
+
+  Never collected: no mnemonic or seed phrase, no private key, no consensus
+  seed, no vault file or vault master key, no password, no shell history, no
+  environment variables, no other file, and no real name, e-mail address or ID
+  document. Enforced by the allowlist above (nothing else can be packed, and
+  the coordinator's intake refuses any other name), by the private-material
+  scan (secret words, PEM private keys, a seed-phrase-like run of words, and
+  this host's actual consensus seed and vault master key in hex and base64:
+  a hit refuses to package), and by you: inspect the tar before sending it,
+    tar -tvf bundle-<NODE_NAME>.tar
+    tar -xOf bundle-<NODE_NAME>.tar record.json
+
+  What you see:
+    bundle-<NODE_NAME>.tar  sha256=<64 hex>
+    contents: manifest.json, preflight.json, clock.txt, SHA256SUMS, BUILD-INFO, TOSCTL-BUILD-INFO, wallet-address.txt, pool.json, record.json
+    pool -1:<64 hex> (owner -1:<64 hex>, operator wallet -1:<64 hex>)
+    inspect it with: tar -tvf bundle-<NODE_NAME>.tar; tar -xOf bundle-<NODE_NAME>.tar record.json
+    send bundle-<NODE_NAME>.tar and this sha256 privately to your coordinator
+  What the coordinator sees (testnet-coordinator.py intake) and may send back:
+    | node   | status   | problems                                      |
+    | ext-02 | failed   | preflight: preflight sha256-backend is WARN ...  |
+    Hello, your bundle for ext-02 (sha256 <...>) was checked and is not
+    accepted yet:
+     - preflight sha256-backend is WARN, not PASS (run the preflight after the build)
+       Fix: <what to do>
+
+  Where it goes: send the tar and its sha256 privately to your coordinator (the
+  person named in your seat notification) by Discord direct message. It holds
+  public information only. testnet_bundle.py has the full description.
+
 Subcommands, in ceremony order:
 
   pregenesis-config OUT
@@ -80,6 +160,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -94,6 +175,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import preflight  # noqa: E402
+import testnet_apply as ta  # noqa: E402
+import testnet_bundle as tb  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 import testnet_ops as ops  # noqa: E402
 import validator_host as vh  # noqa: E402
@@ -116,30 +200,39 @@ def cmd_pregenesis_config(args: argparse.Namespace) -> None:
     )
 
 
-def cmd_record(args: argparse.Namespace) -> None:
-    config_path = args.db / "config.json"
-    config = json.loads(config_path.read_text())
+def build_record(db: Path, seed: Path, validator_id: str, operator: str, address: str) -> dict:
+    """The public genesis record from the node's config.json and the seed's public key.
+
+    `tos-pq-consensus-key show` prints only the public key and its id; the seed
+    itself is never read here.
+    """
+    config = json.loads((Path(db) / "config.json").read_text())
     adnl = lib.validator_adnl_id(config)
-    report = lib.run([tool("tos-pq-consensus-key"), "show", str(args.seed)])
+    report = lib.run([tool("tos-pq-consensus-key"), "show", str(seed)])
     key_id, public = lib.parse_consensus_key_report(report.stdout)
     record = lib.check_operator_record(
         {
-            "operator": args.operator,
-            "validator_id": args.validator_id.removeprefix("-1:"),
+            "operator": operator,
+            "validator_id": validator_id.removeprefix("-1:"),
             "adnl_id": adnl.hex(),
             "public_key": public.hex(),
             "key_id": key_id.hex(),
-            "address": args.address,
+            "address": address,
         }
     )
     engine_addrs = [
         f"{ipaddress.IPv4Address(a['ip'] % 2**32)}:{a['port']}" for a in config.get("addrs", [])
     ]
-    if args.address not in engine_addrs:
+    if address not in engine_addrs:
         raise lib.TestnetError(
-            f"{args.address} is not the address this node announces ({engine_addrs}); "
+            f"{address} is not the address this node announces ({engine_addrs}); "
             "rerun the first start with -I <public-ip>:<port>"
         )
+    return record
+
+
+def cmd_record(args: argparse.Namespace) -> None:
+    record = build_record(args.db, args.seed, args.validator_id, args.operator, args.address)
     if args.out:
         lib.write_new_json(args.out, record)
     print(json.dumps(record, indent=2))
@@ -584,6 +677,232 @@ def cmd_onboard(args: argparse.Namespace, host=None, reader=None) -> None:
         print(f"wrote {args.out}: send it to the coordinator")
 
 
+VALIDATOR_DB = Path("/var/lib/tos/validator")
+TOSCTL_ENV = Path("/etc/tos/tosctl.env")
+TOSCTL_BUILD_INFO = Path("/etc/tos/TOSCTL-BUILD-INFO")
+BUILD_DIR = Path("/var/lib/tos-build")
+
+
+def host_secrets(seed: Path, env: Path = TOSCTL_ENV) -> list[bytes]:
+    """This host's consensus seed and vault master key, only to make sure no bundle holds them.
+
+    They are compared with the bundle's text in memory and never written anywhere.
+    """
+    secrets = []
+    try:
+        secrets.append(Path(seed).read_bytes())
+    except OSError:
+        pass
+    try:
+        for line in Path(env).read_text().splitlines():
+            for found in re.finditer(r"master_key=([0-9A-Za-z+/=_-]+)", line):
+                secrets.append(found.group(1).encode())
+    except OSError:
+        pass
+    return secrets
+
+
+def operator_wallet_address(host, name: str) -> str:
+    """The operator wallet's public address, as init-operator.sh --wallet-only prints it.
+
+    The script is idempotent: on a host where the wallet exists it only reads the
+    address (`tosctl wallet ls --offline`); nothing else of the wallet is read.
+    """
+    output = host.run(f"{vh.SCRIPTS}/init-operator.sh --name {shlex.quote(name)} --wallet-only")
+    return vh.operator_wallet(output, name)
+
+
+def release_digests(release: Path, names) -> dict[str, str]:
+    digests = {}
+    for name in names:
+        path = Path(release) / name
+        if path.is_file():
+            digests[name] = lib.sha256_file(path)
+    return digests
+
+
+def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
+    """Write the bundle atomically; the same inputs always give the same bytes."""
+    out_dir = Path(out_dir)
+    target = out_dir / filename
+    digest = hashlib.sha256(data).hexdigest()
+    if target.is_symlink():
+        raise lib.TestnetError(f"{target} is a symlink")
+    if target.is_file() and target.read_bytes() == data:
+        return digest
+    tmp = out_dir / f".{filename}.{os.getpid()}.tmp"
+    if tmp.exists() or tmp.is_symlink():
+        tmp.unlink()
+    lib.write_new(tmp, data, 0o644)
+    os.replace(tmp, target)
+    return digest
+
+
+def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
+    name = tb.check_node(args.name)
+    for flag in ("pool_owner", "preflight", "clock"):
+        if not getattr(args, flag):
+            raise lib.TestnetError(f"bundle needs --{flag.replace('_', '-')}")
+    owner = (
+        lib.check_raw_address(args.pool_owner)
+        if ":" in args.pool_owner
+        else vh.raw_from_friendly(args.pool_owner)
+    )
+    release = args.release or BUILD_DIR / f"release-{args.rev}"
+    sums = (Path(release) / tb.SUMS).read_bytes()
+    names = tb.parse_sums(sums.decode())
+    preflight = Path(args.preflight).read_bytes()
+    report = json.loads(preflight)
+    public_ip = report.get("public_ip") if isinstance(report, dict) else None
+    if args.public_ip and args.public_ip != public_ip:
+        raise lib.TestnetError(f"--public-ip {args.public_ip} is not the preflight's {public_ip}")
+    code = tb.pinned_pool_code(args.tos_root, profile)
+    wallet = operator_wallet_address(host, name)
+    pool = tb.pool_address(code, owner, wallet)
+    db = args.db
+    seed = args.seed or db / "keys" / "pq-consensus.seed"
+    record = build_record(
+        db, seed, pool, args.operator_label, f"{public_ip}:{profile['ports']['adnl_udp']}"
+    )
+    data = tb.build_preparation(
+        profile=profile,
+        node=name,
+        revision=args.rev,
+        preflight=preflight,
+        clock=Path(args.clock).read_bytes(),
+        sums=sums,
+        release_digests=release_digests(release, names),
+        build_info=(Path(release) / tb.BUILD_INFO).read_bytes(),
+        tosctl_info=Path(args.tosctl_build_info).read_bytes(),
+        wallet=wallet,
+        owner=owner,
+        code=code,
+        record=record,
+        secrets=host_secrets(seed, args.tosctl_env),
+    )
+    return f"bundle-{name}.tar", data
+
+
+def git(checkout: Path, *argv: str) -> str:
+    return lib.run(["git", "-C", str(checkout), *argv]).stdout.strip()
+
+
+def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
+    name = tb.check_node(args.name)
+    for flag in ("prep_revision", "final_revision", "profile_sha256", "global_config"):
+        if not getattr(args, flag):
+            raise lib.TestnetError(f"--final needs --{flag.replace('_', '-')}")
+    if not args.global_config_sha256 or not args.ops_checkout:
+        raise lib.TestnetError("--final needs --global-config-sha256 and --ops-checkout")
+    checkout = Path(args.ops_checkout)
+    head = git(checkout, "rev-parse", "HEAD")
+    changed = git(
+        checkout, "diff", "--name-only", args.prep_revision, args.final_revision, "--", "testnet"
+    ).splitlines()
+    data = tb.build_final(
+        profile=profile,
+        node=name,
+        label=args.operator_label,
+        revision=args.rev,
+        wallet=operator_wallet_address(host, name),
+        head=head,
+        preparation=args.prep_revision,
+        final=args.final_revision,
+        changed=changed,
+        profile_sha256=args.profile_sha256.lower(),
+        installed_profile_sha256=lib.sha256_file(args.profile),
+        checkout_profile_sha256=lib.sha256_file(checkout / "testnet" / "network" / "profile.json"),
+        global_config_sha256=lib.sha256_file(args.global_config),
+        announced_global_config_sha256=args.global_config_sha256.lower(),
+    )
+    return f"bundle-{name}-final.tar", data
+
+
+def cmd_bundle(args: argparse.Namespace, host=None) -> None:
+    if host is None:
+        if os.geteuid() != 0:
+            raise lib.TestnetError("run bundle as root on the validator host")
+        host = vh.LocalHost()
+    profile = lib.load_profile(args.profile)
+    build = bundle_final if args.final else bundle_preparation
+    filename, data = build(args, host, profile)
+    digest = write_bundle(args.out_dir, filename, data)
+    kind, files = tb.unpack(data)
+    print(f"{filename}  sha256={digest}")
+    print(f"contents: {', '.join(tb.BUNDLE_FILES[kind])}")
+    if kind == tb.KIND_PREPARATION:
+        pool = json.loads(files[tb.POOL])
+        print(
+            f"pool {pool['pool']} (owner {pool['owner']}, operator wallet "
+            f"{pool['operator_wallet']})"
+        )
+    shown = tb.RECORD if kind == tb.KIND_PREPARATION else tb.FINAL
+    print(f"inspect it with: tar -tvf {filename}; tar -xOf {filename} {shown}")
+    print(f"send {filename} and this sha256 privately to your coordinator")
+
+
+ROTATIONAL_SCRIPT = (
+    'src=$(findmnt -no SOURCE -T /var/lib 2>/dev/null); [ -n "$src" ] && '
+    'lsblk -nso ROTA "$src" 2>/dev/null | tr -d " "; true'
+)
+
+
+def apply_facts(run=None) -> tuple[dict, str, bytes]:
+    """This host's preflight facts, disk rotational flags and machine id (read only)."""
+    run = run or (lambda command: preflight.local_runner(None, command, 60))
+    facts = preflight.parse_facts(run(preflight.FACTS_SCRIPT).stdout)
+    rotational = run(ROTATIONAL_SCRIPT).stdout
+    try:
+        machine_id = Path("/etc/machine-id").read_bytes()
+    except OSError:
+        machine_id = b""
+    return facts, rotational, machine_id
+
+
+def cmd_apply(args: argparse.Namespace, run=None, ask_line=input, say=print) -> None:
+    if run is None and os.geteuid() != 0:
+        raise lib.TestnetError("run apply as root (sudo): the firewall and ports are read as root")
+    profile = lib.load_profile(args.profile)
+    if args.answers:
+        answers = ta.check_answers(json.loads(Path(args.answers).read_text()))
+    else:
+        say("TOS public testnet application. Answer each question; nothing is sent anywhere.")
+        answers = ta.ask(ask_line, say)
+    facts, rotational, machine_id = apply_facts(run)
+    forwarding = None
+    if not any(
+        ipaddress.IPv4Address(a).is_global
+        for a in facts.get("ipv4", "").split()
+        if ta.IPV4_TEXT.fullmatch(a)
+    ):
+        if args.ipv4_forwarding is not None:
+            forwarding = args.ipv4_forwarding == "yes"
+        elif not args.answers:
+            while True:
+                text = ask_line(
+                    "No public IPv4 address is on this host's interfaces. Does your provider give "
+                    "it a public IPv4 address through NAT or UDP forwarding? (y/n): "
+                )
+                try:
+                    forwarding = ta.yes_no(text)
+                    break
+                except ValueError as exc:
+                    say(f"  not accepted: {exc}")
+    host = ta.detect_host(facts, rotational, machine_id, forwarding)
+    checked = preflight.Host(
+        name=answers["operator_label"], address="0.0.0.0", roles=["validator"], ssh_user=""
+    )
+    results = ta.preflight_summary(preflight.evaluate_host(checked, facts, profile))
+    data = ta.pack(answers, host, results, profile["network"])
+    filename = f"apply-{answers['operator_label']}.tar"
+    digest = write_bundle(args.out_dir, filename, data)
+    say(f"{filename}  sha256={digest}")
+    say(f"contents: {', '.join(ta.APPLY_FILES)}")
+    say(ta.summary_line(host))
+    say(f"inspect it with: tar -tvf {filename}; tar -xOf {filename} {ta.HOST}")
+    say(f"send {filename} and this sha256 privately to your coordinator")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -643,6 +962,42 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rpc", help="this node's JSON-RPC (default: the loopback listener)")
     p.add_argument("--out", type=Path, help="also write the summary here (new file)")
     p.set_defaults(func=cmd_onboard)
+
+    p = sub.add_parser("bundle")
+    p.add_argument("--name", required=True, help="your node name from the seat notification")
+    p.add_argument(
+        "--operator-label", required=True, help="your operator label from the seat notification"
+    )
+    p.add_argument("--rev", required=True, help="the pinned tos commit (40 characters)")
+    p.add_argument("--pool-owner", help="the pool owner address from the seat notification")
+    p.add_argument("--preflight", type=Path, help="the post-build preflight.py --local report")
+    p.add_argument("--clock", type=Path, help="a file holding check-clock.py's output line")
+    p.add_argument("--public-ip", help="optional: refused unless it is the preflight's")
+    p.add_argument("--release", type=Path, help="default /var/lib/tos-build/release-<rev>")
+    p.add_argument("--tosctl-build-info", type=Path, default=TOSCTL_BUILD_INFO)
+    p.add_argument("--tos-root", type=Path, default=DEFAULT_TOS_ROOT)
+    p.add_argument("--db", type=Path, default=VALIDATOR_DB)
+    p.add_argument("--seed", type=Path, help="default <db>/keys/pq-consensus.seed")
+    p.add_argument("--tosctl-env", type=Path, default=TOSCTL_ENV)
+    p.add_argument("--out-dir", type=Path, default=Path("."))
+    p.add_argument("--final", action="store_true", help="December 4: the final-revision bundle")
+    p.add_argument("--prep-revision", help="--final: the preparation revision")
+    p.add_argument("--final-revision", help="--final: the final ceremony revision")
+    p.add_argument("--profile-sha256", help="--final: the announced profile.json SHA-256")
+    p.add_argument("--ops-checkout", type=Path, help="--final: your tos-ops git checkout")
+    p.add_argument("--global-config", type=Path, help="--final: the downloaded global-config.json")
+    p.add_argument("--global-config-sha256", help="--final: the announced SHA-256")
+    p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("apply")
+    p.add_argument("--answers", type=Path, help="answer the questions from this JSON file")
+    p.add_argument(
+        "--ipv4-forwarding",
+        choices=("yes", "no"),
+        help="only when no public IPv4 is on an interface: the provider forwards one",
+    )
+    p.add_argument("--out-dir", type=Path, default=Path("."))
+    p.set_defaults(func=cmd_apply)
 
     args = parser.parse_args(lib.cli_argv(argv))
     try:

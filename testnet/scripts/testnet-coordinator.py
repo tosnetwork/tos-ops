@@ -97,7 +97,10 @@ it so that the genesis set's nodes are installed and started before it, and anno
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -109,6 +112,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import testnet_apply as ta  # noqa: E402
+import testnet_bundle as tb  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 
 OUTPUTS = (
@@ -171,9 +176,444 @@ def recorded_staking_accounts(ceremony: Path) -> set[str]:
     }
 
 
+def elections_module():
+    """testnet-elections.py beside this file, for the pool owner and pool steps it owns."""
+    spec = importlib.util.spec_from_file_location(
+        "testnet_elections", Path(__file__).resolve().with_name("testnet-elections.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_intake(path: Path) -> dict:
+    """An intake.json the `intake` step wrote: the accepted external validators."""
+    intake = json.loads(Path(path).read_text())
+    if not isinstance(intake, dict) or intake.get("format") != tb.INTAKE_FORMAT:
+        raise lib.TestnetError(f"{path} is not a {tb.INTAKE_FORMAT} intake file")
+    if intake.get("kind") != tb.KIND_PREPARATION:
+        raise lib.TestnetError(f"{path} is the intake of {intake.get('kind')} bundles")
+    if intake.get("external_validators") != len(intake.get("accepted") or []):
+        raise lib.TestnetError(f"{path}: external_validators is not the accepted count")
+    return intake
+
+
+def intake_records(path: Path) -> list[Path]:
+    intake = read_intake(path)
+    return [Path(path).resolve().parent / entry["record"] for entry in intake["accepted"]]
+
+
+def save_roster(path: Path, nodes: dict) -> None:
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    if tmp.exists() or tmp.is_symlink():
+        tmp.unlink()
+    lib.write_new_json(tmp, {"format": tb.ROSTER_FORMAT, "nodes": nodes}, 0o600)
+    os.replace(tmp, path)
+
+
+def cmd_roster(args: argparse.Namespace) -> None:
+    """Node names, labels and pool owners for the seats; the owners exist before any bundle."""
+    profile = lib.load_profile(args.profile)
+    global_id = lib.confirmed_global_id(profile)
+    seats = json.loads(Path(args.seats).read_text())
+    labels = json.loads(Path(args.labels).read_text()) if getattr(args, "labels", None) else {}
+    nodes = tb.load_roster(args.out) if Path(args.out).is_file() else {}
+
+    def label_for(applicant: str, node: str) -> str:
+        """The applicant's own label, unless another node already carries it."""
+        wanted = labels.get(applicant, node)
+        if any(e["operator_label"] == wanted for e in nodes.values()):
+            return node
+        return wanted
+
+    if not nodes:
+        for seat in seats["seats"]:
+            node = f"{args.prefix}-{int(seat['seat']):02d}"
+            nodes[node] = {
+                "seat": seat["seat"],
+                "applicant": seat["name"],
+                "operator_label": label_for(seat["name"], node),
+                "status": "seated",
+            }
+    for node in args.vacate:
+        if node not in nodes or nodes[node]["status"] != "seated":
+            raise lib.TestnetError(f"{node} is not a seated node of the roster")
+        nodes[node]["status"] = "vacated"
+    for applicant in args.promote:
+        waiting = {a["name"] for a in seats.get("waiting_list", [])}
+        if applicant not in waiting:
+            raise lib.TestnetError(f"{applicant} is not on the waiting list of {args.seats}")
+        if any(s["applicant"] == applicant for s in nodes.values()):
+            raise lib.TestnetError(f"{applicant} already has a node in the roster")
+        if sum(s["status"] == "seated" for s in nodes.values()) >= len(seats["seats"]):
+            raise lib.TestnetError("every seat is filled; vacate one first")
+        number = max(int(n.rsplit("-", 1)[1]) for n in nodes) + 1 if nodes else 1
+        node = f"{args.prefix}-{number:02d}"
+        nodes[node] = {
+            "seat": None,
+            "applicant": applicant,
+            "operator_label": label_for(applicant, node),
+            "status": "seated",
+        }
+    elections = elections_module()
+    lib.private_dir(Path(args.ceremony))
+    previous = elections.previous_wallets(args)
+    for node, entry in sorted(nodes.items()):
+        if "pool_owner" not in entry:
+            entry["pool_owner"] = elections.ensure_pool_owner(args, node, global_id, previous)
+    save_roster(args.out, nodes)
+    for node, entry in sorted(nodes.items()):
+        print(
+            f"{entry['status']:8} {node}  label {entry['operator_label']}  "
+            f"pool owner {entry['pool_owner']}  ({entry['applicant']})"
+        )
+    print(f"wrote {args.out} (personal data: keep it outside the repository)")
+    return nodes
+
+
+def seat_selection_module():
+    spec = importlib.util.spec_from_file_location(
+        "seat_selection", Path(__file__).resolve().with_name("seat-selection.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def cmd_apply_file(args: argparse.Namespace) -> None:
+    """File one received application with the coordinator's own receipt time."""
+    data = Path(args.package).read_bytes()
+    parsed = ta.unpack(data)
+    selection = seat_selection_module()
+    received = selection.parse_time(args.received or utc_now(), "--received")
+    stamp = selection.utc_text(received)
+    digest = hashlib.sha256(data).hexdigest()
+    into = lib.private_dir(Path(args.into))
+    for sidecar in into.glob("*.json"):
+        if json.loads(sidecar.read_text()).get("sha256") == digest:
+            raise lib.TestnetError(f"this package is already filed as {sidecar.stem}.tar")
+    label = parsed[ta.ANSWERS]["operator_label"]
+    base = f"{received.strftime('%Y%m%dT%H%M%SZ')}-{label}-{digest[:12]}"
+    lib.write_new(into / f"{base}.tar", data, 0o600)
+    lib.write_new_json(
+        into / f"{base}.json",
+        {"received_at": stamp, "sha256": digest, "file": f"{base}.tar"},
+        0o600,
+    )
+    print(
+        f"filed {base}.tar: {parsed[ta.ANSWERS]['discord_handle']} ({label}), received {stamp}, "
+        f"sha256 {digest}"
+    )
+
+
+def application_rows(entries: list[dict]) -> tuple[list[dict], list[dict], dict]:
+    """seat-selection.py rows from filed applications, and the applicants not judged there.
+
+    Applications are grouped by Discord handle and by identical host fingerprint;
+    within a group every row but one names that one in duplicate_of, so
+    seat-selection.py judges the group's latest complete application before the
+    deadline. A group whose judged application says the applicant is not available
+    is listed as not eligible here instead.
+    """
+    entries = sorted(entries, key=lambda e: (e["received_at"], e["sha256"]))
+    parent = list(range(len(entries)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for key in ("handle", "fingerprint"):
+        first: dict[str, int] = {}
+        for i, e in enumerate(entries):
+            value = e[key]
+            if value in first:
+                parent[find(i)] = find(first[value])
+            else:
+                first[value] = i
+    groups: dict[int, list[int]] = {}
+    for i in range(len(entries)):
+        groups.setdefault(find(i), []).append(i)
+    rows, unavailable, info = [], [], {}
+    used: set[str] = set()
+    for members in sorted(groups.values()):
+        latest = entries[members[-1]]
+        if not (latest["answers"]["available_dec1_4"] and latest["answers"]["available_launch"]):
+            unavailable.append(
+                {
+                    "name": latest["handle"],
+                    "registered_at": latest["received_at"],
+                    "failed": [
+                        "not available during December 1-4 or at genesis and the first "
+                        "election window (as answered)"
+                    ],
+                }
+            )
+            info[latest["handle"]] = latest
+            continue
+        base = None
+        for i in members:
+            e = entries[i]
+            name, n = e["handle"], 2
+            while name.lower() in used:
+                name, n = f"{e['handle']} ({n})", n + 1
+            used.add(name.lower())
+            info[name] = e
+            host = e["host"]
+            rows.append(
+                {
+                    "name": name,
+                    "registered_at": e["received_at"],
+                    "os": host["os"],
+                    "arch": host["arch"],
+                    "vcpu": str(host["vcpus"]),
+                    "ram_gb": str(host["ram_gb"]),
+                    "ram_visible_gib": str(host["ram_visible_gib"]),
+                    "disk_type": host["disk_type"],
+                    "disk_free_gib": str(host["disk_free_gib"]),
+                    "public_ipv4": host["public_ipv4"],
+                    "sha256_accel": "yes" if host["sha256_accel"] else "no",
+                    "independent": "yes" if e["answers"]["independent"] else "no",
+                    "duplicate_of": "" if base is None else base,
+                }
+            )
+            base = base or name
+    return rows, unavailable, info
+
+
+def cmd_intake_apply(args: argparse.Namespace) -> int:
+    selection = seat_selection_module()
+    entries = []
+    for sidecar in sorted(Path(args.applications).glob("*.json")):
+        meta = json.loads(sidecar.read_text())
+        data = (sidecar.parent / meta["file"]).read_bytes()
+        if hashlib.sha256(data).hexdigest() != meta["sha256"]:
+            raise lib.TestnetError(f"{meta['file']} changed after it was filed")
+        parsed = ta.unpack(data)
+        entries.append(
+            {
+                "received_at": meta["received_at"],
+                "sha256": meta["sha256"],
+                "handle": parsed[ta.ANSWERS]["discord_handle"].lower(),
+                "label": parsed[ta.ANSWERS]["operator_label"],
+                "fingerprint": parsed[ta.HOST]["host_fingerprint"],
+                "answers": parsed[ta.ANSWERS],
+                "host": parsed[ta.HOST],
+            }
+        )
+    if not entries:
+        raise lib.TestnetError(f"no filed applications in {args.applications}")
+    rows, unavailable, info = application_rows(entries)
+    out = lib.empty_dir(args.out)
+    with open(out / "applicants.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=selection.COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    try:
+        result = selection.select(
+            selection.read_applicants(out / "applicants.csv"),
+            args.seats,
+            selection.parse_time(args.deadline, "--deadline"),
+            args.min_disk_free_gib,
+        )
+    except selection.SelectionError as exc:
+        raise lib.TestnetError(str(exc)) from exc
+    result["ineligible"] += unavailable
+    lib.write_new_json(out / "seats.json", result, 0o600)
+    lib.write_new(out / "selection.txt", (selection.render(result) + "\n").encode(), 0o600)
+    print(selection.render(result))
+    labels = {name: e["label"] for name, e in info.items()}
+    lib.write_new_json(out / "labels.json", labels, 0o600)
+    nodes = {}
+    if args.ceremony:
+        nodes = cmd_roster(
+            argparse.Namespace(
+                profile=args.profile,
+                seats=out / "seats.json",
+                labels=out / "labels.json",
+                out=out / "roster.json",
+                ceremony=str(args.ceremony),
+                tos_root=str(args.tos_root),
+                fift=str(args.fift),
+                prefix=args.prefix,
+                vacate=[],
+                promote=[],
+                previous_ceremony=args.previous_ceremony,
+            )
+        )
+    notices = out / "notifications"
+    notices.mkdir()
+    by_applicant = {e["applicant"]: (n, e) for n, e in nodes.items()}
+    for seat in result["seats"]:
+        node, entry = by_applicant.get(seat["name"], ("<node name>", {}))
+        text = ta.seat_notice(
+            seat,
+            node,
+            entry.get("operator_label", "<operator label>"),
+            entry.get("pool_owner", "<pool owner address>"),
+            args.coordinator,
+        )
+        lib.write_new(notices / f"seat-{ta.file_name(seat['name'])}.txt", text.encode(), 0o600)
+    for waiting in result["waiting_list"]:
+        text = ta.waiting_notice(waiting, args.coordinator)
+        lib.write_new(
+            notices / f"waiting-{ta.file_name(waiting['name'])}.txt", text.encode(), 0o600
+        )
+    for applicant in result["ineligible"]:
+        text = ta.ineligible_notice(applicant, args.coordinator)
+        name = f"not-eligible-{ta.file_name(applicant['name'])}.txt"
+        lib.write_new(notices / name, text.encode(), 0o600)
+    print(
+        f"wrote {out}: applicants.csv, seats.json, selection.txt, labels.json"
+        f"{', roster.json' if nodes else ''} and notifications/ (personal data: keep it outside "
+        "the repository)"
+    )
+    return 0 if result["recruitment_gate"]["passes"] else 1
+
+
+def cmd_reference(args: argparse.Namespace) -> None:
+    release = Path(args.release)
+    sums = (release / tb.SUMS).read_bytes()
+    for name, digest in tb.parse_sums(sums.decode()).items():
+        if lib.sha256_file(release / name) != digest:
+            raise lib.TestnetError(f"{release / name} does not match its SHA256SUMS line")
+    reference = tb.reference_from_build(
+        sums, (release / tb.BUILD_INFO).read_bytes(), Path(args.tosctl_build_info).read_bytes()
+    )
+    lib.write_new_json(args.out, reference)
+    print(
+        f"wrote {args.out}: Ubuntu {reference['ubuntu']} reference of {reference['tos_revision']}"
+    )
+
+
+def cmd_intake(args: argparse.Namespace) -> int:
+    profile = lib.load_profile(args.profile)
+    code = tb.pinned_pool_code(args.tos_root, profile)
+    roster = tb.load_roster(args.roster)
+    waivers = json.loads(Path(args.waivers).read_text()) if args.waivers else {}
+    final_expect = accepted_before = None
+    if args.final:
+        for flag in ("accepted", "prep_revision", "final_revision", "profile_sha256"):
+            if not getattr(args, flag):
+                raise lib.TestnetError(f"intake --final needs --{flag.replace('_', '-')}")
+        if not args.global_config_sha256:
+            raise lib.TestnetError("intake --final needs --global-config-sha256")
+        final_expect = {
+            "preparation": args.prep_revision,
+            "final": args.final_revision,
+            "profile_sha256": args.profile_sha256.lower(),
+            "global_config_sha256": args.global_config_sha256.lower(),
+        }
+        accepted_before = {e["node"]: e for e in read_intake(args.accepted)["accepted"]}
+    elif args.register and not args.reference:
+        raise lib.TestnetError("--register needs the --reference builds")
+    references = [tb.load_reference(p) for p in args.reference]
+    reply_by = args.reply_by or (
+        "your activation (T + 6 h at the latest)" if args.final else "2026-12-03 12:00 UTC"
+    )
+    result = tb.run_intake(
+        args.bundles,
+        roster,
+        profile,
+        code,
+        args.tos_commit,
+        references,
+        waivers,
+        reply_by,
+        final_expect,
+        accepted_before,
+    )
+    out = lib.empty_dir(args.out)
+    (out / "replies").mkdir()
+    accepted = []
+    if not args.final:
+        (out / "accepted").mkdir()
+    for row in result["rows"]:
+        if row["reply"]:
+            lib.write_new(out / "replies" / f"{row['node']}.txt", row["reply"].encode())
+        if row["status"] == "accepted" and not args.final:
+            facts = row["facts"]
+            lib.write_new_json(out / "accepted" / f"{row['node']}.json", facts["record"])
+            accepted.append(
+                {
+                    "node": row["node"],
+                    "operator_label": facts["label"],
+                    "record": f"accepted/{row['node']}.json",
+                    "wallet": facts["wallet"],
+                    "pool": facts["pool"],
+                    "owner": facts["owner"],
+                    "bundle_sha256": row["sha256"],
+                }
+            )
+    status = {
+        "kind": result["kind"],
+        "rows": [{k: v for k, v in r.items() if k != "facts"} for r in result["rows"]],
+    }
+    lib.write_new_json(out / "status.json", status)
+    lib.write_new(out / "status.md", tb.status_markdown(result).encode())
+    if not args.final:
+        intake = {
+            "format": tb.INTAKE_FORMAT,
+            "kind": tb.KIND_PREPARATION,
+            "tos_revision": args.tos_commit,
+            "pool_code_hash": code.hash().hex(),
+            "external_validators": len(accepted),
+            "accepted": accepted,
+        }
+        lib.write_new_json(out / "intake.json", intake)
+        if args.register:
+            register_pools(args, profile, accepted)
+    print(tb.status_markdown(result), end="")
+    print(f"wrote {out}: status.md, status.json and replies/ (a ready-to-send reply per node)")
+    if not args.final:
+        print(
+            f"E = {len(accepted)} accepted. Next: `plan --intake {out / 'intake.json'}`, then "
+            f"`manifest --intake {out / 'intake.json'}` once the pools are registered"
+        )
+    return 0 if all(r["status"] == "accepted" for r in result["rows"]) else 1
+
+
+def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]) -> None:
+    """Record every accepted pool in the ceremony through `testnet-elections.py pool`."""
+    for flag in ("ceremony", "fift"):
+        if not getattr(args, flag):
+            raise lib.TestnetError(f"--register needs --{flag}")
+    elections = elections_module()
+    global_id = lib.confirmed_global_id(profile)
+    for entry in accepted:
+        result = elections.stake_pool(
+            argparse.Namespace(
+                name=entry["node"],
+                operator=entry["wallet"],
+                ceremony=str(args.ceremony),
+                tos_root=str(args.tos_root),
+                fift=str(args.fift),
+                previous_ceremony=args.previous_ceremony,
+            ),
+            global_id,
+        )
+        if result["pool"] != entry["pool"] or result["owner"] != entry["owner"]:
+            raise lib.TestnetError(
+                f"{entry['node']}: the ceremony derives pool {result['pool']} (owner "
+                f"{result['owner']}), not the bundle's {entry['pool']} (owner {entry['owner']})"
+            )
+
+
 def cmd_plan(args: argparse.Namespace) -> None:
     profile = lib.load_profile(args.profile)
-    plan = lib.election_plan(profile, external=args.external_validators)
+    intake = getattr(args, "intake", None)
+    if (args.external_validators is None) == (intake is None):
+        raise lib.TestnetError("give exactly one of --external-validators and --intake")
+    external = (
+        args.external_validators if intake is None else read_intake(intake)["external_validators"]
+    )
+    plan = lib.election_plan(profile, external=external)
     settings = {
         "elections.external_validators": plan["external_validators"],
         "elections.bootstrap_wallet_tos": plan["bootstrap_wallet_tos"],
@@ -198,7 +638,15 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     plan = lib.election_plan(profile)
     ceremony = staking_ceremony(args.ceremony)
     genesis_set = [json.loads(Path(p).read_text()) for p in args.records]
-    external = [json.loads(Path(p).read_text()) for p in args.external]
+    external_paths = list(args.external)
+    intake = getattr(args, "intake", None)
+    if intake is not None:
+        if external_paths:
+            raise lib.TestnetError(
+                "give the external records with --intake or --external, not both"
+            )
+        external_paths = intake_records(intake)
+    external = [json.loads(Path(p).read_text()) for p in external_paths]
     if len(genesis_set) != limits["validators"]:
         raise lib.TestnetError(
             f"the genesis set is genesis.validators = {limits['validators']} records, "
@@ -533,9 +981,70 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("plan")
-    p.add_argument("--external-validators", type=int, required=True)
+    p.add_argument("--external-validators", type=int)
+    p.add_argument("--intake", type=Path, help="intake.json: E is its accepted count")
     p.add_argument("--write", type=Path)
     p.set_defaults(func=cmd_plan)
+
+    p = sub.add_parser("roster")
+    p.add_argument("--seats", type=Path, required=True, help="seat-selection.py --out result")
+    p.add_argument("--out", type=Path, required=True, help="the roster (created or updated)")
+    p.add_argument("--ceremony", required=True)
+    p.add_argument("--tos-root", required=True)
+    p.add_argument("--fift", required=True)
+    p.add_argument("--prefix", default="ext")
+    p.add_argument("--labels", type=Path, help="JSON: applicant name -> chosen operator label")
+    p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
+    p.add_argument("--promote", action="append", default=[], help="a waiting-list applicant")
+    p.add_argument("--previous-ceremony", action="append", default=[])
+    p.set_defaults(func=cmd_roster)
+
+    p = sub.add_parser("apply-file")
+    p.add_argument("package", type=Path, help="a received apply-<label>.tar")
+    p.add_argument("--into", type=Path, required=True, help="the directory of filed applications")
+    p.add_argument("--received", help="when it reached you, ISO 8601 with offset (default: now)")
+    p.set_defaults(func=cmd_apply_file)
+
+    p = sub.add_parser("intake-apply")
+    p.add_argument("applications", type=Path, help="the directory apply-file filed into")
+    p.add_argument("--out", type=Path, required=True, help="a new directory for the results")
+    p.add_argument("--deadline", default=ta.APPLICATION_DEADLINE)
+    p.add_argument("--seats", type=int, default=20)
+    p.add_argument("--min-disk-free-gib", type=float, default=160)
+    p.add_argument("--coordinator", default="<coordinator handle>")
+    p.add_argument("--ceremony", type=Path, help="with --tos-root and --fift: make the roster")
+    p.add_argument("--tos-root", type=Path)
+    p.add_argument("--fift", type=Path)
+    p.add_argument("--prefix", default="ext")
+    p.add_argument("--previous-ceremony", action="append", default=[])
+    p.set_defaults(func=cmd_intake_apply)
+
+    p = sub.add_parser("reference")
+    p.add_argument("--release", type=Path, required=True)
+    p.add_argument("--tosctl-build-info", type=Path, default=Path("/etc/tos/TOSCTL-BUILD-INFO"))
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(func=cmd_reference)
+
+    p = sub.add_parser("intake")
+    p.add_argument("bundles", type=Path, help="the directory of received bundle-<node>.tar files")
+    p.add_argument("--roster", type=Path, required=True)
+    p.add_argument("--tos-commit", required=True)
+    p.add_argument("--tos-root", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True, help="a new directory for the results")
+    p.add_argument("--reference", type=Path, action="append", default=[])
+    p.add_argument("--waivers", type=Path, help="JSON: node -> {check: reason} recorded waivers")
+    p.add_argument("--reply-by", help="the deadline the replies name")
+    p.add_argument("--register", action="store_true", help="record the accepted pools")
+    p.add_argument("--ceremony", type=Path)
+    p.add_argument("--fift", type=Path)
+    p.add_argument("--previous-ceremony", action="append", default=[])
+    p.add_argument("--final", action="store_true", help="December 4 bundles")
+    p.add_argument("--accepted", type=Path, help="--final: the December 3 intake.json")
+    p.add_argument("--prep-revision")
+    p.add_argument("--final-revision")
+    p.add_argument("--profile-sha256")
+    p.add_argument("--global-config-sha256")
+    p.set_defaults(func=cmd_intake)
 
     p = sub.add_parser("manifest")
     p.add_argument("--ceremony", type=Path, required=True)
@@ -555,6 +1064,11 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="genesis-records.json of an earlier testnet epoch (repeat for each); a reset "
         "genesis must reuse none of their identities",
+    )
+    p.add_argument(
+        "--intake",
+        type=Path,
+        help="intake.json: its accepted records are the --external records",
     )
     p.add_argument("records", nargs="+", help="the genesis set's records, in index order")
     p.set_defaults(func=cmd_manifest)
@@ -581,11 +1095,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(lib.cli_argv(argv))
     try:
-        args.func(args)
+        status = args.func(args)
     except lib.TestnetError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    return 0
+    return status or 0
 
 
 if __name__ == "__main__":
