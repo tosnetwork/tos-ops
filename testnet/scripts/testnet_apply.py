@@ -63,7 +63,9 @@ WHAT IS COLLECTED, AND WHY (the complete list: APPLY_FILES below)
   preflight.json        the pre-build preflight result: PASS/WARN/FAIL and its
                         detail per check, with every IPv4 address removed
   These decide your seat: the hardware requirement first, then the time the
-  coordinator received your package.
+  coordinator received your package. Memory is judged by what the OS sees (at
+  least 11 GiB visible), because a host cannot read its provisioned amount:
+  a 12 GB plan typically shows about 11.1 GiB.
 
 WHAT IS NEVER COLLECTED
   No IP address, no wallet, no key of any kind, no mnemonic or seed phrase, no

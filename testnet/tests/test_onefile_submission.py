@@ -238,10 +238,12 @@ def test_an_application_with_an_extra_file_is_refused(tmp_path):
 # ---------------------------------------------------------------- intake-apply
 
 
-def make_application(tmp_path, handle, label, cpus=8, machine="m", available="y"):
+def make_application(tmp_path, handle, label, cpus=8, machine="m", available="y", mem_kib=None):
     host_dir = tmp_path / f"host-{label}-{machine}"
     host_dir.mkdir()
     facts = FACTS.replace("cpus=8", f"cpus={cpus}")
+    if mem_kib is not None:
+        facts = facts.replace("mem_kib=16303000", f"mem_kib={mem_kib}")
     answers = {
         **ANSWERS,
         "discord_handle": handle,
@@ -322,6 +324,79 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
         own = path.stem.split("-")[-1]
         body = path.read_text()
         assert not [h for h in handles - {own} if re.search(rf"\b{h}\b", body)], path.name
+
+
+def test_detected_memory_is_judged_by_the_os_visible_floor_only(tmp_path):
+    selection = coordinator.seat_selection_module()
+    assert coordinator.PROVISIONED_RAM_GB == selection.MIN_RAM_GB
+    apps = tmp_path / "apps"
+    # 11.1 GiB visible is a 12 GB plan (11.9 "GB" usable): seated. 10.9 GiB: refused.
+    for handle, gib, hour in (("big", 11.1, "08"), ("small", 10.9, "09")):
+        data, host_dir = make_application(tmp_path, handle, handle, mem_kib=int(gib * 2**20))
+        (host_dir / "p.tar").write_bytes(data)
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
+        assert coordinator.main(args + ["--received", f"2026-12-01T{hour}:00:00Z"]) == 0
+    out = tmp_path / "out"
+    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    seats = json.loads((out / "seats.json").read_text())
+    assert [s["name"] for s in seats["seats"]] == ["big"]
+    failed = {a["name"]: a["failed"] for a in seats["ineligible"]}
+    assert failed["small"] == ["10.9 GiB OS-visible memory, need 11"]
+
+
+def test_roster_labels_are_unique_even_when_requests_collide(tmp_path, monkeypatch):
+    owners = iter(addr(f"owner-{i}") for i in range(10))
+
+    class FakeElections:
+        @staticmethod
+        def previous_wallets(args):
+            return []
+
+        @staticmethod
+        def ensure_pool_owner(args, node, global_id, previous):
+            return next(owners)
+
+    monkeypatch.setattr(coordinator, "elections_module", lambda: FakeElections)
+    seats = {
+        "seats": [{"seat": i + 1, "name": n} for i, n in enumerate(["a", "b", "c", "d"])],
+        "waiting_list": [{"name": "e", "position": 1}],
+    }
+    (tmp_path / "seats.json").write_text(json.dumps(seats))
+    # a takes "ext-02", the node name b would fall back to; b and c both ask for it.
+    labels = {"a": "ext-02", "b": "ext-02", "c": "ext-02", "d": "ext-02-2", "e": "ext-02"}
+    (tmp_path / "labels.json").write_text(json.dumps(labels))
+    args = argparse.Namespace(
+        profile=lib.PROFILE_PATH,
+        seats=tmp_path / "seats.json",
+        labels=tmp_path / "labels.json",
+        out=tmp_path / "roster.json",
+        ceremony=str(tmp_path / "ceremony"),
+        tos_root="unused",
+        fift="unused",
+        prefix="ext",
+        vacate=[],
+        promote=[],
+        previous_ceremony=[],
+    )
+    coordinator.cmd_roster(args)
+    coordinator.cmd_roster(
+        argparse.Namespace(**{**vars(args), "vacate": ["ext-04"], "promote": ["e"]})
+    )
+    nodes = tb.load_roster(tmp_path / "roster.json")
+    assigned = {n: e["operator_label"] for n, e in nodes.items()}
+    assert assigned == {
+        "ext-01": "ext-02",
+        "ext-02": "ext-02-2",
+        "ext-03": "ext-03",
+        "ext-04": "ext-04",
+        "ext-05": "ext-05",
+    }
+    # The records these labels go into pass manifest's uniqueness check.
+    records = [
+        record_for(n, label, addr(f"pool-{n}"), f"1.2.3.{i + 1}")
+        for i, (n, label) in enumerate(sorted(assigned.items()))
+    ]
+    assert len(lib.check_operator_set(records)) == 5
 
 
 def test_host_matches_compare_handles_case_insensitively(tmp_path):

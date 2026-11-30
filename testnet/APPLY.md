@@ -49,7 +49,7 @@ Four files, and nothing else can be added (the tool refuses, and so does the coo
 
 **Never collected:** no IP address, no wallet, no key, no mnemonic or seed phrase, no consensus seed, no vault file or credential, no password, no shell history, no environment variables, no other file, and no real name, e-mail address or ID document. The tool writes only the four files above, scans them for private material and for any IPv4 address, and refuses to package on a hit. The scan is a best-effort safety net over free text, not a proof; look inside the file yourself before sending it.
 
-Pre-build preflight lines such as `time` (NTP not yet set up), `sha256-backend` (not yet built) or `disk` may show WARN or FAIL now; seats are judged on the hardware requirement, and you fix the rest during December 2–3.
+Pre-build preflight lines such as `time` (NTP not yet set up), `sha256-backend` (not yet built) or `disk` may show WARN or FAIL now; seats are judged on the hardware requirement, and you fix the rest during December 2–3. Memory is judged by what the OS sees, at least 11 GiB (a 12 GB plan typically shows about 11.1 GiB); you are not asked to type it.
 
 ## Options
 

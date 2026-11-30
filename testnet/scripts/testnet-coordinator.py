@@ -311,11 +311,13 @@ def cmd_roster(args: argparse.Namespace) -> None:
     nodes = tb.load_roster(args.out) if Path(args.out).is_file() else {}
 
     def label_for(applicant: str, node: str) -> str:
-        """The applicant's own label, unless another node already carries it."""
-        wanted = labels.get(applicant, node)
-        if any(e["operator_label"] == wanted for e in nodes.values()):
-            return node
-        return wanted
+        """The applicant's own label, else the node name, else the node name with a
+        suffix: the first one no node carries yet, so every record's operator is unique
+        (manifest's check_operator_set refuses a repeated one)."""
+        used = {e["operator_label"] for e in nodes.values()}
+        candidates = [labels.get(applicant, node), node]
+        candidates += [f"{node}-{n}" for n in range(2, len(nodes) + 3)]
+        return next(c for c in candidates if c not in used)
 
     if not nodes:
         for seat in seats["seats"]:
@@ -405,6 +407,9 @@ def cmd_apply_file(args: argparse.Namespace) -> None:
 
 
 MAX_RECEIVED_BYTES = tb.MAX_BUNDLE_BYTES
+# seat-selection.py's provisioned-RAM floor (MIN_RAM_GB), which detected memory meets by
+# definition: an application is judged by its OS-visible memory (MIN_RAM_VISIBLE_GIB).
+PROVISIONED_RAM_GB = 12
 
 
 def read_received(path: Path) -> bytes:
@@ -474,7 +479,11 @@ def application_rows(
                     "os": host["os"],
                     "arch": host["arch"],
                     "vcpu": str(host["vcpus"]),
-                    "ram_gb": str(host["ram_gb"]),
+                    # A package detects usable memory (/proc/meminfo), never the
+                    # provisioned amount: a 12 GB host shows about 11.1 GiB. So detected
+                    # memory is judged only by the OS-visible requirement (the next
+                    # column); the provisioned-RAM column is set to satisfy its check.
+                    "ram_gb": str(max(host["ram_gb"], PROVISIONED_RAM_GB)),
                     "ram_visible_gib": str(host["ram_visible_gib"]),
                     "disk_type": host["disk_type"],
                     "disk_free_gib": str(host["disk_free_gib"]),
