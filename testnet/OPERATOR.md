@@ -483,7 +483,7 @@ coordinator.
 **Operator daily and after every restart/rotation:**
 
 ```bash
-sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 15 --cpu-sample 3
+sudo python3 /opt/tos-testnet/scripts/check-host-disk.py --min-free-gib 20 --cpu-sample 3
 systemctl is-active tos-testnet-validator tos-testnet-elections
 sudo journalctl -u tos-testnet-elections --since '-1 hour' --no-pager
 sudo journalctl -u tos-testnet-validator --since '-1 hour' --no-pager

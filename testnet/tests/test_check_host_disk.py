@@ -36,6 +36,33 @@ def test_refuses_when_free_space_is_below_the_minimum(tmp_path, capsys):
     assert report["free_bytes"] < report["min_free_bytes"]
 
 
+def test_the_default_stop_level_is_20_gib(tmp_path, capsys, monkeypatch):
+    db = make_db(tmp_path)
+    seen = []
+
+    def fake_check(path, min_free_gib):
+        seen.append(min_free_gib)
+        return {"ok": True}
+
+    monkeypatch.setattr(check_host_disk, "check", fake_check)
+    argv = ["--db", str(db), "--unit", "", "--rpc", "", "--metrics", ""]
+    assert check_host_disk.main(argv) == 0
+    assert seen == [20.0]
+    assert "[--min-free-gib 20]" in check_host_disk.__doc__
+
+
+def test_the_stop_level_matches_the_watch_and_the_load_guard():
+    guard_spec = importlib.util.spec_from_file_location(
+        "load_guard_stop_level", SCRIPTS / "load-guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    assert guard.RULES["floors"]["disk_free_bytes"] == check_host_disk.MIN_FREE_GIB * (1 << 30)
+    watch = (SCRIPTS / "watch-testnet.py").read_text()
+    assert '"--min-free-gib", type=float, default=20.0)' in watch
+    assert check_host_disk.MIN_FREE_GIB == 20.0
+
+
 def test_missing_database_is_a_refusal_not_a_pass(tmp_path, capsys):
     assert check_host_disk.main(["--db", str(tmp_path / "absent"), "--min-free-gib", "0"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
