@@ -181,7 +181,8 @@ deadline, if you sent more than one).
 This test checks real decentralization: the team runs one validator with the
 same stake and weight as yours, so the network moves only while two thirds of
 the elected validators are online. If more than a third are offline at once,
-the network halts and is restarted from a new genesis. Please keep your node up
+the network halts. If they come back before the term ends it may resume;
+otherwise it is restarted from a new genesis. Please keep your node up
 and tell us before any planned downtime.
 
 Please reply by 2026-12-02 12:00 UTC (21:00 JST) to confirm that you will take

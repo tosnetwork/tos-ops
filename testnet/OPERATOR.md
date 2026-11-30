@@ -16,8 +16,9 @@ coordinator. The team's one pool stakes the same unit, so every elected
 validator carries the same weight. A block is final with at least two thirds
 of the weight, so two thirds of the elected validators must be online: with all
 21 seats filled, 14 of them, and an eighth validator offline at once halts the
-network. A halted network makes no key block, so it cannot elect again by
-itself and is restarted from a new genesis; see
+network. If the offline validators come back before the term ends, it may
+resume; otherwise it cannot elect a new set and is restarted from a new genesis
+(the rehearsal before launch confirms which); see
 [Liveness](CEREMONY.md#liveness-what-keeps-blocks-final). The coordinator handles genesis, staking
 funds and its side of election onboarding. You administer the host alone, run
 every step on it yourself, and hold its consensus key and operator wallet. The

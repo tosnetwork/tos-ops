@@ -42,10 +42,10 @@ the team; that is what this test is for, and the plan reports it instead of
 refusing it.
 
 **Liveness and the stall risk.** The elected set stalls once more than a third
-of its weight is offline at once. A stalled set produces no key block, so no
-later election can replace it and the network cannot recover by itself;
-recovery is a restart from a new genesis (exception X5 of the reward acceptance
-rules). With 21 validators (E = 20), 14 must be online and 7 may be offline; an
+of its weight is offline at once. If the offline validators come back before
+the term ends, it may resume; otherwise it cannot elect a new set, and recovery
+is a restart from a new genesis (exception X5 of the reward acceptance rules).
+The rehearsal before launch confirms which, and this text will be updated. With 21 validators (E = 20), 14 must be online and 7 may be offline; an
 eighth stops the chain.
 
 E is known only when registration closes, so the profile ships with
@@ -649,10 +649,11 @@ reports, under `liveness`, how many external validators must be online:
   the elected validators online, whoever they are. At E = 20 (21 validators)
   that is 14: with the team's validator up, 13 of the 20 external validators;
   with it down, 14. An eighth validator offline at once stops the chain.
-- **A stall from too much offline weight does not recover by itself.** With
-  blocks stopped there is no key block, so no later election can replace the
-  set; the recovery is a restart from a new genesis (exception X5 of the reward
-  acceptance rules). This is what the decentralization test measures.
+- **A stall from too much offline weight** may resume if the offline
+  validators come back before the term ends; otherwise the set cannot elect a
+  new one, and recovery is a restart from a new genesis (exception X5 of the
+  reward acceptance rules). The rehearsal before launch confirms which, and
+  this text will be updated. This is what the decentralization test measures.
 - **The first election elects every external that staked**, synchronized or
   not: a pool whose node is not in sync stands with its weight and does not
   sign, and counts as offline in the numbers above until it is.
@@ -716,9 +717,10 @@ announcement's [stall section](ANNOUNCEMENT-20261205.md#if-elections-or-block-pr
 operators keep their nodes and election services running and report free disk,
 and the coordinator announces whether the network continues, restarts from a new
 genesis or ends: within 12 hours of a halt, or of an election close with no
-ConfigParam 36 (above). A halt from too much offline weight cannot be resumed
-by bringing validators back once no key block can be made for the next term;
-announce the restart from a new genesis (exception X5) instead of waiting.
+ConfigParam 36 (above). After a halt from too much offline weight, bring the
+offline validators back before the term ends, since the chain may resume; if it
+has not resumed by then, announce the restart from a new genesis (exception X5).
+The rehearsal before launch confirms which, and this text will be updated.
 
 ### Schedule: 24 h terms
 
