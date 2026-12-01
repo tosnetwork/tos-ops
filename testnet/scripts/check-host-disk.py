@@ -196,6 +196,11 @@ MAX_CLOCK_OFFSET_MS = 100.0
 # The supported discipline: ntpsec's ntpd, which setup-time.sh installs and
 # configures (it disables chrony and systemd-timesyncd).
 CLOCK_DAEMONS = ("ntpd",)
+# ntpq is always pointed at IPv4 loopback. setup-time.sh runs ntpd with -4, so it
+# does not listen on ::1, and ntpq's default host "localhost" resolves to ::1 first
+# on hosts whose /etc/hosts maps both addresses to it; ntpq then reports "Socket
+# error" instead of falling back, and a synchronized clock reads as unsynchronized.
+NTPQ_HOST = "127.0.0.1"
 # Offsets are reported as local clock minus NTP time: positive = local clock ahead.
 SYSTEM_OFFSET = re.compile(r"\boffset=([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)")
 
@@ -239,12 +244,12 @@ def clock_facts(run=subprocess.run) -> dict:
         "clock_sources": None,
         "clock_offset_ms": None,
     }
-    peers = _output(["ntpq", "-pn"], run)
+    peers = _output(["ntpq", "-pn", NTPQ_HOST], run)
     if peers is None:
         return facts
     facts["clock_daemon"] = "ntpd"
     facts["clock_sources"] = parse_ntpq_peers(peers)
-    system = _output(["ntpq", "-c", "rv 0 offset"], run)
+    system = _output(["ntpq", "-c", "rv 0 offset", NTPQ_HOST], run)
     facts["clock_offset_ms"] = None if system is None else parse_ntpq_system_offset(system)
     return facts
 

@@ -60,15 +60,18 @@ EOF
 
 systemctl enable ntpsec >/dev/null 2>&1
 systemctl restart ntpsec
+# Ask ntpd over IPv4 loopback: with -4 it does not listen on ::1, and "localhost" (ntpq's
+# default host) may resolve to ::1 first.
+NTPQ_HOST=127.0.0.1
 for _ in $(seq 1 18); do
   sleep 5
-  selected=$(ntpq -pn 2>/dev/null | awk '/^\*/ {print $1 " offset " $9 " ms"}')
+  selected=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk '/^\*/ {print $1 " offset " $9 " ms"}')
   if [ -n "$selected" ]; then
-    reachable=$(ntpq -pn 2>/dev/null | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l)
+    reachable=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l)
     echo "setup-time: ntpd IPv4, $reachable reachable servers, selected ${selected#\*}"
     exit 0
   fi
 done
 echo "setup-time: ntpd selected no server within 90 s; check outbound UDP 123 and DNS:" >&2
-ntpq -pn >&2 || true
+ntpq -pn "$NTPQ_HOST" >&2 || true
 exit 1

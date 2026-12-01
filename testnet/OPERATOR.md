@@ -159,11 +159,13 @@ production capacity guarantee. See [profile](network/profile.json) and
 
    ```bash
    sudo /opt/tos-testnet/scripts/setup-time.sh
-   ntpq -pn
+   ntpq -pn 127.0.0.1
    ```
 
    Expected: ntpsec follows a selected reachable server (`*` in `ntpq`), using
-   IPv4. `NTPSynchronized=yes` alone is insufficient. On failure fix clock/network
+   IPv4. Name `127.0.0.1` when you call `ntpq`: ntpd runs with `-4` and does not
+   listen on `::1`, which `localhost` resolves to first on some hosts, and there a
+   bare `ntpq` reports "Socket error" even though ntpd is running. `NTPSynchronized=yes` alone is insufficient. On failure fix clock/network
    reachability; do not prepare a node with an unproven clock. `setup-time.sh`
    adds `ntp.nict.jp` beside the Ubuntu pool; on another continent pass a
    nearby server instead, for example `setup-time.sh time.cloudflare.com`.
@@ -200,7 +202,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    clock ok: ntpd with 1 selected source, offset -0.412 ms (local minus NTP, limit 100 ms), NTPSynchronized=yes
    ```
 
-   The offset is ntpd's system offset (`ntpq -c "rv 0 offset"`, not one
+   The offset is ntpd's system offset (`ntpq -c "rv 0 offset" 127.0.0.1`, not one
    peer's last sample), written as local clock minus NTP time: positive means
    your clock is ahead. Any `clock NOT OK: ...` line (exit status 1) names what
    is wrong: no `NTPSynchronized=yes`, ntpd not answering, no selected source,

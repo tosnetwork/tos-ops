@@ -1497,7 +1497,7 @@ M += [
     (
         "C8 a peer's last sample stands for the system offset",
         W / "scripts/check-host-disk.py",
-        '    system = _output(["ntpq", "-c", "rv 0 offset"], run)\n',
+        '    system = _output(["ntpq", "-c", "rv 0 offset", NTPQ_HOST], run)\n',
         '    system = "offset=%s" % -float(peers.split("*", 1)[1].split()[8]) if "*" in peers else None\n',
     ),
     (

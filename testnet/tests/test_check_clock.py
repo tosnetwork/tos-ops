@@ -90,6 +90,19 @@ def test_clock_facts_read_the_system_offset_not_a_peer_sample():
     assert probe.clock_problems(jittery) == []
 
 
+def test_clock_facts_ask_ntpd_over_ipv4_loopback():
+    # ntpd runs with -4 and does not listen on ::1; "localhost" may resolve there first.
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        return Commands()(argv, **kwargs)
+
+    assert probe.clock_facts(run)["clock_offset_ms"] == -0.412
+    ntpq = [argv for argv in seen if argv[0] == "ntpq"]
+    assert ntpq == [["ntpq", "-pn", "127.0.0.1"], ["ntpq", "-c", "rv 0 offset", "127.0.0.1"]]
+
+
 def test_without_ntpd_there_is_no_discipline():
     facts = probe.clock_facts(Commands(synced="no\n", peers=None, system=None))
     assert facts == {

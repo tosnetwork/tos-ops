@@ -352,6 +352,13 @@ def test_the_preflight_reports_the_offset_as_local_minus_ntp():
     assert "rv 0 offset" in preflight.FACTS_SCRIPT
 
 
+def test_the_preflight_asks_ntpd_over_ipv4_loopback():
+    # ntpd runs with -4 and does not listen on ::1; "localhost" may resolve there first.
+    calls = [line for line in preflight.FACTS_SCRIPT.splitlines() if "$(ntpq " in line]
+    assert len(calls) == 2
+    assert all(" 127.0.0.1 2>/dev/null" in line for line in calls)
+
+
 def test_preflight_and_the_host_probe_apply_the_same_clock_rule():
     import importlib.util
 
