@@ -469,6 +469,10 @@ GENESIS = "2026-12-05 00:00 UTC"
 VACANCY_BY = "2026-12-03 12:00 UTC"
 FIRST_ELECTION = "2026-12-05 12:00 to 22:00 UTC"
 NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payment."
+ONE_SEAT_NOTICE = """One person or organization may hold only one seat under
+VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
+are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4."""
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -515,7 +519,9 @@ stake and weight as yours, so the network moves only while two thirds of the
 elected validators are online. Please keep your node up and tell us before any
 planned downtime.
 
-Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm seat {node}", to confirm
+{ONE_SEAT_NOTICE}
+
+Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm seat {node} and that I operate no other seat in this test", to confirm
 that you take the seat and can be reachable at genesis, {GENESIS}, and in the
 first election window, {FIRST_ELECTION}. Without it the seat goes to the first
 standby seat in order (or to the waiting list if no standby seat is left).
@@ -615,7 +621,9 @@ what the reward measures for a standby seat.
 Until {VACANCY_BY}, a seat vacated before genesis also goes to the standby seats
 in order: you would keep your node name, label and pool owner.
 
-Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm standby {node}", to
+{ONE_SEAT_NOTICE}
+
+Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm seat {node} and that I operate no other seat in this test", to
 take the seat and confirm you can be reachable at genesis, {GENESIS}.
 
 Your values (keep this message; the bundle needs them):

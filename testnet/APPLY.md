@@ -66,4 +66,14 @@ Running `apply` again gives the same file apart from live measurements (free dis
 
 Seated applicants get a notification with their node name, operator label and pool owner address, and then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).
 
+For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
+with the node name from your notice in this exact declaration:
+
+> `I confirm seat <node> and that I operate no other seat in this test`
+
+One person or organization may hold only one seat under
+[Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
+are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
+
 **Every participating validator is rewarded.** The qualified applicants after the 20 validator seats, up to 40, get a **standby seat**: the same validator node with a public lite server (TCP 30003) and the archive of the whole test, so a standby seat goes only to an applicant whose application package reports **at least 320 GiB free** (it measures your disk; plan for 320 GiB free after the build). An applicant with 160 to 319 GiB stays on the waiting list in order and can still take a vacated validator seat once no standby seat is left; a vacated validator seat goes to the standby seats first, in order. A standby holds no stake until a validator seat does not stake in an election: then the coordinator vacates that seat and promotes the standby seats in order, funding the promoted pool with a seat's stake. A standby qualifies for the same 1,000 TOS reward. See [OPERATOR.md, "Standby seats"](OPERATOR.md#standby-seats).

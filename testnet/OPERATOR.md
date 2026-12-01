@@ -26,6 +26,16 @@ coordinator never logs in to your host.
 
 ## Start here
 
+For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
+with the node name from your notice in this exact declaration:
+
+> `I confirm seat <node> and that I operate no other seat in this test`
+
+One person or organization may hold only one seat under
+[Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
+are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
+
 1. **Ask for the onboarding packet.** Get the epoch and launch time in UTC,
    the full `tos` and `tos-ops` commits, the approved hardware and build path,
    your node name and operator label, the staking and fee funding arrangement,

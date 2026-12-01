@@ -1,0 +1,80 @@
+"""One-seat declarations and byte preservation of the other notice text."""
+
+import hashlib
+import json
+
+import pytest
+import testnet_apply as apply
+from testnet_support import SCRIPTS
+
+POLICY = """One person or organization may hold only one seat under
+VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
+are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4."""
+ACK = "I confirm seat {node} and that I operate no other seat in this test"
+
+
+@pytest.mark.parametrize(
+    "kind,node,old_ack,original_sha256",
+    [
+        (
+            "seat",
+            "ext-01",
+            "I confirm seat ext-01",
+            "6d89f7abfbe05cba3dd911fe1aefaf8caf3408a2daea0550214530032d12ca07",
+        ),
+        (
+            "standby",
+            "sb-03",
+            "I confirm standby sb-03",
+            "87256455d56ce2968c3857894847c71e250769ebd2716ee6e085a3f6571ff924",
+        ),
+    ],
+)
+def test_seat_and_standby_confirm_only_one_seat(kind, node, old_ack, original_sha256):
+    revisions = apply.build_revisions("a" * 40, "b" * 40)
+    common = (node, "validator", "-1:" + "a" * 64, "<coordinator>", revisions)
+    if kind == "seat":
+        text = apply.seat_notice({"name": "operator", "seat": 2, "confirm": ["clock"]}, *common)
+    else:
+        profile = json.loads((SCRIPTS.parent / "network/profile.json").read_text())
+        text = apply.standby_notice(
+            {"name": "operator", "standby": 3}, *common[:-1], profile, revisions
+        )
+    assert f'"{ACK.format(node=node)}"' in text
+    assert text.count(POLICY) == 1
+    assert revisions in text
+    # Undo only the requested additions: every remaining byte must match main.
+    original = text.replace(POLICY + "\n\n", "").replace(ACK.format(node=node), old_ack)
+    assert hashlib.sha256(original.encode()).hexdigest() == original_sha256
+
+
+@pytest.mark.parametrize(
+    "kind,entry,digest",
+    [
+        (
+            "waiting",
+            {"name": "operator", "position": 2},
+            "0758ce62ff42f16b487968a3e749606e3f1e545edffbf4294766d7a68d32568d",
+        ),
+        (
+            "waiting",
+            {"name": "operator", "position": 2, "standby_eligible": False},
+            "48e1b0f9640083ae17ff08137f8833996378212a306f441b8aafe92eefabdadd",
+        ),
+        (
+            "ineligible",
+            {"name": "operator", "failed": ["not independent"]},
+            "3cf15bbe5eee09fd0a0b1a3fe63cc7fc2d4fa30a956b2c0ac163cf4013184a89",
+        ),
+    ],
+)
+def test_waiting_and_ineligible_notices_stay_byte_identical(kind, entry, digest):
+    notice = apply.waiting_notice if kind == "waiting" else apply.ineligible_notice
+    assert hashlib.sha256(notice(entry, "<coordinator>").encode()).hexdigest() == digest
+
+
+@pytest.mark.parametrize("name", ["COORDINATION-PACKET-20261205.md", "APPLY.md", "OPERATOR.md"])
+def test_operator_documents_quote_the_same_confirmation(name):
+    text = (SCRIPTS.parent / name).read_text()
+    assert ACK.format(node="<node>") in " ".join(text.split())
