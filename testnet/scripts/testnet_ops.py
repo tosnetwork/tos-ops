@@ -99,7 +99,9 @@ def certificate_digest(value: dict) -> str:
 # caller's expect check). owner-deploy-pool is the pool deployment of an
 # operator-run host, sent with the pool's StateInit from the offline owner; like
 # the host's deploy-pool it settles only when the pool reads deployed with its
-# pinned code and roles.
+# pinned code and roles. recover-stake is a vacated seat's owner, holding the
+# pool's validator role, asking the Elector for its unfrozen stake
+# (testnet-elections.py vacate); it settles when the pool takes the message.
 COORDINATOR_KINDS = (
     "fund",
     "owner-fund",
@@ -109,6 +111,7 @@ COORDINATOR_KINDS = (
     "principal",
     "withdraw",
     "change-validator",
+    "recover-stake",
     "config-propose",
     "config-vote",
 )

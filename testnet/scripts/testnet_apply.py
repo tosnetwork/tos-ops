@@ -575,19 +575,18 @@ Run the preflight with --role validator --role archive, the bundle with --standb
 the activation with --standby and the onboarding with --standby (OPERATOR.md,
 "Standby seats").
 
-How you enter the validator set: your pool stakes {e["standby_stake_tos"]} TOS, a seat's
-pool {e["stake_tos"]}. The election takes the largest stakes first, the earliest
-first among equal ones, up to 21 validators. While every seat stakes, standby
-stakes are not chosen; when a seat does not stake (its operator is offline or
-leaves), the earliest standby stake takes the free place, by the election rule
-alone. Once elected you validate with the same weight as everyone else. Keep
-your election task staking in every election you are not elected in: a missed
-election is a missed day for the reward. Never send TOS to your pool yourself;
-that voids the reward.
+How you enter the validator set: your pool is deployed with no stake in it, and
+your election task runs set to a seat's stake ({e["stake_tos"]} TOS), idle. In each
+election, shortly before it closes, the coordinator checks which validator seats
+have not staked. Such a seat is vacated and the standby seats are promoted in
+order, standby seat 1 first: the coordinator funds the promoted pool with a
+seat's stake and your election task stakes it within a minute. From then on you
+hold a validator seat, with the same weight, rules and reward criteria as every
+seat. Keep your node synced and your lite server up while you wait: that is
+what the reward measures for a standby seat.
 
-Until {VACANCY_BY}, a vacated validator seat goes to the standby seats in order
-(standby seat 1 first): you would keep your node name, label and pool owner and
-onboard as a seat.
+Until {VACANCY_BY}, a seat vacated before genesis also goes to the standby seats
+in order: you would keep your node name, label and pool owner.
 
 Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm standby {node}", to
 take the seat and confirm you can be reachable at genesis, {GENESIS}.

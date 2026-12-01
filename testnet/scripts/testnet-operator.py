@@ -188,8 +188,10 @@ Subcommands, in ceremony order:
            unit is active at the end.
       Prints a JSON summary of public facts (written to --out too) to send to
       the coordinator, who checks the result on chain.
-      --standby (a standby seat): step 2 checks the standby stake
-      (elections.standby_stake_tos), step 6 runs enable-elections.sh --standby,
+      --standby (a standby seat): step 2 checks that the pool holds no principal
+      (only its deployment credit; the coordinator funds it only when it promotes
+      you into a vacated seat), step 6 runs enable-elections.sh --standby (a
+      seat's stake; the task stays idle until the pool is funded),
       and the summary also carries this host's lite server PUBLIC key
       (console-client/liteserver.pub), which the coordinator's standby-probe
       connects with, read-only. No private key is read.
@@ -650,8 +652,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     expected_owner = lib.check_raw_address(args.owner)
     pinned_code = pinned_pool_code_hash(getattr(args, "tos_root", None) or DEFAULT_TOS_ROOT)
     standby = bool(getattr(args, "standby", False))
-    stake_key = "standby_stake_tos" if standby else "stake_tos"
-    stake = int(profile["elections"][stake_key]) * NANO
+    stake = int(profile["elections"]["stake_tos"]) * NANO
     check_standby_role(standby, pool, reader, profile)
 
     def step(text: str) -> None:
@@ -685,10 +686,12 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     if owner != expected_owner:
         raise lib.TestnetError(f"the pool's owner is {owner}, not {expected_owner}")
     # Staged funding: onboarding sends one stake; the second unit follows election 1.
-    if pool_balance - POOL_STORAGE_NANOTOS < stake:
+    # A standby pool holds none until promotion (check_standby_role).
+    if not standby and pool_balance - POOL_STORAGE_NANOTOS < stake:
         raise lib.TestnetError(
             f"the pool holds {pool_balance / NANO:.9f} TOS, less than a stake of "
-            f"{stake / NANO:.9f} and its reserve: the coordinator has not sent the principal yet"
+            f"{stake / NANO:.9f} and its reserve: the coordinator has not sent the principal yet "
+            "(a standby pool holds none until promotion and onboards with --standby)"
         )
 
     wallet_state, wallet_balance = reader.account(wallet)
@@ -755,28 +758,22 @@ STANDBY_LITESERVER_PUB = Path("/var/lib/tos/validator/console-client/liteserver.
 
 def check_standby_role(standby: bool, pool: str, reader, profile: dict) -> None:
     """Refuse, before anything changes, an onboard whose --standby disagrees with the
-    pool's role. The coordinator funds each pool from the registry (standby-set.json):
-    before its first stake a seat pool holds a seat's stake and more, a standby pool
-    holds the standby stake and cannot fund a seat's. (How the host was activated does
-    not decide it: a standby promoted into a vacated seat keeps its archive and lite
-    server and onboards as a seat.)"""
-    e = profile["elections"]
-    seat_stake = int(e["stake_tos"]) * NANO
-    standby_stake = int(e["standby_stake_tos"]) * NANO
+    pool's funding. The coordinator funds each pool from the registry
+    (standby-set.json): a seat pool holds a seat's stake before its first election, a
+    standby pool holds nothing but its deployment credit until the coordinator
+    promotes it (testnet-elections.py promote). So --standby is refused on a funded
+    pool, and a seat's onboarding on an unfunded one."""
+    cap = lib.standby_pool_cap_nanotos(profile)
     _state, balance = reader.account(pool)
-    stakeable = balance - POOL_STORAGE_NANOTOS
-    if standby and stakeable >= seat_stake:
+    if standby and balance > cap:
         raise lib.TestnetError(
-            f"the pool holds {balance / NANO:.9f} TOS, enough for a seat's stake: it is not a "
-            "standby pool (or holds more than a standby pool may); tell the coordinator "
+            f"the pool holds {balance / NANO:.9f} TOS, more than a standby pool's deployment "
+            f"credit ({cap / NANO:.9f}): an unpromoted standby holds no principal. If you were "
+            "promoted, your election task already stakes; otherwise tell the coordinator "
             "(nothing was changed)"
         )
-    if not standby and standby_stake <= stakeable < seat_stake:
-        raise lib.TestnetError(
-            f"the pool holds {balance / NANO:.9f} TOS, a standby pool's funding and less than "
-            "a seat's stake: this is a standby pool; onboard it with --standby "
-            "(nothing was changed)"
-        )
+    # A seat's onboarding on an unfunded pool stops at onboard_host's funding check,
+    # before the pool is configured or the election task enabled.
 
 
 def standby_liteserver_key(path: Path = STANDBY_LITESERVER_PUB) -> str:
@@ -1154,7 +1151,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--standby",
         action="store_true",
-        help="a standby pool: checks the standby stake and enables elections with --standby",
+        help="a standby pool: checks it holds no principal and enables elections with --standby",
     )
     p.set_defaults(func=cmd_onboard)
 

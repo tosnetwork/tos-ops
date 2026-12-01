@@ -442,34 +442,65 @@ records in `genesis-records.json` beside the seats' and lists them in
 `standby-set.json` (`manifest --intake`, or `--standby RECORD` by hand); the
 zero-state set stays the team's. `standby-set.json` is always written (an
 empty list without standby seats), and every `testnet-elections.py` command
-that tells a seat from a standby refuses a ceremony without it. Onboarding,
-`second-unit` and the operator's `onboard --standby` then use the standby
-amounts (`elections.standby_*`), so a standby pool stakes 10,000 TOS against a
-seat's 10,002 and the Elector considers it only for a place no seat takes
-(`elections.standby_note`). `plan` funds S standby pools in the bootstrap
-wallet and the supply.
+that tells a seat from a standby refuses a ceremony without it.
 
-- **A standby pool can never fund a seat's stake.** The Elector sorts on the
-  raw stake and caps it only afterwards, so a standby pool holding 10,003 TOS
-  could stake it and take a seat by submission time. Onboarding sends a standby
-  pool `standby_pool_tos` = 10,002 TOS; the pool keeps 1 TOS for storage, so it
-  stakes at most 10,001 (`election_plan` refuses a profile in which it could
-  stake a seat's 10,002). The standby owner receives the second unit with its
-  funding and keeps it: `second-unit --name <standby>` sends it to the pool only
-  once ConfigParam 34 holds the pool (the standby was elected and its first
-  stake is frozen), and refuses if the pool could then fund a seat's stake.
-- **Drift.** Each election a standby stands in without being elected returns
-  about 0.18 TOS more than it staked, so after about five elections the pool
-  could fund 10,002. `participants` lists such a pool under
-  `standby_pools_over_cap` (FLAG); withdraw the excess with the owner
-  (`testnet-elections.py withdraw`) before the next election opens.
+- **A standby pool holds no principal until promotion** (coordinator decision
+  2026-12-01, `elections.standby_note`). Onboarding a standby (`onboard`,
+  either form) funds its operator wallet and its owner with only
+  `pool_owner_reserve_tos` + `pool_deploy_tos`, deploys the pool and enables
+  the election task with `--standby`: the task is set to a seat's stake and
+  stays idle, because the pool cannot fund one (tosctl logs "not enough funds"
+  every 40 s). There is no `principal-` and no `second-unit` for it;
+  `second-unit` refuses an unpromoted standby. `plan` funds every standby
+  pool's onboarding and, since any may be promoted, a seat's principal and
+  second unit each.
+- **Security argument: no participant can fund a standby pool.** A stake
+  needs at least ConfigParam 17's `min_stake`, 10,000 TOS. A participant holds
+  only its operator wallet's `operator_funding_tos` (10 TOS; `election_plan`
+  refuses a profile in which it reaches `min_stake`); every pool owner key,
+  the bootstrap wallet and the load-test wallets are the coordinator's; a seat
+  pool's stake and rewards stay in a pool only its coordinator-held owner can
+  withdraw; the 1,000 TOS reward is paid only after the test; and tos-ops
+  runs no faucet (README D11: a faucet would be an ordinary wallet funded from
+  validator-donated rewards, opening on day 3 at the earliest; its total
+  payout to participants must stay far below `min_stake`, and it is the
+  coordinator's to run). All 60 operator wallets together hold about 600 TOS.
+  So no amount, attached value or top-up trick can make an unpromoted standby
+  stake. Backstop: `participants` flags an unpromoted standby pool holding more
+  than its deployment credit (`unpromoted_standby_holding_principal`) and any
+  stake from one; the coordinator withdraws such funds with the owner key
+  (`withdraw --name <standby> --all`).
+- **Vacancy and promotion, in each election window.** At
+  `elections.vacancy_check_before_close_seconds` (2 h) before the Elector's
+  `elect_close`, run `participants`. For each seat listed in
+  `seats_without_stake`:
+  1. `vacate --name <seat>`: records it in `vacancies.jsonl`, refuses if the
+     seat has a stake after all, makes the pool owner the pool's validator role
+     (the departed operator's task can never stake again) and withdraws the
+     pool's free principal at once. Rerun it after each frozen unit's
+     `unfreeze_at` (printed): it sends RECOVER_STAKE as the validator role,
+     then withdraws.
+  2. `promote --name <next_standby> --vacated <seat>`: refused unless the seat
+     is vacated, the standby is #1 in `standby-set.json` order, its pool still
+     holds no principal and the election closes at least
+     `elections.promotion_min_seconds_before_close` (30 min) from now. Records
+     `promotions.jsonl`, then `fund-promote-<standby>` (bootstrap wallet to the
+     owner, `pool_tos`) and `principal-<standby>` (owner to the pool). The idle
+     task stakes 10,002 TOS at its next tick (40 s); confirm with
+     `participants`. With a 2 h check, the stake lands about 1 h 55 min
+     before the close.
+  3. Once that election's result is final: `second-unit --name <standby>`, as
+     for every seat. From the promotion on, the standby is a seat in every
+     respect (`genesis_staking_account` reports it `external`).
+  If no standby is left, the seat stays empty. The team pool is never vacated.
 - **Role and flag must agree.** `testnet-operator.py onboard` refuses
-  `--standby` on a pool funded as a seat and its absence on a pool funded as a
-  standby, before it changes anything; the coordinator's own `onboard` (team
-  host) and the command `onboard --no-host` prints take the flag from
-  `standby-set.json`. `participants` flags a standby stake above the standby
-  amount and a seat stake below a seat's unit; an operator's own top-up of a
-  standby pool voids that operator's reward.
+  `--standby` on a funded pool and a seat's onboarding on an unfunded one,
+  before it changes anything; the coordinator's own `onboard` (team host) and
+  the command `onboard --no-host` prints take the flag from
+  `standby-set.json`. `participants` flags a seat stake below a seat's unit.
+- **Sweep.** An unpromoted standby needs only `fund-op-` and `fund-owner-`
+  settled and never stands in an elected set; a promoted one follows the seat
+  prerequisites; a vacated seat is excluded by its vacancy.
 - **Vacancies (before Dec 3 12:00 UTC).** A vacated seat goes to standby #1:
   `roster --vacate <seat node> --promote <standby #1's applicant>` keeps the
   standby's node, label and pool owner and makes it a seat (its pool is then
@@ -981,8 +1012,8 @@ and runs nothing on the host. The operator runs the host-side steps
 | 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, a stake in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
 | 4 | Operator | sends the printed JSON summary | (informational: the coordinator decides from the chain) |
 | 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and stake unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
-| 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2, and standby #1 takes its place for term 2 | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
-| 6a | Coordinator | for a standby pool, only once it is elected (ConfigParam 34 holds it): `second-unit --name <standby>` | refused while ConfigParam 34 lacks the pool, or if the pool could then fund a seat's stake; `principal2-<name>` only (the owner already holds the unit) |
+| 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2 and its validator misses term 2 (exception X2; `participants` does not list it as a vacancy) | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
+| 6a | Coordinator | for a promoted standby, once the election it was promoted in has a final result: `second-unit --name <standby>` | as row 6; an unpromoted standby is refused (it holds no principal) |
 
 **The second unit, `second-unit`.** Staged funding (owner decision 68):
 
@@ -994,9 +1025,9 @@ Run it for every onboarded seat pool once election 1 closes with a result,
 as early in T + 22 h to T + 36 h as possible. It is refused before then, and
 before the pool's `principal-` is settled; a rerun sends nothing. A pool
 without its second unit by election 2's close (T + 46 h) misses election 2: its
-first stake is frozen until T + 54 h, and since standby pools stake, standby #1
-takes that seat's place for the whole of term 2. A standby pool gets its second
-unit only once it is elected (row 6a). A coordinator delay
+first stake is frozen until T + 54 h. `participants` lists such a seat under
+`seats_waiting_for_second_unit`, not as a vacancy: the delay is the
+coordinator's. A promoted standby gets its second unit as a seat (row 6a). A coordinator delay
 that costs a pool an election is exception X2. The sweep waits for both operations of every pool it keeps.
 
 ```bash

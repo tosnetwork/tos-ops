@@ -96,6 +96,8 @@ class Sweep:
         records = [{"validator_id": pool_of(name).split(":")[1]} for name in NAMES]
         (ceremony / "genesis-records.json").write_text(json.dumps(records))
         (ceremony / "genesis-set.json").write_text(json.dumps(records[:2]))
+        # The manifest always writes the standby set; none by default.
+        (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
         self.operations = ops.Operations(
             ceremony,
             [chain.node("http://a"), chain.node("http://b")],
@@ -234,6 +236,55 @@ def test_the_sweep_prerequisites_hold_after_two_elections(world):
     assert sets["config_param_34"]["set_hash"] == world.second.hash().hex()
     assert set(sets["config_param_34"]["stakes_nanotos"]) == set(pool_ids())
     assert found["operator_floor_nanotos"] == elections.FIRST_RECOVERY_NANOTOS + NANO
+
+
+def test_an_unpromoted_standby_needs_only_its_onboarding_funding(world):
+    """node-4 is a standby never promoted: no principal, no second unit, never in an
+    elected set. The sweep needs only its fund-op- and fund-owner-."""
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    forget(w, "node-4", ("principal", "fund-second", "principal2"))
+    without(w, "node-4")
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-4" not in standing["wanted"] and standing["standby"] == {
+        "node-4": pool_of("node-4")
+    }
+    elections.sweep_prerequisites(w.args, w.operations)
+    # Without its onboarding funding it is refused.
+    forget(w, "node-4", ("fund-owner",))
+    with pytest.raises(lib.TestnetError, match="standby node-4: operation fund-owner-node-4"):
+        elections.sweep_standing(w.ceremony, w.operations.journal)
+
+
+def test_a_promoted_standby_follows_the_seat_prerequisites(world):
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    elections._append_jsonl(
+        w.ceremony,
+        elections.PROMOTIONS_FILE,
+        {"name": "node-4", "validator_id": standby, "vacated": "node-3"},
+    )
+    elections._append_jsonl(
+        w.ceremony, elections.VACANCIES_FILE, {"name": "node-3", "validator_id": "x"}
+    )
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-4" in standing["wanted"] and standing["standby"] == {}
+    forget(w, "node-4", ("principal2",))
+    with pytest.raises(lib.TestnetError, match="principal2-node-4"):
+        elections.sweep_standing(w.ceremony, w.operations.journal)
+
+
+def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
+    w = world
+    vacated = pool_of("node-3").split(":")[1]
+    elections._append_jsonl(
+        w.ceremony, elections.VACANCIES_FILE, {"name": "node-3", "validator_id": vacated}
+    )
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-3" in standing["excluded"]
+    assert standing["exclusions"]["node-3"].startswith("vacated")
 
 
 def damage_config5_absent(w):

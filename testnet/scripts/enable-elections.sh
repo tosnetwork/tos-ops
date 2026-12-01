@@ -2,18 +2,15 @@
 # Enable the election task on a validator host. Run as root, after onboarding.
 #
 #   enable-elections.sh --name NAME [--stake-tos TOS --max-factor F]
-#   enable-elections.sh --name NAME --standby
+#   enable-elections.sh --name NAME --standby [--max-factor F]
 #
-# --standby (a standby pool, elections.standby_note) stakes exactly
-# elections.standby_stake_tos, below a seat's unit, so the Elector considers it
-# only when a seat does not stake; it cannot be combined with --stake-tos.
-# --standby requires the standby lite server (install-node.sh activate --role
-# validator --standby). Which flag a pool takes is decided by the registry:
-# testnet-operator.py onboard refuses a flag that disagrees with the pool's
-# funding and passes the right one here, and a standby pool cannot fund a
-# seat's stake (elections.standby_pool_tos), so this host stakes the standby
-# amount or nothing. A standby promoted into a vacated seat keeps its lite
-# server and archive and runs this without --standby.
+# --standby (a standby pool, elections.standby_note): the task is set to a
+# seat's stake (elections.stake_tos) like any seat, but the pool holds no
+# principal until the coordinator promotes it, so the task stays idle (tosctl
+# logs "not enough funds" each tick) and stakes on its own within a tick
+# (40 s) of the promotion's funding. --standby requires the standby lite server
+# (install-node.sh activate --role validator --standby) and cannot be combined
+# with --stake-tos.
 #
 # Sets tosctl's election policy from network/profile.json: a fixed stake of
 # elections.stake_tos and tosctl's default max factor
@@ -62,15 +59,11 @@ if [ "$STANDBY" = 1 ]; then
   [ -f "$STANDBY_LITESERVER" ] || die "--standby on a host without the standby lite server ($STANDBY_LITESERVER is missing): a seat runs without --standby; a standby host is activated with install-node.sh activate --role validator --standby"
 fi
 if [ "$STANDBY" = 1 ]; then
-  [ -z "$STAKE" ] || die "--standby stakes elections.standby_stake_tos; do not pass --stake-tos"
-  STAKE="$(profile elections standby_stake_tos)"
-  [[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "elections.standby_stake_tos is not a whole number of TOS"
-  [ "$STAKE" -lt "$UNIT_STAKE" ] || die "elections.standby_stake_tos must be below elections.stake_tos"
-else
-  [ -n "$STAKE" ] || STAKE=$UNIT_STAKE
-  [[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "--stake-tos must be a whole number of TOS"
-  [ "$STAKE" -ge "$UNIT_STAKE" ] || die "--stake-tos $STAKE is below elections.stake_tos $UNIT_STAKE"
+  [ -z "$STAKE" ] || die "--standby stakes a seat's elections.stake_tos once promoted; do not pass --stake-tos"
 fi
+[ -n "$STAKE" ] || STAKE=$UNIT_STAKE
+[[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "--stake-tos must be a whole number of TOS"
+[ "$STAKE" -ge "$UNIT_STAKE" ] || die "--stake-tos $STAKE is below elections.stake_tos $UNIT_STAKE"
 [ -n "$FACTOR" ] || FACTOR="$(profile elections external_max_factor)"
 [[ "$FACTOR" =~ ^[1-9][0-9]?(\.[0-9]+)?$|^100(\.0+)?$ ]] || die "--max-factor must be a decimal from 1.0 to 100.0"
 [ -f /etc/tos/tosctl.env ] || die "/etc/tos/tosctl.env is missing; run init-operator.sh first"

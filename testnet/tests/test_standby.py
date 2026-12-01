@@ -1,9 +1,9 @@
 """Standby seats (owner ruling 2026-12-01): every participating validator is rewarded.
 
 Applicants after the 20 validator seats take standby seats (up to
-elections.max_standby). A standby pool stakes less than a seat, so the Elector's
-own ordering (stake, then earliest submission, then the first max_validators)
-elects it only for a place no seat takes. Synthetic inputs only.
+elections.max_standby). A standby pool holds no principal until the coordinator
+promotes it into a vacated seat, so it can never stake; once promoted it stakes a
+seat's unit. Synthetic inputs only.
 """
 
 import argparse
@@ -43,76 +43,79 @@ def limits():
 # ---------------------------------------------------------------- the Elector's rule
 
 
-def credits():
-    surplus = lib.credit_surplus(PROFILE)
-    unit = lib.elector_credit(E["stake_tos"] * NANO, surplus)
-    standby = lib.elector_credit(E["standby_stake_tos"] * NANO, surplus)
-    return unit, standby
-
-
-def test_k_times_kth_stake_elects_the_standby_into_a_free_place():
-    """Re-derived by hand: 20 seats at a unit and one standby, k = 21 must win."""
-    unit, standby = credits()
-    assert standby >= limits()["min_stake_tos"] * NANO
-    assert standby < unit < limits()["max_stake_tos"] * NANO
-    with_standby = 21 * standby  # every stake counted at the smallest (max factor 1)
-    seats_only = 20 * unit
-    assert with_standby > seats_only
-    assert (with_standby - seats_only) / NANO == pytest.approx(
-        21 * E["standby_stake_tos"] - 20 * E["stake_tos"] + lib.credit_surplus(PROFILE) / NANO
-    )
+def unit_credit():
+    return lib.elector_credit(E["stake_tos"] * NANO, lib.credit_surplus(PROFILE))
 
 
 def seat_members(n):
-    unit, _ = credits()
+    unit = unit_credit()
     return [("team-0", unit, 3 << 16)] + [(f"external-{i:02d}", unit, 3 << 16) for i in range(n)]
 
 
-def standby_members(n):
-    _, standby = credits()
-    return [(f"standby-{i:02d}", standby, 3 << 16) for i in range(n)]
+def test_an_unfunded_standby_pool_cannot_stake_at_all():
+    """No participant reaches min_stake: an operator wallet holds operator_funding_tos,
+    and an unpromoted standby pool at most its deployment credit."""
+    assert E["operator_funding_tos"] < limits()["min_stake_tos"]
+    assert lib.standby_pool_cap_nanotos(PROFILE) < limits()["min_stake_tos"] * NANO
+    for key in lib.REMOVED_STANDBY_KEYS:
+        assert key not in E
 
 
-def test_while_every_seat_stakes_no_standby_is_elected():
-    elected, _ = lib.simulate_election(seat_members(20) + standby_members(40), limits())
-    assert len(elected) == 21
-    assert not [m for m in elected if m["label"].startswith("standby-")]
-    # Every seat counts its full stake: no cut by the max factor.
-    assert all(m["true_stake_nanotos"] == m["stake_nanotos"] for m in elected)
+def test_with_a_seat_absent_and_no_promotion_the_election_holds_only_the_seats():
+    """k x k-th with the standby pools absent (they cannot stake): the election
+    elects the 20 seats that stake, and no one else."""
+    elected, _ = lib.simulate_election(seat_members(19), limits())
+    assert len(elected) == 20
+    assert not [m for m in elected if not m["label"].startswith(("team-", "external-"))]
 
 
-def test_a_seat_that_does_not_stake_is_replaced_by_the_earliest_standby():
-    seats = seat_members(20)
-    absent = seats[:-1]
-    elected, _ = lib.simulate_election(absent + standby_members(40), limits())
-    labels = [m["label"] for m in elected]
-    assert len(labels) == 21 and labels[-1] == "standby-00"
-    # max factor 1: every elected validator counts the smallest stake, so all weigh the same.
+def test_a_promoted_standby_stakes_a_seat_unit_and_weighs_the_same():
+    promoted = ("standby-00", unit_credit(), 3 << 16)
+    elected, _ = lib.simulate_election(seat_members(19) + [promoted], limits())
+    assert len(elected) == 21 and "standby-00" in [m["label"] for m in elected]
     assert len({m["weight"] for m in elected}) == 1
-    two_absent, _ = lib.simulate_election(seats[:-2] + standby_members(40), limits())
-    assert [m["label"] for m in two_absent][-2:] == ["standby-00", "standby-01"]
 
 
-def test_the_plan_funds_the_standby_pools_and_checks_the_rule():
+def test_the_plan_funds_every_standby_for_onboarding_and_promotion():
+    """E = 20, S = 40: each standby gets its onboarding (operator funding, the
+    owner's reserve and deployment) and, since any may be promoted, a seat's
+    principal and second unit; four bootstrap transfers each. The plan balances."""
     plan = lib.election_plan(PROFILE, external=20, standby=40)
     seats = lib.election_plan(PROFILE, external=20, standby=0)
-    # The owner receives the standby second unit with its funding and keeps it until
-    # the standby is elected: two bootstrap transfers per standby pool.
-    owner = E["standby_pool_tos"] + E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]
-    owner += E["standby_second_unit_tos"]
-    per_pool = E["operator_funding_tos"] + owner + E["bootstrap_margin_tos_per_pool"]
-    fees = math.ceil((3 * 21 + 2 * 40 + 1) * E["bootstrap_transfer_fee_nanotos"] / NANO)
+    per_standby = (
+        E["operator_funding_tos"]
+        + E["pool_owner_reserve_tos"]
+        + E["pool_deploy_tos"]
+        + E["pool_tos"]
+        + E["second_unit_tos"]
+        + E["bootstrap_margin_tos_per_pool"]
+    )
+    fees = math.ceil((3 * 21 + 4 * 40 + 1) * E["bootstrap_transfer_fee_nanotos"] / NANO)
     expected = (
-        seats["bootstrap_wallet_tos"] - seats["bootstrap_transfer_fees_tos"] + 40 * per_pool + fees
+        seats["bootstrap_wallet_tos"]
+        - seats["bootstrap_transfer_fees_tos"]
+        + 40 * per_standby
+        + fees
     )
     assert plan["bootstrap_wallet_tos"] == expected
     assert plan["total_supply_tos"] == expected + 1000
-    assert plan["standby_elected_with_every_pool"] == []
+    # A standby costs exactly what a seat does (with one more transfer).
+    per_seat = (
+        E["operator_funding_tos"]
+        + E["pool_tos"]
+        + E["pool_owner_reserve_tos"]
+        + E["pool_deploy_tos"]
+        + E["stake_tos"]
+        + E["bootstrap_margin_tos_per_pool"]
+    )
+    assert per_standby == per_seat
+    assert plan["standby_promotion_principal_tos"] == E["pool_tos"]
     promotion = plan["standby_promotion_one_seat_absent"]
-    assert promotion["standby_elected"] == ["standby-00"] and promotion["equal_weights"]
-    # Fewer seats than places: standby pools fill them from election 1.
-    small = lib.election_plan(PROFILE, external=5, standby=10)
-    assert small["standby_elected_with_every_pool"] == [f"standby-{i:02d}" for i in range(10)]
+    assert promotion == {
+        "without_promotion_elected": 20,
+        "with_promotion_elected": 21,
+        "equal_weights": True,
+    }
 
 
 def test_the_standby_cap_boundary():
@@ -127,13 +130,10 @@ def test_the_standby_cap_boundary():
 @pytest.mark.parametrize(
     "change, message",
     [
-        ({"standby_stake_tos": 10_002}, "less than a seat's unit"),
-        ({"standby_stake_tos": 9_999}, "below ConfigParam 17's min_stake"),
-        ({"standby_second_unit_tos": 9_000}, "standby_second_unit_tos"),
-        ({"standby_pool_tos": 20_000}, "rank it with the seats"),
-        ({"standby_pool_tos": 10_003}, "rank it with the seats"),
-        ({"standby_pool_tos": 10_000}, "cannot fund the standby stake"),
+        ({"standby_stake_tos": 10_000}, "earlier standby-stake design"),
+        ({"standby_pool_tos": 10_002}, "earlier standby-stake design"),
         ({"max_standby": 300}, "registrations per election"),
+        ({"operator_funding_tos": 10_000}, "reaches ConfigParam 17's min_stake"),
     ],
 )
 def test_the_standby_terms_are_checked(change, message):
@@ -143,35 +143,13 @@ def test_the_standby_terms_are_checked(change, message):
         lib.election_plan(profile, external=20, standby=1)
 
 
-def test_a_standby_pool_cannot_fund_a_stake_that_ranks_with_the_seats():
-    """The Elector sorts on the raw stake and caps at max_stake only afterwards. The
-    pool keeps 1 TOS for storage, so 10,002 funds at most 10,001: never 10,002 or the
-    10,003 a reviewer tried, and 10,001 still loses to every seat."""
-    fundable = E["standby_pool_tos"] * NANO - lib.POOL_STORAGE_RESERVE_NANOTOS
-    assert E["standby_stake_tos"] * NANO <= fundable < E["stake_tos"] * NANO
-    assert fundable < 10_003 * NANO
-    surplus = lib.credit_surplus(PROFILE)
-    greedy = lib.elector_credit(fundable, surplus)
-    standby = [(f"standby-{i:02d}", greedy, 3 << 16) for i in range(40)]
-    # Even when every standby stakes all it can, and before any seat: no seat loses.
-    elected, _ = lib.simulate_election(standby + seat_members(20), limits())
-    assert not [m for m in elected if m["label"].startswith("standby-")]
-    # And with one seat absent, the earliest standby still takes only that place
-    # (k x k-th: 21 x 10,000.18 or more beats 20 x 10,002.18).
-    elected, _ = lib.simulate_election(seat_members(19) + standby, limits())
-    assert [m["label"] for m in elected][-1:] == ["standby-00"] and len(elected) == 21
-
-
-def test_standby_pools_are_funded_with_the_standby_amounts():
+def test_an_unpromoted_standby_gets_no_principal():
     seat = lib.pool_amounts(PROFILE, team=False)
     standby = lib.pool_amounts(PROFILE, team=False, standby=True)
-    assert standby["stake"] == E["standby_stake_tos"] * NANO < seat["stake"]
-    assert standby["second_unit"] == E["standby_second_unit_tos"] * NANO
-    assert standby["principal"] == E["standby_pool_tos"] * NANO
-    # The owner holds the second unit from onboarding; it reaches the pool only
-    # once the standby is elected (second-unit).
-    owner = E["standby_pool_tos"] + E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]
-    assert standby["owner_funding"] == (owner + E["standby_second_unit_tos"]) * NANO
+    assert standby["principal"] == 0
+    assert standby["owner_funding"] == (E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]) * NANO
+    # Its task is set to a seat's stake: once promoted it stakes like a seat.
+    assert standby["stake"] == seat["stake"] and standby["second_unit"] == seat["second_unit"]
     with pytest.raises(lib.TestnetError, match="never a standby"):
         lib.pool_amounts(PROFILE, team=True, standby=True)
 
@@ -323,8 +301,9 @@ def test_the_standby_notice_says_what_to_run_and_how_promotion_works():
         "bundle --standby",
         "2026-12-03 12:00 UTC",
         "2026-12-02 18:00 UTC",
-        f"{E['standby_stake_tos']} TOS",
-        "earliest standby stake takes the free place",
+        f"a seat's stake ({E['stake_tos']} TOS), idle",
+        "standby seat 1 first",
+        "no stake in it",
         "sb-03",
         "-1:" + "a" * 64,
     ):
@@ -470,15 +449,16 @@ def test_the_reward_terms_reward_every_qualified_participant():
         "S3",
         "S4",
         "S5",
-        "S6",
         "85 %",
         "60 s",
         "standby-probe",
         "read-only",
-        "standby_not_staking",
-        "missed day",
+        "**Promotion.**",
+        "pro-rata",
     ):
         assert needed in section, needed
+    # The earlier design's stake-in-every-election criterion is gone.
+    assert "S6" not in section and "standby_not_staking" not in section
     announcement = (REPO / "ANNOUNCEMENT-20261205.md").read_text()
     assert "At most 20 participants" not in announcement
 
@@ -596,11 +576,12 @@ def test_ssh_onboarding_enables_a_standby_pool_with_standby():
     assert "--stake-tos" not in command
     seat_command = elections.enable_elections_command("ext-01", "external", seat, PROFILE)
     assert f"--stake-tos {E['stake_tos']} " in seat_command and "--standby" not in seat_command
-    # A stake/role mismatch is refused here, which onboard() calls before any funding.
-    with pytest.raises(lib.TestnetError, match="standby pool"):
+    # A role/funding mismatch is refused here, which onboard() calls before any funding.
+    with pytest.raises(lib.TestnetError, match="standby pool: it gets no principal"):
         elections.enable_elections_command("sb-01", "standby", seat, PROFILE)
+    too_low = dict(seat, stake=(E["stake_tos"] - 1) * NANO)
     with pytest.raises(lib.TestnetError, match="below elections.stake_tos"):
-        elections.enable_elections_command("ext-01", "external", standby, PROFILE)
+        elections.enable_elections_command("ext-01", "external", too_low, PROFILE)
 
 
 def test_a_ceremony_without_the_standby_set_is_refused(tmp_path):
@@ -631,32 +612,35 @@ class PoolReader:
 POOL = "-1:" + "ab" * 32
 
 
+DEPLOY = E["pool_deploy_tos"] * NANO
+
+
 @pytest.mark.parametrize(
     "standby, funded, message",
     [
-        # A seat pool (pool_tos) onboarded with --standby, and the reverse.
-        (True, E["pool_tos"], "enough for a seat's stake"),
-        (False, E["standby_pool_tos"], "onboard it with --standby"),
+        # --standby on a funded pool (a seat's, or a standby someone funded).
+        (True, E["pool_tos"] * NANO, "an unpromoted standby holds no principal"),
+        (True, DEPLOY + 1, "an unpromoted standby holds no principal"),
     ],
 )
 def test_operator_onboard_refuses_a_flag_that_disagrees_with_the_pool(standby, funded, message):
     with pytest.raises(lib.TestnetError, match=message):
-        operator.check_standby_role(standby, POOL, PoolReader(funded * NANO), PROFILE)
+        operator.check_standby_role(standby, POOL, PoolReader(funded), PROFILE)
 
 
 @pytest.mark.parametrize(
     "standby, funded",
     [
-        (True, E["standby_pool_tos"]),
-        (False, E["pool_tos"]),
-        # After the first stake the funding no longer tells; the stake amounts do
-        # (participants flags a mismatch).
-        (True, 2),
-        (False, 2),
+        (True, DEPLOY),
+        (True, NANO),
+        (False, E["pool_tos"] * NANO),
+        # A seat after its first stake: a little left, more than the deploy credit
+        # is not needed; its stake is in the Elector.
+        (False, DEPLOY + 1),
     ],
 )
 def test_operator_onboard_accepts_a_flag_that_matches_the_pool(standby, funded):
-    operator.check_standby_role(standby, POOL, PoolReader(funded * NANO), PROFILE)
+    operator.check_standby_role(standby, POOL, PoolReader(funded), PROFILE)
 
 
 def test_operator_onboard_checks_the_role_before_any_change():
@@ -664,6 +648,10 @@ def test_operator_onboard_checks_the_role_before_any_change():
 
     source = inspect.getsource(operator.onboard_host)
     assert source.index("check_standby_role(") < source.index("init-operator.sh")
+    # A seat's onboarding on an unfunded pool stops before the pool is configured.
+    funding = source.index("has not sent the principal yet")
+    assert funding < source.index("vh.configure_pool(") < source.index("enable-elections.sh")
+    assert "onboards with --standby" in source[funding : funding + 200]
 
 
 def test_enable_elections_needs_the_standby_lite_server_for_standby():

@@ -45,7 +45,7 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 
 **Who can receive it.**
 - Every qualified participant receives the reward: the operator of an external **validator seat** and the operator of a **standby seat** alike, 1,000 TOS each (owner ruling 2026-12-01). There is no fixed number of rewards. The campaign has 20 validator seats and up to 40 standby seats (`elections.max_standby` in the network profile), so at most 60 participants can qualify.
-- A standby seat runs the same validator node with a public lite server and the archive of the whole test. It enters the validator set through the elections when a validator seat does not stake. The [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8, say how a standby seat qualifies.
+- A standby seat runs the same validator node with a public lite server and the archive of the whole test. It holds no stake until the coordinator promotes it, in order, into a validator seat whose operator did not stake in an election; from then on it is a validator seat. The [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8, say how a standby seat qualifies.
 - The reward source is unchanged. With more participants, paying every instalment can take longer.
 
 **Limits.**

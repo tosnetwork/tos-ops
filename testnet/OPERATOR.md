@@ -464,40 +464,41 @@ and onboarding), with these differences:
 2. **Flags.** `testnet-operator.py bundle --standby` (it then requires the
    archive preflight), `install-node.sh activate --role validator --standby
    ...` (it adds the lite server and the archive retention as the drop-in
-   `60-standby.conf`) and `testnet-operator.py onboard --standby` (it checks the
-   standby stake, enables elections with `--standby` and adds the lite server's
-   public key to the summary you send). `onboard` refuses, before it changes
-   anything, a `--standby` that disagrees with your pool: the coordinator funds
-   a seat pool with more than a seat's stake and a standby pool with less.
+   `60-standby.conf`) and `testnet-operator.py onboard --standby` (it checks that
+   your pool holds no principal, enables elections with `--standby` and adds the
+   lite server's public key to the summary you send). `onboard` refuses, before
+   it changes anything, a `--standby` on a funded pool and a seat's onboarding
+   on an unfunded one.
    After a change of the validator unit template the drop-in no longer
    matches, and `activate --standby` refuses it and prints its SHA-256: stop the
    unit and rerun `activate --role validator --standby ...
    --replace-standby-drop-in <that SHA-256>` (the old drop-in is kept beside it
    as `.replaced-<UTC>`); nothing replaces it silently.
-3. **Stake and how you enter the set.** The standby pool stakes **10,000 TOS**
-   (`elections.standby_stake_tos`); a seat's pool stakes 10,002. The Elector
-   takes stakes by size, then the earliest among equal ones, up to 21
-   validators. While every seat stakes, no standby stake is chosen; when a
-   seat does not stake, the earliest standby stake takes the free place, and
-   it validates with the same weight as everyone else. Your pool holds
-   10,002 TOS and keeps 1 TOS for storage, so it can never stake a seat's
-   amount. Stake in every election (the election task does this): a standby
-   that is not elected must have a stake in every election, or that day is
-   missed for the reward (reward rules §8, S6). Do not send TOS to your pool:
-   the coordinator's `participants` check flags a standby stake above the
-   standby amount and a pool that could fund a seat's stake, and an operator's
-   own top-up voids that operator's reward. Once elected, the coordinator sends
-   your pool its second unit for the overlapping election. An elected standby
-   keeps the archive retention and the lite server; nothing is reinstalled or
-   restarted, and its disk floor already holds the whole test.
-4. **A vacated seat goes to standby #1.** Until 2026-12-03 12:00 UTC a seat
-   that is vacated goes to the first standby in order, who keeps the node name,
+3. **No stake until promotion.** Your pool is deployed with no principal, and
+   your election task runs set to a seat's stake (10,002 TOS) but stays idle:
+   tosctl logs "not enough funds" every 40 s, which is expected. In each
+   election the coordinator checks, two hours before it closes, which seats
+   have not staked (`testnet-elections.py participants`). Such a seat is
+   vacated (its owner, the coordinator, takes its principal back) and the
+   standby seats are promoted in order, standby #1 first
+   (`testnet-elections.py promote`): the coordinator funds the promoted pool
+   with a seat's stake, your idle task stakes it within a minute, and from then
+   on you hold a seat in every respect (second unit, checks, reward criteria).
+   If no standby is left, the seat stays empty. Nobody else can fund your pool:
+   every pool owner key is the coordinator's, and `participants` flags an
+   unpromoted standby pool that holds more than its deployment credit (the
+   coordinator withdraws it). A promoted standby keeps the archive retention
+   and the lite server; nothing is reinstalled or restarted, and its disk
+   floor already holds the whole test.
+4. **Before genesis, too, a vacated seat goes to standby #1.** Until
+   2026-12-03 12:00 UTC a seat that is vacated goes to the first standby in
+   order, who keeps the node name,
    label and pool owner and onboards as a seat (without `--standby`; the host
    keeps its lite server and archive). The freed standby slot goes to the next
    applicant on the overflow list whose application stated at least 320 GiB
    free.
 
-The coordinator measures a standby seat that is not elected through its public
+The coordinator measures an unpromoted standby seat through its public
 lite server, read-only (`testnet-coordinator.py standby-probe`), at the same
 sample times as the validators ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md),
 section 8). Nothing else about the bundle changes: it holds the same files.

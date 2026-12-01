@@ -166,7 +166,30 @@ ceremony has set elections.external_validators.
       seated external pool). Exit 0 when every participant is registered, 1
       when any is flagged or no election is open. Run it before each election
       closes. A flag cannot be blocked on chain: the coordinator announces it in
-      the official channel and records it.
+      the official channel and records it. Also flags a seat staking below a
+      seat's unit and an unpromoted standby pool (standby-set.json) that stakes
+      or holds more than its deployment credit, and lists the vacancies
+      (seats_without_stake; not a seat still waiting for its second unit) and
+      next_standby. Run at elections.vacancy_check_before_close_seconds (2 h)
+      before elect_close in every election window.
+
+  vacate --name SEAT [--reason TEXT] (common options)
+      A seat with no stake in the open election: recorded in vacancies.jsonl;
+      the owner takes the pool's validator role (vacate-validator-SEAT) and
+      withdraws its free principal (vacate-withdraw-SEAT-k). Rerun after each
+      frozen unit's unfreeze_at: RECOVER_STAKE as the validator role
+      (vacate-recover-SEAT-k), then a withdrawal. Refused for the team pool and
+      an unpromoted standby.
+
+  promote --name STANDBY --vacated SEAT (common options)
+      Standby #1 (standby-set.json order) into vacated SEAT: recorded in
+      promotions.jsonl, then fund-promote-STANDBY (bootstrap wallet to the
+      owner, elections.pool_tos) and principal-STANDBY (owner to the pool). Its
+      idle election task stakes a seat's unit within a tick (40 s). Refused
+      unless SEAT is vacated, STANDBY is next in order, its pool holds no
+      principal and the open election closes at least
+      elections.promotion_min_seconds_before_close from now. From then on
+      STANDBY is a seat (second-unit as every seat).
 
   withdraw --name NAME --id ID [--new] --ceremony DIR --tos-root DIR --fift PATH
           --rpc URL --confirm-rpc URL (--amount TOS | --all)
@@ -1431,6 +1454,8 @@ FIRST_RECOVERY_NANOTOS = 203_224_039
 # Onboarding's steps and, after election 1, the second unit's (second-unit): the
 # sweep waits for all of them for every pool it keeps.
 ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal", "fund-second", "principal2")
+# An unpromoted standby pool's funding: no principal, no second unit.
+STANDBY_ONBOARDING_STEPS = ("fund-op", "fund-owner")
 
 
 def network_check():
@@ -1570,10 +1595,27 @@ def sweep_standing(ceremony: Path, journal, exclude: dict[str, str] | None = Non
     }
     for name, reason in (exclude or {}).items():
         reasons.setdefault(name, reason)
-    wanted, excluded, not_onboarded = {}, {}, []
+    # A vacated seat is excluded by its vacancy; an unpromoted standby pool never
+    # stood and holds no principal, so it needs only its onboarding funding.
+    vacated = vacated_validator_ids(ceremony)
+    unpromoted = standby_validator_ids(ceremony) - promoted_validator_ids(ceremony)
+    for name in pools:
+        if str(pools[name]["pool"]).split(":")[-1].lower() in vacated:
+            reasons.setdefault(name, "vacated (vacancies.jsonl)")
+    wanted, excluded, not_onboarded, standby = {}, {}, [], {}
     for name in sorted(pools):
         pool = pools[name]["pool"]
-        team = str(pool).split(":")[-1].lower() in genesis_set
+        account = str(pool).split(":")[-1].lower()
+        team = account in genesis_set
+        if account in unpromoted and name not in reasons:
+            for step in STANDBY_ONBOARDING_STEPS:
+                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
+                    raise lib.TestnetError(
+                        f"standby {name}: operation {step}-{name} is not settled; finish its "
+                        f"onboarding, or exclude it with `sweep --exclude {name} --reason TEXT`"
+                    )
+            standby[name] = pool
+            continue
         states = {
             step: ops.state_of(journal.record(journal.newest(f"{step}-{name}")))
             for step in ONBOARDING_STEPS
@@ -1613,6 +1655,7 @@ def sweep_standing(ceremony: Path, journal, exclude: dict[str, str] | None = Non
         "excluded": excluded,
         "not_onboarded": not_onboarded,
         "exclusions": {name: reasons[name] for name in excluded},
+        "standby": standby,
     }
 
 
@@ -1965,10 +2008,47 @@ def standby_validator_ids(ceremony: Path) -> set[str]:
     return _validator_ids(ceremony, STANDBY_SET_FILE)
 
 
+def standby_order(ceremony: Path) -> list[str]:
+    """The standby pools' validator ids in standby-set.json's order (standby #1 first)."""
+    standby_validator_ids(ceremony)
+    records = json.loads((Path(ceremony) / STANDBY_SET_FILE).read_text())
+    return [str(r.get("validator_id", "")).lower() for r in records]
+
+
+# One JSON line per promotion and per vacancy, appended by promote and vacate.
+PROMOTIONS_FILE = "promotions.jsonl"
+VACANCIES_FILE = "vacancies.jsonl"
+
+
+def _jsonl(ceremony: Path, name: str) -> list[dict]:
+    path = Path(ceremony) / name
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _append_jsonl(ceremony: Path, name: str, entry: dict) -> None:
+    path = Path(ceremony) / name
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "a") as out:
+        out.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def promoted_validator_ids(ceremony: Path) -> set[str]:
+    """Standby pools promoted to a seat (promotions.jsonl)."""
+    return {str(e["validator_id"]).lower() for e in _jsonl(ceremony, PROMOTIONS_FILE)}
+
+
+def vacated_validator_ids(ceremony: Path) -> set[str]:
+    """Seat pools vacated (vacancies.jsonl)."""
+    return {str(e["validator_id"]).lower() for e in _jsonl(ceremony, VACANCIES_FILE)}
+
+
 def genesis_staking_account(ceremony: Path, pool: str) -> str:
     """'team' for a pool of the genesis set (genesis-set.json), 'standby' for a
-    standby pool (standby-set.json), 'external' for any other pool
-    genesis-records.json registers; refuses any other pool."""
+    standby pool (standby-set.json) not yet promoted, 'external' for any other pool
+    genesis-records.json registers, a promoted standby pool included (a seat in
+    every respect from its promotion on); refuses any other pool."""
     account = pool.split(":")[1].lower()
     registered = registered_validator_ids(ceremony)
     genesis_set = _validator_ids(ceremony, GENESIS_SET_FILE)
@@ -1982,7 +2062,22 @@ def genesis_staking_account(ceremony: Path, pool: str) -> str:
         raise lib.TestnetError(f"the pool {pool} is not a validator id in the genesis records")
     if account in genesis_set:
         return "team"
-    return "standby" if account in standby else "external"
+    if account in standby and account not in promoted_validator_ids(ceremony):
+        return "standby"
+    return "external"
+
+
+def standby_pool_unfunded(operations: ops.Operations, pool: str, profile: dict) -> None:
+    """An unpromoted standby pool holds no principal: at most its deployment credit.
+    More means someone funded it; withdraw it with the owner key."""
+    balance = operations.balance(pool)
+    cap = lib.standby_pool_cap_nanotos(profile)
+    if balance > cap:
+        raise lib.TestnetError(
+            f"the standby pool {pool} holds {balance / NANO:.9f} TOS, more than its deployment "
+            f"credit {cap / NANO:.9f}: an unpromoted standby holds no principal; withdraw it "
+            "with the owner (withdraw --all) before anything else"
+        )
 
 
 def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
@@ -2254,10 +2349,15 @@ def onboard(
     )
     configure_pool(host, name, pool, owner, step)
 
-    send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
-
-    step(f"readiness: a {role} stake in the pool, the node bound to the pool")
-    staking_readiness(operations, host, pool, amounts["stake"])
+    if role == "standby":
+        # No principal until promotion: the election task stays idle.
+        step("readiness: the standby pool holds no principal, the node bound to the pool")
+        standby_pool_unfunded(operations, pool, profile)
+        check_custody(host, pool)
+    else:
+        send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
+        step(f"readiness: a {role} stake in the pool, the node bound to the pool")
+        staking_readiness(operations, host, pool, amounts["stake"])
 
     step(
         f"election task, a fixed stake of {amounts['stake'] // NANO} TOS, "
@@ -2269,18 +2369,18 @@ def onboard(
 
 def enable_elections_command(name: str, role: str, amounts: dict, profile: dict) -> str:
     """The host's enable-elections.sh command for a pool, refused here (before any
-    funding) unless enable-elections.sh would accept that stake for that role: a
-    standby pool runs with --standby and exactly elections.standby_stake_tos (below a
-    seat's unit), a team or seat pool with --stake-tos at least elections.stake_tos."""
+    funding) unless enable-elections.sh would accept that stake for that role: every
+    pool stakes a seat's unit; a standby pool's task runs with --standby (it needs the
+    lite server) and stays idle until promotion funds the pool."""
     e = profile["elections"]
     stake = amounts["stake"] // NANO
-    unit, standby = int(e["stake_tos"]), int(e["standby_stake_tos"])
+    unit = int(e["stake_tos"])
     base = f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}"
     if role == "standby":
-        if stake != standby or stake >= unit:
+        if stake != unit or amounts["principal"] != 0:
             raise lib.TestnetError(
-                f"{name} is a standby pool but its stake is {stake} TOS, not "
-                f"elections.standby_stake_tos {standby} below the unit {unit}"
+                f"{name} is a standby pool: it gets no principal and its task stakes a seat's "
+                f"unit {unit} once promoted, not {stake} TOS"
             )
         return f"{base} --standby --max-factor {amounts['max_factor']}"
     if stake < unit:
@@ -2489,11 +2589,15 @@ def onboard_external(
         principal,
         steps,
     )
-    send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
-
-    step("readiness on chain: the pool's code, roles and its first stake")
-    verify_pool_both(operations, args.tos_root, pool, owner, operator)
-    pool_holds_a_stake(operations, pool, amounts["stake"])
+    if role == "standby":
+        step("readiness on chain: the pool's code and roles, and no principal (standby)")
+        verify_pool_both(operations, args.tos_root, pool, owner, operator)
+        standby_pool_unfunded(operations, pool, profile)
+    else:
+        send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
+        step("readiness on chain: the pool's code, roles and its first stake")
+        verify_pool_both(operations, args.tos_root, pool, owner, operator)
+        pool_holds_a_stake(operations, pool, amounts["stake"])
 
     step("the operator's steps, read on chain")
     state = operations.state(operator)
@@ -2607,43 +2711,36 @@ def second_unit(
     steps = journal_steps(operations, name)
     step, settled, require = steps
     second = amounts["second_unit"]
+    if role == "standby":
+        raise lib.TestnetError(
+            f"{name} is an unpromoted standby pool: it holds no principal and gets no second "
+            "unit; promote it first (testnet-elections.py promote), then it is a seat"
+        )
+    if pool.split(":")[1].lower() in vacated_validator_ids(Path(args.ceremony)):
+        raise lib.TestnetError(f"{name} was vacated: its principal is withdrawn, not topped up")
     operations.check_network()
     require(f"principal-{name}")
-    standby = role == "standby"
-    if standby:
-        # A standby owner already holds its second unit (onboarding funded it). It goes
-        # to the pool only once the standby is elected, so a standby pool never holds
-        # enough for a seat's stake while the seats are full.
-        if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}") and not pool_in_current_set(
-            operations, pool
-        ):
+    if not settled(f"{SECOND_FUND_STEP}-{name}"):
+        state = elector_state(operations)
+        if not first_election_final(state):
             raise lib.TestnetError(
-                f"{name} is a standby pool that ConfigParam 34 does not hold: a standby gets "
-                "its second unit only once it is elected"
+                "election 1's result is not final yet (the Elector's open election is not "
+                "finished and no past election is recorded): the second unit is funded "
+                "only after it, so no owner can field a second pool in election 1"
             )
-    else:
-        if not settled(f"{SECOND_FUND_STEP}-{name}"):
-            state = elector_state(operations)
-            if not first_election_final(state):
-                raise lib.TestnetError(
-                    "election 1's result is not final yet (the Elector's open election is not "
-                    "finished and no past election is recorded): the second unit is funded "
-                    "only after it, so no owner can field a second pool in election 1"
-                )
-        fund_from_bootstrap(
-            args,
-            operations,
-            global_id,
-            steps,
-            f"{SECOND_FUND_STEP}-{name}",
-            owner,
-            second,
-            f"pool-owner-{name}",
-        )
+    fund_from_bootstrap(
+        args,
+        operations,
+        global_id,
+        steps,
+        f"{SECOND_FUND_STEP}-{name}",
+        owner,
+        second,
+        f"pool-owner-{name}",
+    )
 
     def prerequisites() -> None:
-        if not standby:
-            require(f"{SECOND_FUND_STEP}-{name}")
+        require(f"{SECOND_FUND_STEP}-{name}")
         verify_pool_both(operations, args.tos_root, pool, owner, operator)
         balance = operations.balance(owner)
         if balance < second + ops.FEE_ALLOWANCE_NANOTOS // 10:
@@ -2651,18 +2748,6 @@ def second_unit(
                 f"the pool owner holds {balance / NANO:.9f} TOS, less than the second unit "
                 "and its fee"
             )
-        if standby:
-            # The elected standby's first stake is frozen in the Elector; with the
-            # second unit the pool must still be unable to fund a seat's stake, so
-            # the two units alternate and neither can rank with the seats.
-            seat_stake = int(profile["elections"]["stake_tos"]) * NANO
-            pool_balance = operations.balance(pool)
-            if pool_balance + second - POOL_STORAGE_NANOTOS >= seat_stake:
-                raise lib.TestnetError(
-                    f"the standby pool holds {pool_balance / NANO:.9f} TOS: with the second "
-                    "unit it could fund a seat's stake; withdraw the excess with the owner "
-                    "(withdraw) or wait until its frozen stake is not returned to it"
-                )
 
     if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
         step(f"the pool owner sends the second unit, {second // NANO} TOS, to the pool")
@@ -2688,43 +2773,27 @@ def second_unit(
     return result
 
 
-def pool_in_current_set(operations: ops.Operations, pool: str) -> bool:
-    """Whether ConfigParam 34 (the current validator set) holds `pool`, on both nodes."""
-    shared = network_check()
-    account = pool.split(":")[1].lower()
-
-    def read(node):
-        decoded = shared.decode_set(operations.config_cell(node, 34))
-        return account in {str(v["id"]).lower() for v in decoded["validators"]}
-
-    return operations.both(read)
-
-
-def standby_stake_ceiling(profile: dict) -> int:
-    """The boundary between a standby stake and a seat's stake, in nanotos: halfway
-    between them as the Elector credits them. A standby pool above it, or a seat pool
-    below it, is not staking the amount of its kind."""
-    e = profile["elections"]
-    surplus = lib.credit_surplus(profile)
-    standby = lib.elector_credit(int(e["standby_stake_tos"]) * NANO, surplus)
-    unit = lib.elector_credit(int(e["stake_tos"]) * NANO, surplus)
-    return (standby + unit) // 2
-
-
-def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
+def participants(args: argparse.Namespace, operations: ops.Operations, clock=time.time) -> dict:
     """Every participant of the open election against the seat registry
-    (genesis-records.json: the team pool, every seated external pool and every
-    standby pool). Flags a pool that is not registered, a standby pool
-    (standby-set.json) that stakes above the standby amount or whose balance could
-    fund a seat's stake (withdraw the excess with the owner), and a seat pool that
-    stakes below a seat's unit. Lists every registered standby pool with no stake in
-    this election (a missed election for the standby reward criterion S6)."""
-    registered = registered_validator_ids(Path(args.ceremony))
-    standby = standby_validator_ids(Path(args.ceremony))
+    (genesis-records.json: the team pool, every seated external pool, every promoted
+    standby pool; standby-set.json: the standby pools, promotions.jsonl: the promoted
+    ones, vacancies.jsonl: the vacated seats).
+
+    Flags a pool that is not registered, a seat pool staking below a seat's unit, an
+    unpromoted standby pool with any stake, and an unpromoted standby pool holding
+    more than its deployment credit (someone funded it: withdraw it with the owner
+    key). Lists the seats without a stake (`seats_without_stake`: run at
+    elections.vacancy_check_before_close_seconds before elect_close, each is vacated
+    and standby #1 promoted) and the next standby in order (`next_standby`)."""
+    ceremony = Path(args.ceremony)
+    registered = registered_validator_ids(ceremony)
+    genesis_set = _validator_ids(ceremony, GENESIS_SET_FILE)
+    standby = standby_validator_ids(ceremony) - promoted_validator_ids(ceremony)
+    vacated = vacated_validator_ids(ceremony)
     profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
-    ceiling = standby_stake_ceiling(profile)
     seat_stake = int(profile["elections"]["stake_tos"]) * NANO
-    pools = read_pools(Path(args.ceremony))
+    cap = lib.standby_pool_cap_nanotos(profile)
+    pools = read_pools(ceremony)
     names = {str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in pools.items()}
     state = elector_state(operations)
     election = state["open"]
@@ -2732,6 +2801,7 @@ def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
         raise lib.TestnetError("no election is open in the Elector")
     rows = []
     for account, stake in sorted(election["participants"].items()):
+        seat = account in registered and account not in standby
         rows.append(
             {
                 "pool": f"-1:{account}",
@@ -2739,38 +2809,350 @@ def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
                 "stake_nanotos": stake,
                 "registered": account in registered,
                 "standby": account in standby,
-                "standby_above_its_stake": account in standby and stake > ceiling,
-                "seat_below_its_stake": account in registered
-                and account not in standby
-                and stake <= ceiling,
+                "seat_below_its_stake": seat and stake < seat_stake,
             }
         )
-    # A standby pool must never be able to fund a seat's stake: the Elector sorts on
-    # the raw stake. Each unelected election returns 0.18 TOS more than it staked.
-    over_cap = []
+    funded = []
     for account in sorted(standby):
-        pool = f"-1:{account}"
-        balance = operations.balance(pool)
-        if balance - POOL_STORAGE_NANOTOS >= seat_stake:
-            over_cap.append({"pool": pool, "name": names.get(account), "balance_nanotos": balance})
+        balance = operations.balance(f"-1:{account}")
+        if balance > cap:
+            funded.append(
+                {"pool": f"-1:{account}", "name": names.get(account), "balance_nanotos": balance}
+            )
     flagged = [
-        r["pool"]
-        for r in rows
-        if not r["registered"] or r["standby_above_its_stake"] or r["seat_below_its_stake"]
-    ] + [entry["pool"] for entry in over_cap]
+        r["pool"] for r in rows if not r["registered"] or r["standby"] or r["seat_below_its_stake"]
+    ] + [entry["pool"] for entry in funded]
     staking = set(election["participants"])
+    seats = registered - standby - vacated - genesis_set
+    journal = operations.journal
+
+    def second_unit_missing(account: str) -> bool:
+        """A seat whose second unit has not reached its pool cannot stake while its
+        first is frozen: that is the coordinator's delay, never a vacancy."""
+        name = names.get(account)
+        if name is None:
+            return False
+        record = journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))
+        return ops.state_of(record) != "settled"
+
+    absent = seats - staking
+    waiting = {i for i in absent if second_unit_missing(i) and state["past"]}
+    order = [i for i in standby_order(ceremony) if i in standby and i not in vacated]
     result = {
         "election_id": election["election_id"],
         "elect_close": election["elect_close"],
+        "seconds_to_close": election["elect_close"] - int(clock()),
         "finished": election["finished"],
         "participants": rows,
         "registered_not_participating": sorted(
-            names.get(i) or f"-1:{i}" for i in registered - staking
+            names.get(i) or f"-1:{i}" for i in (registered - standby) - staking
         ),
-        "standby_not_staking": sorted(names.get(i) or f"-1:{i}" for i in standby - staking),
-        "standby_pools_over_cap": over_cap,
+        "seats_without_stake": sorted(names.get(i) or f"-1:{i}" for i in absent - waiting),
+        "seats_waiting_for_second_unit": sorted(names.get(i) or f"-1:{i}" for i in waiting),
+        "team_without_stake": sorted(names.get(i) or f"-1:{i}" for i in genesis_set - staking),
+        "next_standby": (names.get(order[0]) or f"-1:{order[0]}") if order else None,
+        "unpromoted_standby_holding_principal": funded,
         "flagged": flagged,
         "status": "FLAG" if flagged else "OK",
+    }
+    print(json.dumps(result, indent=2))
+    return result
+
+
+# ---------------------------------------------------------------- vacancy and promotion
+
+PROMOTE_FUND_STEP = "fund-promote"
+RECOVER_MESSAGE_NANOTOS = 1_200_000_000  # pays the Elector's recover-stake round trip
+
+
+def recover_stake_body(args: argparse.Namespace, work: Path, run=subprocess.run) -> Path:
+    """A RECOVER_STAKE body (op 0x47657424), from the pool's own recover-stake.fif.
+    The owner sends it to the pool once it holds the pool's validator role (vacate)."""
+    smartcont = Path(args.tos_root) / "crypto" / "smartcont"
+    result = run(
+        [
+            args.fift,
+            "-I",
+            f"{Path(args.tos_root) / 'crypto' / 'fift' / 'lib'}:{smartcont}",
+            "-s",
+            str(smartcont / "single-nominator-pool" / "recover-stake.fif"),
+            "recover-query.boc",
+        ],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    body = work / "recover-query.boc"
+    if result.returncode != 0 or not body.is_file():
+        raise lib.TestnetError(f"recover-stake body: {(result.stdout + result.stderr)[-400:]}")
+    return body
+
+
+def _next_op_id(operations: ops.Operations, prefix: str) -> str:
+    """prefix-1, prefix-2, ...: the first id the journal has not used."""
+    n = 1
+    while operations.journal.record(f"{prefix}-{n}") is not None:
+        n += 1
+    return f"{prefix}-{n}"
+
+
+def _seat_frozen_units(operations: ops.Operations, pool: str) -> list[dict]:
+    """The pool's stakes the Elector still holds in past elections (frozen units)."""
+    shared = network_check()
+    account = pool.split(":")[1].lower()
+
+    def read(node):
+        info = node.account(ELECTOR)
+        data = lib.parse_boc(base64.b64decode(info.get("data") or "", validate=True))
+        out = []
+        for past in shared.decode_elector(data)["past"]:
+            for member in past["members"]:
+                if member["id"] == account and member["stake"] > 0:
+                    out.append(
+                        {
+                            "election_id": past["election_id"],
+                            "stake_nanotos": member["stake"],
+                            "unfreeze_at": past["unfreeze_at"],
+                        }
+                    )
+        return out
+
+    return operations.both(read)
+
+
+def vacate(
+    args: argparse.Namespace, operations: ops.Operations, global_id: int, clock=time.time
+) -> dict:
+    """Vacate seat NAME, a registered seat (external or promoted) without a stake in
+    the open election, and take its principal back with the owner key. Rerun it
+    until nothing is left:
+
+    1. vacate-validator-NAME: the owner takes the pool's validator role itself, so
+       the departed operator's election task can never stake again (allowed during
+       the open election: the pool has no stake in it).
+    2. vacate-withdraw-NAME-k: the owner withdraws the pool's free principal at once.
+    3. Each frozen unit, once the Elector unfreezes it: vacate-recover-NAME-k (the
+       owner, now the validator role, sends RECOVER_STAKE), then a withdrawal.
+
+    Records the vacancy in vacancies.jsonl on the first run."""
+    name = args.name
+    if not SAFE_NAME.match(name):
+        raise lib.TestnetError(f"not a node name: {name!r}")
+    ceremony = Path(args.ceremony)
+    pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+    account = pool.split(":")[1].lower()
+    role = genesis_staking_account(ceremony, pool)
+    if role == "team":
+        raise lib.TestnetError(f"{name} is the team pool: it is never vacated")
+    if role == "standby":
+        raise lib.TestnetError(f"{name} is an unpromoted standby pool: it holds no seat")
+    operations.check_network()
+    state = elector_state(operations)
+    election = state["open"]
+    first = account not in vacated_validator_ids(ceremony)
+    if first:
+        if election is not None and account in election["participants"]:
+            raise lib.TestnetError(
+                f"{name} has a stake in the open election {election['election_id']}: not vacant"
+            )
+        entry = {
+            "name": name,
+            "validator_id": account,
+            "pool": pool,
+            "election_id": election["election_id"] if election else None,
+            "vacated_utc": int(clock()),
+            "reason": getattr(args, "reason", None) or "no stake at the vacancy check",
+        }
+        _append_jsonl(ceremony, VACANCIES_FILE, entry)
+        print(f"== {name}: vacated (recorded in {VACANCIES_FILE})")
+    done = []
+    with tempfile.TemporaryDirectory(prefix="vacate-") as work:
+        work = Path(work)
+        if pool_roles_both(operations, pool)[1] != owner:
+            op_id = f"vacate-validator-{name}"
+
+            def cut_prerequisites() -> None:
+                owner_role_check(operations, args.tos_root, pool, owner)
+                if operations.balance(owner) < CHANGE_MESSAGE_NANOTOS:
+                    raise lib.TestnetError("the owner wallet cannot pay for the change message")
+
+            owner_transfer(
+                args,
+                operations,
+                global_id,
+                name,
+                op_id,
+                "change-validator",
+                pool,
+                CHANGE_MESSAGE_NANOTOS,
+                change_validator_body(args, owner, work),
+                cut_prerequisites,
+                {"validator": owner, "previous": operator},
+                validator_changed,
+            )
+            done.append(op_id)
+        free = operations.balance(pool) - POOL_STORAGE_NANOTOS
+        if free > NANO:
+            op_id = _next_op_id(operations, f"vacate-withdraw-{name}")
+
+            def withdraw_prerequisites() -> None:
+                owner_role_check(operations, args.tos_root, pool, owner)
+                if operations.balance(owner) < OWNER_MESSAGE_NANOTOS:
+                    raise lib.TestnetError("the owner wallet cannot pay for the withdrawal")
+
+            owner_transfer(
+                args,
+                operations,
+                global_id,
+                name,
+                op_id,
+                "withdraw",
+                pool,
+                OWNER_MESSAGE_NANOTOS,
+                withdraw_body(args, WITHDRAW_ALL_TOS, work),
+                withdraw_prerequisites,
+                {"amount_tos": WITHDRAW_ALL_TOS, "requested_nanotos": None},
+            )
+            done.append(op_id)
+        frozen = _seat_frozen_units(operations, pool)
+        now = int(clock())
+        if any(unit["unfreeze_at"] <= now for unit in frozen):
+            op_id = _next_op_id(operations, f"vacate-recover-{name}")
+
+            def recover_prerequisites() -> None:
+                if pool_roles_both(operations, pool)[1] != owner:
+                    raise lib.TestnetError("the owner does not hold the validator role yet")
+                if operations.balance(owner) < RECOVER_MESSAGE_NANOTOS:
+                    raise lib.TestnetError("the owner wallet cannot pay for the recovery")
+
+            owner_transfer(
+                args,
+                operations,
+                global_id,
+                name,
+                op_id,
+                "recover-stake",
+                pool,
+                RECOVER_MESSAGE_NANOTOS,
+                recover_stake_body(args, work),
+                recover_prerequisites,
+            )
+            done.append(op_id)
+    result = {
+        "name": name,
+        "pool": pool,
+        "sent": done,
+        "pool_nanotos": operations.balance(pool),
+        "frozen_units": frozen,
+        "next": (
+            "rerun vacate after each frozen unit's unfreeze_at (recover, then withdraw)"
+            if frozen
+            else "nothing frozen; rerun once more if the pool still holds principal"
+        ),
+    }
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def promote(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    global_id: int,
+    profile: dict,
+    clock=time.time,
+) -> dict:
+    """Promote standby NAME into the seat vacated by --vacated SEAT: fund-promote-NAME
+    (the bootstrap wallet sends pool_tos to its owner), then principal-NAME (the owner
+    sends it to the pool). Its idle election task (a seat's stake, tick every 40 s)
+    then stakes in the open election. From here on NAME is a seat: second-unit on the
+    seat schedule and the seat's checks.
+
+    Refused unless SEAT is recorded vacated, NAME is the first unpromoted standby in
+    standby-set.json order, its pool still holds no principal, and the open election
+    closes at least elections.promotion_min_seconds_before_close from now (the stake
+    must land with margin). Records the promotion in promotions.jsonl first."""
+    name, seat = args.name, args.vacated
+    for value in (name, seat):
+        if not SAFE_NAME.match(value or ""):
+            raise lib.TestnetError(f"not a node name: {value!r}")
+    ceremony = Path(args.ceremony)
+    pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+    account = pool.split(":")[1].lower()
+    seat_record = read_pools(ceremony).get(seat) or {}
+    if not seat_record.get("pool"):
+        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {seat}")
+    seat_account = str(seat_record["pool"]).split(":")[-1].lower()
+    promotions = _jsonl(ceremony, PROMOTIONS_FILE)
+    mine = [e for e in promotions if e["validator_id"] == account]
+    if mine and mine[0]["vacated"] != seat:
+        raise lib.TestnetError(f"{name} was promoted into {mine[0]['vacated']}, not {seat}")
+    if not mine:
+        if seat_account not in vacated_validator_ids(ceremony):
+            raise lib.TestnetError(f"{seat} is not vacated: run vacate --name {seat} first")
+        if any(e["vacated"] == seat for e in promotions):
+            raise lib.TestnetError(f"{seat}'s place already went to another standby")
+        if genesis_staking_account(ceremony, pool) != "standby":
+            raise lib.TestnetError(f"{name} is not an unpromoted standby pool")
+        promoted = promoted_validator_ids(ceremony)
+        queue = [i for i in standby_order(ceremony) if i not in promoted]
+        if not queue or queue[0] != account:
+            names = {
+                str(e.get("pool", "")).split(":")[-1].lower(): n
+                for n, e in read_pools(ceremony).items()
+            }
+            first = names.get(queue[0], queue[0]) if queue else None
+            raise lib.TestnetError(f"{name} is not standby #1: the next standby is {first}")
+        operations.check_network()
+        standby_pool_unfunded(operations, pool, profile)
+        election = elector_state(operations)["open"]
+        margin = int(profile["elections"]["promotion_min_seconds_before_close"])
+        if election is None or election["finished"]:
+            raise lib.TestnetError("no election is open: promote within an election window")
+        left = election["elect_close"] - int(clock())
+        if left < margin:
+            raise lib.TestnetError(
+                f"election {election['election_id']} closes in {left} s, less than "
+                f"elections.promotion_min_seconds_before_close {margin}: promote in the next "
+                "window"
+            )
+        entry = {
+            "name": name,
+            "validator_id": account,
+            "vacated": seat,
+            "election_id": election["election_id"],
+            "promoted_utc": int(clock()),
+        }
+        _append_jsonl(ceremony, PROMOTIONS_FILE, entry)
+    amounts = lib.pool_amounts(profile, team=False)
+    steps = journal_steps(operations, name)
+    step, settled, require = steps
+    require(f"fund-owner-{name}")
+    require(f"activate-owner-{name}")
+    principal = amounts["principal"]
+    fund_from_bootstrap(
+        args,
+        operations,
+        global_id,
+        steps,
+        f"{PROMOTE_FUND_STEP}-{name}",
+        owner,
+        principal,
+        f"pool-owner-{name}",
+    )
+    # send_principal requires fund-owner- and activate-owner-, both settled at onboarding.
+    send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
+    result = {
+        "name": name,
+        "vacated": seat,
+        "pool": pool,
+        "principal_nanotos": principal,
+        "pool_nanotos": operations.balance(pool),
+        "next": (
+            f"the election task stakes {amounts['stake'] // NANO} TOS within about a minute; "
+            "confirm with participants, then run second-unit once this election's result is "
+            "final, as for every seat"
+        ),
     }
     print(json.dumps(result, indent=2))
     return result
@@ -4309,6 +4691,12 @@ def main(argv: list[str] | None = None) -> int:
     p_second = sub.add_parser("second-unit", parents=[common])
     p_second.add_argument("--name", required=True)
     sub.add_parser("participants", parents=[common])
+    p_vacate = sub.add_parser("vacate", parents=[common])
+    p_vacate.add_argument("--name", required=True, help="the seat without a stake")
+    p_vacate.add_argument("--reason", help="recorded in vacancies.jsonl")
+    p_promote = sub.add_parser("promote", parents=[common])
+    p_promote.add_argument("--name", required=True, help="standby #1's node name")
+    p_promote.add_argument("--vacated", required=True, help="the vacated seat's node name")
     p_pool = sub.add_parser("pool")
     for flag in ("--name", "--operator", "--ceremony", "--tos-root", "--fift"):
         p_pool.add_argument(flag, required=True)
@@ -4456,6 +4844,10 @@ def main(argv: list[str] | None = None) -> int:
                 owner_fund(args, operations, global_id)
             elif args.command == "second-unit":
                 second_unit(args, operations, global_id, profile)
+            elif args.command == "vacate":
+                vacate(args, operations, global_id)
+            elif args.command == "promote":
+                promote(args, operations, global_id, profile)
             elif args.command == "participants":
                 if participants(args, operations)["status"] != "OK":
                     return 1
