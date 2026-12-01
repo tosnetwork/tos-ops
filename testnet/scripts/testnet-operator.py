@@ -19,7 +19,7 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
     5. derives your staking pool locally from the pinned pool code (hash in the
        profile), --pool-owner and that wallet address: no round-trip;
     6. builds record.json with that pool as validator id, from config.json and
-       `tos-pq-consensus-key show` (public key only);
+       `tos-pq-consensus-key show` (public key only, run as the seed's owner);
     7. scans every file for private material and refuses to package on a hit;
     8. writes bundle-<NODE_NAME>.tar (deterministic: same inputs, same sha256)
        and prints its sha256.
@@ -233,15 +233,45 @@ def cmd_pregenesis_config(args: argparse.Namespace) -> None:
     )
 
 
+def as_key_owner(seed: Path, argv: list[str], euid=None, stat=os.stat) -> list[str]:
+    """`argv` run as the owner of the consensus key file when this process is root.
+
+    tos-pq-consensus-key refuses a key file owned by another user, and the seed
+    belongs to the node's user (`tos`). `bundle` runs as root (it reads ufw state
+    and the operator tool), so the key tool is started as that owner with setpriv,
+    by numeric uid and gid with no supplementary groups, exactly as the manual path
+    runs `sudo -u tos ... record`. A seed owned by root, or a non-root caller, runs
+    the tool directly and the tool makes its own ownership check.
+    """
+    euid = os.geteuid() if euid is None else euid
+    try:
+        info = stat(seed)
+    except OSError:
+        return argv  # the key tool reports a missing or unreadable file itself
+    if euid != 0 or info.st_uid == 0:
+        return argv
+    return [
+        "setpriv",
+        f"--reuid={info.st_uid}",
+        f"--regid={info.st_gid}",
+        "--clear-groups",
+        "--",
+        *argv,
+    ]
+
+
 def build_record(db: Path, seed: Path, validator_id: str, operator: str, address: str) -> dict:
     """The public genesis record from the node's config.json and the seed's public key.
 
-    `tos-pq-consensus-key show` prints only the public key and its id; the seed
-    itself is never read here.
+    `tos-pq-consensus-key show` prints only the public key and its id, and runs as
+    the key file's owner (as_key_owner); the seed itself never leaves the host.
     """
     config = json.loads((Path(db) / "config.json").read_text())
     adnl = lib.validator_adnl_id(config)
-    report = lib.run([tool("tos-pq-consensus-key"), "show", str(seed)])
+    seed = Path(os.path.abspath(seed))
+    # cwd "/": the key owner may not be allowed into root's working directory.
+    argv = as_key_owner(seed, [tool("tos-pq-consensus-key"), "show", str(seed)])
+    report = lib.run(argv, cwd="/")
     key_id, public = lib.parse_consensus_key_report(report.stdout)
     record = lib.check_operator_record(
         {

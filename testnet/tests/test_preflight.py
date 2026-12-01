@@ -22,7 +22,7 @@ GOOD_FACTS = {
     "os_id": "ubuntu",
     "os_version": "24.04",
     "arch": "x86_64",
-    "cpus": "6",
+    "cpus": "8",
     "cpu_model": "Intel Xeon Processor (Icelake)",
     "cpu_flags": "fpu cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx2 sha_ni",
     # The built node's backend test (build-node-binaries.sh), run after the build.
@@ -99,6 +99,8 @@ def test_a_profile_without_a_parseable_minimum_is_refused():
         ("os_version", "22.04", "os"),
         ("arch", "riscv64", "arch"),
         ("cpus", "2", "cpu"),
+        # The campaign requires 8 vCPUs: the 6-vCPU host of a real rehearsal fails.
+        ("cpus", "6", "cpu"),
         ("cpu_flags", "fpu sse2", "cpu"),
         ("mem_kib", str(4 * 1048576), "memory"),
         ("disk_free_kib", str(10 * 1048576), "disk"),
@@ -750,7 +752,7 @@ def test_local_mode_runs_every_host_check_without_ssh(as_root, monkeypatch, tmp_
     report = json.loads(out.read_text())
     assert report["version"] == "tos-testnet.preflight-local.v1"
     assert report["passed"] is True and report["name"] == "node-x"
-    assert report["floor"] == {"min_cpus": 4, "min_memory_gib": 11, "min_disk_free_gib": 160}
+    assert report["floor"] == {"min_cpus": 8, "min_memory_gib": 11, "min_disk_free_gib": 160}
     found = {r["check"]: r["status"] for r in report["results"]}
     for check in ("os", "arch", "cpu", "memory", "disk", "address", "time", "ufw", "ports"):
         assert found[check] == "PASS", check

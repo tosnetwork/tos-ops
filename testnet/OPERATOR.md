@@ -107,9 +107,8 @@ NVMe endurance. For the December 2026 public testnet the
 [invitation's](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) recruitment
 requirement governs: **8 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
-current validator preflight floors are lower for CPUs: **4 CPUs, 11 GiB
-MemTotal, 160 GiB free** on Ubuntu 24.04 or 26.04 LTS, so passing them alone
-does not meet the 8 vCPU requirement. Use a recommended **250 GB SSD or
+validator preflight checks the same CPU count: **8 CPUs, 11 GiB MemTotal, 160
+GiB free** on Ubuntu 24.04 or 26.04 LTS. Use a recommended **250 GB SSD or
 NVMe** (200 GB at least): a full 21-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
 about 30 h, the archive about 54 h; CEREMONY.md section 8 has the
@@ -390,8 +389,11 @@ release binary against `SHA256SUMS` and that `BUILD-INFO` and
 address (`init-operator.sh --wallet-only`, idempotent); derives the pool from
 the pinned pool code (`/var/lib/tos-build/tos`, whose hash must be the
 profile's `elections.pool_code_hash`), the pool owner and the operator wallet;
-builds `record.json` with that pool as validator id (as `record` below does);
-scans every file for private material; writes the tar.
+builds `record.json` with that pool as validator id (as `record` below does;
+`tos-pq-consensus-key show` runs as the seed's owner, `tos`, as with `sudo -u
+tos` below, because the tool refuses a key file owned by another user, and it
+prints only the public key); scans every file for private material; writes
+the tar.
 
 **What is collected:** a manifest (node name, operator label, network, tos
 commit, each file's SHA-256 and size); the post-build preflight report (pass or

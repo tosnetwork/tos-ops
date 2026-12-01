@@ -12,6 +12,8 @@ Seats follow the invitation's rule ("How seats are assigned"): hardware first, t
 
 Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `apply-<label>.tar` from `testnet-operator.py apply` ([APPLY.md](APPLY.md)). It holds their answers (Discord handle, operator label, individual or organization, time zone, availability, independence, terms read), the detected hardware, and the pre-build preflight result. It holds no IP address, wallet or key; the [APPLY.md](APPLY.md#what-the-package-holds) table lists every field. There is no applicant CSV to type in.
 
+**Where the coordinator commands run.** Every `testnet-coordinator.py` and `testnet-elections.py` step in this packet (`apply-file`, `intake-apply`, `roster`, `reference`, `intake`, `plan`, `manifest`, `genesis`) runs on the coordinator's machine with the tos Python environment: `"$TOS_ROOT/.venv/bin/python" testnet/scripts/testnet-coordinator.py ...`, `TOS_ROOT` set to a built tos checkout (it imports `pytosiq_core` and uses fift). On a plain Ubuntu host, such as an operator's validator or a team node, these steps stop with `ModuleNotFoundError`. Operators only ever run `testnet-operator.py apply` and `bundle`, `preflight.py` and `check-clock.py`, which need the system `python3`.
+
 1. File each package as it arrives, with the time it reached you (the applicant's clock is not used):
 
    ```bash
