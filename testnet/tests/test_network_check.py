@@ -854,3 +854,28 @@ def test_documented_mutation_command_runs_all_labels():
     commands = (ROOT / "production/scripts/README.md").read_text().splitlines()
     invocation = [line.strip() for line in commands if "python3 testnet/tests/mutants.py" in line]
     assert invocation == ["python3 testnet/tests/mutants.py"]
+
+
+@pytest.mark.parametrize("status", [-1, 1, 17])
+def test_native_verifier_rejection_is_never_reported_verified(status):
+    """The wrapper must obey the native verdict even without a local library build."""
+    anchor, request, parts = proof_fixture()
+    calls = []
+
+    def refuse(*args):
+        assert json.loads(args[0][: args[1]]) == anchor
+        assert json.loads(args[2][: args[3]]) == request
+        assert args[6] == NOW
+        assert args[8] == len(parts)
+        assert [
+            (args[7][i].kind, n.ct.string_at(args[7][i].data, args[7][i].size))
+            for i in range(args[8])
+        ] == parts
+        calls.append(True)
+        return status
+
+    verifier = object.__new__(n.ProofVerifier)
+    verifier.verify = refuse
+    with pytest.raises(n.NetworkError, match="anchored proof verification refused"):
+        verifier.verify_material(anchor, request, parts, NOW)
+    assert calls == [True]
