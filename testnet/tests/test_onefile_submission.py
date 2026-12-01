@@ -134,7 +134,7 @@ def run_apply(tmp_path, answers=ANSWERS, facts=FACTS, monkeypatch=None, **extra)
     )
     lines = []
     operator.cmd_apply(args, run=fake_run(facts), say=lines.append)
-    return (tmp_path / f"apply-{answers['operator_label']}.tar").read_bytes(), lines
+    return (tmp_path / f"apply-{answers['discord_handle']}.tar").read_bytes(), lines
 
 
 def test_apply_packages_the_answers_and_detected_hardware_only(tmp_path):
@@ -148,7 +148,7 @@ def test_apply_packages_the_answers_and_detected_hardware_only(tmp_path):
     assert parsed[ta.ANSWERS]["available_launch"] is True
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         assert tar.getnames() == list(ta.APPLY_FILES)
-    assert lines[0].startswith("apply-node-one.tar  sha256=")
+    assert lines[0].startswith("apply-applicant_1.tar  sha256=")
     assert lines[1] == "contents: manifest.json, answers.json, host.json, preflight.json"
 
 
@@ -218,7 +218,7 @@ def test_apply_refuses_private_material_and_addresses(tmp_path):
             answers={**ANSWERS, "time_zone": "UTC"},
             facts=FACTS.replace("Test CPU", "CPU 10.1.2.3"),
         )
-    assert not (tmp_path / "apply-node-one.tar").exists()
+    assert not (tmp_path / "apply-applicant_1.tar").exists()
 
 
 def test_apply_without_a_public_address_records_only_yes_or_no(tmp_path):
@@ -1211,7 +1211,7 @@ def test_packages_are_owner_only_even_when_written_before(tmp_path, permissive_u
     host = tmp_path / "host"
     host.mkdir()
     run_apply(host)
-    assert (host / "apply-node-one.tar").stat().st_mode & 0o777 == 0o600
+    assert (host / "apply-applicant_1.tar").stat().st_mode & 0o777 == 0o600
 
 
 def test_plan_takes_e_from_the_intake(tmp_path, capsys):
