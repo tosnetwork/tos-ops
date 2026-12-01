@@ -905,3 +905,90 @@ journal and summary hashes bind the calculation. It does not independently rerun
 cryptography, authorize spending, close a financial fence, judge resource leaks,
 or establish a 72-hour or full-workload acceptance result. Disk-backed indexing
 retains the existing journal/query bounds and a 20 GiB free-space reserve.
+
+
+### Publishing public validator availability
+
+`signer-tally.py publish` is an offline projection of the existing judged ledger,
+sample schedule, excuses, seat journals and standby probes. It does not collect,
+verify or backfill samples. Run it after tallying and refresh at least every four
+hours, including when the newest sample remains PENDING. Future sample slots are
+not assessed. The public page refuses publications older than six hours.
+
+```bash
+python3 testnet/scripts/signer-tally.py publish \
+  --ledger <ledger.jsonl> --roster <tally-roster.json> \
+  --ceremony <ceremony-directory> --genesis-config <global.config.json> \
+  --from 2026-12-06T00:00:00Z --to 2026-12-19T00:00:00Z \
+  --standby-probes <standby-probes.jsonl> --excuses <excuses.json> \
+  --out <public-directory>/validators-uptime.v1.json
+```
+
+Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
+actual end time approved by the coordinator. The roster uses the same
+`tos-signer-tally-roster/1` format as `summary`: `validators` entries with `name`
+and `pool`, covering every team node, seat and standby (a roster that omits a
+ledger validator is refused). An optional `operator_label` must be a machine alias (`ext-01`,
+`sb-03`, `node-1`, `team-1`, optionally prefixed `operator-`); absent labels use
+the node name. Real operator names, organization names and contact handles are
+not accepted as public labels. Do not pass an application package as the roster.
+
+The ceremony supplies `standby-set.json`, `genesis-set.json`, and, when present,
+`promotions.jsonl` and `vacancies.jsonl`. Only complete events are public; intent
+or cancelled events are not evidence of promotion. After vacancy, later samples
+remain visible but are not assessed. Before a promoted standby's first term,
+its probes still count; then the signing rule takes over. Non-election counts
+as missed for seats. X1–X6 decisions are reused from `summary`; excuse prose and
+private evidence references never leave the coordinator.
+
+A scheduled standby probe maps to its flagged four-hour slot within the first
+30 minutes. A handover uses a probe in the same window from its expected term
+start; when both sample kinds start at the same instant they share that
+observation. A missing handover probe stays PENDING. A probe that ambiguously
+matches different start times is refused. Duplicate probes for a slot refuse publication;
+resolve duplicate input offline rather than silently choosing a favourable one.
+
+The closed JSON Schema is [validators-uptime.v1.schema.json](scripts/validators-uptime.v1.schema.json).
+The serializer constructs only public fields and validates them before atomic
+replacement. It never copies RPC endpoints, host addresses, applicant details,
+excuse reasons or file paths. Copy only this JSON to the explorer's public data
+location, never the ceremony or ledger. Serve it without caching; publication
+is a coordinator projection, not chain authority or a reward decision.
+
+### Validator statistics and terminal view
+
+The pre-launch public schema also carries explicit term intervals, per-term
+availability/signing counts, sample-credit ratios to the best observed signer,
+last signed sample times, funding state and an unknown-aware delinquent flag.
+A standby probe is availability evidence, never a signing credit. A missing
+latest window does not make a validator delinquent. Optional website,
+description and icon fields remain null: no opted-in public profiles are
+collected today. Real operator/application names are still never serialized.
+
+```bash
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --sort uptime --role all
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --sort credits --chain-file <chain-statistics.json>
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --json
+```
+
+The terminal command never calls a node or changes a journal. `--json` passes
+through the validated coordinator projection. The optional chain file is the
+query service's `/explorer/validators/statistics` response; its network identity
+must match, and it adds separate weight/stake/credit/production/score columns,
+protocol capabilities, realized Elector rewards and the observed public address.
+Figures describe the named input publication/checkpoint, not a fresh live read.
+Keep the original input timestamps when sharing a terminal snapshot.
+
+Commission, stake, block production, software and network-observed location do
+not belong in the coordinator file. The explorer query service computes those
+from its own chain/network sources. Unknown evidence remains unknown. Its
+source documentation explains why a raw voting weight is not a stake amount
+and a production reference is not a skipped-slot count. The query service reads
+canonical block cells for creator/protocol observations, resolves published DHT
+addresses with the native resolver, and tracks exact Elector unfreeze credit
+transitions for realized rewards. Client release identity is not broadcast;
+protocol version/capabilities are reported separately. Geo enrichment requires
+operator-installed offline Lite databases.
