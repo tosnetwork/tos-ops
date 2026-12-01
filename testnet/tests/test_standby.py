@@ -17,7 +17,14 @@ import pytest
 import testnet_apply as ta
 import testnet_bundle as tb
 import testnet_lib as lib
-from test_onefile_submission import make_application, preflight_report
+from test_onefile_submission import (
+    COMMITS,
+    OPS_COMMIT,
+    REVISIONS,
+    TOS_COMMIT,
+    make_application,
+    preflight_report,
+)
 from testnet_support import SCRIPTS
 
 PROFILE = lib.load_profile()
@@ -234,7 +241,7 @@ def test_seats_standby_and_overflow_at_the_cap(tmp_path):
             == 0
         )
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 0
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 0
     seats = json.loads((out / "seats.json").read_text())
     assert [s["name"] for s in seats["seats"]] == [f"op{i:03d}" for i in range(20)]
     assert [s["name"] for s in seats["standby"]] == [f"op{i:03d}" for i in range(20, 60)]
@@ -261,7 +268,7 @@ def test_standby_needs_the_archive_floor_from_the_application(tmp_path):
         argv = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
         assert coordinator.main(argv) == 0
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 0
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 0
     seats = json.loads((out / "seats.json").read_text())
     assert [s["name"] for s in seats["standby"]] == ["op021", "op023"]
     assert [s["standby"] for s in seats["standby"]] == [1, 2]
@@ -290,8 +297,15 @@ def test_split_standby_caps_and_refills_in_order():
 
 def test_the_standby_notice_says_what_to_run_and_how_promotion_works():
     text = ta.standby_notice(
-        {"name": "ann", "standby": 3}, "sb-03", "ann-node", "-1:" + "a" * 64, "<c>", PROFILE
+        {"name": "ann", "standby": 3},
+        "sb-03",
+        "ann-node",
+        "-1:" + "a" * 64,
+        "<c>",
+        PROFILE,
+        REVISIONS,
     )
+    assert REVISIONS in text and TOS_COMMIT in text and OPS_COMMIT in text
     for needed in (
         "standby seat 3",
         "1,000 TOS",

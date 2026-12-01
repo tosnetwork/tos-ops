@@ -25,9 +25,12 @@ Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `
 
    ```bash
    python3 testnet/scripts/testnet-coordinator.py intake-apply <APPLICATIONS_DIR> --out <SELECTION_DIR> \
+     --tos-commit <FULL_TOS_COMMIT> --ops-commit <FULL_TOS_OPS_COMMIT> \
      --coordinator '<coordinator handle>' --ceremony ./ceremony --tos-root "$TOS_ROOT" \
      --fift "$TOS_ROOT/build/crypto/fift"
    ```
+
+   `--tos-commit` and `--ops-commit` are required, each the full 40-character commit: every seat and standby notice names them under "Build exactly these revisions" (APPLY.md promises the build commit with the seat notification). `--ops-commit` is the preparation revision operators install and build with.
 
    `<SELECTION_DIR>` (outside the repository; personal data) then holds `applicants.csv` (the `seat-selection.py` input), `seats.json` and `selection.txt` (its result), `roster.json` (node name `ext-NN` for a seat and `sb-NN` for a standby seat, the applicant's operator label and the pool owner address), and `notifications/seat-*.txt`, `standby-*.txt`, `waiting-*.txt` and `not-eligible-*.txt`. Exit status 1 means the recruitment gate failed.
 3. Send the notifications by **2026-12-02 06:00 UTC**. Seated and standby operators confirm with one line by **2026-12-02 18:00 UTC**. For a waiting-list promotion, rerun `roster` with `--vacate <node>` and `--promote <applicant>` and send the promoted applicant the seat notification with the new owner address.

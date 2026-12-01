@@ -469,6 +469,21 @@ GENESIS = "2026-12-05 00:00 UTC"
 VACANCY_BY = "2026-12-03 12:00 UTC"
 FIRST_ELECTION = "2026-12-05 12:00 to 22:00 UTC"
 NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payment."
+FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def build_revisions(tos_commit: str, ops_commit: str) -> str:
+    """The block a seat or standby notice carries: the exact tos and tos-ops commits
+    to build (APPLY.md promises them with the seat notification). Refuses anything
+    but two full 40-character lower-case commits."""
+    for flag, value in (("--tos-commit", tos_commit), ("--ops-commit", ops_commit)):
+        if not FULL_COMMIT.fullmatch(str(value or "")):
+            raise lib.TestnetError(f"{flag} must be a full 40-character commit, not {value!r}")
+    return (
+        "Build exactly these revisions (OPERATOR.md section 3):\n"
+        f"  tos      {tos_commit}\n"
+        f"  tos-ops  {ops_commit}"
+    )
 
 
 def file_name(name: str) -> str:
@@ -479,7 +494,11 @@ def file_name(name: str) -> str:
     return f"{readable[:40]}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
 
 
-def seat_notice(seat: dict, node: str, label: str, owner: str, coordinator: str) -> str:
+def seat_notice(
+    seat: dict, node: str, label: str, owner: str, coordinator: str, revisions: str
+) -> str:
+    """A validator seat: the values, the revisions to build (build_revisions), the
+    deadlines. Without the confirmation the seat goes to standby #1."""
     items = list(seat.get("confirm") or []) + list(seat.get("notes") or [])
     confirm = "\n".join(f" - {item}" for item in items) or " - none"
     return f"""Subject: TOS public testnet (December 5, 2026): your validator seat is confirmed
@@ -498,13 +517,15 @@ planned downtime.
 
 Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm seat {node}", to confirm
 that you take the seat and can be reachable at genesis, {GENESIS}, and in the
-first election window, {FIRST_ELECTION}. Without it the seat goes to the waiting
-list.
+first election window, {FIRST_ELECTION}. Without it the seat goes to the first
+standby seat in order (or to the waiting list if no standby seat is left).
 
 Your values (keep this message; the bundle needs them):
   node name:          {node}
   operator label:     {label}
   pool owner address: {owner}
+
+{revisions}
 
 The pool owner address is public; your staking pool is derived on your own host
 from it and your operator wallet. Items to confirm with the preflight:
@@ -549,7 +570,13 @@ Your coordinator is {coordinator}. {NOBODY_ASKS}
 
 
 def standby_notice(
-    entry: dict, node: str, label: str, owner: str, coordinator: str, profile: dict
+    entry: dict,
+    node: str,
+    label: str,
+    owner: str,
+    coordinator: str,
+    profile: dict,
+    revisions: str,
 ) -> str:
     """A standby seat (owner ruling 2026-12-01): what to run, the archive disk floor,
     the deadlines, the reward and how a standby enters the validator set."""
@@ -595,6 +622,8 @@ Your values (keep this message; the bundle needs them):
   node name:          {node}
   operator label:     {label}
   pool owner address: {owner}
+
+{revisions}
 
 Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
 `testnet-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar
