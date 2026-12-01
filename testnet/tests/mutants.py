@@ -132,8 +132,8 @@ M = [
     (
         "S15 onboarding not required before the sweep",
         EL,
-        'if ops.state_of(journal.record(op_id)) != "settled":',
-        "if False:",
+        '            if state != "settled":',
+        "            if False:",
     ),
     (
         "S16 sweep receipt bound to send mode 3",
@@ -461,8 +461,8 @@ M = [
     (
         "O37 last absence recheck removed",
         OPS,
-        "# Recheck both validators immediately before the terminal append.\n            evidence = self.fund_plan_absence(record, since)",
-        "# Recheck both validators immediately before the terminal append.\n            pass",
+        "# Recheck both validators immediately before the terminal append.\n            artifacts = self.signed_artifacts(record, op_id)\n            evidence = self.fund_plan_absence(record, since)",
+        "# Recheck both validators immediately before the terminal append.\n            artifacts = self.signed_artifacts(record, op_id)\n            pass",
     ),
     (
         "O38 baseline hides planned transfer",
@@ -725,8 +725,8 @@ M = [
     (
         "Q1 withdrawal trusts the first election view",
         EL,
-        "election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())",
-        "election = Chain(operations.nodes[0].url, operations.nodes[0].rpc).active_election()",
+        "    election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())\n    if election:",
+        "    election = Chain(operations.nodes[0].url, operations.nodes[0].rpc).active_election()\n    if election:",
     ),
     (
         "Q2 network identity cached across decisions",
@@ -793,8 +793,8 @@ M = [
     (
         "O10 broadcast before the signed line",
         OPS,
-        '            crash_point(op_id, "signed")\n            self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())',
-        '            self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())\n            crash_point(op_id, "signed")',
+        '            crash_point(op_id, "signed")\n            # A copy of the signed message for the operator (ceremony/sent/) is written\n            # only now, after the signed journal line is durable: a crash before it\n            # leaves no signed bytes outside the journal next to a planned record.\n            if export is not None:\n                export(boc, decoded["seqno"])\n            self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())',
+        '            self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())\n            # A copy of the signed message for the operator (ceremony/sent/) is written\n            # only now, after the signed journal line is durable: a crash before it\n            # leaves no signed bytes outside the journal next to a planned record.\n            if export is not None:\n                export(boc, decoded["seqno"])\n            crash_point(op_id, "signed")',
     ),
     (
         "O11 an open operation is sent again",
@@ -930,10 +930,15 @@ M = [
     (
         "E6 withdraw during an election",
         EL,
-        "if election:",
-        "if False:",
+        "    if election:\n        raise lib.TestnetError(",
+        "    if False:\n        raise lib.TestnetError(",
     ),
-    ("E7 --new on an existing id", EL, "if args.new and record is not None:", "if False:"),
+    (
+        "E7 --new on an existing id",
+        EL,
+        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if args.new and record is not None:\n        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")',
+        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if False:\n        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")',
+    ),
     (
         "E10 readiness not checked",
         EL,
@@ -967,8 +972,8 @@ M = [
     (
         "E23 a participant outside the seat registry is not flagged",
         EL,
-        '    flagged = [r["pool"] for r in rows if not r["registered"]]\n',
-        "    flagged = []\n",
+        '    flagged = [\n        r["pool"] for r in rows if not r["registered"] or r["standby"] or r["seat_below_its_stake"]\n    ] + [entry["pool"] for entry in funded]',
+        '    flagged = [r["pool"] for r in rows if r["standby"] or r["seat_below_its_stake"]] + [entry["pool"] for entry in funded]',
     ),
     (
         "E24 the sweep does not wait for the second unit",
@@ -1322,8 +1327,8 @@ M += [
     (
         "P7 a team pool is onboarded without its host",
         EL,
-        '    if genesis_staking_account(ceremony, pool) == "team":\n',
-        "    if False:\n",
+        '    if role == "team":\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
+        '    if False:\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
     ),
     (
         "P8 the sweep accepts a pool no record registers",
@@ -1388,8 +1393,8 @@ M += [
     (
         "P18 a profile of the team-multiple model is accepted",
         LIB,
-        "    if stale:\n",
-        "    if False:\n",
+        "    stale = [key for key in REMOVED_ELECTION_KEYS if key in e]\n    if stale:",
+        "    stale = [key for key in REMOVED_ELECTION_KEYS if key in e]\n    if False:",
     ),
     (
         "P19 the stall threshold needs more than two thirds online",
@@ -1430,8 +1435,8 @@ M += [
     (
         "P25 the printed operator command separates the addresses",
         EL,
-        '        f"--pool={pool} --owner={owner}"\n',
-        '        f"--pool {pool} --owner {owner}"\n',
+        '        f"--pool={pool} --owner={owner}" + (" --standby" if standby else "")',
+        '        f"--pool {pool} --owner {owner}" + (" --standby" if standby else "")',
     ),
     (
         "P26 a space-separated masterchain address is not joined",
@@ -2470,7 +2475,7 @@ M += [
     (
         "OB3 the host configures a pool without the principal",
         OPERATOR,
-        "    if pool_balance - POOL_STORAGE_NANOTOS < stake:",
+        "    if not standby and pool_balance - POOL_STORAGE_NANOTOS < stake:",
         "    if False:",
     ),
     (
