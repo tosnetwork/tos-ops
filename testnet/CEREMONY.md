@@ -1542,40 +1542,17 @@ interrupted `config84` resumes the registered proposal and keeps its won rounds.
 A restarted EVM chain loses the EVM bridge the TOS bridge is pinned to: reset the
 local network too, which also clears `/data/usdc`.
 
-#### Public testnet: plan, NOT EXECUTED
+#### Public testnet: not planned
 
-The coordinator's decision: test USDC goes onto the December 5 public testnet only
-later, by governance vote, never at genesis. **The tos commit that network pins must
-include ConfigParam 84 support (tos #513, in `b9a5a0406` and later):** the schema,
-the ConfigParam 10 entry and the `tosctl` builder. A validator without the schema
-halts on any ConfigParam 84 value, so a network started from an older commit must
-first be upgraded on every validator.
-
-1. **Release.** Confirm every current validator runs a node built from a commit with
-   the ConfigParam 84 schema. Collect from each operator, after the current set took
-   office and within 24 hours of the proposal, an attested `tos-validator-engine -V`
-   output and the time it was read, keyed by the validator's ConfigParam 34 key, into
-   the release evidence file. The tool binds those attestations to the set; it cannot
-   verify the binary on a host it does not run. Confirm ConfigParam 10 lists 84; if it does not,
-   adding it is its own critical proposal, first.
-2. **EVM side.** A public EVM test network whose chain id matches the ConfigParam 79
-   bridge build (`MY_CHAIN_ID` in tos `crosschain/token-bridge/tvm/params`), or a
-   test bridge compiled for another slot. Deploy the test token and `Bridge.sol` with
-   a test oracle set of at least three keys, and open locking by vote.
-3. **TOS side.** Deploy the oracle multisig and the bridge with `new-multisig.fif` and
-   `new-bridge.fif`, checked as in step 3 above, from a coordinator wallet.
-4. **ConfigParam 79** through `testnet-governance.py` (ordinary, 2 won rounds), signed
-   on each validator host (`sign --inventory`); `adopted --also-rpc` on every team
-   validator.
-5. **Generation**, then **`voteForLockCap` for the test token before its first lock**,
-   with caps sized for the test; show an uncapped lock refused first.
-6. **A capped lock and its mint** to a test buyer wallet, voted by the stand-in oracle
-   until the relayer implements settlement v5.
-7. **ConfigParam 84** (critical, 3 won rounds under different sets), built with
-   `tosctl vote offer settlement-assets build` from the deployed bridge's codes and
-   proposed with `--node-release-evidence`; then `tosctl ... verify --pin`.
-
-None of these steps has been run on the public testnet.
+Test USDC is not part of the December 5 public testnet, at genesis or later. Owner
+decision of 2026-11-28: stablecoin acceptance is completed on the local PQ network
+(the run above), including the canary at a low cap with governance approval and an
+observation period, the emergency disable (`voteForDisableToken`) and pause drills,
+raising a cap by governance vote, and the fee and non-bool `transfer` cases with a
+local test token. Production still starts at a very low funding cap; that is the
+real-money canary, with no separate testnet stage. The earlier public-testnet plan
+(a ConfigParam 79/84 proposal on the December 5 network) is withdrawn; it remains
+in this file's git history.
 
 ## 9. Resetting the testnet
 
