@@ -498,6 +498,13 @@ def file_name(name: str) -> str:
     return f"{readable[:40]}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
 
 
+def forwarding_notice(entry: dict, node: str, standby: bool = False) -> str:
+    """Only the applicant's filed forwarding answer adds an ingress-proof block."""
+    if entry.get("public_ipv4") != "forwarding":
+        return ""
+    return "\n\n" + tb.forwarding_instructions(node, standby)
+
+
 def seat_notice(
     seat: dict, node: str, label: str, owner: str, coordinator: str, revisions: str
 ) -> str:
@@ -535,7 +542,7 @@ Your values (keep this message; the bundle needs them):
 
 The pool owner address is public; your staking pool is derived on your own host
 from it and your operator wallet. Items to confirm with the preflight:
-{confirm}
+{confirm}{forwarding_notice(seat, node)}
 
 Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
 `testnet-operator.py bundle` (OPERATOR.md, "The one-file submission"). On
@@ -631,7 +638,7 @@ Your values (keep this message; the bundle needs them):
   operator label:     {label}
   pool owner address: {owner}
 
-{revisions}
+{revisions}{forwarding_notice(entry, node, standby=True)}
 
 Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
 `testnet-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar

@@ -264,11 +264,12 @@ production capacity guarantee. See [profile](network/profile.json) and
    no FAIL among the checks that were not waived.
 
    The `udp` line is a WARN until provider ingress is proven, because a host
-   cannot prove it from the inside. Prove it before activation if you can:
-   install tcpdump (`sudo apt-get install -y tcpdump`), start a listener here,
-   and send probes **from a different machine**: one you control, or the
-   coordinator's own machine (it needs only your public address, never
-   access). Probes sent from this host itself never count: the listener
+   cannot prove it from the inside. If your application answered `forwarding`
+   (no public IPv4 on the host's interfaces), you **must prove it yourself after
+   the build and include it in the December 3 bundle**. The coordinator does not
+   send these probes. Non-forwarding applicants may keep the UDP WARN.
+   Install tcpdump (`sudo apt-get install -y tcpdump`), start a listener here,
+   and send probes **from a different machine you control with a public IPv4**. Probes sent from this host itself never count: the listener
    captures on the default-route interface and ignores loopback and this
    host's own addresses. Name the sender's public address with
    `--expect-from <SENDER_NAME>@<SENDER_IPV4>` to count only its probes:
@@ -283,7 +284,15 @@ production capacity guarantee. See [profile](network/profile.json) and
      --to <PUBLIC_IPV4> --role validator
    ```
 
-   Expected: `udp:30001` and `udp:31001` PASS. A FAIL means the probes were
+   This listener run writes the **complete** post-build preflight report, not a
+   separate UDP-only report. Pass `/tmp/preflight-udp-<NODE_NAME>.json` directly
+   as `bundle --preflight` in §4; do not merge or edit its results. For a standby
+   seat, add `--role archive` to **both** commands so the report also checks the
+   archive floor. Use the same preparation revision on both machines.
+
+   Expected: `udp:30001` and `udp:31001` PASS. Forwarding intake requires both,
+   with exactly one result per port; WARN, FAIL or a missing result is refused.
+   A FAIL means the probes were
    dropped before the host: open the provider security group or ACL, not the
    console or RPC ports. Do this test: without it, ingress stays unproven until
    the node validates. Sync after activation (§5) shows that your node reaches
@@ -393,7 +402,11 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
 
 `<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are in your seat
 notification. Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
-here): `bundle` refuses a directory inside it, and so does `bundle --final`. Pass `--waive` to the preflight only as the coordinator recorded
+here): `bundle` refuses a directory inside it, and so does `bundle --final`.
+If your application said `forwarding`, replace the command's `--preflight` file
+with `/tmp/preflight-udp-<NODE_NAME>.json` from the post-build UDP listener step
+in §2. It is already a complete report; intake requires both UDP ports PASS.
+Pass `--waive` to the preflight only as the coordinator recorded
 it. A preflight with a FAIL, or one run before the build (`sha256-backend` not
 PASS), is refused before anything is packed: fix it and run both again (the
 preflight refuses an existing `--out` file, so move the old report aside).

@@ -32,7 +32,18 @@ Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `
 
    `--tos-commit` and `--ops-commit` are required, each the full 40-character commit: every seat and standby notice names them under "Build exactly these revisions" (APPLY.md promises the build commit with the seat notification). `--ops-commit` is the preparation revision operators install and build with.
 
-   `<SELECTION_DIR>` (outside the repository; personal data) then holds `applicants.csv` (the `seat-selection.py` input), `seats.json` and `selection.txt` (its result), `roster.json` (node name `ext-NN` for a seat and `sb-NN` for a standby seat, the applicant's operator label and the pool owner address), and `notifications/seat-*.txt`, `standby-*.txt`, `waiting-*.txt` and `not-eligible-*.txt`. Exit status 1 means the recruitment gate failed.
+   `<SELECTION_DIR>` (outside the repository; personal data) then holds `applicants.csv` (the `seat-selection.py` input), `seats.json` and `selection.txt` (its result), `roster.json` (node name `ext-NN` for a seat and `sb-NN` for a standby seat, the applicant's operator label, filed `public_ipv4` answer and pool owner address), and `notifications/seat-*.txt`, `standby-*.txt`, `waiting-*.txt` and `not-eligible-*.txt`. Exit status 1 means the recruitment gate failed. Intake uses the roster's filed
+   `public_ipv4` answer: a forwarding seat or standby must submit exactly one
+   PASS for each of `udp:30001` and `udp:31001`. The operator runs the listener
+   and sends probes from another machine with a public IPv4, at the same
+   preparation commit ([OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight));
+   the coordinator does not probe for them. The listener writes a complete
+   post-build report, supplied directly to `bundle --preflight`.
+
+   If a roster predates this field, `intake` refuses it. Rerun `intake-apply`
+   from the filed application packages into a new selection directory with this
+   revision and the same ceremony (its existing pool-owner keys are reused),
+   and use the resulting roster. Never fill the answer from a submitted bundle.
 3. Send the notifications by **2026-12-02 06:00 UTC**. Seated and standby operators confirm with one line by **2026-12-02 18:00 UTC**. For a waiting-list promotion, rerun `roster` with `--vacate <node>` and `--promote <applicant>` and send the promoted applicant the seat notification with the new owner address.
 
 ### 1.1a Standby seats (owner ruling 2026-12-01)
@@ -152,7 +163,7 @@ Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoo
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
 | Dec 1 (Tue) | Publish the preparation revision and [APPLY.md](APPLY.md); file every application package as it arrives (`apply-file`, section 1.1). Start the reference builds on both team hosts (section 5, step 5) | By 23:59 (12-02 08:59 JST): send the application package (`testnet-operator.py apply`) |
-| Dec 2 (Wed) | 00:00: `intake-apply` (seats, roster, pool owners, notifications); by 06:00 (15:00 JST): send the notifications, with packet sections 3.1 and 3.2 to the seated; answer questions; send external UDP probes to each host that asks; give vacated seats to standby #1 and refill standby slots from the overflow list (section 1.1a) | By 18:00 (12-03 03:00 JST): confirm the seat with one line. Prepare the VPS (OS, disk, firewalls), install the tos-ops bundle at the preparation revision, build, prepare, create the operator wallet |
+| Dec 2 (Wed) | 00:00: `intake-apply` (seats, roster, pool owners, notifications); by 06:00 (15:00 JST): send the notifications, with packet sections 3.1 and 3.2 to the seated; answer questions; check the forwarding applicants' own UDP proof in their bundles; give vacated seats to standby #1 and refill standby slots from the overflow list (section 1.1a) | By 18:00 (12-03 03:00 JST): confirm the seat with one line. Prepare the VPS (OS, disk, firewalls), install the tos-ops bundle at the preparation revision, build, prepare, create the operator wallet; forwarding applicants prove UDP ingress from another public-IPv4 machine |
 | Dec 3 (Thu) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; by 12:00: last promotion; at 23:59: final `intake --register` | By 12:00 (21:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 23:59 (12-04 08:59 JST) |
 | Dec 4 (Fri) | By 06:00: `plan --intake`, profile change (section 5) reviewed and merged, which makes the final ceremony revision; `manifest --intake`, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | Verify the checksums; update to the final ceremony revision (section 3.5, step 7); send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
 | Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund seat pools with one stake each and standby pools with none; check each operator's onboarding on chain; 2 h before each election closes, `participants` (section 5 step 6): each seat without a stake is vacated and standby #1 promoted (CEREMONY "Vacancy and promotion"); once election 1's result is final, the second units (`second-unit`, every seat pool, by T + 36 h: time-critical, a seat pool without it misses election 2) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |

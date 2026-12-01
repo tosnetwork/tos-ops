@@ -271,7 +271,11 @@ def judge(row: dict[str, str], what: str, deadline: datetime.datetime, min_disk:
     elif ipv4 == "unknown":
         confirm.append("public IPv4 address")
     elif ipv4 == "forwarding":
-        notes.append("UDP forwarding: the coordinator's external UDP probe must pass")
+        notes.append(
+            "UDP forwarding: prove ingress yourself — your bundle's preflight must show "
+            "udp:30001 and udp:31001 PASS, probed from another machine with a public IPv4 "
+            "(OPERATOR.md, the udp step)"
+        )
 
     sha = tri_state(row["sha256_accel"], f"{what} sha256_accel", ("yes", "no", "unknown"))
     if sha == "no":
@@ -355,6 +359,7 @@ def select(
                 "row": index + 2,
                 "name": row["name"],
                 "registered_at": utc_text(registered),
+                "public_ipv4": row["public_ipv4"].strip().lower(),
                 "_moment": registered,
                 "independent": independent == "yes",
                 "duplicate": duplicate,

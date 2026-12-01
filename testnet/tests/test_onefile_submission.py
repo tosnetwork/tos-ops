@@ -925,6 +925,7 @@ def roster(*nodes, owners=None):
             "applicant": f"applicant-{n}",
             "operator_label": f"label-{n}",
             "status": "seated",
+            "public_ipv4": "yes",
             "pool_owner": owners.get(n, addr(f"owner-{n}")),
         }
         for i, n in enumerate(nodes)
