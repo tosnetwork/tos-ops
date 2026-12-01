@@ -85,6 +85,52 @@ def test_record_names_the_staking_account_as_the_validator_id(tmp_path, monkeypa
     assert lib.check_operator_record(record) == record
 
 
+class Owned:
+    def __init__(self, uid, gid):
+        self.st_uid, self.st_gid = uid, gid
+
+
+def test_the_key_tool_runs_as_the_seed_owner_when_root():
+    """tos-pq-consensus-key refuses a key file owned by another user, and the seed is
+    owned by the node's user (tos): as root, the tool is started as that owner."""
+    argv = ["/usr/local/bin/tos-pq-consensus-key", "show", "/var/lib/tos/validator/keys/s"]
+    switched = operator.as_key_owner(Path("s"), argv, euid=0, stat=lambda p: Owned(998, 997))
+    assert switched == ["setpriv", "--reuid=998", "--regid=997", "--clear-groups", "--", *argv]
+    # Not root, or a root-owned seed: the tool runs directly and checks ownership itself.
+    assert operator.as_key_owner(Path("s"), argv, euid=1000, stat=lambda p: Owned(998, 997)) == argv
+    assert operator.as_key_owner(Path("s"), argv, euid=0, stat=lambda p: Owned(0, 0)) == argv
+
+
+def test_bundle_reads_the_public_key_as_the_seed_owner(tmp_path, monkeypatch):
+    """The real ownership of the rehearsal: root runs bundle, the seed belongs to
+    another uid (here this test's own, non-root uid), so the key tool must not be
+    run as root."""
+    args = record_args(tmp_path, monkeypatch, "-1:" + "ab" * 32)
+    args.seed.parent.mkdir()
+    args.seed.write_bytes(b"\x01" * 32)
+    seen = []
+    report = (Path(__file__).parent / "data" / "consensus-key-report.txt").read_text()
+
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, report, "")
+
+    monkeypatch.setattr(operator.lib, "run", run)
+    monkeypatch.setattr(operator.os, "geteuid", lambda: 0)
+    record = operator.build_record(args.db, args.seed, args.validator_id, "op", args.address)
+    assert record["validator_id"] == "ab" * 32
+    argv, kwargs = seen[0]
+    assert argv[:5] == [
+        "setpriv",
+        f"--reuid={os.getuid()}",
+        f"--regid={os.getgid()}",
+        "--clear-groups",
+        "--",
+    ]
+    assert argv[5:] == ["tos-pq-consensus-key", "show", str(args.seed.resolve())]
+    assert kwargs == {"cwd": "/"}
+
+
 @pytest.mark.parametrize("bad", ["ab" * 31, "00" * 32, "0:" + "ab" * 32])
 def test_record_refuses_a_malformed_validator_id(tmp_path, monkeypatch, bad):
     with pytest.raises(lib.TestnetError, match="validator_id"):

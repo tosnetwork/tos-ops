@@ -169,6 +169,16 @@ world-readable) and release binaries in `/usr/local/bin`.
 
 ## 0. Before anything (coordinator)
 
+- **Coordinator steps run on the coordinator's machine, in the tos Python
+  environment.** `testnet-coordinator.py` (`roster`, `reference`, `intake`,
+  `intake-apply`, `plan`, `manifest`, `genesis`) and `testnet-elections.py`
+  import `pytosiq_core` and need fift from a tos build: run them with the tos
+  checkout's virtual environment, for example
+  `"$TOS_ROOT/.venv/bin/python" testnet/scripts/testnet-coordinator.py ...`
+  with `TOS_ROOT` set. On a plain Ubuntu host, such as an operator's validator,
+  they stop with `ModuleNotFoundError`; operators never run them. Operator
+  commands (`testnet-operator.py apply` and `bundle`, `preflight.py`,
+  `check-clock.py`) need only the system `python3`.
 - **The team's two hosts need at least 200 GB disks (250 GB recommended), and
   the preflight must pass them at the 160 GiB floor with no disk waiver. Owner
   action: budget.** The epoch-6 to 8 team VPSs had about 70 GiB free on about
