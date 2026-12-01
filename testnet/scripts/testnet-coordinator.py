@@ -3,7 +3,7 @@
 
 FOR APPLICANTS AND OPERATORS: what happens to the files you send
 
-  Your application package (apply-<label>.tar) and your bundles
+  Your application package (apply-<discord handle>.tar) and your bundles
   (bundle-<node>.tar, bundle-<node>-final.tar) are read here, in memory, never
   unpacked to disk and never published as they are. testnet_apply.py and
   testnet_bundle.py list every file and field they hold and everything they
@@ -1175,7 +1175,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_roster)
 
     p = sub.add_parser("apply-file")
-    p.add_argument("package", type=Path, help="a received apply-<label>.tar")
+    p.add_argument("package", type=Path, help="a received apply-<discord handle>.tar")
     p.add_argument("--into", type=Path, required=True, help="the directory of filed applications")
     p.add_argument("--received", help="when it reached you, ISO 8601 with offset (default: now)")
     p.set_defaults(func=cmd_apply_file)
