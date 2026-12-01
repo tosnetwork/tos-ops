@@ -261,26 +261,55 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     w = world
     standby = pool_of("node-4").split(":")[1]
     (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
+    elections._append_jsonl(w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="intent"))
+    # An unfinished promotion stops the sweep.
+    with pytest.raises(lib.TestnetError, match=r"promotion of \['node-4'\] is not complete"):
+        elections.sweep_standing(w.ceremony, w.operations.journal)
     elections._append_jsonl(
-        w.ceremony,
-        elections.PROMOTIONS_FILE,
-        {"name": "node-4", "validator_id": standby, "vacated": "node-3"},
+        w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
     )
-    elections._append_jsonl(
-        w.ceremony, elections.VACANCIES_FILE, {"name": "node-3", "validator_id": "x"}
+    w.operations.journal.append(
+        "fund-promote-node-4", {"state": "planned", "kind": "fund", "wallet": BOOT}
     )
+    w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
     standing = elections.sweep_standing(w.ceremony, w.operations.journal)
     assert "node-4" in standing["wanted"] and standing["standby"] == {}
-    forget(w, "node-4", ("principal2",))
-    with pytest.raises(lib.TestnetError, match="principal2-node-4"):
-        elections.sweep_standing(w.ceremony, w.operations.journal)
+    # Promoted too late for a second unit: excluded without a manual exclusion.
+    forget(w, "node-4", ("fund-second", "principal2"))
+    without(w, "node-4")
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert standing["exclusions"]["node-4"] == "promoted late (no second unit)"
+    elections.sweep_prerequisites(w.args, w.operations)
+
+
+def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
+    """The sweep burns the whole bootstrap wallet, which holds the promotion funding:
+    it is refused while a standby is waiting, unless the test has ended."""
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    forget(w, "node-4", ("principal", "fund-second", "principal2"))
+    without(w, "node-4")
+    with pytest.raises(lib.TestnetError, match="may still be promoted"):
+        run_sweep(w, dry_run=True)
+    run_sweep(w, dry_run=True, test_ended=True)
+    # Passed over (skip-standby): nothing is waiting any more.
+    elections._append_jsonl(
+        w.ceremony,
+        elections.STANDBY_SKIPS_FILE,
+        {"name": "node-4", "validator_id": standby, "reason": "not-ready"},
+    )
+    run_sweep(w, dry_run=True)
 
 
 def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
     w = world
     vacated = pool_of("node-3").split(":")[1]
     elections._append_jsonl(
-        w.ceremony, elections.VACANCIES_FILE, {"name": "node-3", "validator_id": vacated}
+        w.ceremony,
+        elections.VACANCIES_FILE,
+        {"name": "node-3", "validator_id": vacated, "state": "complete"},
     )
     standing = elections.sweep_standing(w.ceremony, w.operations.journal)
     assert "node-3" in standing["excluded"]

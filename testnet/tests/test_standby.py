@@ -454,13 +454,18 @@ def test_the_reward_terms_reward_every_qualified_participant():
         "standby-probe",
         "read-only",
         "**Promotion.**",
-        "pro-rata",
+        "paid pro rata",
+        "standby #1 permanently",
+        "excuse",
     ):
         assert needed in section, needed
     # The earlier design's stake-in-every-election criterion is gone.
     assert "S6" not in section and "standby_not_staking" not in section
     announcement = (REPO / "ANNOUNCEMENT-20261205.md").read_text()
     assert "At most 20 participants" not in announcement
+    # The seat-loss rule is in the prevailing policy and announced.
+    assert "**Losing a seat.**" in terms and "permanently" in terms.split("**Losing a seat.**")[1]
+    assert "goes to standby seat #1 permanently" in announcement
 
 
 LAST = (

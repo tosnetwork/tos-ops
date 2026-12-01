@@ -473,34 +473,56 @@ that tells a seat from a standby refuses a ceremony without it.
 - **Vacancy and promotion, in each election window.** At
   `elections.vacancy_check_before_close_seconds` (2 h) before the Elector's
   `elect_close`, run `participants`. For each seat listed in
-  `seats_without_stake`:
-  1. `vacate --name <seat>`: records it in `vacancies.jsonl`, refuses if the
-     seat has a stake after all, makes the pool owner the pool's validator role
-     (the departed operator's task can never stake again) and withdraws the
-     pool's free principal at once. Rerun it after each frozen unit's
-     `unfreeze_at` (printed): it sends RECOVER_STAKE as the validator role,
-     then withdraws.
-  2. `promote --name <next_standby> --vacated <seat>`: refused unless the seat
-     is vacated, the standby is #1 in `standby-set.json` order, its pool still
-     holds no principal and the election closes at least
-     `elections.promotion_min_seconds_before_close` (30 min) from now. Records
-     `promotions.jsonl`, then `fund-promote-<standby>` (bootstrap wallet to the
-     owner, `pool_tos`) and `principal-<standby>` (owner to the pool). The idle
-     task stakes 10,002 TOS at its next tick (40 s); confirm with
-     `participants`. With a 2 h check, the stake lands about 1 h 55 min
-     before the close.
+  `seats_without_stake` (a seat under a recorded exception is listed under
+  `seats_excused` instead: before the check, record any X1–X6 exception with
+  `excuse --name <seat> --election-id <id> --exception Xn --reason TEXT`):
+  1. `vacate --name <seat>`, two-phase: it records an intent in
+     `vacancies.jsonl` (refused if the seat has a stake or a recorded exception
+     for that election), makes the pool owner the pool's validator role (the
+     departed operator's task can never stake again), reads that role on chain
+     and the election again, and only then records `complete`. If the seat's
+     stake landed in the gap, it gives the validator role back to the operator
+     and records `cancelled`: no vacancy, no promotion. It then withdraws the
+     pool's free principal. Rerun it until it reports `principal_recovered`:
+     after each frozen unit's `unfreeze_at`, and whenever the Elector holds a
+     credit for the pool (an unfrozen unit moves from the past election to
+     `credits`), it sends RECOVER_STAKE as the validator role, then withdraws.
+  2. `promote --name <next_standby> --vacated <seat> --summary <its onboarding
+     summary>`: refused, with nothing written, unless the vacancy is
+     `complete`; on chain now, the seat's validator role is its owner and it
+     has no stake in the open election; the standby is #1
+     (`standby-set.json` order, less promoted and skipped ones) and ready (its
+     onboarding operations settled, its operator wallet active, and its
+     summary showing this pool, its wallet and an active election unit; a team
+     host onboarded over SSH needs no summary); its pool still holds no
+     principal; and the election, still open, closes at least
+     `elections.promotion_min_seconds_before_close` (30 min) from now. A
+     standby that is not ready is passed over with `skip-standby --name
+     <standby> --reason not-ready`, and the next becomes #1. `promote` records
+     an intent in `promotions.jsonl`, sends `fund-promote-<standby>`
+     (bootstrap wallet to the owner, `pool_tos`) and `principal-<standby>`
+     (owner to the pool), then records `complete`. The idle task stakes
+     10,002 TOS at its next tick (40 s); confirm with `participants`. With a
+     2 h check, the stake lands about 1 h 55 min before the close.
   3. Once that election's result is final: `second-unit --name <standby>`, as
-     for every seat. From the promotion on, the standby is a seat in every
-     respect (`genesis_staking_account` reports it `external`).
+     for every seat. From the completed promotion on, the standby is a seat in
+     every respect (`genesis_staking_account` reports it `external`).
   If no standby is left, the seat stays empty. The team pool is never vacated.
+  The vacated operator is paid pro rata (VALIDATOR-REWARD-TERMS, "Losing a
+  seat").
 - **Role and flag must agree.** `testnet-operator.py onboard` refuses
   `--standby` on a funded pool and a seat's onboarding on an unfunded one,
   before it changes anything; the coordinator's own `onboard` (team host) and
   the command `onboard --no-host` prints take the flag from
   `standby-set.json`. `participants` flags a seat stake below a seat's unit.
-- **Sweep.** An unpromoted standby needs only `fund-op-` and `fund-owner-`
-  settled and never stands in an elected set; a promoted one follows the seat
-  prerequisites; a vacated seat is excluded by its vacancy.
+- **Sweep.** The sweep burns the bootstrap wallet's whole balance, which holds
+  the funding of every standby that may still be promoted: it is refused while
+  any standby is waiting (not promoted, not skipped), unless `--test-ended`.
+  An unpromoted standby needs only `fund-op-` and `fund-owner-` settled and
+  never stands in an elected set; a promoted one follows the seat
+  prerequisites, or, promoted too late for its second unit, is excluded
+  automatically; a vacated seat is excluded by its vacancy; an unfinished
+  promotion stops the sweep.
 - **Vacancies (before Dec 3 12:00 UTC).** A vacated seat goes to standby #1:
   `roster --vacate <seat node> --promote <standby #1's applicant>` keeps the
   standby's node, label and pool owner and makes it a seat (its pool is then

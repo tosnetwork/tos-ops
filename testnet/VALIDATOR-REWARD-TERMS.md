@@ -48,6 +48,10 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 - A standby seat runs the same validator node with a public lite server and the archive of the whole test. It holds no stake until the coordinator promotes it, in order, into a validator seat whose operator did not stake in an election; from then on it is a validator seat. The [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8, say how a standby seat qualifies.
 - The reward source is unchanged. With more participants, paying every instalment can take longer.
 
+**Losing a seat.**
+- A validator seat whose pool has no stake in an election, at the coordinator's check before that election closes, is vacated and goes to standby seat #1, permanently, unless the coordinator has recorded an exception for that election under the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md) (X1 to X6, for example a team-caused failure). The seat does not come back.
+- A participant whose seat is vacated is paid a pro-rata share of the reward, in proportion to the verified days of the 14-day test they completed before the vacancy, by the same formula and on the same payment terms (section 6, in the same instalments) as a withdrawal under section 8. They remain one participant: a vacated seat and the standby promoted into it are counted once each, so at most 60 participants can qualify.
+
 **Limits.**
 - A participant can receive the reward only once, however many validators they operate.
 - One reward per individual or organization. An individual who acts for an organization in this campaign cannot also claim the reward as an individual, and an organization cannot claim it more than once through different individuals.

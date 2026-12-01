@@ -129,7 +129,7 @@ Every participating validator is rewarded. A **standby seat** runs the validator
 | S5 | Evidence and feedback | As A5 |
 
 - **Promotion.** A promoted standby is judged from its promotion on by the seat criteria (section 2); its standby days before then count under S2's lite server rule.
-- **A vacated seat** (its operator's seat given to a standby, CEREMONY "Vacancy and promotion") gets the pro-rata days it validated before the vacancy ([policy](VALIDATOR-REWARD-TERMS.md) section 8).
+- **A vacated seat.** A seat with no stake at the coordinator's check before an election closes, and no exception of section 4 recorded for that election (`testnet-elections.py excuse`), is vacated and goes to standby #1 permanently ([policy](VALIDATOR-REWARD-TERMS.md) section 2, "Losing a seat"). Its operator is paid pro rata for the verified days before the vacancy, by the withdrawal formula and in the same instalments.
 - **How the standby sample is measured.** `testnet-coordinator.py standby-probe` runs at each sample time from the coordinator's machine. It connects, read-only, to each standby's public lite server (the address and public key from its onboarding summary), runs `lite-client -c last` and records the newest masterchain block it reports and its age. It never logs in to the host and reads nothing private. A missed probe stays PENDING and is never backfilled.
 - **Days elected count as validator days.** A term in which the promoted standby was elected is judged exactly as a validator seat's term (section 2.2); the two kinds of sample add up to one availability figure.
 - **Pro rata and withdrawal** ([policy](VALIDATOR-REWARD-TERMS.md) section 8) apply to standby seats exactly as to validator seats.

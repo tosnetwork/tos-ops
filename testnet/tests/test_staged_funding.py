@@ -33,15 +33,18 @@ ELECTION_1 = 1_800_000_000
 FOREIGN = "fe" * 32
 
 
-def set_elector(b, elect=None, past_members=None):
-    """The Elector's data on the fake chain: an open election and/or one past one."""
+def set_elector(b, elect=None, past_members=None, credits=None):
+    """The Elector's data on the fake chain: an open election and/or one past one,
+    and credits (unfrozen stakes)."""
     past = []
     if past_members is not None:
         vset = chainbuild.validator_set(list(past_members), ELECTION_1, ELECTION_1 + 86400)
         past.append({"election_id": ELECTION_1, "set": vset, "members": past_members})
     account = b["chain"].account(elections.ELECTOR)
     account.update(
-        state="active", code=fakechain.WALLET_CODE, data=chainbuild.elector_data(past, elect)
+        state="active",
+        code=fakechain.WALLET_CODE,
+        data=chainbuild.elector_data(past, elect, credits),
     )
 
 
@@ -116,8 +119,11 @@ def standby_onboarded(b, monkeypatch):
     message = coordinator_until_hand_off(b)
     assert message.rstrip().splitlines()[-2].strip().endswith("--standby")
     monkeypatch.setattr(too.operator_tool, "standby_liteserver_key", lambda: "A" * 43 + "=")
-    operator(b, standby=True)
+    summary = operator(b, standby=True)
     coordinator(b)
+    path = Path(b["args"].ceremony).parent / "summary-node-1.json"
+    path.write_text(json.dumps(summary))
+    return path
 
 
 def test_a_standby_is_onboarded_with_no_principal(external, monkeypatch):  # noqa: F811
@@ -143,78 +149,108 @@ def vacate_args(b, name):
     return argparse.Namespace(**dict(vars(b["args"]), name=name, reason=None))
 
 
-def promote_args(b, name, vacated):
-    return argparse.Namespace(**dict(vars(b["args"]), name=name, vacated=vacated))
+def promote_args(b, name, vacated, summary=None):
+    return argparse.Namespace(**dict(vars(b["args"]), name=name, vacated=vacated, summary=summary))
 
 
 CLOSE = ELECTION_1 - 7200  # chainbuild's elect_close for ELECTION_1
+SEAT_OWNER = "-1:" + "0e" * 32
 
 
-def add_vacated_seat(b, name="node-2", account="cd" * 32):
+def add_seat(b, monkeypatch, name="node-2", account="cd" * 32, state="complete", roles=None):
+    """A second seat in pools.json, its vacancy recorded in `state`; its pool's roles on
+    chain are `roles` (default: the owner holds the validator role, as vacate leaves it)."""
     ceremony = Path(b["args"].ceremony)
     pools = json.loads((ceremony / elections.POOLS_FILE).read_text())
-    pools[name] = {"pool": f"-1:{account}", "owner": "-1:" + "0" * 64, "operator": "x"}
+    pools[name] = {"pool": f"-1:{account}", "owner": SEAT_OWNER, "operator": "x"}
     (ceremony / elections.POOLS_FILE).write_text(json.dumps(pools))
-    elections._append_jsonl(
-        ceremony, elections.VACANCIES_FILE, {"name": name, "validator_id": account}
+    if state is not None:
+        elections._append_jsonl(
+            ceremony,
+            elections.VACANCIES_FILE,
+            {"name": name, "validator_id": account, "state": state},
+        )
+    real = elections.pool_roles_both
+    seat_roles = roles or (SEAT_OWNER, SEAT_OWNER)
+    monkeypatch.setattr(
+        elections,
+        "pool_roles_both",
+        lambda ops_, pool: seat_roles if pool == f"-1:{account}" else real(ops_, pool),
+    )
+
+
+def promote(b, summary, clock=CLOSE - 3600, name="node-1"):
+    return elections.promote(
+        promote_args(b, name, "node-2", summary),
+        b["ops"],
+        2,
+        lib.load_profile(),
+        clock=lambda: clock,
     )
 
 
 def test_promote_funds_exactly_a_seat_and_makes_it_a_seat(external, monkeypatch):  # noqa: F811
     b = external
-    standby_onboarded(b, monkeypatch)
-    profile = lib.load_profile()
+    summary = standby_onboarded(b, monkeypatch)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
     ceremony = Path(b["args"].ceremony)
-    # Not vacated yet: refused, nothing sent.
     sent = len(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="node-2 is not vacated"):
-        ceremony.joinpath(elections.POOLS_FILE).write_text(
-            json.dumps(
-                dict(
-                    json.loads(ceremony.joinpath(elections.POOLS_FILE).read_text()),
-                    **{"node-2": {"pool": "-1:" + "cd" * 32}},
-                )
-            )
-        )
-        elections.promote(
-            promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 3600
-        )
-    add_vacated_seat(b)
-    # Too close to the election's close: refused.
+    # Only an intent, not a complete vacancy: refused, nothing written or sent.
+    add_seat(b, monkeypatch, state="intent")
+    with pytest.raises(lib.TestnetError, match="vacancy is not complete"):
+        promote(b, summary)
+    add_seat(b, monkeypatch)
+    # Too close to the close, or the election already closed: refused.
     with pytest.raises(lib.TestnetError, match="promotion_min_seconds_before_close"):
-        elections.promote(
-            promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 60
-        )
+        promote(b, summary, clock=CLOSE - 60)
+    with pytest.raises(lib.TestnetError, match="promotion_min_seconds_before_close"):
+        promote(b, summary, clock=CLOSE + 60)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}, "finished": True})
+    with pytest.raises(lib.TestnetError, match="no election is open"):
+        promote(b, summary)
     assert len(b["chain"].sent) == sent
-    result = elections.promote(
-        promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 3600
-    )
+    assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE) == []
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    result = promote(b, summary)
     journal = b["ops"].journal
     assert journal.record("fund-promote-node-1")["value"] == E["pool_tos"] * NANO
     assert journal.record("principal-node-1")["value"] == E["pool_tos"] * NANO
     assert result["principal_nanotos"] == E["pool_tos"] * NANO
-    # From here on a seat: the role, the second unit on the seat schedule.
+    # Intent, then complete once funded; from here on a seat.
+    states = [e["state"] for e in elections._jsonl(ceremony, elections.PROMOTIONS_FILE)]
+    assert states == ["intent", "complete"]
     assert elections.genesis_staking_account(ceremony, b["pool"]) == "external"
-    assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE)[0]["vacated"] == "node-2"
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
     second(b)
     assert journal.record("fund-second-node-1")["value"] == E["second_unit_tos"] * NANO
     # A rerun of promote sends nothing more.
     sent = len(b["chain"].sent)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
-    elections.promote(
-        promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 3600
-    )
+    promote(b, summary)
     assert len(b["chain"].sent) == sent
+
+
+def test_promote_rechecks_the_vacancy_on_chain(external, monkeypatch):  # noqa: F811
+    b = external
+    summary = standby_onboarded(b, monkeypatch)
+    # The seat's validator role went back to its operator: not vacated.
+    add_seat(b, monkeypatch, roles=(SEAT_OWNER, "-1:" + "77" * 32))
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    with pytest.raises(lib.TestnetError, match="validator role is not its owner"):
+        promote(b, summary)
+    # A stake from the vacated seat in the open election: no promotion.
+    add_seat(b, monkeypatch, state=None)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {"cd" * 32: 10_002 * NANO}})
+    with pytest.raises(lib.TestnetError, match="node-2 has a stake"):
+        promote(b, summary)
+    assert b["ops"].journal.record("fund-promote-node-1") is None
 
 
 def test_promote_takes_standby_one_first_and_an_unfunded_pool_only(external, monkeypatch):  # noqa: F811
     b = external
-    standby_onboarded(b, monkeypatch)
-    profile = lib.load_profile()
+    summary = standby_onboarded(b, monkeypatch)
     ceremony = Path(b["args"].ceremony)
-    add_vacated_seat(b)
+    add_seat(b, monkeypatch)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
     # Someone else is standby #1.
     ceremony.joinpath(elections.STANDBY_SET_FILE).write_text(
@@ -224,18 +260,41 @@ def test_promote_takes_standby_one_first_and_an_unfunded_pool_only(external, mon
     ceremony.joinpath("genesis-records.json").write_text(
         json.dumps(records + [{"validator_id": "ef" * 32}])
     )
-    with pytest.raises(lib.TestnetError, match="not standby #1"):
-        elections.promote(
-            promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 3600
+    pools = json.loads(ceremony.joinpath(elections.POOLS_FILE).read_text())
+    pools["sb-dead"] = {"pool": "-1:" + "ef" * 32, "owner": SEAT_OWNER, "operator": "x"}
+    ceremony.joinpath(elections.POOLS_FILE).write_text(json.dumps(pools))
+    with pytest.raises(lib.TestnetError, match="not standby #1: the next standby is sb-dead"):
+        promote(b, summary)
+    # Standby #1 is not ready: passed over with a reason, node-1 becomes next.
+    with pytest.raises(lib.TestnetError, match="--reason"):
+        elections.skip_standby(
+            argparse.Namespace(**dict(vars(b["args"]), name="sb-dead", reason=""))
         )
-    make_standby(b)
+    elections.skip_standby(
+        argparse.Namespace(**dict(vars(b["args"]), name="sb-dead", reason="not-ready"))
+    )
+    assert elections.standby_queue(ceremony) == [pool_id(b)]
     # A standby pool someone funded is refused until the coordinator withdraws it.
     b["chain"].account(b["pool"])["balance"] += 50 * NANO
     with pytest.raises(lib.TestnetError, match="holds no principal"):
-        elections.promote(
-            promote_args(b, "node-1", "node-2"), b["ops"], 2, profile, clock=lambda: CLOSE - 3600
-        )
+        promote(b, summary)
     assert b["ops"].journal.record("fund-promote-node-1") is None
+    assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE) == []
+
+
+def test_promote_needs_a_ready_standby(external, monkeypatch):  # noqa: F811
+    b = external
+    summary = standby_onboarded(b, monkeypatch)
+    add_seat(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    with pytest.raises(lib.TestnetError, match="give its onboarding summary"):
+        promote(b, None)
+    bad = json.loads(summary.read_text())
+    bad["elections_unit"] = "failed"
+    summary.write_text(json.dumps(bad))
+    with pytest.raises(lib.TestnetError, match="elections_unit"):
+        promote(b, summary)
+    assert elections._jsonl(Path(b["args"].ceremony), elections.PROMOTIONS_FILE) == []
 
 
 def vacate_world(b, monkeypatch):
@@ -315,18 +374,77 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
     assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
     assert b["chain"].account(pool)["balance"] < before - E["stake_tos"] * NANO
     assert account in elections.vacated_validator_ids(b["ceremony"])
+    states = [e["state"] for e in elections._jsonl(b["ceremony"], elections.VACANCIES_FILE)]
+    assert states == ["intent", "complete"]
     assert result["frozen_units"] == []
     # A frozen unit: nothing to recover before it unfreezes, then RECOVER_STAKE.
     set_elector(b, past_members={account: (10_002 * NANO, False)})
     unfreeze = ELECTION_1 + 3600
     early = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze - 1)
     assert early["sent"] == [] and early["frozen_units"][0]["unfreeze_at"] == unfreeze
+    assert early["principal_recovered"] is False
     late = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze)
     assert late["sent"] == ["vacate-recover-node-1-1"]
     assert journal.record("vacate-recover-node-1-1")["value"] == (elections.RECOVER_MESSAGE_NANOTOS)
-    # A vacated seat gets no second unit, and the team pool is never vacated.
+    # Released: the past entry is gone and the Elector holds a credit for the pool.
+    # vacate must still recover it, and is done only once nothing is held.
+    set_elector(b, credits={account: 10_002 * NANO})
+    after = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze + 9)
+    assert after["frozen_units"] == [] and after["elector_credit_nanotos"] == 10_002 * NANO
+    # (The fake pool keeps the recovery message's value, so a withdrawal comes first.)
+    assert after["sent"][-1] == "vacate-recover-node-1-2"
+    assert after["principal_recovered"] is False
+    set_elector(b)
+    # The recovered value is withdrawn on the next run; the run after finds nothing.
+    elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze + 99)
+    done = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze + 99)
+    assert done["sent"] == [] and done["principal_recovered"] is True
+    # A vacated seat gets no second unit.
     with pytest.raises(lib.TestnetError, match="was vacated"):
         second(b)
+
+
+def test_a_stake_in_the_gap_cancels_the_vacancy(boarding, monkeypatch):  # noqa: F811
+    """The intent is recorded; the seat's stake lands before the validator role
+    changes. The re-read finds it: the role goes back to the operator, the vacancy is
+    cancelled, and promote would refuse."""
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    account = pool.split(":")[1]
+    operator = elections.pool_roles_both(b["ops"], pool)[1]
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    real = elections.pool_staked_in
+    monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: True)
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    assert result["state"] == "cancelled"
+    assert result["sent"] == ["vacate-validator-node-1", "vacate-restore-node-1-1"]
+    assert elections.pool_roles_both(b["ops"], pool)[1] == operator
+    assert account not in elections.vacated_validator_ids(b["ceremony"])
+    monkeypatch.setattr(elections, "pool_staked_in", real)
+    assert elections.pool_staked_in(b["ops"], account, ELECTION_1) is False
+
+
+def test_an_excused_seat_is_not_vacated(boarding, monkeypatch):  # noqa: F811
+    b = boarding
+    vacate_world(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    args = argparse.Namespace(
+        **dict(
+            vars(b["args"]),
+            name="node-1",
+            election_id=ELECTION_1,
+            exception="X2",
+            reason="team-caused outage",
+        )
+    )
+    with pytest.raises(lib.TestnetError, match="X1 to X6"):
+        elections.excuse(argparse.Namespace(**dict(vars(args), exception="X9")))
+    elections.excuse(args)
+    with pytest.raises(lib.TestnetError, match="recorded exception X2"):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    assert b["ops"].journal.record("vacate-validator-node-1") is None
+    result = elections.participants(b["args"], b["ops"], clock=lambda: CLOSE - 7200)
+    assert result["seats_without_stake"] == [] and result["seats_excused"] == ["node-1"]
 
 
 def test_the_second_unit_needs_the_first_principal(external):  # noqa: F811
