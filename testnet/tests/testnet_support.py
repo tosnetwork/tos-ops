@@ -1,9 +1,19 @@
 """Public-testnet test paths and cell builders; never import another suite's conftest."""
 
+import json
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 DATA = Path(__file__).resolve().parent / "data"
+
+
+def profile_fixture():
+    """Read fixture data only; production validation belongs in test bodies.
+
+    Running it during collection turns a behavioural mutant into a collection
+    error before any assertion can exercise the changed rule.
+    """
+    return json.loads((SCRIPTS.parent / "network" / "profile.json").read_text())
 
 
 def serialize_boc(root) -> bytes:

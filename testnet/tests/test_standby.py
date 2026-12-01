@@ -25,9 +25,9 @@ from test_onefile_submission import (
     make_application,
     preflight_report,
 )
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, profile_fixture
 
-PROFILE = lib.load_profile()
+PROFILE = profile_fixture()
 E = PROFILE["elections"]
 NANO = lib.NANOTOS
 REPO = SCRIPTS.parent

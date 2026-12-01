@@ -20,7 +20,7 @@ import pytest
 import testnet_apply as ta
 import testnet_bundle as tb
 import testnet_lib as lib
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, profile_fixture
 
 
 def load(name, file):
@@ -36,7 +36,7 @@ elections = load("testnet_elections_onefile", "testnet-elections.py")
 
 REV = "d" * 40
 TOS_ROOT = Path(os.environ.get("TOS_ROOT", "/var/lib/tos-build/tos"))
-PROFILE = lib.load_profile()
+PROFILE = profile_fixture()
 TOS_COMMIT, OPS_COMMIT = "a1" * 20, "b2" * 20
 # What every intake-apply call passes: the revisions the seat notices name.
 COMMITS = ["--tos-commit", TOS_COMMIT, "--ops-commit", OPS_COMMIT]

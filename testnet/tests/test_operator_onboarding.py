@@ -29,14 +29,14 @@ from test_elections import (  # noqa: F401 (boarding and pinned_tos are fixtures
     pinned_tos,
     settled_ids,
 )
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, profile_fixture
 
 spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "testnet-operator.py")
 operator_tool = importlib.util.module_from_spec(spec)
 sys.modules["testnet_operator"] = operator_tool
 spec.loader.exec_module(operator_tool)
 
-PROFILE = lib.load_profile()
+PROFILE = profile_fixture()
 E = PROFILE["elections"]
 
 

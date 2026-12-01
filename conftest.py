@@ -16,7 +16,9 @@ def pytest_sessionstart(session):
     source = root / "test" / "tostester" / "src"
     schemas = root / "tl" / "generate" / "scheme"
     if not (source / "tl").is_dir():
-        raise pytest.UsageError("TOS_ROOT must name a checkout with the Python TL generator")
+        raise pytest.UsageError(
+            "TOS_ROOT must name a checkout with the Python TL generator"
+        )
     if any(name == "tosapi" or name.startswith("tosapi.") for name in sys.modules):
         raise pytest.UsageError(
             "start pytest in a fresh process before importing generated tosapi bindings"
@@ -24,8 +26,10 @@ def pytest_sessionstart(session):
     sys.path.insert(0, str(source))
     import tl
 
+    cache = getattr(session.config, "cache", None)
     temporary = tempfile.TemporaryDirectory(
-        prefix="schemas-", dir=session.config.cache.mkdir("tos-bindings")
+        prefix="schemas-",
+        dir=cache.mkdir("tos-bindings") if cache is not None else None,
     )
     session.config.add_cleanup(temporary.cleanup)
     generated = Path(temporary.name)

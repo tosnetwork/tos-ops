@@ -9,14 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 import testnet_lib as lib
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, profile_fixture
 
 spec = importlib.util.spec_from_file_location("preflight", SCRIPTS / "preflight.py")
 preflight = importlib.util.module_from_spec(spec)
 sys.modules["preflight"] = preflight  # dataclasses resolve their module through sys.modules
 spec.loader.exec_module(preflight)
 
-PROFILE = lib.load_profile()
+PROFILE = profile_fixture()
 
 GOOD_FACTS = {
     "os_id": "ubuntu",
