@@ -24,8 +24,10 @@ def pytest_sessionstart(session):
     sys.path.insert(0, str(source))
     import tl
 
+    cache = getattr(session.config, "cache", None)
     temporary = tempfile.TemporaryDirectory(
-        prefix="schemas-", dir=session.config.cache.mkdir("tos-bindings")
+        prefix="schemas-",
+        dir=cache.mkdir("tos-bindings") if cache is not None else None,
     )
     session.config.add_cleanup(temporary.cleanup)
     generated = Path(temporary.name)
