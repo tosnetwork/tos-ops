@@ -39,6 +39,17 @@ It holds no IP address, no wallet, no key, no password and no other file.
 Nobody will ever ask you for a key, a seed, a password or a payment.
 ```
 
+## If your application answered forwarding
+
+If no public IPv4 is on the host's interfaces and you answered `forwarding`,
+prove ingress yourself **after the build**, using another machine with a public
+IPv4 and the same tos-ops preparation commit. Your seat or standby notice gives
+both commands; see [OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight).
+The coordinator does not send these probes. The listener's complete report must
+show `udp:30001` and `udp:31001` PASS; pass it directly as `bundle --preflight`
+for the December 3 bundle. Non-forwarding applicants may keep the UDP WARN.
+This is not an extra file in the application package.
+
 ## What the package holds
 
 Four files, and nothing else can be added (the tool refuses, and so does the coordinator's intake):

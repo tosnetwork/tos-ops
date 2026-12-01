@@ -9,7 +9,10 @@ WHAT `testnet-operator.py bundle` DOES, STEP BY STEP
   2. Reads your post-build preflight report (the --preflight file) and refuses
      unless it has no FAIL, `sha256` and `sha256-backend` PASS and the disk floor
      is the profile's (a standby seat, --standby: run with --role validator
-     --role archive, against the archive floor).
+     --role archive, against the archive floor). A --local --listen-seconds run
+     writes this same complete report: pass it directly as --preflight to carry
+     the UDP proof, without merging reports. Intake requires both role UDP ports
+     PASS when the filed application says forwarding.
   3. Reads your clock line (the --clock file, from check-clock.py) and refuses
      unless it starts with "clock ok:".
   4. Checks every binary of the release against its SHA256SUMS and reads
@@ -324,6 +327,28 @@ def preflight_problems(
     if report.get("passed") is not True:
         problems.append("the preflight report is not passed")
     return problems
+
+
+def forwarding_instructions(node: str, standby: bool = False) -> str:
+    """The same complete preflight is the UDP proof and the bundle's --preflight input."""
+    roles = "--role validator" + (" --role archive" if standby else "")
+    report = f"/tmp/preflight-udp-{node}.json"
+    return (
+        "Prove UDP ingress yourself from another machine with a public IPv4, after the build. "
+        "Install tcpdump on the node if needed (sudo apt-get install -y tcpdump). "
+        "Run these at the same tos-ops commit (OPERATOR.md, the udp step):\n"
+        "On your node (listen for 120 seconds):\n"
+        f"sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name {node} "
+        f"{roles} --public-ip <PUBLIC_IPV4> --listen-seconds 120 "
+        f"--expect-from <SENDER_NAME>@<SENDER_IPV4> --out {report}\n"
+        "On the other machine, within those 120 seconds:\n"
+        "python3 testnet/scripts/preflight.py --send-probes --name <SENDER_NAME> "
+        f"--to <PUBLIC_IPV4> {roles}\n"
+        "Both udp:30001 and udp:31001 must be PASS. Use this complete post-build report "
+        f"with testnet-operator.py bundle{' --standby' if standby else ''} "
+        f"--preflight {report} (alongside the other bundle arguments). "
+        "It must be in the December 3 bundle; the coordinator does not send these probes."
+    )
 
 
 def clock_problems(text: str) -> list[str]:
@@ -828,6 +853,33 @@ def check_preparation_bundle(
         report = None
     for text in preflight_problems(report, node, profile, exact_floor=False, standby=standby):
         problems.append(Problem("preflight", text, FIX_PREFLIGHT))
+    mode = seat.get("public_ipv4")
+    if mode not in ("yes", "no", "forwarding", "unknown"):
+        problems.append(
+            Problem(
+                "application",
+                "the roster lacks the filed application's public_ipv4 answer",
+                "Coordinator: regenerate intake-apply from the filed application packages with "
+                "this tos-ops revision and use its roster; do not infer the answer from the bundle.",
+            )
+        )
+    elif mode == "forwarding":
+        results = report.get("results") if isinstance(report, dict) else None
+        for port in (30001, 31001):
+            check = f"udp:{port}"
+            lines = (
+                [r for r in results if isinstance(r, dict) and r.get("check") == check]
+                if isinstance(results, list)
+                else []
+            )
+            if len(lines) != 1 or lines[0].get("status") != "PASS":
+                problems.append(
+                    Problem(
+                        "udp",
+                        f"forwarding application requires exactly one {check} PASS result",
+                        forwarding_instructions(node, standby),
+                    )
+                )
     recorded = waivers.get(node, {})
     if isinstance(report, dict) and (report.get("waive") or {}) != recorded:
         problems.append(

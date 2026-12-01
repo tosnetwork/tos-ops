@@ -86,7 +86,7 @@ You can start with a zero-balance wallet. The coordinator allocates testnet TOS 
      --role validator --public-ip <YOUR_VPS_PUBLIC_IPV4> --out /tmp/preflight-<YOUR_NODE_NAME>.json
    ```
 
-   Fix every FAIL and rerun with a new `--out` file. The UDP line stays a warning until a probe from outside proves your ports are reachable; the coordinator can send probes from its own machine to your public address, which needs no access to your VPS. [Host preparation, preflight and the UDP probe test](OPERATOR.md#2-host-requirements-clock-and-preflight)
+   Fix every FAIL and rerun with a new `--out` file. The UDP line stays a warning until a probe from outside proves your ports are reachable; forwarding applicants must prove this themselves from another machine with a public IPv4, using the same tos-ops preparation commit, and include the listener's complete post-build report in the December 3 bundle. The coordinator does not send these probes. [Host preparation, preflight and the UDP probe test](OPERATOR.md#2-host-requirements-clock-and-preflight)
 
 4. **Keep your clock on NTP for the whole test.** Validators join from many time zones, and consensus reads each machine's clock, so every validator must keep its clock disciplined by NTP (ntpsec, which the setup installs and configures) with a selected time source, at all times and not only during setup, within 100 ms of NTP time. All testnet times are **UTC**, whatever your local time zone; your VPS may keep any time zone setting. Check it every day and after every reboot, and set the 10-minute alarm from the operator guide:
 

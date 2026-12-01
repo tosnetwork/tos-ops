@@ -450,7 +450,15 @@ def cmd_roster(args: argparse.Namespace) -> None:
     elections = elections_module()
     lib.private_dir(Path(args.ceremony))
     previous = elections.previous_wallets(args)
+    applications = {
+        applicant["name"]: applicant
+        for group in ("seats", "standby", "waiting_list")
+        for applicant in seats.get(group, [])
+    }
     for node, entry in sorted(nodes.items()):
+        application = applications.get(entry["applicant"], {})
+        if "public_ipv4" in application:
+            entry["public_ipv4"] = application["public_ipv4"]
         if "pool_owner" not in entry:
             entry["pool_owner"] = elections.ensure_pool_owner(args, node, global_id, previous)
     save_roster(args.out, nodes)
