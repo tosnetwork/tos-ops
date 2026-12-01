@@ -977,13 +977,18 @@ python3 testnet/scripts/signer-tally.py view \
 The terminal command never calls a node or changes a journal. `--json` passes
 through the validated coordinator projection. The optional chain file is the
 query service's `/explorer/validators/statistics` response; its network identity
-must match, and it adds separate weight/stake/credit/production/score columns.
+must match, and it adds separate weight/stake/credit/production/score columns,
+protocol capabilities, realized Elector rewards and the observed public address.
 Figures describe the named input publication/checkpoint, not a fresh live read.
 Keep the original input timestamps when sharing a terminal snapshot.
 
 Commission, stake, block production, software and network-observed location do
 not belong in the coordinator file. The explorer query service computes those
 from its own chain/network sources. Unknown evidence remains unknown. Its
-source-limit documentation explains why a raw voting weight is not a stake
-amount, a uniform production reference is not a skipped-slot count, and retained
-Elector allocations are not realized reward payments.
+source documentation explains why a raw voting weight is not a stake amount
+and a production reference is not a skipped-slot count. The query service reads
+canonical block cells for creator/protocol observations, resolves published DHT
+addresses with the native resolver, and tracks exact Elector unfreeze credit
+transitions for realized rewards. Client release identity is not broadcast;
+protocol version/capabilities are reported separately. Geo enrichment requires
+operator-installed offline Lite databases.

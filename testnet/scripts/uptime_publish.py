@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import decimal
+import ipaddress
 import json
 import math
 import os
@@ -453,7 +454,7 @@ def terminal(value, role="all", order="uptime", chain=None):
             f"Chain block {public_number(data.get('observed_mc_seqno'))} | elected {public_number(data.get('elected_count'))} | weight {public_number(data.get('total_weight'))} | halting {public_number(data.get('halting', {}).get('coefficient'))} | control {public_number(data.get('control', {}).get('coefficient'))}"
         )
         lines.append(
-            "CHAIN columns: voting weight | active stake | held stake | returned credit | production ratio | country/ASN | score"
+            "CHAIN columns: voting weight | active stake | held stake | returned credit | production ratio | country/ASN | score; protocol/reward/address details follow"
         )
     for row in rows:
         uptime = (
@@ -475,7 +476,8 @@ def terminal(value, role="all", order="uptime", chain=None):
                     return "unknown"
                 if not isinstance(text, str) or not re.fullmatch(r"[0-9]{1,40}", text):
                     raise ValueError("invalid chain amount")
-                return format(decimal.Decimal(text) / decimal.Decimal(10**9), "f") + " TOS"
+                whole, fraction = divmod(int(text), 10**9)
+                return f"{whole}.{fraction:09d}".rstrip("0").rstrip(".") + " TOS"
 
             production = c.get("production", {}).get("ratio")
             factors = [row["signing"]["ratio_to_best"], row["uptime"]["percent"], production]
@@ -494,6 +496,45 @@ def terminal(value, role="all", order="uptime", chain=None):
                 )
             )
             location = c.get("location") or {}
+            address = "unknown"
+            if location.get("public_address") is not None:
+                parsed = ipaddress.ip_address(location["public_address"])
+                if not parsed.is_global:
+                    raise ValueError("chain location address is not public")
+                address = str(parsed)
+            reports = c.get("protocol_reports", [])
+            rewards = c.get("rewards", [])
+            if (
+                not isinstance(reports, list)
+                or len(reports) > 16
+                or any(not isinstance(r, dict) for r in reports)
+            ):
+                raise ValueError("invalid protocol reports")
+            if (
+                not isinstance(rewards, list)
+                or len(rewards) > 64
+                or any(not isinstance(r, dict) for r in rewards)
+            ):
+                raise ValueError("invalid reward history")
+            protocol = (
+                ", ".join(
+                    f"v{public_number(r.get('version'))}/caps {public_number(r.get('capabilities'))}"
+                    for r in reports
+                )
+                or "unknown"
+            )
+            realized = [r.get("realized_reward") for r in rewards]
+            for realized_value in realized:
+                if realized_value is not None:
+                    amount(realized_value)
+            reward = (
+                amount(str(sum(int(value) for value in realized if value is not None)))
+                if realized and all(value is not None for value in realized)
+                else "unknown (incomplete reward evidence)"
+            )
+            lines.append(
+                f"  protocol: {protocol} | client release: not broadcast | realized rewards: {reward} | observed public address: {address}"
+            )
             lines.append(
                 f"  chain: {public_number(c.get('weight'))} | {amount(c.get('active_stake'))} | {amount(c.get('held_stake'))} | {amount(c.get('returned_credit'))} | {production if production is not None else 'unknown'} | {location.get('country') if isinstance(location.get('country'), str) and re.fullmatch(r'[A-Z]{2}', location['country']) else 'unknown'}/{public_number(location.get('asn'))} | {score}"
             )

@@ -441,12 +441,21 @@ def test_thirteen_term_history_and_chain_console_identity(tmp_path):
                     "held_stake": "2000000000",
                     "returned_credit": "0",
                     "production": {"ratio": None},
+                    "protocol_reports": [{"version": 16, "capabilities": "9223372036854775808"}],
+                    "rewards": [{"realized_reward": "500000000"}],
+                    "location": {"public_address": ".".join(map(str, [8, 8, 4, 4]))},
                 }
             ],
         }
     }
     text = pub.terminal(value, chain=chain)
     assert "Chain block 42" in text and "1 TOS" in text and "score" in text
+    assert "v16/caps 9223372036854775808" in text
+    assert "realized rewards: 0.5 TOS" in text and "client release: not broadcast" in text
+    assert "observed public address: " + ".".join(map(str, [8, 8, 4, 4])) in text
+    chain["result"]["validators"][0]["location"]["public_address"] = "127.0.0.1"
+    with pytest.raises(ValueError, match="not public"):
+        pub.terminal(value, chain=chain)
     chain["result"]["network"] = dict(value["network"], global_id=3)
     with pytest.raises(ValueError, match="different networks"):
         pub.terminal(value, chain=chain)
