@@ -519,6 +519,9 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     selection = seat_selection_module()
     network = lib.load_profile(args.profile)["network"]
     entries, refused = [], []
+    if not Path(args.applications).is_dir():
+        # A mistyped path must not pass for "nobody applied".
+        raise lib.TestnetError(f"{args.applications} is not a directory of filed applications")
     for sidecar in sorted(Path(args.applications).glob("*.json")):
         try:
             entries.append(read_filed(sidecar, network))
@@ -536,7 +539,9 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     for line in refused:
         print(line)
     if not entries:
-        raise lib.TestnetError(f"no readable filed applications in {args.applications}")
+        # Zero packages filed, or every one refused: still a complete, empty result
+        # (no seats, the gate failed), never a traceback.
+        print(f"no readable filed applications in {args.applications}")
     # One deadline for both paths: seat-selection.py's own default, passed explicitly.
     deadline = selection.parse_time(args.deadline or selection.DEFAULT_DEADLINE, "--deadline")
     rows, unavailable, info, matches = application_rows(entries, deadline, selection.parse_time)
@@ -551,15 +556,15 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         writer.writeheader()
         writer.writerows(rows)
     try:
-        result = selection.select(
-            selection.read_applicants(out / "applicants.csv"),
-            args.seats,
-            deadline,
-            args.min_disk_free_gib,
-        )
+        # read_applicants refuses an empty table; with no row left to judge (every
+        # applicant unavailable, every package refused, or none filed) the selection
+        # is the empty one: no seats, and the recruitment gate fails.
+        table = selection.read_applicants(out / "applicants.csv") if rows else []
+        result = selection.select(table, args.seats, deadline, args.min_disk_free_gib)
     except selection.SelectionError as exc:
         raise lib.TestnetError(str(exc)) from exc
     result["ineligible"] += unavailable
+    result["applicants"] += len(unavailable)
     result["host_fingerprint_matches"] = matches
     result["refused_packages"] = refused
     lib.write_new_json(out / "seats.json", result, 0o600)

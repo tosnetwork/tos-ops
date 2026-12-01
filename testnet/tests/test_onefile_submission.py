@@ -613,7 +613,51 @@ def test_a_changed_filed_application_is_refused(tmp_path):
     coordinator.main(["apply-file", str(host_dir / "a.tar"), "--into", str(apps)])
     filed = next(apps.glob("*.tar"))
     filed.write_bytes(data + b"\0" * 512)
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(tmp_path / "o")]) == 1
+    # Every package refused: a complete, empty result and exit 1 (the gate fails).
+    out = tmp_path / "o"
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    assert "changed after it was filed" in (out / "refused.txt").read_text()
+    assert_empty_selection(out, applicants=0)
+
+
+def assert_empty_selection(out: Path, applicants: int) -> dict:
+    seats = json.loads((out / "seats.json").read_text())
+    assert seats["seats"] == [] and seats["waiting_list"] == []
+    assert seats["applicants"] == applicants
+    assert seats["recruitment_gate"]["passes"] is False
+    assert "recruitment gate: 0 qualified" in (out / "selection.txt").read_text()
+    return seats
+
+
+def test_intake_apply_with_every_applicant_unavailable(tmp_path):
+    apps = tmp_path / "apps"
+    for i, handle in enumerate(("ann", "bob")):
+        data, host_dir = make_application(tmp_path, handle, handle, machine=handle, available="n")
+        (host_dir / "p.tar").write_bytes(data)
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
+        assert coordinator.main(args + ["--received", f"2026-12-01T0{i}:00:00Z"]) == 0
+    out = tmp_path / "out"
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    seats = assert_empty_selection(out, applicants=2)
+    assert sorted(a["name"] for a in seats["ineligible"]) == ["ann", "bob"]
+    notices = sorted((out / "notifications").iterdir())
+    assert [p.name.split("-")[0] for p in notices] == ["not", "not"]
+    assert all(" - not available during December 1-4" in p.read_text() for p in notices)
+
+
+def test_intake_apply_with_no_package_filed(tmp_path, capsys):
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    out = tmp_path / "out"
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    assert "no readable filed applications" in capsys.readouterr().out
+    assert_empty_selection(out, applicants=0)
+    assert list((out / "notifications").iterdir()) == []
+    # A mistyped directory is refused, not taken for "nobody applied".
+    missing = tmp_path / "typo"
+    assert coordinator.main(["intake-apply", str(missing), "--out", str(tmp_path / "o2")]) == 1
+    assert "not a directory of filed applications" in capsys.readouterr().err
+    assert not (tmp_path / "o2").exists()
 
 
 # ---------------------------------------------------------------- the Dec 3 bundle
