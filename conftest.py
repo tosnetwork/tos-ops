@@ -16,7 +16,9 @@ def pytest_sessionstart(session):
     source = root / "test" / "tostester" / "src"
     schemas = root / "tl" / "generate" / "scheme"
     if not (source / "tl").is_dir():
-        raise pytest.UsageError("TOS_ROOT must name a checkout with the Python TL generator")
+        raise pytest.UsageError(
+            "TOS_ROOT must name a checkout with the Python TL generator"
+        )
     if any(name == "tosapi" or name.startswith("tosapi.") for name in sys.modules):
         raise pytest.UsageError(
             "start pytest in a fresh process before importing generated tosapi bindings"
