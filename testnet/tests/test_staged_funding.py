@@ -587,6 +587,76 @@ def test_a_stake_in_the_gap_cancels_the_vacancy(boarding, monkeypatch):  # noqa:
     assert account in elections.vacated_validator_ids(b["ceremony"])
 
 
+def test_a_restore_that_settled_before_its_record_ends_cancelled(boarding, monkeypatch):  # noqa: F811
+    """The restore transaction settled, then the process died before `cancelled` was
+    recorded. The rerun must finish as cancelled (not take the seat over again or
+    refuse forever), and a later election's vacancy must still work."""
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    account = pool.split(":")[1]
+    operator = elections.pool_roles_both(b["ops"], pool)[1]
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    real_staked, real_append = elections.pool_staked_in, elections._append_jsonl
+    monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: True)
+
+    def dies_before_cancelled(ceremony, name, entry):
+        if entry.get("state") == "cancelled":
+            raise KeyboardInterrupt("killed after the restore settled")
+        real_append(ceremony, name, entry)
+
+    monkeypatch.setattr(elections, "_append_jsonl", dies_before_cancelled)
+    with pytest.raises(KeyboardInterrupt):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    journal = b["ops"].journal
+    assert ops_state(journal, f"vacate-restore-node-1-{ELECTION_1}") == "settled"
+    assert elections.pool_roles_both(b["ops"], pool)[1] == operator
+    monkeypatch.setattr(elections, "_append_jsonl", real_append)
+    sent = len(b["chain"].sent)
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7100)
+    assert result["state"] == "cancelled" and len(b["chain"].sent) == sent
+    assert elections.pool_roles_both(b["ops"], pool)[1] == operator
+    states = [e["state"] for e in elections._jsonl(b["ceremony"], elections.VACANCIES_FILE)]
+    assert states == ["intent", "cancelled"]
+    # A later election the seat misses: its own intent and role change, complete.
+    monkeypatch.setattr(elections, "pool_staked_in", real_staked)
+    later = ELECTION_1 + 86400
+    set_elector(b, elect={"election_id": later, "participants": {}})
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: later - 9000)
+    assert result["state"] == "complete"
+    assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
+    assert account in elections.vacated_validator_ids(b["ceremony"])
+
+
+def test_promote_resumes_after_the_principal_settled_before_complete(external, monkeypatch):  # noqa: F811
+    """The principal settled, then the process died before `complete`: the rerun
+    sends nothing more and records complete."""
+    b = external
+    summary = standby_onboarded(b, monkeypatch)
+    add_seat(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    real_append = elections._append_jsonl
+
+    def dies_before_complete(ceremony, name, entry):
+        if name == elections.PROMOTIONS_FILE and entry.get("state") == "complete":
+            raise KeyboardInterrupt("killed after the principal settled")
+        real_append(ceremony, name, entry)
+
+    monkeypatch.setattr(elections, "_append_jsonl", dies_before_complete)
+    with pytest.raises(KeyboardInterrupt):
+        promote(b, summary)
+    assert ops_state(b["ops"].journal, "principal-node-1") == "settled"
+    monkeypatch.setattr(elections, "_append_jsonl", real_append)
+    sent = len(b["chain"].sent)
+    assert promote(b, summary)["state"] == "complete"
+    assert len(b["chain"].sent) == sent
+    ceremony = Path(b["args"].ceremony)
+    states = [e["state"] for e in elections._jsonl(ceremony, elections.PROMOTIONS_FILE)]
+    assert states == ["intent", "complete"]
+    # A completed promotion is not cancelled: --cancel only reports it.
+    assert promote(b, summary, cancel=True)["state"] == "complete"
+    assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE)[-1]["state"] == "complete"
+
+
 def test_a_vacancy_whose_election_failed_lapses(boarding, monkeypatch):  # noqa: F811
     """The intent's election produced no result and the next one is open: vacate
     stops with a clear message instead of asking for reruns forever; the role stays

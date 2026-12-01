@@ -3185,6 +3185,23 @@ def vacate(
             # One role change and one restore per intent (keyed by its election); a
             # retry of the same intent reuses them, a later intent gets its own.
             intent = record["election_id"]
+            restore_step = f"vacate-restore-{name}-{intent}"
+
+            def cancelled() -> dict:
+                _append_jsonl(
+                    ceremony, VACANCIES_FILE, dict(record, state="cancelled", utc=int(clock()))
+                )
+                result = {"name": name, "pool": pool, "state": "cancelled", "sent": done}
+                print(json.dumps(result, indent=2))
+                return result
+
+            if operations.journal.attempts(restore_step):
+                # A restore was decided for this intent (the seat staked after all);
+                # the run that decided it may have died before recording `cancelled`.
+                # Finish it (owner_transfer continues an open attempt and reports a
+                # settled one) and record the outcome; never take the seat over.
+                change_to(restore_step, operator, owner)
+                return cancelled()
             if pool_roles_both(operations, pool)[1] != owner:
                 change_to(f"vacate-validator-{name}-{intent}", owner, operator)
             if pool_roles_both(operations, pool)[1] != owner:
@@ -3209,12 +3226,8 @@ def vacate(
                 )
             if staked:
                 # The seat staked after all: it keeps its seat and its validator role.
-                change_to(f"vacate-restore-{name}-{intent}", operator, owner)
-                record = dict(record, state="cancelled", utc=int(clock()))
-                _append_jsonl(ceremony, VACANCIES_FILE, record)
-                result = {"name": name, "pool": pool, "state": "cancelled", "sent": done}
-                print(json.dumps(result, indent=2))
-                return result
+                change_to(restore_step, operator, owner)
+                return cancelled()
             record = dict(record, state="complete", utc=int(clock()))
             _append_jsonl(ceremony, VACANCIES_FILE, record)
             print(f"== {name}: vacancy complete (validator role is the owner, no stake)")
