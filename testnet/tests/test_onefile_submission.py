@@ -239,12 +239,16 @@ def test_an_application_with_an_extra_file_is_refused(tmp_path):
 # ---------------------------------------------------------------- intake-apply
 
 
-def make_application(tmp_path, handle, label, cpus=8, machine="m", available="y", mem_kib=None):
+def make_application(
+    tmp_path, handle, label, cpus=8, machine="m", available="y", mem_kib=None, disk_gib=None
+):
     host_dir = tmp_path / f"host-{label}-{machine}"
     host_dir.mkdir()
     facts = FACTS.replace("cpus=8", f"cpus={cpus}")
     if mem_kib is not None:
         facts = facts.replace("mem_kib=16303000", f"mem_kib={mem_kib}")
+    if disk_gib is not None:
+        facts = facts.replace("disk_free_kib=220000000", f"disk_free_kib={disk_gib * 2**20}")
     answers = {
         **ANSWERS,
         "discord_handle": handle,
@@ -276,7 +280,11 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
         ("erin", "erin", 8, "m8", "2026-12-02T01:00:00Z", "n"),  # late: not judged
     ]
     for i, (handle, label, cpus, machine, received, available) in enumerate(plan):
-        data, host_dir = make_application(tmp_path, handle, f"{label}{i}", cpus, machine, available)
+        # erin's host has the standby (archive) disk floor; the others 210 GiB.
+        disk = 400 if handle == "erin" else None
+        data, host_dir = make_application(
+            tmp_path, handle, f"{label}{i}", cpus, machine, available, disk_gib=disk
+        )
         package = host_dir / "apply.tar"
         package.write_bytes(data)
         assert (
@@ -295,8 +303,8 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
     seats = json.loads((out / "seats.json").read_text())
     # cat and dan share a machine id but are different handles: never merged.
     assert [s["name"] for s in seats["seats"]] == ["cat", "ann (2)", "dan"]
-    # The qualified applicant after the seats takes a standby seat (owner ruling
-    # 2026-12-01); nobody waits below the standby cap.
+    # The qualified applicant after the seats with the archive disk floor takes a
+    # standby seat (owner ruling 2026-12-01); nobody waits below the standby cap.
     assert [w["name"] for w in seats["standby"]] == ["erin"]
     assert seats["waiting_list"] == []
     assert seats["host_fingerprint_matches"] == [["cat", "dan"]]

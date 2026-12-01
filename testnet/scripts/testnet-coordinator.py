@@ -18,12 +18,13 @@ FOR APPLICANTS AND OPERATORS: what happens to the files you send
        (identical host fingerprints under different handles are only listed
        for the coordinator, never merged or told), runs seat-selection.py on them
        (hardware first, then receipt time; the latest package before the
-       deadline counts), gives the qualified applicants after the 20 seats a
-       standby seat (up to elections.max_standby), creates each seat's and
-       standby seat's pool owner (roster) and writes one notification per
-       applicant: seat or standby seat (with your node name, operator label and
-       pool owner address), waiting list beyond the standby cap, or not
-       eligible with the reasons.
+       deadline counts), gives the qualified applicants after the 20 seats
+       whose application states the archive disk floor free a standby seat (up
+       to elections.max_standby; the rest form the overflow list, in order),
+       creates each seat's and standby seat's pool owner (roster) and writes
+       one notification per applicant: seat or standby seat (with your node
+       name, operator label and pool owner address), waiting (overflow) list,
+       or not eligible with the reasons.
     3. intake checks every Dec 3 bundle: the preflight (no FAIL; sha256,
        sha256-backend and disk PASS; only the waivers the coordinator
        recorded), the clock line, your checksums against the team's reference
@@ -70,7 +71,11 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       Node names (ext-NN), operator labels and one pool owner per seat
       (testnet-elections.py's offline owner wallet, made before any bundle so
       the owner address goes into the seat notification). Rerun with --vacate
-      and --promote for waiting-list promotions; a node name is never reused.
+      and --promote: a vacated seat goes to standby #1 (it keeps its node and
+      becomes a seat), and to an overflow applicant only once no standby is
+      left; every freed standby slot is refilled from the overflow list, in
+      order, with an applicant who stated the archive disk floor free. A node
+      name is never reused.
 
   reference --release DIR [--tosctl-build-info FILE] --out REF.json
       A team reference build (release SHA256SUMS, BUILD-INFO, tosctl digest)
@@ -371,22 +376,73 @@ def cmd_roster(args: argparse.Namespace) -> None:
         if node not in nodes or nodes[node]["status"] not in ("seated", "standby"):
             raise lib.TestnetError(f"{node} is not a seated or standby node of the roster")
         nodes[node]["status"] = "vacated"
+
+    def next_node(prefix: str) -> str:
+        numbers = [int(n.rsplit("-", 1)[1]) for n in nodes if n.startswith(f"{prefix}-")]
+        return f"{prefix}-{(max(numbers) + 1 if numbers else 1):02d}"
+
+    def standing_standby() -> list[str]:
+        """Standby nodes in their standby order (standby #1 first)."""
+        return sorted(
+            (n for n, e in nodes.items() if e["status"] == "standby"),
+            key=lambda n: (int(nodes[n].get("standby") or 0), n),
+        )
+
+    overflow = seats.get("waiting_list", [])
     for applicant in args.promote:
-        waiting = {a["name"] for a in seats.get("waiting_list", [])}
-        if applicant not in waiting:
-            raise lib.TestnetError(f"{applicant} is not on the waiting list of {args.seats}")
-        if any(s["applicant"] == applicant for s in nodes.values()):
-            raise lib.TestnetError(f"{applicant} already has a node in the roster")
         if sum(s["status"] == "seated" for s in nodes.values()) >= len(seats["seats"]):
             raise lib.TestnetError("every seat is filled; vacate one first")
-        numbers = [int(n.rsplit("-", 1)[1]) for n in nodes if n.startswith(f"{args.prefix}-")]
-        number = max(numbers) + 1 if numbers else 1
-        node = f"{args.prefix}-{number:02d}"
+        queue = standing_standby()
+        promoted = next((n for n in queue if nodes[n]["applicant"] == applicant), None)
+        if promoted is not None:
+            # A vacated seat goes to standby #1: the standby keeps its node, its
+            # label and its pool owner, and now stakes a seat's unit.
+            if promoted != queue[0]:
+                raise lib.TestnetError(
+                    f"{applicant} is not standby #1: a vacated seat goes to "
+                    f"{nodes[queue[0]]['applicant']} ({queue[0]}) first"
+                )
+            nodes[promoted]["status"] = "seated"
+            nodes[promoted]["promoted_from_standby"] = nodes[promoted].pop("standby", None)
+            continue
+        if applicant not in {a["name"] for a in overflow}:
+            raise lib.TestnetError(
+                f"{applicant} is neither a standby nor on the overflow list of {args.seats}"
+            )
+        if queue:
+            raise lib.TestnetError(
+                f"a vacated seat goes to standby #1, {nodes[queue[0]]['applicant']} "
+                f"({queue[0]}), before any overflow applicant"
+            )
+        if any(s["applicant"] == applicant for s in nodes.values()):
+            raise lib.TestnetError(f"{applicant} already has a node in the roster")
+        node = next_node(args.prefix)
         nodes[node] = {
             "seat": None,
             "applicant": applicant,
             "operator_label": label_for(applicant, node),
             "status": "seated",
+        }
+    # Refill every standby slot a vacancy or a promotion freed, from the overflow
+    # list in order, with applicants who stated the standby (archive) disk floor.
+    slots = len(seats.get("standby", []))
+    numbers = [int(e.get("standby") or 0) for e in nodes.values()]
+    for candidate in overflow:
+        if len(standing_standby()) >= slots:
+            break
+        if not candidate.get("standby_eligible"):
+            continue
+        if any(s["applicant"] == candidate["name"] for s in nodes.values()):
+            continue
+        node = next_node(standby_prefix)
+        number = max(numbers + [0]) + 1
+        numbers.append(number)
+        nodes[node] = {
+            "seat": None,
+            "standby": number,
+            "applicant": candidate["name"],
+            "operator_label": label_for(candidate["name"], node),
+            "status": "standby",
         }
     elections = elections_module()
     lib.private_dir(Path(args.ceremony))
@@ -631,15 +687,11 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     result["host_fingerprint_matches"] = matches
     result["refused_packages"] = refused
     # Owner ruling 2026-12-01: the qualified applicants after the seats take standby
-    # seats, in the same order, up to elections.max_standby; only the rest wait.
-    cap = int(lib.load_profile(args.profile)["elections"]["max_standby"])
-    waiting = result["waiting_list"]
-    result["standby"] = [
-        dict({k: v for k, v in a.items() if k != "position"}, standby=i + 1)
-        for i, a in enumerate(waiting[:cap])
-    ]
-    result["waiting_list"] = [dict(a, position=i + 1) for i, a in enumerate(waiting[cap:])]
-    result["max_standby"] = cap
+    # seats, in the same order, up to elections.max_standby, if their application
+    # states the archive floor free; the rest form the overflow list, in order.
+    profile = lib.load_profile(args.profile)
+    disks = {row["name"]: row["disk_free_gib"] for row in rows}
+    result.update(split_standby(result["waiting_list"], disks, profile))
     write_private_json(out / "seats.json", result)
     rendered = selection.render(result) + "\n" + standby_text(result)
     write_private(out / "selection.txt", (rendered + "\n").encode())
@@ -805,14 +857,64 @@ def cmd_standby_probe(args: argparse.Namespace, run=subprocess.run, clock=time.t
     return 0 if all(r["status"] == "synced" for r in rows) else 1
 
 
+def archive_floor_gib(profile: dict) -> float:
+    """The standby (archive) disk floor, host_requirements.roles.archive."""
+    return float(profile["host_requirements"]["roles"]["archive"]["min_disk_free_gib"])
+
+
+def disk_number(text) -> float | None:
+    try:
+        value = float(str(text).strip())
+    except ValueError:
+        return None
+    return value if value == value and value >= 0 else None
+
+
+def split_standby(qualified: list[dict], disks: dict[str, str], profile: dict) -> dict:
+    """Standby seats and the overflow list from the qualified applicants after the
+    seats, in their order. A standby seat keeps the archive, so it takes only an
+    applicant whose application states at least the archive floor free, up to
+    elections.max_standby. Everyone else stays on the overflow list, in order, each
+    marked whether it could take a standby slot later (standby_eligible); every one
+    of them may be promoted into a validator seat."""
+    cap = int(profile["elections"]["max_standby"])
+    floor = archive_floor_gib(profile)
+    standby, overflow = [], []
+    for applicant in qualified:
+        entry = {k: v for k, v in applicant.items() if k != "position"}
+        disk = disk_number(disks.get(applicant["name"], ""))
+        entry["disk_free_gib"] = disk
+        entry["standby_eligible"] = disk is not None and disk >= floor
+        if entry["standby_eligible"] and len(standby) < cap:
+            standby.append(dict(entry, standby=len(standby) + 1))
+        else:
+            overflow.append(dict(entry, position=len(overflow) + 1))
+    return {
+        "standby": standby,
+        "waiting_list": overflow,
+        "max_standby": cap,
+        "standby_disk_floor_gib": floor,
+    }
+
+
 def standby_text(result: dict) -> str:
     """The standby part of the selection, after seat-selection.py's own text."""
-    lines = [f"STANDBY ({len(result['standby'])} of at most {result['max_standby']}):"]
+    lines = [
+        f"STANDBY ({len(result['standby'])} of at most {result['max_standby']}; "
+        f"at least {result['standby_disk_floor_gib']:g} GiB free disk):"
+    ]
     for entry in result["standby"]:
         lines.append(f"  {entry['standby']:2d}. {entry['name']}  {entry['registered_at']}")
     lines.append(
-        f"(the waiting list above is only the qualified applicants beyond the standby cap: "
-        f"{len(result['waiting_list'])})"
+        f"OVERFLOW ({len(result['waiting_list'])}; the waiting list above, renumbered): "
+        "qualified applicants beyond the standby seats, or below the standby disk floor"
+    )
+    for entry in result["waiting_list"]:
+        mark = "standby-eligible" if entry["standby_eligible"] else "seat only"
+        lines.append(f"  {entry['position']:2d}. {entry['name']}  {mark}")
+    lines.append(
+        "A vacated seat goes to standby #1 (roster --promote); a freed standby slot goes to "
+        "the next standby-eligible overflow applicant (roster refills it)."
     )
     return "\n".join(lines)
 
@@ -1359,7 +1461,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prefix", default="ext")
     p.add_argument("--labels", type=Path, help="JSON: applicant name -> chosen operator label")
     p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
-    p.add_argument("--promote", action="append", default=[], help="a waiting-list applicant")
+    p.add_argument(
+        "--promote",
+        action="append",
+        default=[],
+        help="standby #1's applicant, or an overflow applicant once no standby is left",
+    )
     p.add_argument("--previous-ceremony", action="append", default=[])
     p.set_defaults(func=cmd_roster)
 

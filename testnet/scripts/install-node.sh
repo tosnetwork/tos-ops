@@ -6,7 +6,7 @@
 #   install-node.sh activate --role validator|fullnode|rpc|dht --global-config FILE --sha256 HEX
 #                            [--genesis DIR [--genesis-ceremony]] [--validator-id HEX] [--no-start]
 #                            [--cache-bytes N --memory-max SIZE [--memory-high SIZE]]   (validator only)
-#                            [--standby]   (validator only)
+#                            [--standby [--replace-standby-drop-in OLD_SHA256]]   (validator only)
 #   install-node.sh binaries --role validator|fullnode|rpc|dht --release DIR --rev COMMIT
 #
 # --standby (activate --role validator): a standby host (network/profile.json
@@ -16,6 +16,9 @@
 # the unit's own command with --archive-ttl set to the profile's
 # retention.standby archive_ttl (2592000 s).
 # A standby elected into the set keeps both; nothing is reinstalled.
+# The drop-in is a snapshot of the unit's command: after a unit-template change
+# the operator stops the unit and reruns activate --standby with
+# --replace-standby-drop-in <SHA-256 of the existing drop-in> (never silent).
 #
 # Validator resources (activate --role validator only; for a host below the
 # profile's memory floor, under a recorded preflight waiver): --cache-bytes N
@@ -110,10 +113,11 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 [ $# -ge 1 ] || die "usage: install-node.sh prepare|activate|binaries --role ROLE ..."
 STEP=$1; shift
 ROLE="" PUBLIC_IP="" RELEASE="" REV="" GLOBAL_CONFIG="" SHA256="" GENESIS="" VALIDATOR_ID="" NO_START="" CEREMONY=""
-CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY=""
+CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY="" REPLACE_STANDBY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --standby) STANDBY=1; shift ;;
+    --replace-standby-drop-in) REPLACE_STANDBY=${2-}; shift 2 ;;
     --cache-bytes) CACHE_BYTES=${2-}; shift 2 ;;
     --memory-max) MEMORY_MAX=${2-}; shift 2 ;;
     --memory-high) MEMORY_HIGH=${2-}; shift 2 ;;
@@ -135,6 +139,10 @@ case "$ROLE" in validator|fullnode|rpc|dht) ;; *) die "--role must be validator,
 if [ -n "$STANDBY" ]; then
   [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--standby applies only to activate --role validator"
   [ -z "$CEREMONY" ] || die "--standby is never a genesis validator (--genesis-ceremony)"
+fi
+if [ -n "$REPLACE_STANDBY" ]; then
+  [ -n "$STANDBY" ] || die "--replace-standby-drop-in applies only with activate --role validator --standby"
+  [[ "$REPLACE_STANDBY" =~ ^[0-9a-f]{64}$ ]] || die "--replace-standby-drop-in takes the existing drop-in's SHA-256 (64 hex digits)"
 fi
 if [ -n "$CEREMONY" ]; then
   [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--genesis-ceremony applies only to activate --role validator"
@@ -396,7 +404,11 @@ install_resources() {
 # The drop-in replaces the unit's ExecStart with the same command, generated from
 # the installed template, in which only `--archive-ttl <validator ttl>` becomes the
 # standby value (exactly one occurrence, or it refuses). An existing drop-in with
-# other content is refused, never replaced.
+# other content is refused, never silently replaced: after a change of the unit
+# template (systemd/tos-testnet-validator.service) the drop-in no longer matches,
+# and the operator stops the unit and reruns activate --standby with
+# --replace-standby-drop-in <SHA-256 of the existing drop-in>, which the refusal
+# prints; the old drop-in is kept beside the new one as .replaced-<UTC>.
 STANDBY_DROP_IN="$RES_DROP_IN_DIR/60-standby.conf"
 install_standby() {
   [ -n "$STANDBY" ] || return 0
@@ -416,8 +428,17 @@ if block.count(old) != 1:
 sys.stdout.write("[Service]\nExecStart=\n" + block.replace(old, new))
 PY
   if [ -e "$STANDBY_DROP_IN" ] && ! cmp -s "$tmp" "$STANDBY_DROP_IN"; then
+    local have
+    have=$(sha256sum "$STANDBY_DROP_IN" | cut -d' ' -f1)
+    if [ "$REPLACE_STANDBY" != "$have" ]; then
+      rm -f "$tmp"
+      die "$STANDBY_DROP_IN exists with different content (SHA-256 $have), for example from an older unit template; to replace it, stop the unit and rerun with --replace-standby-drop-in $have"
+    fi
+    install -m 0644 -o root -g root "$STANDBY_DROP_IN" "$STANDBY_DROP_IN.replaced-$(date -u +%Y%m%dT%H%M%SZ)"
+    echo "standby: replacing $STANDBY_DROP_IN (SHA-256 $have, kept beside it as .replaced-<UTC>)"
+  elif [ -n "$REPLACE_STANDBY" ]; then
     rm -f "$tmp"
-    die "$STANDBY_DROP_IN exists with different content; replace it deliberately"
+    die "--replace-standby-drop-in: $STANDBY_DROP_IN is missing or already current; nothing to replace"
   fi
   install -d -m 0755 -o root -g root "$RES_DROP_IN_DIR"
   install -m 0644 -o root -g root "$tmp" "$STANDBY_DROP_IN"

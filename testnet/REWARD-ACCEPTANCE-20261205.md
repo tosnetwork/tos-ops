@@ -114,7 +114,7 @@ A validator whose operator reports show its services active and its head agreein
 | Result notification | by 2027-01-05 |
 | Dispute period | 14 days after notification |
 | Exceptions X1–X6 and the not-excused list | As in section 4 |
-| Standby seats (section 8) | A sample counts when the standby was elected and signed, or was not elected and its lite server was synced (newest block at most 60 s old); the same 85 % |
+| Standby seats (section 8) | A sample counts when the standby was elected and signed, or was not elected and its lite server was synced (newest block at most 60 s old); the same 85 %; a stake in every election that does not elect it (S6), or that term's samples are missed |
 
 ## 8. Standby seats (owner ruling 2026-12-01)
 
@@ -127,8 +127,10 @@ Every participating validator is rewarded. A **standby seat** runs the validator
 | S3 | No early stop | As A3 for every term the standby was elected to; otherwise the node and its lite server stay up until the coordinator's release |
 | S4 | Requested tests | R1, R2, R4 and R8 for the terms the standby was elected to (NOT APPLICABLE otherwise); R5, R6 and R7 always; R3 is run against the standby's own lite server |
 | S5 | Evidence and feedback | As A5 |
+| S6 | Stakes in every election | In every election of the test that does not elect it, the standby pool holds a stake of the standby amount when the election closes, measured by `testnet-elections.py participants` (below). Each such election without that stake is a **missed day**: every sample of the term that election elects is missed for S2 (it does not count). An operator's own transfer into its standby pool, or a stake above the standby amount (`participants` FLAG), voids the reward |
 
 - **How the standby sample is measured.** `testnet-coordinator.py standby-probe` runs at each sample time from the coordinator's machine. It connects, read-only, to each standby's public lite server (the address and public key from its onboarding summary), runs `lite-client -c last` and records the newest masterchain block it reports and its age. It never logs in to the host and reads nothing private. A missed probe stays PENDING and is never backfilled.
+- **How S6 is measured.** The coordinator runs `testnet-elections.py participants` in the last hour before each election closes (the Elector's `elect_close`, printed by the command) and keeps its JSON output. A registered standby pool listed under `standby_not_staking` in that output, and not elected by that election, missed it. Not a miss: an election in which the standby's only stake was frozen because the previous election elected it and its second unit had not yet reached the pool (the coordinator sends it, CEREMONY row 6a), and an election for which the coordinator has no `participants` output taken in that hour (a team-caused gap, X2). `standby_pools_over_cap` (a pool whose balance could fund a seat's stake after the per-election surplus) is the coordinator's to correct by withdrawal and is not the operator's fault.
 - **Days elected count as validator days.** A term in which the standby was elected is judged exactly as a validator seat's term (section 2.2); the two kinds of sample add up to one availability figure.
 - **Pro rata and withdrawal** ([policy](VALIDATOR-REWARD-TERMS.md) section 8) apply to standby seats exactly as to validator seats.
 - The exceptions of section 4 apply; an outage of the coordinator's probing machine is a team-caused outage (X2) for every standby sample it misses.

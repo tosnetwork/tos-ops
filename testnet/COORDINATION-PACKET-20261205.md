@@ -34,7 +34,7 @@ Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `
 
 ### 1.1a Standby seats (owner ruling 2026-12-01)
 
-Every participating validator is rewarded. The qualified applicants after the 20 validator seats, in the same order and up to `elections.max_standby` (40), get a **standby seat** instead of the waiting list; only the applicants beyond that cap wait. A standby seat gets a node name, a label and a pool owner like a seat, sends the same Dec 3 bundle (with `--standby`, which requires a preflight run with `--role validator --role archive` against the 320 GiB archive floor), is checked by the same `intake`, and its pool is registered in `genesis-records.json` and listed in `standby-set.json`. The zero-state set stays the team's. `plan --intake` funds every accepted standby pool (`elections.standby_validators`): one standby stake of 10,000 TOS at onboarding, the second after election 1, the reserve, the deployment, the operator funding and the margin. The election rule, the disk floor, the retention and the reward are in the profile's `elections.standby_note`, OPERATOR.md "Standby seats" and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8. The standby notice says all of it to the applicant.
+Every participating validator is rewarded. The qualified applicants after the 20 validator seats, in the same order and up to `elections.max_standby` (40), get a **standby seat** if their application states at least 320 GiB free (the archive floor; `intake-apply` reads it from the application). The others, and everyone beyond the cap, form the **overflow list** in the same order; an applicant with 160 to 319 GiB stays eligible for a validator seat. Vacancies before Dec 3 12:00: a vacated validator seat goes to standby #1 (`roster --vacate <node> --promote <standby #1>`; the standby keeps its node, label and pool owner and becomes a seat), and every standby slot a promotion or a vacancy frees is refilled by `roster` from the overflow list, in order, with the first applicant who stated 320 GiB; only when no standby is left does a seat go to the first overflow applicant. A standby seat gets a node name, a label and a pool owner like a seat, sends the same Dec 3 bundle (with `--standby`, which requires a preflight run with `--role validator --role archive` against the 320 GiB archive floor), is checked by the same `intake`, and its pool is registered in `genesis-records.json` and listed in `standby-set.json`. The zero-state set stays the team's. `plan --intake` funds every accepted standby pool (`elections.standby_validators`): the pool gets 10,002 TOS at onboarding (one standby stake of 10,000; with the 1 TOS storage reserve it can never stake a seat's 10,002), the owner gets the second unit and keeps it until the standby is elected (`second-unit`, CEREMONY row 6a), plus the reserve, the deployment, the operator funding and the margin. The election rule, the disk floor, the retention and the reward are in the profile's `elections.standby_note`, OPERATOR.md "Standby seats" and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8. The standby notice says all of it to the applicant.
 
 The pool owner address in each seat notification is what lets the operator derive their own staking pool on their host; the owner's key stays in `ceremony/secret/`.
 
@@ -149,12 +149,12 @@ Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoo
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
 | Dec 1 (Tue) | Publish the preparation revision and [APPLY.md](APPLY.md); file every application package as it arrives (`apply-file`, section 1.1). Start the reference builds on both team hosts (section 5, step 5) | By 23:59 (12-02 08:59 JST): send the application package (`testnet-operator.py apply`) |
-| Dec 2 (Wed) | 00:00: `intake-apply` (seats, roster, pool owners, notifications); by 06:00 (15:00 JST): send the notifications, with packet sections 3.1 and 3.2 to the seated; answer questions; send external UDP probes to each host that asks; offer vacated seats to the waiting list | By 18:00 (12-03 03:00 JST): confirm the seat with one line. Prepare the VPS (OS, disk, firewalls), install the tos-ops bundle at the preparation revision, build, prepare, create the operator wallet |
-| Dec 3 (Thu) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; by 12:00: last waiting-list promotion; at 23:59: final `intake --register` | By 12:00 (21:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 23:59 (12-04 08:59 JST) |
+| Dec 2 (Wed) | 00:00: `intake-apply` (seats, roster, pool owners, notifications); by 06:00 (15:00 JST): send the notifications, with packet sections 3.1 and 3.2 to the seated; answer questions; send external UDP probes to each host that asks; give vacated seats to standby #1 and refill standby slots from the overflow list (section 1.1a) | By 18:00 (12-03 03:00 JST): confirm the seat with one line. Prepare the VPS (OS, disk, firewalls), install the tos-ops bundle at the preparation revision, build, prepare, create the operator wallet |
+| Dec 3 (Thu) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; by 12:00: last promotion; at 23:59: final `intake --register` | By 12:00 (21:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 23:59 (12-04 08:59 JST) |
 | Dec 4 (Fri) | By 06:00: `plan --intake`, profile change (section 5) reviewed and merged, which makes the final ceremony revision; `manifest --intake`, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | Verify the checksums; update to the final ceremony revision (section 3.5, step 7); send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
-| Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund pools with one stake each; check each operator's onboarding on chain; before the first election closes (T + 22 h), the seat registry check (`participants`, section 5 step 6); once its result is final, the second units (`second-unit`, every pool, by T + 36 h) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
+| Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund pools with one stake each; check each operator's onboarding on chain; before the first election closes (T + 22 h), the seat registry check (`participants`, section 5 step 6); once its result is final, the second units (`second-unit`, every seat pool, by T + 36 h: time-critical, a seat pool without it misses election 2 and standby #1 takes its place for term 2; a standby pool only once elected) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
 
-A seat whose operator has not confirmed by Dec 2 18:00, or that has no bundle by Dec 3 12:00, or whose bundle is still not accepted by Dec 3 23:59, is vacated and offered to the next applicant on the waiting list. Promotions stop at Dec 3 12:00; an applicant promoted on Dec 3 sends the bundle by Dec 3 23:59, after which nobody can still build and send one before the manifest. E is the number of bundles `intake` accepts by Dec 3 23:59 (`intake.json`), and it is fixed when the manifest is built; after genesis, a vacated seat cannot be refilled (onboarding requires the pool in `genesis-records.json`).
+A seat whose operator has not confirmed by Dec 2 18:00, or that has no bundle by Dec 3 12:00, or whose bundle is still not accepted by Dec 3 23:59, is vacated and goes to standby #1 (then #2, in order); the freed standby slot goes to the first overflow applicant who stated 320 GiB free, and only when no standby is left does a seat go to the first overflow applicant (section 1.1a). Promotions stop at Dec 3 12:00; an applicant promoted on Dec 3 sends the bundle by Dec 3 23:59, after which nobody can still build and send one before the manifest. E is the number of bundles `intake` accepts by Dec 3 23:59 (`intake.json`), and it is fixed when the manifest is built; after genesis, a vacated seat cannot be refilled (onboarding requires the pool in `genesis-records.json`).
 
 ### 3.5 Operator steps and deadlines
 
@@ -240,8 +240,8 @@ and tell us before any planned downtime.
 Please reply by 2026-12-02 18:00 UTC (12-03 03:00 JST) with one line, "I confirm
 seat <node name>", to confirm that you will take the seat and that you can be
 reachable at genesis, <T in UTC>, and during the first election window,
-<T + 12 h> to <T + 22 h> UTC. If you do not confirm by then, the seat is offered
-to the next applicant on the waiting list.
+<T + 12 h> to <T + 22 h> UTC. If you do not confirm by then, the seat goes to
+the first standby seat in order.
 
 The seat stays yours if your host passes the local preflight during
 December 1-4. Please confirm these items with it:
@@ -266,7 +266,7 @@ rules on the main branch of tosnetwork/tos-ops. A seat does not by itself qualif
 you for the reward.
 ```
 
-### 4.2 Waiting list
+### 4.2 Waiting list (the overflow list)
 
 ```text
 Subject: TOS public testnet (December 5, 2026): you are on the waiting list, position <p>
@@ -275,11 +275,15 @@ Hello <operator name>,
 
 Thank you for registering. Your application meets the hardware requirement, but
 all 20 external validator seats went to qualified applicants whose complete
-applications reached us earlier. You are number <p> on the waiting list.
+applications reached us earlier, and <every standby seat was taken | a standby
+seat needs at least 320 GiB free and your application stated less>. You are
+number <p> on the waiting list.
 
-How the waiting list works: if a seated operator withdraws, fails the local
-preflight, or does not send their records in time, the seat is offered to the
-first applicant on the list, then the next, in application order. Seats can be
+How the waiting list works: a vacated validator seat goes first to the standby
+seats, in order. A standby seat freed that way, or vacated, goes to the first
+applicant on the list whose application stated at least 320 GiB free; once no
+standby seat is left, a vacated validator seat goes to the first applicant on
+the list, then the next, in application order. Seats can be
 offered until 2026-12-03 12:00 UTC (21:00 JST). If we offer you one, you will have
 <12> hours to accept it, and you then follow the same steps and deadlines as the
 other seated operators, with less time: please keep your VPS available until

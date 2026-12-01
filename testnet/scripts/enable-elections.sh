@@ -7,6 +7,13 @@
 # --standby (a standby pool, elections.standby_note) stakes exactly
 # elections.standby_stake_tos, below a seat's unit, so the Elector considers it
 # only when a seat does not stake; it cannot be combined with --stake-tos.
+# --standby requires the standby lite server (install-node.sh activate --role
+# validator --standby). Which flag a pool takes is decided by the registry:
+# testnet-operator.py onboard refuses a flag that disagrees with the pool's
+# funding and passes the right one here, and a standby pool cannot fund a
+# seat's stake (elections.standby_pool_tos), so this host stakes the standby
+# amount or nothing. A standby promoted into a vacated seat keeps its lite
+# server and archive and runs this without --standby.
 #
 # Sets tosctl's election policy from network/profile.json: a fixed stake of
 # elections.stake_tos and tosctl's default max factor
@@ -50,6 +57,10 @@ while [ $# -gt 0 ]; do
 done
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lower-case letters, digits and dashes"
 UNIT_STAKE="$(profile elections stake_tos)"
+STANDBY_LITESERVER=/var/lib/tos/validator/console-client/liteserver.pub
+if [ "$STANDBY" = 1 ]; then
+  [ -f "$STANDBY_LITESERVER" ] || die "--standby on a host without the standby lite server ($STANDBY_LITESERVER is missing): a seat runs without --standby; a standby host is activated with install-node.sh activate --role validator --standby"
+fi
 if [ "$STANDBY" = 1 ]; then
   [ -z "$STAKE" ] || die "--standby stakes elections.standby_stake_tos; do not pass --stake-tos"
   STAKE="$(profile elections standby_stake_tos)"

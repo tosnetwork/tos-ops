@@ -652,6 +652,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     standby = bool(getattr(args, "standby", False))
     stake_key = "standby_stake_tos" if standby else "stake_tos"
     stake = int(profile["elections"][stake_key]) * NANO
+    check_standby_role(standby, pool, reader, profile)
 
     def step(text: str) -> None:
         print(f"== {name}: {text}", flush=True)
@@ -750,6 +751,32 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
 
 
 STANDBY_LITESERVER_PUB = Path("/var/lib/tos/validator/console-client/liteserver.pub")
+
+
+def check_standby_role(standby: bool, pool: str, reader, profile: dict) -> None:
+    """Refuse, before anything changes, an onboard whose --standby disagrees with the
+    pool's role. The coordinator funds each pool from the registry (standby-set.json):
+    before its first stake a seat pool holds a seat's stake and more, a standby pool
+    holds the standby stake and cannot fund a seat's. (How the host was activated does
+    not decide it: a standby promoted into a vacated seat keeps its archive and lite
+    server and onboards as a seat.)"""
+    e = profile["elections"]
+    seat_stake = int(e["stake_tos"]) * NANO
+    standby_stake = int(e["standby_stake_tos"]) * NANO
+    _state, balance = reader.account(pool)
+    stakeable = balance - POOL_STORAGE_NANOTOS
+    if standby and stakeable >= seat_stake:
+        raise lib.TestnetError(
+            f"the pool holds {balance / NANO:.9f} TOS, enough for a seat's stake: it is not a "
+            "standby pool (or holds more than a standby pool may); tell the coordinator "
+            "(nothing was changed)"
+        )
+    if not standby and standby_stake <= stakeable < seat_stake:
+        raise lib.TestnetError(
+            f"the pool holds {balance / NANO:.9f} TOS, a standby pool's funding and less than "
+            "a seat's stake: this is a standby pool; onboard it with --standby "
+            "(nothing was changed)"
+        )
 
 
 def standby_liteserver_key(path: Path = STANDBY_LITESERVER_PUB) -> str:

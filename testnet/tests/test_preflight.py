@@ -627,6 +627,23 @@ def test_a_waiver_covers_only_its_own_check(check):
     assert all(found[other] == "FAIL" for other in others)
 
 
+def test_the_team_validator_runs_under_a_recorded_disk_waiver():
+    """Owner ruling 2026-12-01: the team validator host has about 77 GiB free, below
+    the 160 GiB floor, and starts under a recorded disk waiver (CEREMONY section 0);
+    the 48 h growth measurement is the trigger to expand it."""
+    reason = "owner 2026-12-01: team validator, 77 GiB free; expand on the 48 h measurement"
+    facts = dict(GOOD_FACTS, disk_free_kib=str(77 * 1048576))
+    host = preflight.Host(name="o1", address="203.0.113.10", roles=["validator"])
+    unwaived = {r.check: r.status for r in preflight.evaluate_host(host, facts, PROFILE)}
+    assert unwaived["disk"] == "FAIL"
+    results = preflight.evaluate_host(waived_host({"disk": reason}), facts, PROFILE)
+    disk = next(r for r in results if r.check == "disk")
+    assert disk.status == "WAIVED" and "77 GiB free" in disk.detail
+    assert not any(r.status == "FAIL" for r in results)
+    ceremony = (Path(__file__).resolve().parents[1] / "CEREMONY.md").read_text()
+    assert "recorded disk waiver" in ceremony and "48 h growth measurement" in ceremony
+
+
 def test_a_waiver_on_a_passing_check_says_it_was_not_needed():
     results = preflight.evaluate_host(waived_host({"memory": REASON}), dict(GOOD_FACTS), PROFILE)
     memory = next(r for r in results if r.check == "memory")

@@ -996,6 +996,8 @@ def boarding(tmp_path, pinned_tos, monkeypatch):
     # A registered pool outside the genesis set: it stakes the unit amounts.
     # Tests of a team pool name it in genesis-set.json themselves.
     (ceremony / "genesis-set.json").write_text("[]")
+    # The manifest always writes the standby set; no standby pools here.
+    (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
     host.bound = staking["validator_id"]
     return {
         "chain": chain,

@@ -465,6 +465,8 @@ SEAT_CONFIRM_BY = "2026-12-02 18:00 UTC"
 BUNDLE_BY = "2026-12-03 12:00 UTC"
 FINAL_ON = "2026-12-04, after the final ceremony revision and the genesis files are sent"
 GENESIS = "2026-12-05 00:00 UTC"
+# The last time a vacated seat or standby seat is refilled.
+VACANCY_BY = "2026-12-03 12:00 UTC"
 FIRST_ELECTION = "2026-12-05 12:00 to 22:00 UTC"
 NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payment."
 
@@ -518,17 +520,26 @@ direct message. {NOBODY_ASKS}
 
 
 def waiting_notice(entry: dict, coordinator: str) -> str:
+    """The overflow list: qualified, without a seat or a standby seat. Says why
+    (every standby seat taken, or less free disk than a standby seat needs) and the
+    order vacancies follow."""
+    if entry.get("standby_eligible", True):
+        why = "and every standby seat went to applicants before you"
+    else:
+        why = "and a standby seat needs at least 320 GiB free, more than your application\nstated"
     return f"""Subject: TOS public testnet (December 5, 2026): you are on the waiting list, position {entry.get("position", "<p>")}
 
 Hello {entry["name"]},
 
 Thank you for applying. Your application package meets the hardware requirement,
-but all 20 external validator seats and all standby seats went to qualified
-applicants whose packages reached us earlier. You are number
+but all 20 external validator seats went to qualified applicants whose packages
+reached us earlier, {why}. You are number
 {entry.get("position", "<p>")} on the waiting list.
 
-If a seated operator withdraws, fails the preflight or does not send their bundle
-in time, the seat is offered to the first applicant on the list, then the next.
+A vacated validator seat goes first to the standby seats, in order. A standby
+seat freed that way, or vacated, goes to the first applicant on this list whose
+application stated at least 320 GiB free; once no standby seat is left, a
+vacated validator seat goes to the first applicant on this list, then the next.
 Seats can be offered until 2026-12-03 12:00 UTC; if we offer you one you will have
 a few hours to accept, and you then follow the same steps with less time. Please
 keep your VPS available until then.
@@ -569,7 +580,14 @@ pool {e["stake_tos"]}. The election takes the largest stakes first, the earliest
 first among equal ones, up to 21 validators. While every seat stakes, standby
 stakes are not chosen; when a seat does not stake (its operator is offline or
 leaves), the earliest standby stake takes the free place, by the election rule
-alone. Once elected you validate with the same weight as everyone else.
+alone. Once elected you validate with the same weight as everyone else. Keep
+your election task staking in every election you are not elected in: a missed
+election is a missed day for the reward. Never send TOS to your pool yourself;
+that voids the reward.
+
+Until {VACANCY_BY}, a vacated validator seat goes to the standby seats in order
+(standby seat 1 first): you would keep your node name, label and pool owner and
+onboard as a seat.
 
 Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm standby {node}", to
 take the seat and confirm you can be reachable at genesis, {GENESIS}.

@@ -829,6 +829,9 @@ def election_plan(
 # The Elector's registration bound (elector-code.fc participant_limit): an election
 # holds at most this many stakes, and a full one evicts its smallest.
 ELECTOR_PARTICIPANT_LIMIT = 256
+# What a single-nominator pool keeps for storage (MIN_TOS_FOR_STORAGE): it stakes at
+# most its balance less this.
+POOL_STORAGE_RESERVE_NANOTOS = 1_000_000_000
 
 
 def standby_terms(profile: dict[str, Any], limits: dict, unit: int, factor) -> dict[str, Any]:
@@ -861,10 +864,21 @@ def standby_terms(profile: dict[str, Any], limits: dict, unit: int, factor) -> d
             "equal stakes are ordered by submission time, and a standby must never outrank "
             "a seat that stakes"
         )
-    if not stake <= pool_tos < 2 * stake:
+    # The pool stakes at most its balance less MIN_TOS_FOR_STORAGE
+    # (single-nominator-code.fc), and the Elector sorts on the raw stake before it
+    # caps it at max_stake: the standby pool must fund the standby stake and never a
+    # stake the Elector would rank with or above a seat's.
+    fundable = pool_tos * NANOTOS - POOL_STORAGE_RESERVE_NANOTOS
+    if fundable < stake * NANOTOS:
         raise TestnetError(
-            "elections.standby_pool_tos must hold one standby stake and less than two: the "
-            "second is funded only after election 1 (standby_second_unit_tos)"
+            f"elections.standby_pool_tos {pool_tos} cannot fund the standby stake {stake} "
+            "above the pool's 1 TOS storage reserve"
+        )
+    if elector_credit(fundable, surplus) >= unit_credit:
+        raise TestnetError(
+            f"elections.standby_pool_tos {pool_tos} lets a standby pool stake "
+            f"{fundable / NANOTOS} TOS, credited at or above a seat's "
+            f"{unit_credit / NANOTOS}: the Elector would rank it with the seats"
         )
     if second != stake:
         raise TestnetError(
@@ -892,15 +906,15 @@ def _add_standby(
     """The seat plan with S standby pools funded and their entry rule simulated."""
     team, external = plan["team_validators"], plan["external_validators"]
     pools = team + external
-    owner = terms["pool_tos"] + reserve + deploy
+    # The standby owner receives its second unit at onboarding and keeps it until the
+    # standby is elected, so the pool never holds it while seats are full: two
+    # bootstrap transfers per standby pool (fund-op-, fund-owner-), three per seat.
+    owner = terms["pool_tos"] + reserve + deploy + terms["second_unit_tos"]
     seat_fees = plan["bootstrap_transfer_fees_tos"]
-    transfers = 3 * (pools + standby) + 1
+    transfers = 3 * pools + 2 * standby + 1
     fees = -(-transfers * transfer_fee // NANOTOS)
     bootstrap = (
-        plan["bootstrap_wallet_tos"]
-        - seat_fees
-        + standby * (operator + owner + terms["second_unit_tos"] + margin)
-        + fees
+        plan["bootstrap_wallet_tos"] - seat_fees + standby * (operator + owner + margin) + fees
     )
     team_f16 = int(factor[0] * MAX_FACTOR_ONE)
     external_f16 = int(factor[1] * MAX_FACTOR_ONE)
@@ -1151,10 +1165,14 @@ def pool_amounts(profile: dict[str, Any], team: bool, standby: bool = False) -> 
     else:
         factor = max_factor_text(tosctl_max_factor(profile, "external_max_factor"))
     deploy = int(e["pool_deploy_tos"])
+    owner = principal + int(e["pool_owner_reserve_tos"]) + deploy
+    # A standby owner also receives its second unit at onboarding and keeps it until
+    # the standby is elected (second-unit), so the pool never holds two stakes' worth.
+    owner += second if standby else 0
     return {
         "stake": stake * NANOTOS,
         "principal": principal * NANOTOS,
-        "owner_funding": (principal + int(e["pool_owner_reserve_tos"]) + deploy) * NANOTOS,
+        "owner_funding": owner * NANOTOS,
         "operator_funding": int(e["operator_funding_tos"]) * NANOTOS,
         "deploy": deploy * NANOTOS,
         "second_unit": second * NANOTOS,

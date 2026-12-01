@@ -103,6 +103,37 @@ def test_the_second_unit_goes_out_after_election_one(external, phase):  # noqa: 
     assert len(b["chain"].sent) == sent
 
 
+def test_a_standby_gets_its_second_unit_only_once_elected(external, monkeypatch):  # noqa: F811
+    """The standby owner holds its second unit from onboarding. It goes to the pool
+    only when ConfigParam 34 holds the pool, and only if the pool still cannot fund a
+    seat's stake with it; the bootstrap wallet sends nothing (no fund-second-)."""
+    b = external
+    onboarded(b)
+    standby_set = Path(b["args"].ceremony) / elections.STANDBY_SET_FILE
+    standby_set.write_text(json.dumps([{"validator_id": pool_id(b)}]))
+    set_elector(b, past_members={pool_id(b): (10_000 * NANO, False)})
+    elected = {"now": False}
+    monkeypatch.setattr(elections, "pool_in_current_set", lambda ops, pool: elected["now"])
+    sent = len(b["chain"].sent)
+    with pytest.raises(lib.TestnetError, match="ConfigParam 34 does not hold"):
+        second(b)
+    assert len(b["chain"].sent) == sent
+    elected["now"] = True
+    b["chain"].account(b["owner"])["balance"] += E["standby_second_unit_tos"] * NANO
+    # The pool still holds its unstaked funding: with the second unit it could fund a
+    # seat's stake, so nothing moves.
+    with pytest.raises(lib.TestnetError, match="could fund a seat's stake"):
+        second(b)
+    assert len(b["chain"].sent) == sent
+    # Its first stake frozen in the Elector, the pool keeps a little; now it may.
+    b["chain"].account(b["pool"])["balance"] = 2 * NANO
+    second(b)
+    journal = b["ops"].journal
+    assert journal.record("fund-second-node-1") is None
+    assert journal.record("principal2-node-1")["state"] == "settled"
+    assert journal.record("principal2-node-1")["value"] == E["standby_second_unit_tos"] * NANO
+
+
 def test_the_second_unit_needs_the_first_principal(external):  # noqa: F811
     b = external
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
@@ -136,14 +167,52 @@ def test_participants_of_registered_seats_are_ok(external, capsys):  # noqa: F81
             "registered": True,
             "standby": False,
             "standby_above_its_stake": False,
+            "seat_below_its_stake": False,
         }
     ]
+    assert result["standby_not_staking"] == [] and result["standby_pools_over_cap"] == []
     assert result["election_id"] == ELECTION_1
 
 
+def test_a_seat_pool_staking_below_its_unit_is_flagged(external):  # noqa: F811
+    """A seat that stakes the standby amount would let a standby take its place."""
+    b = external
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {pool_id(b): 10_000 * NANO}})
+    result = participants(b)
+    assert result["status"] == "FLAG" and result["flagged"] == [b["pool"]]
+    assert result["participants"][0]["seat_below_its_stake"] is True
+
+
+def test_a_registered_standby_without_a_stake_is_listed(external):  # noqa: F811
+    """A standby that does not stake misses that election (reward criterion S6)."""
+    b = external
+    standby_set = Path(b["args"].ceremony) / elections.STANDBY_SET_FILE
+    standby_set.write_text(json.dumps([{"validator_id": pool_id(b)}]))
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    result = participants(b)
+    assert result["standby_not_staking"] == ["node-1"]
+
+
+def test_a_standby_pool_that_could_fund_a_seat_is_flagged(external, monkeypatch):  # noqa: F811
+    """Each unelected election returns about 0.18 TOS more than was staked; a standby
+    pool whose balance could fund a seat's stake must have the excess withdrawn."""
+    b = external
+    standby_set = Path(b["args"].ceremony) / elections.STANDBY_SET_FILE
+    standby_set.write_text(json.dumps([{"validator_id": pool_id(b)}]))
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {pool_id(b): 10_000 * NANO}})
+    seat = E["stake_tos"] * NANO
+    balances = {b["pool"]: seat + elections.POOL_STORAGE_NANOTOS - 1}
+    monkeypatch.setattr(b["ops"], "balance", lambda addr: balances[addr])
+    assert participants(b)["standby_pools_over_cap"] == []
+    balances[b["pool"]] += 1
+    result = participants(b)
+    assert result["status"] == "FLAG" and result["flagged"] == [b["pool"]]
+    assert result["standby_pools_over_cap"][0]["balance_nanotos"] == balances[b["pool"]]
+
+
 def test_a_standby_pool_staking_above_its_amount_is_flagged(external):  # noqa: F811
-    """A standby pool is registered; staking a seat's unit would let it compete with
-    the seats by submission time, so the registry check flags it."""
+    """A standby pool is registered; a stake above the standby amount is flagged
+    (and voids that operator's reward)."""
     b = external
     standby_set = Path(b["args"].ceremony) / elections.STANDBY_SET_FILE
     standby_set.write_text(json.dumps([{"validator_id": pool_id(b)}]))

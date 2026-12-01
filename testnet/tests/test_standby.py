@@ -96,10 +96,12 @@ def test_a_seat_that_does_not_stake_is_replaced_by_the_earliest_standby():
 def test_the_plan_funds_the_standby_pools_and_checks_the_rule():
     plan = lib.election_plan(PROFILE, external=20, standby=40)
     seats = lib.election_plan(PROFILE, external=20, standby=0)
+    # The owner receives the standby second unit with its funding and keeps it until
+    # the standby is elected: two bootstrap transfers per standby pool.
     owner = E["standby_pool_tos"] + E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]
-    per_pool = E["operator_funding_tos"] + owner + E["standby_second_unit_tos"]
-    per_pool += E["bootstrap_margin_tos_per_pool"]
-    fees = math.ceil((3 * (21 + 40) + 1) * E["bootstrap_transfer_fee_nanotos"] / NANO)
+    owner += E["standby_second_unit_tos"]
+    per_pool = E["operator_funding_tos"] + owner + E["bootstrap_margin_tos_per_pool"]
+    fees = math.ceil((3 * 21 + 2 * 40 + 1) * E["bootstrap_transfer_fee_nanotos"] / NANO)
     expected = (
         seats["bootstrap_wallet_tos"] - seats["bootstrap_transfer_fees_tos"] + 40 * per_pool + fees
     )
@@ -128,7 +130,9 @@ def test_the_standby_cap_boundary():
         ({"standby_stake_tos": 10_002}, "less than a seat's unit"),
         ({"standby_stake_tos": 9_999}, "below ConfigParam 17's min_stake"),
         ({"standby_second_unit_tos": 9_000}, "standby_second_unit_tos"),
-        ({"standby_pool_tos": 20_000}, "standby_pool_tos"),
+        ({"standby_pool_tos": 20_000}, "rank it with the seats"),
+        ({"standby_pool_tos": 10_003}, "rank it with the seats"),
+        ({"standby_pool_tos": 10_000}, "cannot fund the standby stake"),
         ({"max_standby": 300}, "registrations per election"),
     ],
 )
@@ -139,12 +143,35 @@ def test_the_standby_terms_are_checked(change, message):
         lib.election_plan(profile, external=20, standby=1)
 
 
+def test_a_standby_pool_cannot_fund_a_stake_that_ranks_with_the_seats():
+    """The Elector sorts on the raw stake and caps at max_stake only afterwards. The
+    pool keeps 1 TOS for storage, so 10,002 funds at most 10,001: never 10,002 or the
+    10,003 a reviewer tried, and 10,001 still loses to every seat."""
+    fundable = E["standby_pool_tos"] * NANO - lib.POOL_STORAGE_RESERVE_NANOTOS
+    assert E["standby_stake_tos"] * NANO <= fundable < E["stake_tos"] * NANO
+    assert fundable < 10_003 * NANO
+    surplus = lib.credit_surplus(PROFILE)
+    greedy = lib.elector_credit(fundable, surplus)
+    standby = [(f"standby-{i:02d}", greedy, 3 << 16) for i in range(40)]
+    # Even when every standby stakes all it can, and before any seat: no seat loses.
+    elected, _ = lib.simulate_election(standby + seat_members(20), limits())
+    assert not [m for m in elected if m["label"].startswith("standby-")]
+    # And with one seat absent, the earliest standby still takes only that place
+    # (k x k-th: 21 x 10,000.18 or more beats 20 x 10,002.18).
+    elected, _ = lib.simulate_election(seat_members(19) + standby, limits())
+    assert [m["label"] for m in elected][-1:] == ["standby-00"] and len(elected) == 21
+
+
 def test_standby_pools_are_funded_with_the_standby_amounts():
     seat = lib.pool_amounts(PROFILE, team=False)
     standby = lib.pool_amounts(PROFILE, team=False, standby=True)
     assert standby["stake"] == E["standby_stake_tos"] * NANO < seat["stake"]
     assert standby["second_unit"] == E["standby_second_unit_tos"] * NANO
     assert standby["principal"] == E["standby_pool_tos"] * NANO
+    # The owner holds the second unit from onboarding; it reaches the pool only
+    # once the standby is elected (second-unit).
+    owner = E["standby_pool_tos"] + E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]
+    assert standby["owner_funding"] == (owner + E["standby_second_unit_tos"]) * NANO
     with pytest.raises(lib.TestnetError, match="never a standby"):
         lib.pool_amounts(PROFILE, team=True, standby=True)
 
@@ -217,7 +244,9 @@ def test_seats_standby_and_overflow_at_the_cap(tmp_path):
     total = 20 + E["max_standby"] + 2
     for i in range(total):
         handle = f"op{i:03d}"
-        data, host_dir = make_application(tmp_path, handle, f"l{i:03d}", machine=f"m{i}")
+        data, host_dir = make_application(
+            tmp_path, handle, f"l{i:03d}", machine=f"m{i}", disk_gib=400
+        )
         (host_dir / "p.tar").write_bytes(data)
         received = f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00Z"
         assert (
@@ -237,7 +266,48 @@ def test_seats_standby_and_overflow_at_the_cap(tmp_path):
     kinds = sorted(p.name.split("-")[0] for p in (out / "notifications").iterdir())
     assert kinds.count("seat") == 20 and kinds.count("standby") == 40
     assert kinds.count("waiting") == 2
-    assert "STANDBY (40 of at most 40)" in (out / "selection.txt").read_text()
+    assert "STANDBY (40 of at most 40" in (out / "selection.txt").read_text()
+
+
+def test_standby_needs_the_archive_floor_from_the_application(tmp_path):
+    """160 to 319 GiB free: eligible for a seat, not for a standby seat; such an
+    applicant stays on the overflow list, in order, promotable into a seat."""
+    apps = tmp_path / "apps"
+    disks = [400] * 20 + [200, 400, 319, 320]
+    for i, disk in enumerate(disks):
+        data, host_dir = make_application(
+            tmp_path, f"op{i:03d}", f"l{i:03d}", machine=f"m{i}", disk_gib=disk
+        )
+        (host_dir / "p.tar").write_bytes(data)
+        received = f"2026-12-01T00:{i:02d}:00Z"
+        argv = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
+        assert coordinator.main(argv) == 0
+    out = tmp_path / "out"
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 0
+    seats = json.loads((out / "seats.json").read_text())
+    assert [s["name"] for s in seats["standby"]] == ["op021", "op023"]
+    assert [s["standby"] for s in seats["standby"]] == [1, 2]
+    overflow = seats["waiting_list"]
+    assert [(w["name"], w["position"], w["standby_eligible"]) for w in overflow] == [
+        ("op020", 1, False),
+        ("op022", 2, False),
+    ]
+    assert seats["standby_disk_floor_gib"] == 320
+
+
+def test_split_standby_caps_and_refills_in_order():
+    profile = json.loads(json.dumps(PROFILE))
+    profile["elections"]["max_standby"] = 1
+    qualified = [{"name": n, "position": i + 1} for i, n in enumerate("abc")]
+    out = coordinator.split_standby(qualified, {"a": "200", "b": "330", "c": "500"}, profile)
+    assert [s["name"] for s in out["standby"]] == ["b"]
+    assert [(w["name"], w["standby_eligible"]) for w in out["waiting_list"]] == [
+        ("a", False),
+        ("c", True),
+    ]
+    # An unreadable disk figure is never standby-eligible.
+    out = coordinator.split_standby(qualified[:1], {"a": "lots"}, profile)
+    assert out["standby"] == [] and out["waiting_list"][0]["standby_eligible"] is False
 
 
 def test_the_standby_notice_says_what_to_run_and_how_promotion_works():
@@ -306,6 +376,83 @@ def test_roster_gives_standby_seats_nodes_labels_and_owners(tmp_path, monkeypatc
     assert len({e["pool_owner"] for e in nodes.values()}) == 3
 
 
+def roster_world(tmp_path, monkeypatch):
+    owners = iter(f"-1:{i:064x}" for i in range(1, 50))
+
+    class FakeElections:
+        @staticmethod
+        def previous_wallets(args):
+            return []
+
+        @staticmethod
+        def ensure_pool_owner(args, node, global_id, previous):
+            return next(owners)
+
+    monkeypatch.setattr(coordinator, "elections_module", lambda: FakeElections)
+    (tmp_path / "seats.json").write_text(
+        json.dumps(
+            {
+                "seats": [{"seat": 1, "name": "a"}, {"seat": 2, "name": "b"}],
+                "standby": [{"standby": 1, "name": "c"}, {"standby": 2, "name": "d"}],
+                "waiting_list": [
+                    {"name": "e", "position": 1, "standby_eligible": False},
+                    {"name": "f", "position": 2, "standby_eligible": True},
+                    {"name": "g", "position": 3, "standby_eligible": True},
+                ],
+            }
+        )
+    )
+
+    def roster(vacate=(), promote=()):
+        args = argparse.Namespace(
+            profile=lib.PROFILE_PATH,
+            seats=tmp_path / "seats.json",
+            labels=None,
+            out=tmp_path / "roster.json",
+            ceremony=str(tmp_path / "ceremony"),
+            tos_root="unused",
+            fift="unused",
+            prefix="ext",
+            vacate=list(vacate),
+            promote=list(promote),
+            previous_ceremony=[],
+        )
+        coordinator.cmd_roster(args)
+        nodes = tb.load_roster(tmp_path / "roster.json")
+        return {n: (e["applicant"], e["status"]) for n, e in nodes.items()}
+
+    return roster
+
+
+def test_a_vacated_seat_goes_to_standby_one_and_overflow_refills_the_standby(tmp_path, monkeypatch):
+    roster = roster_world(tmp_path, monkeypatch)
+    roster()
+    # Only standby #1 may take the seat, and no overflow applicant before it.
+    with pytest.raises(lib.TestnetError, match="not standby #1"):
+        roster(vacate=["ext-02"], promote=["d"])
+    with pytest.raises(lib.TestnetError, match="before any overflow applicant"):
+        roster(vacate=["ext-02"], promote=["e"])
+    nodes = roster(vacate=["ext-02"], promote=["c"])
+    # c keeps its node and now holds a seat; its standby slot goes to f, the first
+    # standby-eligible overflow applicant (e has less than the archive floor).
+    assert nodes["sb-01"] == ("c", "seated")
+    assert nodes["sb-03"] == ("f", "standby")
+    assert "e" not in {a for a, _ in nodes.values()}
+    # A vacated standby slot is refilled the same way, in order.
+    nodes = roster(vacate=["sb-02"])
+    assert nodes["sb-02"] == ("d", "vacated") and nodes["sb-04"] == ("g", "standby")
+
+
+def test_overflow_may_take_a_seat_once_no_standby_is_left(tmp_path, monkeypatch):
+    roster = roster_world(tmp_path, monkeypatch)
+    roster()
+    roster(vacate=["sb-01", "sb-02"])  # f and g refill both slots
+    nodes = roster(vacate=["sb-03", "sb-04"])  # no eligible overflow left
+    assert sum(s == "standby" for _, s in nodes.values()) == 0
+    nodes = roster(vacate=["ext-01"], promote=["e"])
+    assert ("e", "seated") in nodes.values()
+
+
 # ---------------------------------------------------------------- the reward and its measurement
 
 
@@ -317,7 +464,20 @@ def test_the_reward_terms_reward_every_qualified_participant():
     rules = (REPO / "REWARD-ACCEPTANCE-20261205.md").read_text()
     assert "at most 20 rewards" not in rules
     section = rules.split("## 8. Standby seats", 1)[1]
-    for needed in ("S1", "S2", "S3", "S4", "S5", "85 %", "60 s", "standby-probe", "read-only"):
+    for needed in (
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S6",
+        "85 %",
+        "60 s",
+        "standby-probe",
+        "read-only",
+        "standby_not_staking",
+        "missed day",
+    ):
         assert needed in section, needed
     announcement = (REPO / "ANNOUNCEMENT-20261205.md").read_text()
     assert "At most 20 participants" not in announcement
@@ -441,6 +601,85 @@ def test_ssh_onboarding_enables_a_standby_pool_with_standby():
         elections.enable_elections_command("sb-01", "standby", seat, PROFILE)
     with pytest.raises(lib.TestnetError, match="below elections.stake_tos"):
         elections.enable_elections_command("ext-01", "external", standby, PROFILE)
+
+
+def test_a_ceremony_without_the_standby_set_is_refused(tmp_path):
+    """A missing standby-set.json would make every standby pool look like a seat."""
+    (tmp_path / "genesis-records.json").write_text(json.dumps([{"validator_id": "ab" * 32}]))
+    (tmp_path / "genesis-set.json").write_text("[]")
+    with pytest.raises(lib.TestnetError, match="standby-set.json is missing"):
+        elections.standby_validator_ids(tmp_path)
+    with pytest.raises(lib.TestnetError, match="standby-set.json is missing"):
+        elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32)
+    (tmp_path / "standby-set.json").write_text(json.dumps([{"validator_id": "ab" * 32}]))
+    assert elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32) == "standby"
+    (tmp_path / "standby-set.json").write_text("[]")
+    assert elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32) == "external"
+
+
+operator = load("testnet_operator_standby", "testnet-operator.py")
+
+
+class PoolReader:
+    def __init__(self, balance):
+        self.balance = balance
+
+    def account(self, pool):
+        return "active", self.balance
+
+
+POOL = "-1:" + "ab" * 32
+
+
+@pytest.mark.parametrize(
+    "standby, funded, message",
+    [
+        # A seat pool (pool_tos) onboarded with --standby, and the reverse.
+        (True, E["pool_tos"], "enough for a seat's stake"),
+        (False, E["standby_pool_tos"], "onboard it with --standby"),
+    ],
+)
+def test_operator_onboard_refuses_a_flag_that_disagrees_with_the_pool(standby, funded, message):
+    with pytest.raises(lib.TestnetError, match=message):
+        operator.check_standby_role(standby, POOL, PoolReader(funded * NANO), PROFILE)
+
+
+@pytest.mark.parametrize(
+    "standby, funded",
+    [
+        (True, E["standby_pool_tos"]),
+        (False, E["pool_tos"]),
+        # After the first stake the funding no longer tells; the stake amounts do
+        # (participants flags a mismatch).
+        (True, 2),
+        (False, 2),
+    ],
+)
+def test_operator_onboard_accepts_a_flag_that_matches_the_pool(standby, funded):
+    operator.check_standby_role(standby, POOL, PoolReader(funded * NANO), PROFILE)
+
+
+def test_operator_onboard_checks_the_role_before_any_change():
+    import inspect
+
+    source = inspect.getsource(operator.onboard_host)
+    assert source.index("check_standby_role(") < source.index("init-operator.sh")
+
+
+def test_enable_elections_needs_the_standby_lite_server_for_standby():
+    text = (SCRIPTS / "enable-elections.sh").read_text()
+    assert "console-client/liteserver.pub" in text
+    assert text.index('[ -f "$STANDBY_LITESERVER" ]') < text.index("stake-policy")
+
+
+def test_the_standby_drop_in_is_replaced_only_by_its_named_hash():
+    text = (SCRIPTS / "install-node.sh").read_text()
+    body = text.split("install_standby() {", 1)[1].split("\n}\n", 1)[0]
+    assert '[ "$REPLACE_STANDBY" != "$have" ]' in body
+    assert "--replace-standby-drop-in $have" in body
+    assert ".replaced-" in body  # the old drop-in is kept, never deleted
+    for doc in ("OPERATOR.md", "CEREMONY.md"):
+        assert "--replace-standby-drop-in" in (REPO / doc).read_text(), doc
 
 
 def test_ssh_onboarding_checks_the_election_command_before_moving_value():

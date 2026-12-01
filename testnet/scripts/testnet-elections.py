@@ -1953,10 +1953,15 @@ def registered_validator_ids(ceremony: Path) -> set[str]:
 
 
 def standby_validator_ids(ceremony: Path) -> set[str]:
-    """The registered standby pools (standby-set.json, written by the manifest; a
-    ceremony without the file has none)."""
+    """The registered standby pools (standby-set.json, which the manifest always
+    writes, empty when there are none). Refuses a ceremony without the file: a
+    missing file would make every standby pool look like a seat."""
     if not (Path(ceremony) / STANDBY_SET_FILE).is_file():
-        return set()
+        raise lib.TestnetError(
+            f"{STANDBY_SET_FILE} is missing from the ceremony directory: the manifest "
+            "writes it (an empty list when there are no standby seats), and without it a "
+            "standby pool would be treated as a seat"
+        )
     return _validator_ids(ceremony, STANDBY_SET_FILE)
 
 
@@ -2604,27 +2609,41 @@ def second_unit(
     second = amounts["second_unit"]
     operations.check_network()
     require(f"principal-{name}")
-    if not settled(f"{SECOND_FUND_STEP}-{name}"):
-        state = elector_state(operations)
-        if not first_election_final(state):
+    standby = role == "standby"
+    if standby:
+        # A standby owner already holds its second unit (onboarding funded it). It goes
+        # to the pool only once the standby is elected, so a standby pool never holds
+        # enough for a seat's stake while the seats are full.
+        if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}") and not pool_in_current_set(
+            operations, pool
+        ):
             raise lib.TestnetError(
-                "election 1's result is not final yet (the Elector's open election is not "
-                "finished and no past election is recorded): the second unit is funded only "
-                "after it, so no owner can field a second pool in election 1"
+                f"{name} is a standby pool that ConfigParam 34 does not hold: a standby gets "
+                "its second unit only once it is elected"
             )
-    fund_from_bootstrap(
-        args,
-        operations,
-        global_id,
-        steps,
-        f"{SECOND_FUND_STEP}-{name}",
-        owner,
-        second,
-        f"pool-owner-{name}",
-    )
+    else:
+        if not settled(f"{SECOND_FUND_STEP}-{name}"):
+            state = elector_state(operations)
+            if not first_election_final(state):
+                raise lib.TestnetError(
+                    "election 1's result is not final yet (the Elector's open election is not "
+                    "finished and no past election is recorded): the second unit is funded "
+                    "only after it, so no owner can field a second pool in election 1"
+                )
+        fund_from_bootstrap(
+            args,
+            operations,
+            global_id,
+            steps,
+            f"{SECOND_FUND_STEP}-{name}",
+            owner,
+            second,
+            f"pool-owner-{name}",
+        )
 
     def prerequisites() -> None:
-        require(f"{SECOND_FUND_STEP}-{name}")
+        if not standby:
+            require(f"{SECOND_FUND_STEP}-{name}")
         verify_pool_both(operations, args.tos_root, pool, owner, operator)
         balance = operations.balance(owner)
         if balance < second + ops.FEE_ALLOWANCE_NANOTOS // 10:
@@ -2632,6 +2651,18 @@ def second_unit(
                 f"the pool owner holds {balance / NANO:.9f} TOS, less than the second unit "
                 "and its fee"
             )
+        if standby:
+            # The elected standby's first stake is frozen in the Elector; with the
+            # second unit the pool must still be unable to fund a seat's stake, so
+            # the two units alternate and neither can rank with the seats.
+            seat_stake = int(profile["elections"]["stake_tos"]) * NANO
+            pool_balance = operations.balance(pool)
+            if pool_balance + second - POOL_STORAGE_NANOTOS >= seat_stake:
+                raise lib.TestnetError(
+                    f"the standby pool holds {pool_balance / NANO:.9f} TOS: with the second "
+                    "unit it could fund a seat's stake; withdraw the excess with the owner "
+                    "(withdraw) or wait until its frozen stake is not returned to it"
+                )
 
     if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
         step(f"the pool owner sends the second unit, {second // NANO} TOS, to the pool")
@@ -2657,10 +2688,22 @@ def second_unit(
     return result
 
 
+def pool_in_current_set(operations: ops.Operations, pool: str) -> bool:
+    """Whether ConfigParam 34 (the current validator set) holds `pool`, on both nodes."""
+    shared = network_check()
+    account = pool.split(":")[1].lower()
+
+    def read(node):
+        decoded = shared.decode_set(operations.config_cell(node, 34))
+        return account in {str(v["id"]).lower() for v in decoded["validators"]}
+
+    return operations.both(read)
+
+
 def standby_stake_ceiling(profile: dict) -> int:
-    """The largest stake a standby pool may hold in an election, in nanotos: halfway
-    between a standby stake and a seat's unit as the Elector credits them. A standby
-    pool above it competes with the seats by submission time."""
+    """The boundary between a standby stake and a seat's stake, in nanotos: halfway
+    between them as the Elector credits them. A standby pool above it, or a seat pool
+    below it, is not staking the amount of its kind."""
     e = profile["elections"]
     surplus = lib.credit_surplus(profile)
     standby = lib.elector_credit(int(e["standby_stake_tos"]) * NANO, surplus)
@@ -2671,11 +2714,16 @@ def standby_stake_ceiling(profile: dict) -> int:
 def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
     """Every participant of the open election against the seat registry
     (genesis-records.json: the team pool, every seated external pool and every
-    standby pool). Also flags a standby pool (standby-set.json) that stakes above
-    the standby amount: it would compete with the seats by submission time."""
+    standby pool). Flags a pool that is not registered, a standby pool
+    (standby-set.json) that stakes above the standby amount or whose balance could
+    fund a seat's stake (withdraw the excess with the owner), and a seat pool that
+    stakes below a seat's unit. Lists every registered standby pool with no stake in
+    this election (a missed election for the standby reward criterion S6)."""
     registered = registered_validator_ids(Path(args.ceremony))
     standby = standby_validator_ids(Path(args.ceremony))
-    ceiling = standby_stake_ceiling(lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH)))
+    profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
+    ceiling = standby_stake_ceiling(profile)
+    seat_stake = int(profile["elections"]["stake_tos"]) * NANO
     pools = read_pools(Path(args.ceremony))
     names = {str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in pools.items()}
     state = elector_state(operations)
@@ -2692,17 +2740,35 @@ def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
                 "registered": account in registered,
                 "standby": account in standby,
                 "standby_above_its_stake": account in standby and stake > ceiling,
+                "seat_below_its_stake": account in registered
+                and account not in standby
+                and stake <= ceiling,
             }
         )
-    flagged = [r["pool"] for r in rows if not r["registered"] or r["standby_above_its_stake"]]
+    # A standby pool must never be able to fund a seat's stake: the Elector sorts on
+    # the raw stake. Each unelected election returns 0.18 TOS more than it staked.
+    over_cap = []
+    for account in sorted(standby):
+        pool = f"-1:{account}"
+        balance = operations.balance(pool)
+        if balance - POOL_STORAGE_NANOTOS >= seat_stake:
+            over_cap.append({"pool": pool, "name": names.get(account), "balance_nanotos": balance})
+    flagged = [
+        r["pool"]
+        for r in rows
+        if not r["registered"] or r["standby_above_its_stake"] or r["seat_below_its_stake"]
+    ] + [entry["pool"] for entry in over_cap]
+    staking = set(election["participants"])
     result = {
         "election_id": election["election_id"],
         "elect_close": election["elect_close"],
         "finished": election["finished"],
         "participants": rows,
         "registered_not_participating": sorted(
-            names.get(i) or f"-1:{i}" for i in registered - set(election["participants"])
+            names.get(i) or f"-1:{i}" for i in registered - staking
         ),
+        "standby_not_staking": sorted(names.get(i) or f"-1:{i}" for i in standby - staking),
+        "standby_pools_over_cap": over_cap,
         "flagged": flagged,
         "status": "FLAG" if flagged else "OK",
     }

@@ -55,6 +55,25 @@ If a command refuses or a transaction times out, retain the error and
 coordinate read-only diagnosis before retrying. See [custody and operation
 rules](../AGENTS.md#hard-safety-rules).
 
+### Node types
+
+tos-ops supports three node types; a standby seat combines all three on one
+host. Ports, retention and floors follow `network/profile.json` (`ports`,
+`retention`, `host_requirements.roles`).
+
+| Node type | What it is | Commands | Public ports | Retention | Free disk |
+|---|---|---|---|---|---|
+| Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `testnet-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
+| Lite server | a full node serving a lite server on TCP 30003 on every address (`testnet-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
+| Archive node | a lite server node that holds the archive of the whole 14-day test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test at N = 21) |
+| Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `testnet-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
+
+The console (TCP 30002) is never public on any node type. The public RPC role
+([section 10](#10-run-the-public-rpc-role)) is a lite server node with the
+wallet index and `tos-rpc` beside it. A lite server node with only the 160 GiB
+full node floor serves the archive while its disk lasts; one that must hold
+the whole test needs the archive floor.
+
 ## 1. Agree the network and responsibilities
 
 **Prerequisites:** the coordinator supplies the full 40-character tos commit,
@@ -261,7 +280,7 @@ production capacity guarantee. See [profile](network/profile.json) and
 4. Open provider **and host** ingress UDP 30001/31001 for a validator. RPC 8081 and
    exporter 9100 listen on loopback; the console 30002 listens on every address, so
    the host firewall must not admit it (preflight's `ufw` check refuses an allow rule). DHT uses 30300/udp; lite 30003/tcp
-   belongs to a separate full node, not this validator. Verify the actual bindings:
+   belongs to a full node, or to a standby seat's validator ([node types](#node-types)), never to a seat's validator. Verify the actual bindings:
 
    ```bash
    sudo ss -lntup
@@ -426,7 +445,7 @@ results.
 Owner ruling 2026-12-01: every participating validator is rewarded. Applicants
 after the 20 validator seats get a **standby seat** (up to 40). A standby host
 runs exactly the same validator (same build, `prepare`, operator wallet, bundle
-and onboarding), with three differences:
+and onboarding), with these differences:
 
 1. **Archive node with a public lite server.** It keeps the archive of the whole
    test (`archive_ttl` 30 days instead of 1) and serves a lite server on
@@ -447,17 +466,36 @@ and onboarding), with three differences:
    ...` (it adds the lite server and the archive retention as the drop-in
    `60-standby.conf`) and `testnet-operator.py onboard --standby` (it checks the
    standby stake, enables elections with `--standby` and adds the lite server's
-   public key to the summary you send).
+   public key to the summary you send). `onboard` refuses, before it changes
+   anything, a `--standby` that disagrees with your pool: the coordinator funds
+   a seat pool with more than a seat's stake and a standby pool with less.
+   After a change of the validator unit template the drop-in no longer
+   matches, and `activate --standby` refuses it and prints its SHA-256: stop the
+   unit and rerun `activate --role validator --standby ...
+   --replace-standby-drop-in <that SHA-256>` (the old drop-in is kept beside it
+   as `.replaced-<UTC>`); nothing replaces it silently.
 3. **Stake and how you enter the set.** The standby pool stakes **10,000 TOS**
    (`elections.standby_stake_tos`); a seat's pool stakes 10,002. The Elector
    takes stakes by size, then the earliest among equal ones, up to 21
    validators. While every seat stakes, no standby stake is chosen; when a
    seat does not stake, the earliest standby stake takes the free place, and
-   it validates with the same weight as everyone else. Do not raise your
-   pool's stake: the coordinator's registry check flags a standby pool above
-   the standby amount. An elected standby keeps the archive retention and the
-   lite server; nothing is reinstalled or restarted, and its disk floor
-   already holds the whole test.
+   it validates with the same weight as everyone else. Your pool holds
+   10,002 TOS and keeps 1 TOS for storage, so it can never stake a seat's
+   amount. Stake in every election (the election task does this): a standby
+   that is not elected must have a stake in every election, or that day is
+   missed for the reward (reward rules §8, S6). Do not send TOS to your pool:
+   the coordinator's `participants` check flags a standby stake above the
+   standby amount and a pool that could fund a seat's stake, and an operator's
+   own top-up voids that operator's reward. Once elected, the coordinator sends
+   your pool its second unit for the overlapping election. An elected standby
+   keeps the archive retention and the lite server; nothing is reinstalled or
+   restarted, and its disk floor already holds the whole test.
+4. **A vacated seat goes to standby #1.** Until 2026-12-03 12:00 UTC a seat
+   that is vacated goes to the first standby in order, who keeps the node name,
+   label and pool owner and onboards as a seat (without `--standby`; the host
+   keeps its lite server and archive). The freed standby slot goes to the next
+   applicant on the overflow list whose application stated at least 320 GiB
+   free.
 
 The coordinator measures a standby seat that is not elected through its public
 lite server, read-only (`testnet-coordinator.py standby-probe`), at the same
