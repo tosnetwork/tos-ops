@@ -1160,6 +1160,58 @@ def test_intake_cli_writes_the_tables_replies_and_intake_json(code, tmp_path):
     assert "| ext-02 | failed |" in (out / "status.md").read_text()
     assert json.loads((out / "accepted" / "ext-01.json").read_text())["operator"] == "label-ext-01"
     assert coordinator.read_intake(out / "intake.json")["external_validators"] == 1
+    assert_owner_only(out)
+
+
+def assert_owner_only(out: Path) -> None:
+    """Every directory 0700 and every file 0600 under `out`, `out` included."""
+    entries = [out, *out.rglob("*")]
+    assert len(entries) > 1
+    for path in entries:
+        mode = path.stat().st_mode & 0o777
+        assert mode == (0o700 if path.is_dir() else 0o600), f"{path}: {oct(mode)}"
+
+
+@pytest.fixture
+def permissive_umask():
+    """The outputs must be private even when the umask would make them readable."""
+    old = os.umask(0o022)
+    yield
+    os.umask(old)
+
+
+def test_intake_apply_outputs_are_owner_only(tmp_path, permissive_umask):
+    apps = tmp_path / "apps"
+    for i, handle in enumerate(("ann", "bob")):
+        data, host_dir = make_application(tmp_path, handle, handle, machine=handle)
+        (host_dir / "p.tar").write_bytes(data)
+        args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
+        assert coordinator.main(args + ["--received", f"2026-12-01T0{i}:00:00Z"]) == 0
+    assert_owner_only(apps)
+    out = tmp_path / "out"
+    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    assert (out / "applicants.csv").is_file() and (out / "notifications").is_dir()
+    assert len(list((out / "notifications").iterdir())) == 2
+    assert_owner_only(out)
+
+
+def test_intake_outputs_are_owner_only(code, tmp_path, permissive_umask):
+    test_intake_cli_writes_the_tables_replies_and_intake_json(code, tmp_path)
+
+
+def test_packages_are_owner_only_even_when_written_before(tmp_path, permissive_umask):
+    out = tmp_path / "tos-apply"
+    out.mkdir()
+    operator.write_bundle(out, "apply-x.tar", b"x")
+    assert (out / "apply-x.tar").stat().st_mode & 0o777 == 0o600
+    # A package an earlier version left 0644 is tightened when written again.
+    (out / "apply-x.tar").chmod(0o644)
+    operator.write_bundle(out, "apply-x.tar", b"x")
+    assert (out / "apply-x.tar").stat().st_mode & 0o777 == 0o600
+    host = tmp_path / "host"
+    host.mkdir()
+    run_apply(host)
+    assert (host / "apply-node-one.tar").stat().st_mode & 0o777 == 0o600
 
 
 def test_plan_takes_e_from_the_intake(tmp_path, capsys):

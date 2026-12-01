@@ -191,6 +191,7 @@ import csv
 import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -412,6 +413,28 @@ MAX_RECEIVED_BYTES = tb.MAX_BUNDLE_BYTES
 PROVISIONED_RAM_GB = 12
 
 
+# Everything intake-apply and intake write holds applicants' or operators' data
+# (handles, answers, hardware, replies, records): owner-only, whatever the umask.
+PRIVATE_FILE_MODE = 0o600
+
+
+def private_out(path: Path) -> Path:
+    """A new, empty output directory only its owner can enter (0700)."""
+    return lib.empty_dir(Path(path))
+
+
+def private_subdir(parent: Path, name: str) -> Path:
+    return lib.private_dir(Path(parent) / name)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    lib.write_new(path, data, PRIVATE_FILE_MODE)
+
+
+def write_private_json(path: Path, value) -> None:
+    lib.write_new_json(path, value, PRIVATE_FILE_MODE)
+
+
 def read_received(path: Path) -> bytes:
     """A received file, refused by size before it is read."""
     if path.stat().st_size > MAX_RECEIVED_BYTES:
@@ -545,16 +568,17 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     # One deadline for both paths: seat-selection.py's own default, passed explicitly.
     deadline = selection.parse_time(args.deadline or selection.DEFAULT_DEADLINE, "--deadline")
     rows, unavailable, info, matches = application_rows(entries, deadline, selection.parse_time)
-    out = lib.empty_dir(args.out)
-    lib.write_new(out / "refused.txt", "".join(f"{r}\n" for r in refused).encode(), 0o600)
+    out = private_out(args.out)
+    write_private(out / "refused.txt", "".join(f"{r}\n" for r in refused).encode())
     lines = [f"same host fingerprint: {', '.join(m)}" for m in matches]
-    lib.write_new(out / "host-matches.txt", "".join(f"{x}\n" for x in lines).encode(), 0o600)
+    write_private(out / "host-matches.txt", "".join(f"{x}\n" for x in lines).encode())
     for line in lines:
         print(f"{line} (decide yourself whether they are one operator; never tell them)")
-    with open(out / "applicants.csv", "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=selection.COLUMNS)
-        writer.writeheader()
-        writer.writerows(rows)
+    table_text = io.StringIO(newline="")
+    writer = csv.DictWriter(table_text, fieldnames=selection.COLUMNS)
+    writer.writeheader()
+    writer.writerows(rows)
+    write_private(out / "applicants.csv", table_text.getvalue().encode())
     try:
         # read_applicants refuses an empty table; with no row left to judge (every
         # applicant unavailable, every package refused, or none filed) the selection
@@ -567,11 +591,11 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     result["applicants"] += len(unavailable)
     result["host_fingerprint_matches"] = matches
     result["refused_packages"] = refused
-    lib.write_new_json(out / "seats.json", result, 0o600)
-    lib.write_new(out / "selection.txt", (selection.render(result) + "\n").encode(), 0o600)
+    write_private_json(out / "seats.json", result)
+    write_private(out / "selection.txt", (selection.render(result) + "\n").encode())
     print(selection.render(result))
     labels = {name: e["label"] for name, e in info.items()}
-    lib.write_new_json(out / "labels.json", labels, 0o600)
+    write_private_json(out / "labels.json", labels)
     nodes = {}
     if args.ceremony:
         nodes = cmd_roster(
@@ -589,8 +613,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
                 previous_ceremony=args.previous_ceremony,
             )
         )
-    notices = out / "notifications"
-    notices.mkdir()
+    notices = private_subdir(out, "notifications")
     by_applicant = {e["applicant"]: (n, e) for n, e in nodes.items()}
 
     def handle(name: str) -> str:
@@ -608,14 +631,11 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
             entry.get("pool_owner", "<pool owner address>"),
             args.coordinator,
         )
-        lib.write_new(
-            notices / f"seat-{ta.file_name(handle(seat['name']))}.txt", text.encode(), 0o600
-        )
+        write_private(notices / f"seat-{ta.file_name(handle(seat['name']))}.txt", text.encode())
     for waiting in result["waiting_list"]:
         text = ta.waiting_notice(dict(waiting, name=handle(waiting["name"])), args.coordinator)
-        lib.write_new(
-            notices / f"waiting-{ta.file_name(handle(waiting['name']))}.txt", text.encode(), 0o600
-        )
+        name = f"waiting-{ta.file_name(handle(waiting['name']))}.txt"
+        write_private(notices / name, text.encode())
     # The judged application first, so a handle is told its own reasons, not "same operator".
     for applicant in sorted(result["ineligible"], key=lambda a: bool(a.get("duplicate"))):
         who = handle(applicant["name"])
@@ -623,7 +643,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
             continue
         notified.add(who.lower())
         text = ta.ineligible_notice(dict(applicant, name=who), args.coordinator)
-        lib.write_new(notices / f"not-eligible-{ta.file_name(who)}.txt", text.encode(), 0o600)
+        write_private(notices / f"not-eligible-{ta.file_name(who)}.txt", text.encode())
     print(
         f"wrote {out}: applicants.csv, seats.json, selection.txt, labels.json, refused.txt, "
         f"host-matches.txt{', roster.json' if nodes else ''} and notifications/ (personal data: "
@@ -684,17 +704,17 @@ def cmd_intake(args: argparse.Namespace) -> int:
         final_expect,
         accepted_before,
     )
-    out = lib.empty_dir(args.out)
-    (out / "replies").mkdir()
+    out = private_out(args.out)
+    replies = private_subdir(out, "replies")
     accepted = []
     if not args.final:
-        (out / "accepted").mkdir()
+        private_subdir(out, "accepted")
     for row in result["rows"]:
         if row["reply"]:
-            lib.write_new(out / "replies" / f"{row['node']}.txt", row["reply"].encode())
+            write_private(replies / f"{row['node']}.txt", row["reply"].encode())
         if row["status"] == "accepted" and not args.final:
             facts = row["facts"]
-            lib.write_new_json(out / "accepted" / f"{row['node']}.json", facts["record"])
+            write_private_json(out / "accepted" / f"{row['node']}.json", facts["record"])
             accepted.append(
                 {
                     "node": row["node"],
@@ -710,8 +730,8 @@ def cmd_intake(args: argparse.Namespace) -> int:
         "kind": result["kind"],
         "rows": [{k: v for k, v in r.items() if k != "facts"} for r in result["rows"]],
     }
-    lib.write_new_json(out / "status.json", status)
-    lib.write_new(out / "status.md", tb.status_markdown(result).encode())
+    write_private_json(out / "status.json", status)
+    write_private(out / "status.md", tb.status_markdown(result).encode())
     if not args.final:
         intake = {
             "format": tb.INTAKE_FORMAT,
@@ -721,7 +741,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
             "external_validators": len(accepted),
             "accepted": accepted,
         }
-        lib.write_new_json(out / "intake.json", intake)
+        write_private_json(out / "intake.json", intake)
         if args.register:
             register_pools(args, profile, accepted)
     print(tb.status_markdown(result), end="")

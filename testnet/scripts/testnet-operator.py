@@ -764,19 +764,39 @@ def ops_checkout(path: Path) -> Path | None:
     return None
 
 
+# A package holds your answers and host facts: owner-only.
+PACKAGE_MODE = 0o600
+
+
+def owner_only(path: Path, out_dir: Path) -> None:
+    """0600, owned by whoever owns the output directory.
+
+    `apply` and `bundle` run as root (sudo); a package written into the operator's
+    own directory (~/tos-apply) is handed to that directory's owner, so they can
+    inspect and send it without sudo while nobody else can read it.
+    """
+    os.chmod(path, PACKAGE_MODE)
+    owner = Path(out_dir).stat()
+    if os.geteuid() == 0 and (owner.st_uid, owner.st_gid) != (0, 0):
+        os.chown(path, owner.st_uid, owner.st_gid)
+
+
 def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
-    """Write the bundle atomically; the same inputs always give the same bytes."""
+    """Write the package atomically, owner-only; the same inputs give the same bytes."""
     out_dir = check_out_dir(out_dir)
     target = out_dir / filename
     digest = hashlib.sha256(data).hexdigest()
     if target.is_symlink():
         raise lib.TestnetError(f"{target} is a symlink")
     if target.is_file() and target.read_bytes() == data:
+        # Also tightens a package an earlier tool version left readable to others.
+        owner_only(target, out_dir)
         return digest
     tmp = out_dir / f".{filename}.{os.getpid()}.tmp"
     if tmp.exists() or tmp.is_symlink():
         tmp.unlink()
-    lib.write_new(tmp, data, 0o644)
+    lib.write_new(tmp, data, PACKAGE_MODE)
+    owner_only(tmp, out_dir)
     os.replace(tmp, target)
     return digest
 
