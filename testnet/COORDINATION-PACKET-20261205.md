@@ -166,7 +166,7 @@ Before December 5 you contact the coordinator three times, each with one message
 | # | Step | Guide | Deadline |
 | --- | --- | --- | --- |
 | 0 | Send the application package (`testnet-operator.py apply`) | [APPLY.md](APPLY.md) | Dec 1 23:59 |
-| 1 | Confirm the seat with one line (`I confirm seat <node>`) and your availability for T and the first election window | Section 4 | Dec 2 18:00 |
+| 1 | Confirm the seat with one line (`I confirm seat <node> and that I operate no other seat in this test`) and your availability for T and the first election window | Section 4 | Dec 2 18:00 |
 | 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Before the bundle |
 | 3 | Install the tos-ops bundle at the preparation revision; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Before the bundle |
 | 4 | Build the pinned `tos` commit and `tosctl`, `install-node.sh prepare`, operator wallet (`init-operator.sh --wallet-only`); keep `/var/lib/tos-build` until the coordinator accepts the bundle | [OPERATOR.md §3–§4](OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Before the bundle |
@@ -240,8 +240,14 @@ the network halts. If they come back before the term ends it may resume;
 otherwise it is restarted from a new genesis. Please keep your node up
 and tell us before any planned downtime.
 
-Please reply by 2026-12-02 18:00 UTC (12-03 03:00 JST) with one line, "I confirm
-seat <node name>", to confirm that you will take the seat and that you can be
+One person or organization may hold only one seat under
+VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
+are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
+
+Please reply by 2026-12-02 18:00 UTC (12-03 03:00 JST) with one line,
+"I confirm seat <node> and that I operate no other seat in this test",
+to confirm that you will take the seat and that you can be
 reachable at genesis, <T in UTC>, and during the first election window,
 <T + 12 h> to <T + 22 h> UTC. If you do not confirm by then, the seat goes to
 the first standby seat in order.
@@ -268,6 +274,9 @@ The reward conditions are in the Validator Reward Terms and the reward acceptanc
 rules on the main branch of tosnetwork/tos-ops. A seat does not by itself qualify
 you for the reward.
 ```
+
+The generated standby notice requests the same one-seat declaration, using the
+standby node name.
 
 ### 4.2 Waiting list (the overflow list)
 
