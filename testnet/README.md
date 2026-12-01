@@ -905,3 +905,50 @@ journal and summary hashes bind the calculation. It does not independently rerun
 cryptography, authorize spending, close a financial fence, judge resource leaks,
 or establish a 72-hour or full-workload acceptance result. Disk-backed indexing
 retains the existing journal/query bounds and a 20 GiB free-space reserve.
+
+
+### Publishing public validator availability
+
+`signer-tally.py publish` is an offline projection of the existing judged ledger,
+sample schedule, excuses, seat journals and standby probes. It does not collect,
+verify or backfill samples. Run it after tallying and refresh at least every four
+hours, including when the newest sample remains PENDING. Future sample slots are
+not assessed. The public page refuses publications older than six hours.
+
+```bash
+python3 testnet/scripts/signer-tally.py publish \
+  --ledger <ledger.jsonl> --roster <tally-roster.json> \
+  --ceremony <ceremony-directory> --genesis-config <global.config.json> \
+  --from 2026-12-06T00:00:00Z --to 2026-12-19T00:00:00Z \
+  --standby-probes <standby-probes.jsonl> --excuses <excuses.json> \
+  --out <public-directory>/validators-uptime.v1.json
+```
+
+Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
+actual end time approved by the coordinator. The roster uses the same
+`tos-signer-tally-roster/1` format as `summary`: `validators` entries with `name`
+and `pool`, covering every team node, seat and standby (a roster that omits a
+ledger validator is refused). An optional `operator_label` must be a machine alias (`ext-01`,
+`sb-03`, `node-1`, `team-1`, optionally prefixed `operator-`); absent labels use
+the node name. Real operator names, organization names and contact handles are
+not accepted as public labels. Do not pass an application package as the roster.
+
+The ceremony supplies `standby-set.json`, `genesis-set.json`, and, when present,
+`promotions.jsonl` and `vacancies.jsonl`. Only complete events are public; intent
+or cancelled events are not evidence of promotion. After vacancy, later samples
+remain visible but are not assessed. Before a promoted standby's first term,
+its probes still count; then the signing rule takes over. Non-election counts
+as missed for seats. X1–X6 decisions are reused from `summary`; excuse prose and
+private evidence references never leave the coordinator.
+
+A scheduled standby probe maps only to its flagged four-hour slot, within the
+first 30 minutes. It is not reused for a handover sample. A missing handover
+probe therefore stays PENDING. Duplicate probes for a slot refuse publication;
+resolve duplicate input offline rather than silently choosing a favourable one.
+
+The closed JSON Schema is [validators-uptime.v1.schema.json](scripts/validators-uptime.v1.schema.json).
+The serializer constructs only public fields and validates them before atomic
+replacement. It never copies RPC endpoints, host addresses, applicant details,
+excuse reasons or file paths. Copy only this JSON to the explorer's public data
+location, never the ceremony or ledger. Serve it without caching; publication
+is a coordinator projection, not chain authority or a reward decision.

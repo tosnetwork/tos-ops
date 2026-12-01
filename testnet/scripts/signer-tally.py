@@ -13,6 +13,10 @@ certificates in each uptime sample, and the per-validator uptime summary.
   signer-tally.py summary  --ledger FILE [--from TIME --to TIME [--handover UNIXTIME ...]]
                            [--excuses FILE] [--roster FILE] [--threshold-percent 85]
 
+  signer-tally.py publish --ledger FILE --roster FILE --ceremony DIR
+                           --genesis-config FILE --from TIME --to TIME
+                           [--standby-probes FILE] [--excuses FILE] --out FILE
+
 TIME is a unix time or an ISO 8601 UTC time (2026-12-06T00:00:00Z).
 
 schedule prints the samples of testnet/REWARD-ACCEPTANCE-20261205.md section
@@ -1025,8 +1029,36 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
     m.add_argument("--excuses", type=Path)
     m.add_argument("--roster", type=Path)
     m.add_argument("--threshold-percent", type=int, default=DEFAULT_THRESHOLD)
+    p = sub.add_parser("publish", help="write the privacy-filtered public uptime projection")
+    p.add_argument("--ledger", type=Path, required=True)
+    p.add_argument("--roster", type=Path, required=True)
+    p.add_argument("--ceremony", type=Path, required=True)
+    p.add_argument("--genesis-config", type=Path, required=True)
+    p.add_argument("--global-id", type=int)
+    p.add_argument("--standby-probes", type=Path)
+    p.add_argument("--excuses", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    add_schedule_args(p, True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "publish":
+            import uptime_publish as public
+
+            report = public.project(
+                __import__("types").SimpleNamespace(**globals()),
+                read_ledger(args.ledger),
+                schedule(args.from_, args.to, args.handover or []),
+                load_json(args.roster, ROSTER_SCHEMA),
+                load_json(args.excuses, EXCUSES_SCHEMA) if args.excuses else None,
+                args.ceremony,
+                public.jsonl(args.standby_probes) if args.standby_probes else [],
+                ch.zero_state(json.loads(args.genesis_config.read_text())),
+                default_global_id(args),
+                int(time.time()),
+            )
+            public.write_public(args.out, report)
+            print(json.dumps({"ok": True, "published": str(args.out)}))
+            return 0
         if args.command == "schedule":
             print(json.dumps(schedule(args.from_, args.to, args.handover or []), indent=1))
             return 0

@@ -1,0 +1,210 @@
+{
+  "generated_at": 1796544000,
+  "network": {
+    "global_id": 2,
+    "zero_state": {
+      "file_hash": "u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7s=",
+      "root_hash": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=",
+      "seqno": "0",
+      "shard": "-9223372036854775808",
+      "workchain": "-1"
+    }
+  },
+  "samples": [
+    {
+      "id": "handover-20261206T000000Z",
+      "kind": "handover",
+      "start": 1796515200,
+      "status": "judged"
+    },
+    {
+      "id": "scheduled-20261206T000000Z",
+      "kind": "scheduled",
+      "start": 1796515200,
+      "status": "judged"
+    },
+    {
+      "id": "scheduled-20261206T040000Z",
+      "kind": "scheduled",
+      "start": 1796529600,
+      "status": "PENDING"
+    },
+    {
+      "id": "scheduled-20261206T080000Z",
+      "kind": "scheduled",
+      "start": 1796544000,
+      "status": "PENDING"
+    }
+  ],
+  "threshold_percent": 85,
+  "validators": [
+    {
+      "adnl_ids": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "events": [],
+      "key_ids": [
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ],
+      "node": "ext-01",
+      "operator_label": "ext-01",
+      "pool": "-1:1111111111111111111111111111111111111111111111111111111111111111",
+      "role": "seat",
+      "samples": [
+        {
+          "assessed": true,
+          "elected": true,
+          "exception": null,
+          "probe": null,
+          "sample_id": "handover-20261206T000000Z",
+          "state": "signed"
+        },
+        {
+          "assessed": true,
+          "elected": true,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T000000Z",
+          "state": "signed"
+        },
+        {
+          "assessed": true,
+          "elected": null,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T040000Z",
+          "state": "pending"
+        },
+        {
+          "assessed": true,
+          "elected": null,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T080000Z",
+          "state": "pending"
+        }
+      ],
+      "uptime": {
+        "assessed": 4,
+        "excused": 0,
+        "missed": 0,
+        "pending": 2,
+        "percent": 50.0,
+        "result": "PENDING",
+        "signed": 2
+      },
+      "validator_id": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "adnl_ids": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "events": [],
+      "key_ids": [
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ],
+      "node": "ext-02",
+      "operator_label": "ext-02",
+      "pool": "-1:2222222222222222222222222222222222222222222222222222222222222222",
+      "role": "seat",
+      "samples": [
+        {
+          "assessed": true,
+          "elected": false,
+          "exception": null,
+          "probe": null,
+          "sample_id": "handover-20261206T000000Z",
+          "state": "not-elected"
+        },
+        {
+          "assessed": true,
+          "elected": true,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T000000Z",
+          "state": "missed"
+        },
+        {
+          "assessed": true,
+          "elected": null,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T040000Z",
+          "state": "pending"
+        },
+        {
+          "assessed": false,
+          "elected": null,
+          "exception": "X2",
+          "probe": null,
+          "sample_id": "scheduled-20261206T080000Z",
+          "state": "excused"
+        }
+      ],
+      "uptime": {
+        "assessed": 3,
+        "excused": 1,
+        "missed": 2,
+        "pending": 1,
+        "percent": 0.0,
+        "result": "FAIL",
+        "signed": 0
+      },
+      "validator_id": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "adnl_ids": [],
+      "events": [],
+      "key_ids": [],
+      "node": "sb-03",
+      "operator_label": "sb-03",
+      "pool": "-1:3333333333333333333333333333333333333333333333333333333333333333",
+      "role": "standby",
+      "samples": [
+        {
+          "assessed": true,
+          "elected": false,
+          "exception": null,
+          "probe": null,
+          "sample_id": "handover-20261206T000000Z",
+          "state": "pending"
+        },
+        {
+          "assessed": true,
+          "elected": false,
+          "exception": null,
+          "probe": "synced",
+          "sample_id": "scheduled-20261206T000000Z",
+          "state": "signed"
+        },
+        {
+          "assessed": true,
+          "elected": null,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T040000Z",
+          "state": "pending"
+        },
+        {
+          "assessed": true,
+          "elected": null,
+          "exception": null,
+          "probe": null,
+          "sample_id": "scheduled-20261206T080000Z",
+          "state": "pending"
+        }
+      ],
+      "uptime": {
+        "assessed": 4,
+        "excused": 0,
+        "missed": 0,
+        "pending": 3,
+        "percent": 25.0,
+        "result": "PENDING",
+        "signed": 1
+      },
+      "validator_id": "3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  ],
+  "version": 1
+}
