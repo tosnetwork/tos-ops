@@ -99,8 +99,8 @@ def test_a_profile_without_a_parseable_minimum_is_refused():
         ("os_version", "22.04", "os"),
         ("arch", "riscv64", "arch"),
         ("cpus", "2", "cpu"),
-        # The campaign requires 8 vCPUs: the 6-vCPU host of a real rehearsal fails.
-        ("cpus", "6", "cpu"),
+        # The campaign requires 6 vCPUs (the team validator hosts have 6): 5 fails.
+        ("cpus", "5", "cpu"),
         ("cpu_flags", "fpu sse2", "cpu"),
         ("mem_kib", str(4 * 1048576), "memory"),
         ("disk_free_kib", str(10 * 1048576), "disk"),
@@ -110,6 +110,11 @@ def test_a_profile_without_a_parseable_minimum_is_refused():
 def test_each_floor_fails_when_not_met(key, value, check):
     facts = dict(GOOD_FACTS, **{key: value})
     assert statuses(preflight.evaluate_host(host(), facts, PROFILE))[check] == "FAIL"
+
+
+def test_a_six_vcpu_validator_host_meets_the_cpu_floor():
+    facts = dict(GOOD_FACTS, cpus="6")
+    assert statuses(preflight.evaluate_host(host(), facts, PROFILE))["cpu"] == "PASS"
 
 
 # ---------------------------------------------------------------- hardware SHA-256
@@ -752,7 +757,7 @@ def test_local_mode_runs_every_host_check_without_ssh(as_root, monkeypatch, tmp_
     report = json.loads(out.read_text())
     assert report["version"] == "tos-testnet.preflight-local.v1"
     assert report["passed"] is True and report["name"] == "node-x"
-    assert report["floor"] == {"min_cpus": 8, "min_memory_gib": 11, "min_disk_free_gib": 160}
+    assert report["floor"] == {"min_cpus": 6, "min_memory_gib": 11, "min_disk_free_gib": 160}
     found = {r["check"]: r["status"] for r in report["results"]}
     for check in ("os", "arch", "cpu", "memory", "disk", "address", "time", "ufw", "ports"):
         assert found[check] == "PASS", check

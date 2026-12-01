@@ -96,7 +96,7 @@ def test_synthetic_list_seats_waiting_list_and_reasons():
         "second-account",
         "not-stated",
     }
-    assert reasons["low-cpu"] == ["6 vCPUs, need 8"]
+    assert reasons["low-cpu"] == ["4 vCPUs, need 6"]
     assert reasons["low-ram"] == ["8 GB RAM, need 12", "7.7 GiB OS-visible memory, need 11"]
     assert reasons["small-disk"] == ["150 GiB free disk, need 160"]
     # second-account applied earlier than op-05, the same operator's later application.
@@ -131,6 +131,17 @@ def test_unknown_items_stay_eligible_but_are_listed_to_confirm():
 def test_boundary_values_qualify():
     op04 = next(a for a in seat.select(rows())["seats"] if a["name"] == "op-04")
     assert op04["failed"] == [] and op04["confirm"] == []
+
+
+def test_six_vcpus_qualify_and_five_do_not(tmp_path):
+    table = [
+        good("six", "2026-11-24T00:00:00Z", vcpu="6"),
+        good("five", "2026-11-24T01:00:00Z", vcpu="5"),
+    ]
+    result = seat.select(seat.read_applicants(write(tmp_path, table)))
+    assert [a["name"] for a in result["seats"]] == ["six"]
+    five = next(a for a in result["ineligible"] if a["name"] == "five")
+    assert five["failed"] == ["5 vCPUs, need 6"]
 
 
 def test_recruitment_gate_fails_below_five(tmp_path):

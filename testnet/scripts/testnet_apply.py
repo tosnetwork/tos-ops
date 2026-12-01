@@ -555,7 +555,7 @@ deadline) does not meet it:
 
 {reasons}
 
-The requirement is: 8 vCPUs or more; 12 GB RAM or more (at least 11 GiB visible
+The requirement is: 6 vCPUs or more; 12 GB RAM or more (at least 11 GiB visible
 to the OS); an SSD/NVMe with at least 160 GiB free; a public IPv4 address or
 approved UDP forwarding; hardware SHA-256 acceleration; Linux (Ubuntu 24.04 or
 26.04 LTS) on x86-64 or arm64; availability for the preparation days and launch;

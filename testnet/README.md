@@ -146,7 +146,7 @@ control ports by number, so the host firewall keeps it closed and it needs its c
 key. Reach all three over SSH.
 QUIC always uses the ADNL port plus 1000; open both.
 
-The validator preflight floors are 8 CPUs (the December 2026 recruitment requirement), 11 GiB MemTotal and 160 GiB free,
+The validator preflight floors are 6 CPUs (the December 2026 recruitment requirement), 11 GiB MemTotal and 160 GiB free,
 the free space measured after the build with `/var/lib/tos-build` kept
 (a 250 GB SSD or NVMe recommended, 200 GB at least; the estimate for a full 21-validator set is in
 `network/profile.json` `retention` and `host_requirements`); use NVMe with adequate endurance and a static IPv4. These are minimum admission

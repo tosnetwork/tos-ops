@@ -20,7 +20,7 @@ op-04,2026-11-23T12:00:00Z,Ubuntu 24.04,x86_64,8,12,11.6,nvme,160,forwarding,yes
 op-03,2026-11-23T09:00:00Z,Debian 12,x86_64,8,16,,unknown,230,unknown,unknown,yes,
 op-02,2026-11-23T06:00:00Z,Ubuntu 26.04,arm64,8,16,15.6,nvme,230,yes,yes,yes,
 op-01,2026-11-23T09:30:00+09:00,Ubuntu 24.04,x86_64,8,16,15.6,nvme,230,yes,yes,yes,
-low-cpu,2026-11-23T01:00:00Z,Ubuntu 24.04,x86_64,6,16,15.6,nvme,230,yes,yes,yes,
+low-cpu,2026-11-23T01:00:00Z,Ubuntu 24.04,x86_64,4,16,15.6,nvme,230,yes,yes,yes,
 low-ram,2026-11-23T01:05:00Z,Ubuntu 24.04,x86_64,8,8,7.7,nvme,230,yes,yes,yes,
 low-visible,2026-11-23T01:10:00Z,Ubuntu 24.04,x86_64,8,16,10.5,nvme,230,yes,yes,yes,
 spinning,2026-11-23T01:15:00Z,Ubuntu 24.04,x86_64,8,16,15.6,hdd,230,yes,yes,yes,

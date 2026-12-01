@@ -14,7 +14,7 @@ Applies the seat rule of the December 5, 2026 invitation (ANNOUNCEMENT-20261205.
 "How seats are assigned"):
 
   1. Hardware first. An applicant qualifies only if the details in their
-     complete application meet the recruitment requirement: 8 vCPUs or more,
+     complete application meet the recruitment requirement: 6 vCPUs or more,
      12 GB RAM or more (at least 11 GiB OS-visible when stated), an SSD/NVMe with
      at least 160 GiB free, a public IPv4 address (or approved UDP forwarding),
      hardware SHA-256 acceleration, and Linux on x86-64 or arm64.
@@ -98,7 +98,7 @@ RECRUITMENT_GATE = 5
 # Owner decision 70: application packages until 2026-12-01 23:59 UTC. The one
 # deadline constant; testnet-coordinator.py intake-apply reads it from here.
 DEFAULT_DEADLINE = "2026-12-02T00:00:00Z"
-MIN_VCPU = 8
+MIN_VCPU = 6
 MIN_RAM_GB = 12
 MIN_RAM_VISIBLE_GIB = 11
 MIN_DISK_FREE_GIB = 160
