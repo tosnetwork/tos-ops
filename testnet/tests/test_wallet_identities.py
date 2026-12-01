@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import testnet_lib as lib
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, profile_fixture
 
 
 def load_script(name: str, module: str):
@@ -215,7 +215,7 @@ def test_public_key_matches_an_independent_ed25519_derivation(tmp_path):
 # ---------------------------------------------------------------- genesis
 
 
-PROFILE_TAG = lib.load_profile()["genesis"]["auth_network_tag"]["value"]
+PROFILE_TAG = profile_fixture()["genesis"]["auth_network_tag"]["value"]
 # The ceremony's profile once registration closed: three external validators
 # beside the team's one, the four records manifest_records() writes.
 PLANNED_EXTERNAL = 3

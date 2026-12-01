@@ -561,11 +561,11 @@ TEMPLATE_LINES = [
     lib.TEMPLATE_MANIFEST_LOOP_LINE,
     lib.TEMPLATE_MANIFEST_END_LINE,
 ]
-LIMITS = lib.genesis_limits(lib.load_profile())
 
 
 def test_the_patch_replaces_exactly_the_genesis_set_lines():
-    out = lib.patch_genesis_set("\n".join(TEMPLATE_LINES), LIMITS, 20041).split("\n")
+    limits = lib.genesis_limits(lib.load_profile())
+    out = lib.patch_genesis_set("\n".join(TEMPLATE_LINES), limits, 20041).split("\n")
     assert out == [
         "#!/usr/bin/create-state -s",
         "TM$20041 constant main_wallet_genesis_balance",
@@ -599,16 +599,18 @@ def test_the_patch_replaces_exactly_the_genesis_set_lines():
     ],
 )
 def test_the_patch_refuses_an_unreviewed_template(change, message):
+    limits = lib.genesis_limits(lib.load_profile())
     with pytest.raises(lib.TestnetError, match=message):
-        lib.patch_genesis_set("\n".join(change(list(TEMPLATE_LINES))), LIMITS, 40105)
+        lib.patch_genesis_set("\n".join(change(list(TEMPLATE_LINES))), limits, 40105)
 
 
 def test_the_patch_applies_to_the_canonical_template():
+    limits = lib.genesis_limits(lib.load_profile())
     root = os.environ.get("TOS_ROOT")
     if not root:
         pytest.skip("TOS_ROOT not set")
     text = (Path(root) / "crypto/smartcont/gen-zerostate.fif").read_text()
-    out = lib.patch_genesis_set(text, LIMITS, 40105)
+    out = lib.patch_genesis_set(text, limits, 40105)
     changed = [(a, b) for a, b in zip(text.split("\n"), out.split("\n"), strict=True) if a != b]
     assert len(changed) == 5
     assert ("  } 4 times drop", "  } 1 times drop") in changed

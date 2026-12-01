@@ -28,8 +28,9 @@ from test_operator_onboarding import (  # noqa: F401 (external is a fixture)
     external,
     operator,
 )
+from testnet_support import profile_fixture
 
-E = lib.load_profile()["elections"]
+E = profile_fixture()["elections"]
 ELECTION_1 = 1_800_000_000
 FOREIGN = "fe" * 32
 
