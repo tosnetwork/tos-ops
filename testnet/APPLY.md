@@ -21,8 +21,9 @@ How to apply for the TOS public testnet (December 5, 2026)
 2. Answer the questions (Discord handle, operator label, individual or
    organization, time zone, availability, independence, terms read).
    The tool detects your hardware itself and makes ONE file:
-   ~/tos-apply/apply-<your label>.tar, and prints its sha256. It writes
-   nothing inside the tos-ops checkout (it refuses to).
+   ~/tos-apply/apply-<your label>.tar, and prints its sha256. The file is
+   yours and readable only by you (mode 0600). It writes nothing inside the
+   tos-ops checkout (it refuses to).
 
 3. Look inside before you send it:
 
