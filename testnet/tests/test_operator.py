@@ -101,10 +101,8 @@ def test_the_key_tool_runs_as_the_seed_owner_when_root():
     assert operator.as_key_owner(Path("s"), argv, euid=0, stat=lambda p: Owned(0, 0)) == argv
 
 
-def test_bundle_reads_the_public_key_as_the_seed_owner(tmp_path, monkeypatch):
-    """The real ownership of the rehearsal: root runs bundle, the seed belongs to
-    another uid (here this test's own, non-root uid), so the key tool must not be
-    run as root."""
+def key_tool_calls(tmp_path, monkeypatch):
+    """record_args with a real seed file, and the key tool's calls recorded."""
     args = record_args(tmp_path, monkeypatch, "-1:" + "ab" * 32)
     args.seed.parent.mkdir()
     args.seed.write_bytes(b"\x01" * 32)
@@ -116,19 +114,39 @@ def test_bundle_reads_the_public_key_as_the_seed_owner(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, report, "")
 
     monkeypatch.setattr(operator.lib, "run", run)
-    monkeypatch.setattr(operator.os, "geteuid", lambda: 0)
-    record = operator.build_record(args.db, args.seed, args.validator_id, "op", args.address)
-    assert record["validator_id"] == "ab" * 32
+    return args, seen
+
+
+def assert_runs_as(seen, args, uid, gid):
     argv, kwargs = seen[0]
-    assert argv[:5] == [
-        "setpriv",
-        f"--reuid={os.getuid()}",
-        f"--regid={os.getgid()}",
-        "--clear-groups",
-        "--",
-    ]
+    assert argv[:5] == ["setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--"]
     assert argv[5:] == ["tos-pq-consensus-key", "show", str(args.seed.resolve())]
     assert kwargs == {"cwd": "/"}
+
+
+def test_bundle_reads_the_public_key_as_the_seed_owner(tmp_path, monkeypatch):
+    """The real ownership of the rehearsal: root runs bundle and the seed belongs to
+    the node's user, so the key tool must not run as root. The owner and euid are
+    injected, so the test does not depend on the uid running it."""
+    args, seen = key_tool_calls(tmp_path, monkeypatch)
+    original = operator.as_key_owner
+    monkeypatch.setattr(
+        operator,
+        "as_key_owner",
+        lambda seed, argv: original(seed, argv, euid=0, stat=lambda p: Owned(999, 998)),
+    )
+    record = operator.build_record(args.db, args.seed, args.validator_id, "op", args.address)
+    assert record["validator_id"] == "ab" * 32
+    assert_runs_as(seen, args, 999, 998)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="chown to another uid needs root")
+def test_bundle_as_root_switches_to_the_real_seed_owner(tmp_path, monkeypatch):
+    """As root, with the seed really owned by another uid: no injection at all."""
+    args, seen = key_tool_calls(tmp_path, monkeypatch)
+    os.chown(args.seed, 65534, 65534)
+    operator.build_record(args.db, args.seed, args.validator_id, "op", args.address)
+    assert_runs_as(seen, args, 65534, 65534)
 
 
 @pytest.mark.parametrize("bad", ["ab" * 31, "00" * 32, "0:" + "ab" * 32])
