@@ -350,6 +350,38 @@ def test_promote_takes_standby_one_first_and_an_unfunded_pool_only(external, mon
     assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE) == []
 
 
+def test_an_ssh_standby_interrupted_after_deploy_pool_is_not_ready(boarding):  # noqa: F811
+    """onboard() settles deploy-pool before it configures the pool, checks custody
+    and enables the election task: only its completion record makes the standby
+    ready, so an interrupted onboarding never gets a funded pool."""
+    import test_elections as te
+
+    b = boarding
+    make_standby(b)
+    real_run = b["host"].run
+
+    def interrupted(command, timeout=300):
+        if "enable-elections.sh" in command:
+            raise lib.TestnetError("ssh: connection lost")
+        return real_run(command, timeout)
+
+    b["host"].run = interrupted
+    with pytest.raises(lib.TestnetError, match="connection lost"):
+        te.onboard(b)
+    journal = b["ops"].journal
+    assert ops_state(journal, "deploy-pool-node-1") == "settled"
+    assert journal.record(journal.newest("deploy-pool-node-1"))["kind"] == "deploy-pool"
+    operator = elections.read_pools(b["ceremony"])["node-1"]["operator"]
+    args = argparse.Namespace(**dict(vars(b["args"]), probes=write_probes(b), summary=None))
+    with pytest.raises(lib.TestnetError, match="did not complete"):
+        elections.standby_ready(args, b["ops"], "node-1", operator, clock=lambda: CLOSE)
+    # The rerun finishes the onboarding and writes the record: now it is ready.
+    b["host"].run = real_run
+    te.onboard(b)
+    assert elections._jsonl(b["ceremony"], elections.ONBOARD_COMPLETE_FILE)[0]["name"] == "node-1"
+    elections.standby_ready(args, b["ops"], "node-1", operator, clock=lambda: CLOSE)
+
+
 def test_promote_needs_a_ready_standby(external, monkeypatch):  # noqa: F811
     b = external
     summary = standby_onboarded(b, monkeypatch)

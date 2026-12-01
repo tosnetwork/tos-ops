@@ -191,8 +191,9 @@ ceremony has set elections.external_validators.
       chain now, its validator role is its owner and it has no stake in the
       open election; STANDBY is ready (a standby-probe row in --probes showing
       it synced within 8 h, onboarding settled, operator wallet active, its
-      onboarding summary showing an active election unit; no summary for a
-      team host onboarded over SSH); its pool holds no principal; and the open
+      onboarding summary showing an active election unit; for a team host
+      onboarded over SSH, onboard's own onboard-complete.jsonl record instead);
+      its pool holds no principal; and the open
       election closes at least elections.promotion_min_seconds_before_close
       from now. An intent in promotions.jsonl, then fund-promote-STANDBY
       (bootstrap wallet to the owner, elections.pool_tos) and
@@ -2086,6 +2087,9 @@ PROMOTIONS_FILE = "promotions.jsonl"
 VACANCIES_FILE = "vacancies.jsonl"
 STANDBY_SKIPS_FILE = "standby-skips.jsonl"
 EXCEPTIONS_FILE = "exceptions.jsonl"
+# One line per onboarding over SSH that finished (custody checked, election task
+# enabled), written last by onboard().
+ONBOARD_COMPLETE_FILE = "onboard-complete.jsonl"
 EXCEPTION_CODE = re.compile(r"^X[1-6]$")
 
 
@@ -2469,6 +2473,13 @@ def onboard(
         f"max factor {amounts['max_factor']}"
     )
     print(host.run(enable_command), end="")
+    # Written only now: custody checked and the election task enabled. A standby
+    # onboarded over SSH is ready for promotion only with this record.
+    _append_jsonl(
+        ceremony,
+        ONBOARD_COMPLETE_FILE,
+        {"name": name, "pool": pool, "operator": operator, "role": role, "utc": int(time.time())},
+    )
     step("done")
 
 
@@ -3351,6 +3362,20 @@ def standby_ready(
         )
     deployment = journal.record(journal.newest(f"deploy-pool-{name}"))
     if deployment.get("kind") == "deploy-pool":
+        # Onboarded over SSH: the deployment settles before the pool is configured,
+        # custody checked and the election task enabled, so only onboard()'s own
+        # completion record shows all of that happened.
+        pool = read_pools(Path(args.ceremony))[name]["pool"]
+        done = [
+            e
+            for e in _jsonl(Path(args.ceremony), ONBOARD_COMPLETE_FILE)
+            if e.get("name") == name and e.get("pool") == pool
+        ]
+        if not done:
+            raise lib.TestnetError(
+                f"standby {name} is not ready: its onboarding over SSH did not complete "
+                f"(no {ONBOARD_COMPLETE_FILE} record); rerun onboard, or skip-standby"
+            )
         return
     path = getattr(args, "summary", None)
     if not path:

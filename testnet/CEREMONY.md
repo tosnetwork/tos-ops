@@ -502,7 +502,9 @@ that tells a seat from a standby refuses a ceremony without it.
      (`standby-set.json` order, less promoted and skipped ones) and ready (its
      onboarding operations settled, its operator wallet active, and its
      summary showing this pool, its wallet and an active election unit; a team
-     host onboarded over SSH needs no summary); its pool still holds no
+     host onboarded over SSH needs instead the `onboard-complete.jsonl` record
+     that `onboard` writes only after custody is checked and the election task
+     enabled, so an interrupted onboarding is not ready); its pool still holds no
      principal; and the election, still open, closes at least
      `elections.promotion_min_seconds_before_close` (30 min) from now. A
      standby that is not ready is passed over with `skip-standby --name
