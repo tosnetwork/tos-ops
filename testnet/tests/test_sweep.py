@@ -275,12 +275,29 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
     standing = elections.sweep_standing(w.ceremony, w.operations.journal)
     assert "node-4" in standing["wanted"] and standing["standby"] == {}
-    # Promoted too late for a second unit: excluded without a manual exclusion.
+    # The last standby was just promoted and has no second unit yet: the sweep is
+    # refused (it would burn that unit) and names the command to run.
     forget(w, "node-4", ("fund-second", "principal2"))
+    with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
+        run_sweep(w, dry_run=True)
+    # After the test, a promoted standby without its second unit is excluded.
     without(w, "node-4")
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
-    assert standing["exclusions"]["node-4"] == "promoted late (no second unit)"
-    elections.sweep_prerequisites(w.args, w.operations)
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, test_ended=True)
+    assert standing["exclusions"]["node-4"].startswith("promoted late")
+    # second-unit runs: the sweep is allowed again, with node-4 standing as a seat.
+    w.first, w.second = (
+        chainbuild.validator_set(pool_ids(), GENESIS_T + 21600, GENESIS_T + 28800),
+        chainbuild.validator_set(pool_ids(), GENESIS_T + 28800, GENESIS_T + 36000),
+    )
+    w.members = {pid: (10_002 * NANO, False) for pid in pool_ids()}
+    w.install()
+    for step, wallet in (("fund-second", BOOT), ("principal2", owner_of("node-4"))):
+        w.operations.journal.append(
+            f"{step}-node-4", {"state": "planned", "kind": "fund", "wallet": wallet}
+        )
+        w.operations.journal.append(f"{step}-node-4", {"state": "settled"})
+    assert "node-4" in elections.sweep_standing(w.ceremony, w.operations.journal)["wanted"]
+    run_sweep(w, dry_run=True)
 
 
 def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):

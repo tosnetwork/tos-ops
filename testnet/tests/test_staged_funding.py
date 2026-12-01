@@ -9,6 +9,7 @@ the fake chain of test_elections.py.
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import chainbuild
@@ -149,12 +150,24 @@ def vacate_args(b, name):
     return argparse.Namespace(**dict(vars(b["args"]), name=name, reason=None))
 
 
-def promote_args(b, name, vacated, summary=None):
-    return argparse.Namespace(**dict(vars(b["args"]), name=name, vacated=vacated, summary=summary))
-
-
 CLOSE = ELECTION_1 - 7200  # chainbuild's elect_close for ELECTION_1
 SEAT_OWNER = "-1:" + "0e" * 32
+
+
+def write_probes(b, synced_at=CLOSE - 4 * 3600, status="synced"):
+    """standby-probe's JSON lines with one row for node-1."""
+    path = Path(b["args"].ceremony).parent / "standby-samples.jsonl"
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(synced_at))
+    row = {"node": "node-1", "status": status, "probed_utc": stamp}
+    path.write_text(json.dumps({"rows": [row]}) + "\n")
+    return path
+
+
+def promote_args(b, name, vacated, summary=None, probes="default", cancel=False):
+    if probes == "default":
+        probes = write_probes(b)
+    fields = dict(vars(b["args"]), name=name, vacated=vacated, summary=summary)
+    return argparse.Namespace(**dict(fields, probes=probes, cancel=cancel))
 
 
 def add_seat(b, monkeypatch, name="node-2", account="cd" * 32, state="complete", roles=None):
@@ -179,14 +192,69 @@ def add_seat(b, monkeypatch, name="node-2", account="cd" * 32, state="complete",
     )
 
 
-def promote(b, summary, clock=CLOSE - 3600, name="node-1"):
+def promote(b, summary, clock=CLOSE - 3600, name="node-1", **extra):
     return elections.promote(
-        promote_args(b, name, "node-2", summary),
+        promote_args(b, name, "node-2", summary, **extra),
         b["ops"],
         2,
         lib.load_profile(),
         clock=lambda: clock,
     )
+
+
+def test_promote_needs_a_recent_synced_probe(external, monkeypatch):  # noqa: F811
+    b = external
+    summary = standby_onboarded(b, monkeypatch)
+    add_seat(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    now = CLOSE - 3600
+    with pytest.raises(lib.TestnetError, match="--probes"):
+        promote(b, summary, probes=None)
+    # Synced 8 h and 1 s ago: too old. Behind 1 h ago: not synced.
+    stale = write_probes(b, synced_at=now - 8 * 3600 - 1)
+    with pytest.raises(lib.TestnetError, match="no synced standby-probe row in the last 8 h"):
+        promote(b, summary, probes=stale)
+    behind = write_probes(b, synced_at=now - 3600, status="behind")
+    with pytest.raises(lib.TestnetError, match="not ready"):
+        promote(b, summary, probes=behind)
+    assert elections._jsonl(Path(b["args"].ceremony), elections.PROMOTIONS_FILE) == []
+    # Exactly 8 h ago is still alive.
+    assert promote(b, summary, probes=write_probes(b, synced_at=now - 8 * 3600))["state"] == (
+        "complete"
+    )
+
+
+def test_a_stuck_promotion_intent_can_be_cancelled(external, monkeypatch):  # noqa: F811
+    b = external
+    summary = standby_onboarded(b, monkeypatch)
+    add_seat(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    ceremony = Path(b["args"].ceremony)
+    # An intent whose funding never started (as if the run died after writing it).
+    entry = {
+        "name": "node-1",
+        "validator_id": pool_id(b),
+        "vacated": "node-2",
+        "election_id": ELECTION_1,
+        "state": "intent",
+    }
+    elections._append_jsonl(ceremony, elections.PROMOTIONS_FILE, entry)
+    cancelled = promote(b, summary, cancel=True)
+    assert cancelled["state"] == "cancelled"
+    # The standby is out of the queue; the seat is free for the next standby.
+    assert elections.standby_queue(ceremony) == []
+    # A cancelled intent no longer stops the sweep's promotion check.
+    unfinished = [
+        e["name"]
+        for e in elections.latest_states(ceremony, elections.PROMOTIONS_FILE).values()
+        if e["state"] not in ("complete", "cancelled")
+    ]
+    assert unfinished == []
+    # Once the principal is under way, cancelling is refused.
+    elections._append_jsonl(ceremony, elections.PROMOTIONS_FILE, dict(entry, utc=1))
+    b["ops"].journal.append("principal-node-1", {"state": "planned", "kind": "principal"})
+    with pytest.raises(lib.TestnetError, match="finish the promotion"):
+        promote(b, summary, cancel=True)
 
 
 def test_promote_funds_exactly_a_seat_and_makes_it_a_seat(external, monkeypatch):  # noqa: F811
@@ -368,7 +436,7 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
     before = b["chain"].account(pool)["balance"]
     result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
     journal = b["ops"].journal
-    assert journal.record("vacate-validator-node-1")["state"] == "settled"
+    assert journal.record(f"vacate-validator-node-1-{ELECTION_1}")["state"] == "settled"
     assert journal.record("vacate-withdraw-node-1-1")["state"] == "settled"
     # The departed operator can never stake again; the free principal is home.
     assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
@@ -417,11 +485,42 @@ def test_a_stake_in_the_gap_cancels_the_vacancy(boarding, monkeypatch):  # noqa:
     monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: True)
     result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
     assert result["state"] == "cancelled"
-    assert result["sent"] == ["vacate-validator-node-1", "vacate-restore-node-1-1"]
+    assert result["sent"] == [
+        f"vacate-validator-node-1-{ELECTION_1}",
+        f"vacate-restore-node-1-{ELECTION_1}",
+    ]
     assert elections.pool_roles_both(b["ops"], pool)[1] == operator
     assert account not in elections.vacated_validator_ids(b["ceremony"])
     monkeypatch.setattr(elections, "pool_staked_in", real)
     assert elections.pool_staked_in(b["ops"], account, ELECTION_1) is False
+    # A later election the seat misses: a new intent with its own role change, which
+    # really moves the role again (the earlier, settled op id is not reused).
+    later = ELECTION_1 + 86400
+    set_elector(b, elect={"election_id": later, "participants": {}})
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: later - 9000)
+    assert result["state"] == "complete"
+    assert result["sent"][0] == f"vacate-validator-node-1-{later}"
+    assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
+    assert account in elections.vacated_validator_ids(b["ceremony"])
+
+
+def test_a_vacancy_whose_election_failed_lapses(boarding, monkeypatch):  # noqa: F811
+    """The intent's election produced no result and the next one is open: vacate
+    stops with a clear message instead of asking for reruns forever; the role stays
+    with the owner and the next check decides afresh."""
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: None)
+    with pytest.raises(lib.TestnetError, match="neither open nor recorded"):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    later = ELECTION_1 + 86400
+    set_elector(b, elect={"election_id": later, "participants": {}})
+    with pytest.raises(lib.TestnetError, match=f"lapsed.*election {later}'s check"):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: later - 9000)
+    assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
+    states = [e["state"] for e in elections._jsonl(b["ceremony"], elections.VACANCIES_FILE)]
+    assert states == ["intent", "lapsed"]
 
 
 def test_an_excused_seat_is_not_vacated(boarding, monkeypatch):  # noqa: F811
@@ -442,7 +541,7 @@ def test_an_excused_seat_is_not_vacated(boarding, monkeypatch):  # noqa: F811
     elections.excuse(args)
     with pytest.raises(lib.TestnetError, match="recorded exception X2"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
-    assert b["ops"].journal.record("vacate-validator-node-1") is None
+    assert b["ops"].journal.record(f"vacate-validator-node-1-{ELECTION_1}") is None
     result = elections.participants(b["args"], b["ops"], clock=lambda: CLOSE - 7200)
     assert result["seats_without_stake"] == [] and result["seats_excused"] == ["node-1"]
 

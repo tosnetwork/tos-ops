@@ -184,18 +184,21 @@ ceremony has set elections.external_validators.
       pool is recovered (vacate-recover-SEAT-k), then withdrawn. Refused for the
       team pool and an unpromoted standby.
 
-  promote --name STANDBY --vacated SEAT [--summary FILE] (common options)
-      Standby #1 (standby-set.json order, less promoted and skipped ones) into
-      SEAT: refused unless SEAT's vacancy is complete and, read on chain now,
-      its validator role is its owner and it has no stake in the open
-      election; STANDBY is ready (onboarding settled, operator wallet active,
-      its onboarding summary FILE showing an active election unit; not needed
-      for a team host onboarded over SSH); its pool holds no principal; and the
-      open election closes at least elections.promotion_min_seconds_before_close
+  promote --name STANDBY --vacated SEAT --probes FILE [--summary FILE] [--cancel]
+          (common options)
+      Standby #1 (standby-set.json order, less promoted, skipped and cancelled
+      ones) into SEAT: refused unless SEAT's vacancy is complete and, read on
+      chain now, its validator role is its owner and it has no stake in the
+      open election; STANDBY is ready (a standby-probe row in --probes showing
+      it synced within 8 h, onboarding settled, operator wallet active, its
+      onboarding summary showing an active election unit; no summary for a
+      team host onboarded over SSH); its pool holds no principal; and the open
+      election closes at least elections.promotion_min_seconds_before_close
       from now. An intent in promotions.jsonl, then fund-promote-STANDBY
       (bootstrap wallet to the owner, elections.pool_tos) and
       principal-STANDBY (owner to the pool), then complete. Its idle task
       stakes a seat's unit within a tick (40 s); from then on STANDBY is a seat.
+      --cancel ends a stuck intent whose principal was never sent.
 
   skip-standby --name STANDBY --reason TEXT (common options)
       Pass an unready standby over (standby-skips.jsonl); the next is #1.
@@ -305,6 +308,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import json
 import math
 import os
@@ -1574,7 +1578,9 @@ def recorded_exclusions(journal) -> dict[str, dict]:
     return out
 
 
-def sweep_standing(ceremony: Path, journal, exclude: dict[str, str] | None = None) -> dict:
+def sweep_standing(
+    ceremony: Path, journal, exclude: dict[str, str] | None = None, test_ended: bool = False
+) -> dict:
     """Which pools the sweep waits for, from pools.json, the genesis records and the
     journal; refuses an unfinished onboarding.
 
@@ -1615,26 +1621,35 @@ def sweep_standing(ceremony: Path, journal, exclude: dict[str, str] | None = Non
     unfinished = sorted(
         e["name"]
         for e in latest_states(ceremony, PROMOTIONS_FILE).values()
-        if e.get("state") != "complete"
+        if e.get("state") not in ("complete", "cancelled")
     )
     if unfinished:
-        raise lib.TestnetError(f"the promotion of {unfinished} is not complete; finish it first")
+        raise lib.TestnetError(
+            f"the promotion of {unfinished} is not complete; finish it with promote, or "
+            "cancel it with promote --cancel"
+        )
     unpromoted = standby_validator_ids(ceremony) - promoted
     for name in pools:
         if str(pools[name]["pool"]).split(":")[-1].lower() in vacated:
             reasons.setdefault(name, "vacated (vacancies.jsonl)")
-    # A standby promoted too late for its second unit stood at most once: it is
-    # excluded like a vacated seat, once its promotion's funding is settled.
+    # A promoted standby without its second unit blocks the sweep (the sweep would
+    # burn the funding second-unit sends); only after the test is it excluded.
     for name in sorted(pools):
         account = str(pools[name]["pool"]).split(":")[-1].lower()
         second = journal.record(journal.newest(f"principal2-{name}"))
         if account in promoted and ops.state_of(second) != "settled":
+            if not test_ended:
+                raise lib.TestnetError(
+                    f"promoted standby {name} has no second unit yet: run `testnet-elections.py "
+                    f"second-unit --name {name}` once its first election's result is final, "
+                    "then sweep (or sweep --test-ended after the test)"
+                )
             for step in ("fund-op", "fund-owner", PROMOTE_FUND_STEP, "principal"):
                 if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
                     raise lib.TestnetError(
                         f"promoted standby {name}: operation {step}-{name} is not settled"
                     )
-            reasons.setdefault(name, "promoted late (no second unit)")
+            reasons.setdefault(name, "promoted late (no second unit; the test has ended)")
     wanted, excluded, not_onboarded, standby = {}, {}, [], {}
     for name in sorted(pools):
         pool = pools[name]["pool"]
@@ -1709,7 +1724,9 @@ def sweep_prerequisites(
     # have stood in two elected sets, unless an exclusion record says why not. A
     # registered external that was never funded left its allocation in the wallet,
     # and the sweep burns it.
-    standing = sweep_standing(ceremony, journal, exclude)
+    standing = sweep_standing(
+        ceremony, journal, exclude, test_ended=bool(getattr(args, "test_ended", False))
+    )
     sets = elected_sets(operations, standing["wanted"], standing["excluded"])
     floor = FIRST_RECOVERY_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS
     operators = {}
@@ -3081,7 +3098,7 @@ def vacate(
     state = elector_state(operations)
     election = state["open"]
     record = latest_states(ceremony, VACANCIES_FILE).get(account)
-    if record is None or record.get("state") == "cancelled":
+    if record is None or record.get("state") in ("cancelled", "lapsed"):
         if election is None or election["finished"]:
             raise lib.TestnetError(
                 "no election is open: a vacancy is decided at the check in an election window"
@@ -3134,19 +3151,34 @@ def vacate(
             done.append(op_id)
 
         if record["state"] == "intent":
+            # One role change and one restore per intent (keyed by its election); a
+            # retry of the same intent reuses them, a later intent gets its own.
+            intent = record["election_id"]
             if pool_roles_both(operations, pool)[1] != owner:
-                change_to(f"vacate-validator-{name}", owner, operator)
+                change_to(f"vacate-validator-{name}-{intent}", owner, operator)
             if pool_roles_both(operations, pool)[1] != owner:
                 raise lib.TestnetError(f"{pool}'s validator role is not the owner yet; rerun")
-            staked = pool_staked_in(operations, account, record["election_id"])
+            staked = pool_staked_in(operations, account, intent)
             if staked is None:
+                current = elector_state(operations)["open"]
+                if current is not None and current["election_id"] != intent:
+                    # The intent's election produced no result (it failed): nothing
+                    # to verify against. The role stays with the owner; the next
+                    # election's check decides afresh.
+                    record = dict(record, state="lapsed", utc=int(clock()))
+                    _append_jsonl(ceremony, VACANCIES_FILE, record)
+                    raise lib.TestnetError(
+                        f"election {intent} has no result (it failed): the vacancy of {name} "
+                        f"lapsed, its validator role stays with the owner. Run participants "
+                        f"and vacate again at election {current['election_id']}'s check"
+                    )
                 raise lib.TestnetError(
-                    f"election {record['election_id']} is neither open nor recorded on both "
-                    "validators yet; rerun"
+                    f"election {intent} is neither open nor recorded on both validators yet; "
+                    "rerun once it is (or once the next election opens)"
                 )
             if staked:
                 # The seat staked after all: it keeps its seat and its validator role.
-                change_to(_next_op_id(operations, f"vacate-restore-{name}"), operator, owner)
+                change_to(f"vacate-restore-{name}-{intent}", operator, owner)
                 record = dict(record, state="cancelled", utc=int(clock()))
                 _append_jsonl(ceremony, VACANCIES_FILE, record)
                 result = {"name": name, "pool": pool, "state": "cancelled", "sent": done}
@@ -3230,17 +3262,57 @@ def vacate(
     return result
 
 
+# A standby is alive for promotion only with a synced standby-probe row this recent:
+# two of the six daily sample times.
+STANDBY_READY_PROBE_SECONDS = 8 * 3600
+
+
+def latest_synced_probe(path: Path, name: str) -> int | None:
+    """The newest standby-probe time (epoch seconds) at which NAME's lite server was
+    synced, from testnet-coordinator.py standby-probe's JSON lines."""
+    newest = None
+    for line in Path(path).read_text().splitlines():
+        if not line.strip():
+            continue
+        for row in json.loads(line).get("rows", []):
+            if row.get("node") != name or row.get("status") != "synced":
+                continue
+            when = time.strptime(str(row.get("probed_utc")), "%Y-%m-%dT%H:%M:%SZ")
+            moment = int(calendar.timegm(when))
+            newest = moment if newest is None else max(newest, moment)
+    return newest
+
+
 def standby_ready(
-    args: argparse.Namespace, operations: ops.Operations, name: str, operator: str
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    operator: str,
+    clock=time.time,
 ) -> None:
     """A standby that can take a seat now: its onboarding operations settled, its
-    operator wallet active on chain, and its election task bound to the pool. The last
-    is on the host: for a team host onboarded over SSH the coordinator enabled it
-    itself (deploy-pool-NAME is the host's deployment); otherwise the operator's
-    onboarding summary (--summary FILE, testnet-operator.py onboard --standby --out)
-    must name this standby, its pool and operator wallet, and an active election
-    unit. A standby that is not ready is passed over with skip-standby."""
+    operator wallet active on chain, its node alive (a standby-probe row, --probes
+    FILE, showing its lite server synced within STANDBY_READY_PROBE_SECONDS), and its
+    election task bound to the pool. The last is on the host: for a team host
+    onboarded over SSH the coordinator enabled it itself (deploy-pool-NAME is the
+    host's deployment); otherwise the operator's onboarding summary (--summary FILE,
+    testnet-operator.py onboard --standby --out) must name this standby, its pool and
+    operator wallet, and an active election unit. A standby that is not ready is
+    passed over with skip-standby."""
     journal = operations.journal
+    probes = getattr(args, "probes", None)
+    if not probes:
+        raise lib.TestnetError(
+            f"standby {name}: give the standby-probe samples with --probes FILE (the node "
+            "must be alive to take a seat)"
+        )
+    synced = latest_synced_probe(Path(probes), name)
+    if synced is None or int(clock()) - synced > STANDBY_READY_PROBE_SECONDS:
+        raise lib.TestnetError(
+            f"standby {name} is not ready: no synced standby-probe row in the last "
+            f"{STANDBY_READY_PROBE_SECONDS // 3600} h (skip-standby --name {name} --reason "
+            "not-ready passes it over)"
+        )
     for step in ("fund-op", "fund-owner", "activate-owner", "deploy-pool"):
         if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
             raise lib.TestnetError(
@@ -3365,15 +3437,31 @@ def promote(
     mine = promotions.get(account)
     if mine is not None and mine["vacated"] != seat:
         raise lib.TestnetError(f"{name} was promoted into {mine['vacated']}, not {seat}")
-    if mine is not None and mine.get("state") == "complete":
-        print(json.dumps({"name": name, "vacated": seat, "state": "complete"}, indent=2))
-        return {"name": name, "vacated": seat, "state": "complete"}
+    if mine is not None and mine.get("state") in ("complete", "cancelled"):
+        state = mine["state"]
+        print(json.dumps({"name": name, "vacated": seat, "state": state}, indent=2))
+        return {"name": name, "vacated": seat, "state": state}
+    if getattr(args, "cancel", False):
+        # A stuck intent: the standby is passed over (it stays out of the queue) and
+        # the seat is free for the next standby. Refused once the pool is funded.
+        if mine is None:
+            raise lib.TestnetError(f"{name} has no promotion intent to cancel")
+        journal = operations.journal
+        if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) is not None:
+            raise lib.TestnetError(
+                f"principal-{name} was already started: finish the promotion with promote"
+            )
+        entry = dict(mine, state="cancelled", utc=int(clock()))
+        _append_jsonl(ceremony, PROMOTIONS_FILE, entry)
+        print(json.dumps(entry, indent=2))
+        return entry
     if mine is None:
         if seat_account not in vacated_validator_ids(ceremony):
             raise lib.TestnetError(
                 f"{seat}'s vacancy is not complete: run vacate --name {seat} until it is"
             )
-        if any(e["vacated"] == seat for e in promotions.values()):
+        taken = [e for e in promotions.values() if e.get("state") != "cancelled"]
+        if any(e["vacated"] == seat for e in taken):
             raise lib.TestnetError(f"{seat}'s place already went to another standby")
         if genesis_staking_account(ceremony, pool) != "standby":
             raise lib.TestnetError(f"{name} is not an unpromoted standby pool")
@@ -3402,7 +3490,7 @@ def promote(
             raise lib.TestnetError(f"{seat}'s validator role is not its owner: not vacated")
         if seat_account in election["participants"]:
             raise lib.TestnetError(f"{seat} has a stake in election {election['election_id']}")
-        standby_ready(args, operations, name, operator)
+        standby_ready(args, operations, name, operator, clock)
         standby_pool_unfunded(operations, pool, profile)
         mine = {
             "name": name,
@@ -4995,6 +5083,14 @@ def main(argv: list[str] | None = None) -> int:
     p_promote.add_argument("--vacated", required=True, help="the vacated seat's node name")
     p_promote.add_argument(
         "--summary", help="the standby's onboarding summary (testnet-operator.py onboard --out)"
+    )
+    p_promote.add_argument(
+        "--probes", help="testnet-coordinator.py standby-probe's samples (JSON lines)"
+    )
+    p_promote.add_argument(
+        "--cancel",
+        action="store_true",
+        help="cancel a stuck promotion intent before its principal is sent",
     )
     p_skip = sub.add_parser("skip-standby", parents=[common])
     p_skip.add_argument("--name", required=True)

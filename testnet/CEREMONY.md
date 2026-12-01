@@ -482,13 +482,21 @@ that tells a seat from a standby refuses a ceremony without it.
      departed operator's task can never stake again), reads that role on chain
      and the election again, and only then records `complete`. If the seat's
      stake landed in the gap, it gives the validator role back to the operator
-     and records `cancelled`: no vacancy, no promotion. It then withdraws the
+     and records `cancelled`: no vacancy, no promotion (each intent has its own
+     role-change and restore operations, keyed by its election, so a later
+     miss changes the role again). If the intent's election produced no result
+     (it failed) and the next one is open, `vacate` records `lapsed` and stops:
+     the role stays with the owner, and the next election's check decides
+     afresh. It then withdraws the
      pool's free principal. Rerun it until it reports `principal_recovered`:
      after each frozen unit's `unfreeze_at`, and whenever the Elector holds a
      credit for the pool (an unfrozen unit moves from the past election to
      `credits`), it sends RECOVER_STAKE as the validator role, then withdraws.
   2. `promote --name <next_standby> --vacated <seat> --summary <its onboarding
-     summary>`: refused, with nothing written, unless the vacancy is
+     summary> --probes <standby-probe samples>`: refused, with nothing
+     written, unless the standby-probe samples show its lite server synced
+     within the last 8 h (two sample times; a standby that died since day 0 is
+     not ready), the vacancy is
      `complete`; on chain now, the seat's validator role is its owner and it
      has no stake in the open election; the standby is #1
      (`standby-set.json` order, less promoted and skipped ones) and ready (its
@@ -503,7 +511,11 @@ that tells a seat from a standby refuses a ceremony without it.
      (bootstrap wallet to the owner, `pool_tos`) and `principal-<standby>`
      (owner to the pool), then records `complete`. The idle task stakes
      10,002 TOS at its next tick (40 s); confirm with `participants`. With a
-     2 h check, the stake lands about 1 h 55 min before the close.
+     2 h check, the stake lands about 1 h 55 min before the close. A rerun
+     after an interruption resumes the intent; one that completes after the
+     close is fine (the pool stakes in the next election). A stuck intent whose
+     principal was never sent is cancelled with `promote ... --cancel` (the
+     standby leaves the queue and the seat goes to the next standby).
   3. Once that election's result is final: `second-unit --name <standby>`, as
      for every seat. From the completed promotion on, the standby is a seat in
      every respect (`genesis_staking_account` reports it `external`).
@@ -520,9 +532,10 @@ that tells a seat from a standby refuses a ceremony without it.
   any standby is waiting (not promoted, not skipped), unless `--test-ended`.
   An unpromoted standby needs only `fund-op-` and `fund-owner-` settled and
   never stands in an elected set; a promoted one follows the seat
-  prerequisites, or, promoted too late for its second unit, is excluded
-  automatically; a vacated seat is excluded by its vacancy; an unfinished
-  promotion stops the sweep.
+  prerequisites, and one without its second unit blocks the sweep (run
+  `second-unit` first; only with `--test-ended` is it excluded); a vacated seat
+  is excluded by its vacancy; an unfinished, uncancelled promotion stops the
+  sweep.
 - **Vacancies (before Dec 3 12:00 UTC).** A vacated seat goes to standby #1:
   `roster --vacate <seat node> --promote <standby #1's applicant>` keeps the
   standby's node, label and pool owner and makes it a seat (its pool is then
