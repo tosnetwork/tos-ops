@@ -12,6 +12,11 @@ keyring/
 .env
 .env.*
 
+# Operator packages hold personal data; the tools refuse to write them in the
+# checkout, and these patterns are a backstop.
+apply-*.tar
+bundle-*.tar
+
 # Local build and test output
 __pycache__/
 *.pyc

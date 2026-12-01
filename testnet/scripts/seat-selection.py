@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assign the external validator seats from the applications (coordinator, offline).
 
-  seat-selection.py APPLICANTS.csv [--seats 20] [--deadline 2026-11-30T15:00:00Z]
+  seat-selection.py APPLICANTS.csv [--seats 20] [--deadline 2026-12-02T00:00:00Z]
                     [--min-disk-free-gib 160] [--out RESULT.json]
 
 Applications arrive as free text in Discord (or the recruitment channel), not
@@ -32,8 +32,12 @@ time; every other row of that operator is not eligible. With none before the
 deadline, the latest one is judged and fails on the deadline. An applicant who
 is not independent (the team's own members and contractors, or a node the team
 controls) is not eligible and does not count for the recruitment gate. An
-application at or after --deadline (2026-11-30 23:59 JST is the last minute, so
-the default is 15:00:00 UTC) is not eligible.
+application at or after --deadline is not eligible. The default is owner
+decision 70's application package deadline: the last minute is 2026-12-01 23:59
+UTC, so the default is 2026-12-02T00:00:00Z (testnet-coordinator.py
+intake-apply passes this same constant). The first registration closed earlier
+(2026-11-30 23:59 JST, 15:00:00 UTC); pass that with --deadline only to judge
+that registration again.
 
 The CSV has a header row with these columns (order free, extra columns ignored):
 
@@ -91,7 +95,9 @@ from typing import Any
 TEAM_VALIDATORS = 1
 MAX_SEATS = 20
 RECRUITMENT_GATE = 5
-DEFAULT_DEADLINE = "2026-11-30T15:00:00Z"
+# Owner decision 70: application packages until 2026-12-01 23:59 UTC. The one
+# deadline constant; testnet-coordinator.py intake-apply reads it from here.
+DEFAULT_DEADLINE = "2026-12-02T00:00:00Z"
 MIN_VCPU = 8
 MIN_RAM_GB = 12
 MIN_RAM_VISIBLE_GIB = 11

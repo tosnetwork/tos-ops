@@ -15,7 +15,7 @@ The December 5, 2026 network has two kinds of registered validator:
   checksum comparison. It registers no record and no pool.
 - **External validators** (E of them, at most `elections.max_external_validators`
   = 20, the 21-validator limit less the team's one): operators who register a
-  record and a pool before genesis (registration closes on November 30)
+  record and a pool before genesis (application packages close on December 1, 23:59 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
   ([Onboarding an operator-run host](#onboarding-an-operator-run-host)) and stand
@@ -51,7 +51,7 @@ eighth stops the chain.
 E is known only when registration closes, so the profile ships with
 `elections.external_validators`, `elections.bootstrap_wallet_tos` and
 `genesis.total_supply_tos` set to `null`, and `manifest`, `genesis` and team
-onboarding refuse until they are set. After November 30 the coordinator runs
+onboarding refuse until they are set. Once the bundles close (December 3, 23:59 UTC) the coordinator runs
 
 ```bash
 python3 $S/testnet-coordinator.py plan --external-validators <E>
@@ -308,7 +308,10 @@ address and floors. A waiver the coordinator records for such a host is passed
 by the operator as `--waive CHECK=REASON` and shows in the report's `waive`
 entries. Those entries are self-attested: the coordinator compares them with its
 own recorded decision and rejects a report carrying any other waiver or reason.
-`passed` means no FAIL among the checks that were not waived.
+`passed` means no FAIL among the checks that were not waived. For the December
+2026 public testnet the post-build report arrives inside the operator's bundle,
+and `testnet-coordinator.py intake --waivers <FILE>` makes these checks and the
+waiver comparison automatically (packet section 5, step 0).
 
 The UDP mesh cannot be run without logging in to both ends, so for an external
 host ingress is proven by a listener and a sender instead: the operator
@@ -401,6 +404,20 @@ file or log as an intermediate backup.
 
 ## 2. Coordinator: staking pools
 
+**External operators of the December 2026 public testnet** (owner decisions 69
+and 70) take a shorter path with the same derivation: the coordinator creates
+every seat's pool owner before any operator wallet exists
+(`testnet-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
+step's `ensure_pool_owner`), and the seat notification carries the owner
+address. The operator derives the pool on the host (`testnet-operator.py
+bundle`, from the profile's `elections.pool_code_hash`, the owner and the
+operator wallet) and sends it inside one bundle with `record.json`; the
+coordinator's `intake` checks the derivation and `intake --register` records
+each accepted pool through this step's `pool` code, which derives it again and
+refuses a mismatch. The coordination packet (section 5, step 0) has the intake
+and reply loop. The steps below remain the path for the team's validator and
+the manual fallback.
+
 On each validator host the operator first makes the operator wallet:
 
 ```bash
@@ -434,6 +451,12 @@ StateInit as the pool's `init.fif`), records pool, owner and operator in
 and no node is asked. Return the validator id to the operator.
 
 ## 3. Operator: the public record
+
+External operators of the December 2026 public testnet do not run this
+separately: `testnet-operator.py bundle` builds the same record with the
+locally derived pool and packs it into their one bundle
+([OPERATOR.md](OPERATOR.md#the-one-file-submission)). The command below is the
+team validator's path and the manual fallback.
 
 ```bash
 sudo -u tos python3 /opt/tos-testnet/scripts/testnet-operator.py record \

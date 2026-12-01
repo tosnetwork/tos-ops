@@ -6,7 +6,7 @@ Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
 seat: on December 5, 2026 the genesis validator set is the team's one
 validator, and an external validator (up to 20 seats) registers its public record and pool
-before genesis (registration closes on November 30), is written to the
+before genesis (application packages close on December 1, 23:59 UTC), is written to the
 ceremony's `genesis-records.json` but not to the zero state, and stands from the
 first election (open from T + 12 h to T + 22 h; the elected set takes office at
 T + 24 h). Each elected set then serves 24 h, and each election is open for 10 h
@@ -222,11 +222,11 @@ production capacity guarantee. See [profile](network/profile.json) and
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program
    holds those ports. Expected: no FAIL. Fix every FAIL and rerun with a new
-   `--out` file. Send the JSON report to the coordinator. The report that
-   counts is the one run **after §3's build**, with `/var/lib/tos-build` still
-   in place: only then is the free disk measured with the build installed and
-   `sha256-backend` verifiable. If you send one before the build, rerun it after
-   the build and send that one too. If the coordinator
+   `--out` file. Do not send it on its own: the report that counts is the one
+   run **after §3's build**, with `/var/lib/tos-build` still in place (only then
+   is the free disk measured with the build installed and `sha256-backend`
+   verifiable), and it goes into the bundle ([§4, the one-file
+   submission](#the-one-file-submission)). If the coordinator
    recorded a floor waiver for this host, pass it exactly as given:
    `--waive memory="<REASON>"`. A waiver in your report is only your claim: the
    coordinator compares the report's `waive` entries with its own recorded
@@ -305,12 +305,12 @@ cat /etc/tos/BUILD-INFO /etc/tos/TOSCTL-BUILD-INFO
 sudo -u tos tos-pq-consensus-key show /var/lib/tos/validator/keys/pq-consensus.seed
 ```
 
-Send the coordinator the release checksums, with the post-build preflight
-report: the release's `SHA256SUMS` and `BUILD-INFO` and
-`/etc/tos/TOSCTL-BUILD-INFO`. They hold only public digests, the commit and
-the build host's CPU and Ubuntu release. The coordinator compares them with
-other hosts built from the same commit on the same Ubuntu release; keep
-`/var/lib/tos-build` until it confirms the comparison.
+The release's `SHA256SUMS` and `BUILD-INFO` and `/etc/tos/TOSCTL-BUILD-INFO`
+go to the coordinator inside the bundle ([§4](#the-one-file-submission)). They
+hold only public digests, the commit and the build host's CPU and Ubuntu
+release. The coordinator compares them with the team's reference build from the
+same commit on the same Ubuntu release; keep `/var/lib/tos-build` until it
+accepts your bundle.
 
 The node runs as `tos`, database/keys under `/var/lib/tos/validator` (0700),
 seed owner-only (0600), logs `/var/log/tos/validator` (0750). No pool-owner key
@@ -336,8 +336,94 @@ sudo /opt/tos-testnet/scripts/init-operator.sh --name <NODE_NAME> --wallet-only
 
 Expected: the last line is `op-<NODE_NAME> <ADDRESS>`. It creates `tos-ctl`, its
 vault and the masterchain operator wallet and needs no running node; the wallet
-key stays in the host's vault. Send the address to the coordinator through an
-authenticated channel.
+key stays in the host's vault. You do not need to send the address on its own:
+the bundle below carries it.
+
+### The one-file submission
+
+For the December 2026 public testnet you send the coordinator **one file** after
+the build (owner decision 69): `bundle-<NODE_NAME>.tar`, by 2026-12-03 12:00 UTC.
+It is made on your host from public information only, and it derives your
+staking pool locally: no round-trip with the coordinator.
+
+**Operator on host**, after §3 (build, `build-tosctl.sh`, `install-node.sh
+prepare`) and `init-operator.sh --wallet-only` above, with `/var/lib/tos-build`
+still in place:
+
+```bash
+sudo install -d -m 0700 /root/tos-bundle
+sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <NODE_NAME> \
+  --role validator --public-ip <PUBLIC_IPV4> --out /root/tos-bundle/preflight.json
+python3 /opt/tos-testnet/scripts/check-clock.py | sudo tee /root/tos-bundle/clock.txt
+sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
+  --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev "$TOS_COMMIT" \
+  --pool-owner=<POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \
+  --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
+```
+
+`<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are in your seat
+notification. Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
+here): `bundle` refuses a directory inside it, and so does `bundle --final`. Pass `--waive` to the preflight only as the coordinator recorded
+it. A preflight with a FAIL, or one run before the build (`sha256-backend` not
+PASS), is refused before anything is packed: fix it and run both again (the
+preflight refuses an existing `--out` file, so move the old report aside).
+Expected output:
+
+```text
+bundle-<NODE_NAME>.tar  sha256=<64 hex>
+contents: manifest.json, preflight.json, clock.txt, SHA256SUMS, BUILD-INFO, TOSCTL-BUILD-INFO, wallet-address.txt, pool.json, record.json
+pool -1:<64 hex> (owner -1:<64 hex>, operator wallet -1:<64 hex>)
+inspect it with: tar -tvf bundle-<NODE_NAME>.tar; tar -xOf bundle-<NODE_NAME>.tar record.json
+send bundle-<NODE_NAME>.tar and this sha256 privately to your coordinator
+```
+
+Check that the operator wallet printed is the one `init-operator.sh` printed,
+inspect the tar, and send it with its sha256 to your coordinator privately by
+Discord direct message. Running `bundle` again with the same inputs gives the
+same file. If the coordinator replies that something is wrong, the reply says
+what and how to fix it; fix it and send the new bundle by 2026-12-03 23:59 UTC.
+
+**What it does:** checks the preflight report (no FAIL; `sha256`,
+`sha256-backend` and `disk` PASS) and the clock line (`clock ok:`); checks each
+release binary against `SHA256SUMS` and that `BUILD-INFO` and
+`/etc/tos/TOSCTL-BUILD-INFO` name `--rev`; reads the operator wallet's public
+address (`init-operator.sh --wallet-only`, idempotent); derives the pool from
+the pinned pool code (`/var/lib/tos-build/tos`, whose hash must be the
+profile's `elections.pool_code_hash`), the pool owner and the operator wallet;
+builds `record.json` with that pool as validator id (as `record` below does);
+scans every file for private material; writes the tar.
+
+**What is collected:** a manifest (node name, operator label, network, tos
+commit, each file's SHA-256 and size); the post-build preflight report (pass or
+fail per check, OS, CPU model, count and SHA-256 flags, memory, free disk in GiB,
+NTP, firewall and port state, your public IPv4); the clock line; the release
+`SHA256SUMS`, `BUILD-INFO` (commit, build host name, CPU model, compiler, Ubuntu
+release, flags, build time) and `TOSCTL-BUILD-INFO`; your operator wallet's
+**public** address; `pool.json` (the pool and its public inputs); `record.json`
+(operator label, pool, ADNL id, public consensus key and key id, public
+IPv4:port).
+
+**What is never collected:** no mnemonic or seed phrase, no private key, no
+consensus seed, no vault file or vault master key, no password, no shell
+history, no environment variables, no other file, and no real name, e-mail
+address or ID document. The tool packs only the files above and refuses to
+package a file that contains secret words, a PEM private key, a seed-phrase-like
+run of words, or this host's actual consensus seed or vault key. That scan is
+a best-effort safety net over free text, not a proof; the fixed file list is
+the guarantee, and your own look inside the tar is the last check.
+
+**December 4:** after updating to the final ceremony revision
+([packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines)),
+run `bundle --final` and send `bundle-<NODE_NAME>-final.tar`. It checks the
+revision, the changed files, the installed `profile.json` SHA-256 and the
+global config SHA-256, and holds only a manifest, the wallet address and those
+results.
+
+### Manual fallback: separate submissions
+
+If `bundle` cannot run, send the operator wallet address to the coordinator
+through an authenticated channel, with the post-build preflight report, the
+clock line and the release checksums (§3).
 
 **Coordinator** runs [step 2](CEREMONY.md#2-coordinator-staking-pools) for it and
 returns the pool's validator id. Confirm out of band that the operator wallet it

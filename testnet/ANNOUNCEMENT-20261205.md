@@ -7,8 +7,11 @@ We invite external operators to run a validator in the next TOS public testnet. 
 | Date | Activity |
 | --- | --- |
 | November 23, 2026 | Registration opens |
-| November 30, 2026, 23:59 JST | Registration deadline |
-| December 1–4, 2026 | Preparation and coordination |
+| December 2, 2026, 08:59 JST (December 1, 23:59 UTC) | Application package deadline ([How to apply](APPLY.md)) |
+| December 2, 2026, 15:00 JST (06:00 UTC) | Seat notifications |
+| December 3, 2026, 03:00 JST (December 2, 18:00 UTC) | Seat confirmation deadline |
+| December 3, 2026, 21:00 JST (12:00 UTC) | One bundle after the build |
+| December 4, 2026 | Final bundle; preparation and coordination |
 | December 5, 2026 | Public testnet starts |
 | December 19, 2026 | Public testnet ends |
 
@@ -19,6 +22,8 @@ We invite external operators to run a validator in the next TOS public testnet. 
 ### What changed since the first version
 
 If you read an earlier copy, check these changes:
+
+- **How to apply.** Every applicant, including those who registered by message before November 30, sends **one application package** made by `testnet-operator.py apply` by **2026-12-01 23:59 UTC**. It detects your hardware and asks a few questions; it holds no IP address, wallet or key. Seats are notified on December 2 at 06:00 UTC and confirmed with one line by 18:00 UTC. A seated operator then sends **one file** after the build, by December 3 12:00 UTC, and a final one on December 4. See [How to apply](APPLY.md).
 
 - **Election schedule.** The first election is now open from **12 to 22 hours after launch**, and the first elected set takes office **24 hours after launch**. It used to open about 5 hours after launch. After that, every elected set serves **24 hours**, instead of 2 hours. See [Activate and join the first election](#activate-and-join-the-first-election).
 - **Disk.** Plan for **at least 160 GiB free**. A 250 GB SSD/NVMe is recommended, and 200 GB is the minimum. The first version said 60 GiB free.
@@ -31,7 +36,7 @@ If you read an earlier copy, check these changes:
 
 ## Registration, launch and reward conditions
 
-**Pre-launch recruitment threshold (November 30).** At least **five distinct independent external validator applicants** must register by the November 30 deadline and be confirmed as credible candidates. The TOS organizer, team-controlled nodes and duplicate accounts operated by the same person do not count. **If fewer than five qualify by the deadline, this public test campaign will not proceed, and no rewards will be paid under this campaign.** Five applications are a minimum recruitment gate, not proof of test success or a guarantee of launch; technical and safety readiness must also be confirmed.
+**Pre-launch recruitment threshold (December 1).** At least **five distinct independent external validator applicants** must send an application package by the December 1, 23:59 UTC deadline and be confirmed as credible candidates. The TOS organizer, team-controlled nodes and duplicate accounts operated by the same person do not count. **If fewer than five qualify by the deadline, this public test campaign will not proceed, and no rewards will be paid under this campaign.** Five applications are a minimum recruitment gate, not proof of test success or a guarantee of launch; technical and safety readiness must also be confirmed.
 
 **External-participation success threshold.** The technical milestone requires **at least five independent external operators** to successfully synchronize nodes, have their stakes accepted by the Elector, enter an elected validator set, and actually perform validation duties during an elected term. One operator counts once regardless of how many VPS instances, wallets, pools, or validators they operate. The coordinator verifies the results against chain records and supporting operational evidence. See the [external participation milestone](#external-participation-milestone).
 
@@ -62,7 +67,7 @@ If you read an earlier copy, check these changes:
 
 ## Start here
 
-Finish registration by November 30. During December 1–4, work through the VPS setup, wallet creation and public record steps below with your coordinator. Before launch, confirm the exact time, your validator seat and your availability for the first election. After launch, use the [election-cycle test plan](#test-plan-for-each-election-cycle) and send your results to the coordinator.
+Send your application package by December 1, 23:59 UTC ([How to apply](APPLY.md)). If you get a seat, confirm it with one line by December 2, 18:00 UTC, work through the VPS setup and wallet creation below, and send one bundle by December 3, 12:00 UTC and the final bundle on December 4. After launch, use the [election-cycle test plan](#test-plan-for-each-election-cycle) and send your results to the coordinator.
 
 ## What you will run
 
@@ -72,9 +77,9 @@ You can start with a zero-balance wallet. The coordinator allocates testnet TOS 
 
 ## Register and prepare your VPS
 
-1. Apply through the original recruitment channel or contact the team member who invited you. The official Discord entry is https://discord.tos.network. Share your operator name, time zone, availability during preparation and launch, and your VPS's operating system, CPU architecture, CPU count, memory and free disk space. Never submit passwords or private keys. Ask for help if you have never prepared a Linux server. The coordinator will confirm your seat before genesis.
+1. Apply with one application package: on the VPS, run `testnet-operator.py apply` from the tos-ops preparation revision, check the file with `tar -tvf`, and send it by Discord direct message to your coordinator by **2026-12-01 23:59 UTC** ([How to apply](APPLY.md)). It asks your Discord handle, operator label, whether you apply as an individual or an organization, time zone, availability and independence, and detects the hardware itself; it holds no IP address, wallet or key. The official Discord entry is https://discord.tos.network. Never submit passwords or private keys. Ask for help if you have never prepared a Linux server. Seats are notified on December 2 at 06:00 UTC; confirm yours with one line by 18:00 UTC.
 2. Use a dedicated VPS with Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), sudo access, provider console access, and a public IPv4 address or approved UDP forwarding. **Recruitment requirement: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible memory), and an SSD/NVMe with at least 160 GiB free.** Allow capacity for database growth, logs and snapshots (a 250 GB or larger SSD/NVMe recommended, 200 GB at least: with all 21 validators the node may use about 128 GB of disk at once, including logs and binaries), with at least 10 Mbps symmetric bandwidth. If elections stall, the database grows quickly; see [If elections or block production stall](#if-elections-or-block-production-stall). The current automated CPU preflight floor is still **4 vCPUs**, but passing it alone does **not** meet this campaign's 8 vCPU recruitment minimum. Hardware SHA-256 acceleration is required. If you use arm64, confirm the supported build or release artifact with the coordinator before proceeding. [CPU requirements](https://github.com/tosnetwork/tos/blob/main/doc/Validator.md#cpu-instruction-set)
-3. During December 1–4, get your node name, operator label and the pinned `tos` and `tos-ops` commits from the coordinator. Install the pinned operations bundle, synchronize the system clock, and prepare the validator and `tosctl` using the operator guide. You build the node and `tosctl` from source on your VPS; allow an hour or more for the build, and keep the build directory under `/var/lib/tos-build` until the coordinator has compared your release checksums. Allow inbound UDP 30001 and 31001 in both the provider and host firewalls. Keep console TCP 30002 closed to public traffic, and keep RPC 8081 and metrics 9100 on loopback. **The TOS team never logs in to, or runs commands on, your VPS.** You build, configure and run your node yourself, by hand or with the tos-ops scripts, and send the coordinator only the outputs and public records each step asks for. Do not give the team SSH or any other access, and do not run a command someone sends you unless it is in the operator guide or you understand what it does. Keep private keys and passwords private. Then check the host yourself and send the report to the coordinator:
+3. Your seat notification gives your node name, operator label and pool owner address, and the packet the pinned `tos` and `tos-ops` commits. Install the pinned operations bundle, synchronize the system clock, and prepare the validator and `tosctl` using the operator guide. You build the node and `tosctl` from source on your VPS; allow an hour or more for the build, and keep the build directory under `/var/lib/tos-build` until the coordinator has compared your release checksums. Allow inbound UDP 30001 and 31001 in both the provider and host firewalls. Keep console TCP 30002 closed to public traffic, and keep RPC 8081 and metrics 9100 on loopback. **The TOS team never logs in to, or runs commands on, your VPS.** You build, configure and run your node yourself, by hand or with the tos-ops scripts, and send the coordinator only the one bundle the operator guide describes, which holds public information only. Do not give the team SSH or any other access, and do not run a command someone sends you unless it is in the operator guide or you understand what it does. Keep private keys and passwords private. Then check the host yourself after the build; the report goes into your bundle:
 
    ```bash
    sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <YOUR_NODE_NAME> \
@@ -100,9 +105,11 @@ NODE_NAME='<YOUR_NODE_NAME>'
 sudo /opt/tos-testnet/scripts/init-operator.sh --name "$NODE_NAME" --wallet-only
 ```
 
-Wait for the command to finish. The final line prints `op-<YOUR_NODE_NAME> <WALLET_ADDRESS>`. Send the **public wallet address** to the coordinator over the agreed channel. The wallet key stays in the operator vault on your VPS. Keep the vault, `/etc/tos/tosctl.env`, wallet keys and consensus seed private.
+Wait for the command to finish. The final line prints `op-<YOUR_NODE_NAME> <WALLET_ADDRESS>`. The wallet key stays in the operator vault on your VPS. Keep the vault, `/etc/tos/tosctl.env`, wallet keys and consensus seed private.
 
-The coordinator derives a staking pool using your public wallet address and sends you the pool address as your **validator ID**. Confirm that the coordinator used your wallet address, then create your public validator record on the same VPS. Replace the three placeholders before running the commands.
+**Then send one file.** `testnet-operator.py bundle` derives your staking pool (your **validator ID**) on your VPS from your public wallet address and the pool owner address in your seat notification, creates your public validator record, and packs it with the post-build preflight report, the clock line and the build checksums into `bundle-<YOUR_NODE_NAME>.tar`. Inspect it with `tar -tvf` and send it with its sha256 to your coordinator by **December 3, 12:00 UTC**. It holds no mnemonic, seed, private key, vault credential or password, and the tool refuses to package anything that looks like one. The commands, and exactly what the file holds: [the one-file submission](OPERATOR.md#the-one-file-submission). On December 4, after the final ceremony revision arrives, send the final bundle (`bundle --final`).
+
+If the coordinator asks you to use the manual fallback instead, the coordinator derives the pool from your public wallet address and sends you the pool address; confirm that it used your wallet address, then create your public validator record on the same VPS. Replace the three placeholders before running the commands.
 
 ```bash
 VALIDATOR_ID='<POOL_ADDRESS_FROM_COORDINATOR>'
@@ -174,10 +181,10 @@ For **each counted operator**, the coordinator must retain evidence of all five 
 
 The team may declare this external-participation milestone **successful only when at least five different external operators have verified PASS results**. The team publishes the count and verification basis without disclosing private keys or unrelated private operator information. There are at most 20 seats for external validators; the coordinator confirms each seat before genesis.
 
-**How seats are assigned if more than 20 operators register.** The 21-validator limit is fixed for this test and the team runs one validator, so 20 external seats exist. After registration closes on November 30:
+**How seats are assigned if more than 20 operators register.** The 21-validator limit is fixed for this test and the team runs one validator, so 20 external seats exist. After the application packages close on December 1, 23:59 UTC:
 
-1. **Hardware first.** An applicant qualifies only if the details in their complete application (the message with every detail step 1 of [Register and prepare your VPS](#register-and-prepare-your-vps) asks for) meet the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms the host during December 1–4, including the SHA-256 acceleration: it fails a validator host whose CPU flags lack it and, once the node is built, checks that the built node selects the hardware backend. An applicant whose host does not pass it loses the seat.
-2. **Then registration order.** Qualified applicants are ranked by the time their complete application reached the coordinator, earliest first; an earlier question or partial message does not count. If you sent more than one complete application, for example to correct a detail, your latest one before the deadline is judged, and its time is the one ranked. The first 20 receive seats.
+1. **Hardware first.** An applicant qualifies only if the hardware their application package detected meets the recruitment requirement above: 8 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms the host during December 1–4, including the SHA-256 acceleration: it fails a validator host whose CPU flags lack it and, once the node is built, checks that the built node selects the hardware backend. An applicant whose host does not pass it loses the seat.
+2. **Then application order.** Qualified applicants are ranked by the time their application package reached the coordinator, earliest first (the coordinator's receipt time, not your machine's clock). If you sent more than one package, for example to correct a detail, your latest one before the deadline is judged, and its time is the one ranked. The first 20 receive seats.
 3. **Then the waiting list.** Every other qualified applicant goes on a waiting list in the same order. If a seated operator withdraws, fails the local preflight, or is not ready for the first election, the next applicant on the list is offered the seat. The coordinator tells each applicant whether they have a seat or a waiting-list position before December 5.
 
 One operator holds at most one seat. Waiting-list applicants who are not seated before genesis take no part in this test's milestone or reward.
