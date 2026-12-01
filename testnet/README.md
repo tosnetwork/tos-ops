@@ -941,9 +941,11 @@ its probes still count; then the signing rule takes over. Non-election counts
 as missed for seats. X1–X6 decisions are reused from `summary`; excuse prose and
 private evidence references never leave the coordinator.
 
-A scheduled standby probe maps only to its flagged four-hour slot, within the
-first 30 minutes. It is not reused for a handover sample. A missing handover
-probe therefore stays PENDING. Duplicate probes for a slot refuse publication;
+A scheduled standby probe maps to its flagged four-hour slot within the first
+30 minutes. A handover uses a probe in the same window from its expected term
+start; when both sample kinds start at the same instant they share that
+observation. A missing handover probe stays PENDING. A probe that ambiguously
+matches different start times is refused. Duplicate probes for a slot refuse publication;
 resolve duplicate input offline rather than silently choosing a favourable one.
 
 The closed JSON Schema is [validators-uptime.v1.schema.json](scripts/validators-uptime.v1.schema.json).

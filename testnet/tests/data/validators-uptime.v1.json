@@ -165,9 +165,9 @@
           "assessed": true,
           "elected": false,
           "exception": null,
-          "probe": null,
+          "probe": "synced",
           "sample_id": "handover-20261206T000000Z",
-          "state": "pending"
+          "state": "signed"
         },
         {
           "assessed": true,
@@ -198,10 +198,10 @@
         "assessed": 4,
         "excused": 0,
         "missed": 0,
-        "pending": 3,
-        "percent": 25.0,
+        "pending": 2,
+        "percent": 50.0,
         "result": "PENDING",
-        "signed": 1
+        "signed": 2
       },
       "validator_id": "3333333333333333333333333333333333333333333333333333333333333333"
     }

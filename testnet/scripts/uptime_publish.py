@@ -130,30 +130,32 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
                 events.append(
                     (vid, {"kind": kind, "election_id": entry["election_id"], "at": entry["utc"]})
                 )
-    # Explicit sample_id permits handover probes; the existing scheduled journal
-    # otherwise maps only a flagged 00/04/08/12/16/20 probe to that hour.
+    # Bind the existing probe journal to expected sample times, never to the
+    # publication time. Coincident scheduled/handover slots share an observation.
     probe_map = {}
-    scheduled = {s["id"]: s for s in expected}
     for capture in probes:
         when = st.parse_time(capture["sample_utc"])
-        sid = capture.get("sample_id")
-        if sid is None:
-            if not capture["scheduled_sample"] or when % st.GRID_SECONDS >= 1800:
-                continue
-            sid = st.sample_id("scheduled", when - when % st.GRID_SECONDS)
-        if sid not in scheduled or not 0 <= when - scheduled[sid]["start"] < 1800:
-            raise ValueError("standby probe is not bound to a scheduled sample")
-        for row in capture["rows"]:
-            key = (sid, row["node"])
-            if key in probe_map:
-                raise ValueError("duplicate standby probe for a sample")
-            if (
-                not when
-                <= st.parse_time(row.get("probed_utc", capture["sample_utc"]))
-                < scheduled[sid]["start"] + 1800
-            ):
-                raise ValueError("standby probe predates capture")
-            probe_map[key] = row["status"]
+        candidates = [
+            sample
+            for sample in expected
+            if 0 <= when - sample["start"] < 1800
+            and (sample["kind"] == "handover" or capture["scheduled_sample"])
+        ]
+        if len({sample["start"] for sample in candidates}) > 1:
+            raise ValueError("standby probe ambiguously matches different sample times")
+        for sample in candidates:
+            sid = sample["id"]
+            for row in capture["rows"]:
+                key = (sid, row["node"])
+                if key in probe_map:
+                    raise ValueError("duplicate standby probe for a sample")
+                if (
+                    not when
+                    <= st.parse_time(row.get("probed_utc", capture["sample_utc"]))
+                    < sample["start"] + 1800
+                ):
+                    raise ValueError("standby probe is outside its capture window")
+                probe_map[key] = row["status"]
     for name, vid in sorted(names.items()):
         decision = summary["validators"][vid]
         detail = decision["detail"]

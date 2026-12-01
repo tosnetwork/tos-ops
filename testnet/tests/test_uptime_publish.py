@@ -94,7 +94,7 @@ def test_public_projection_and_fixture(tmp_path):
     assert value["validators"][0]["samples"][0]["state"] == "signed"
     assert value["validators"][1]["samples"][0]["state"] == "not-elected"
     standby = value["validators"][2]
-    assert standby["samples"][0]["state"] == "pending"  # handover has no probe
+    assert standby["samples"][0]["state"] == "signed"  # same-time handover probe
     assert standby["samples"][1]["probe"] == "synced"
     assert standby["samples"][1]["state"] == "signed"
     assert value["samples"][-1]["status"] == "PENDING"
@@ -329,7 +329,7 @@ def test_promotion_probe_until_elected_term(tmp_path):
 def test_late_probe_and_private_operator_label_refused(tmp_path):
     _, _, roster, probes = synthetic(tmp_path)
     probes[0]["rows"][0]["probed_utc"] = st.ch.utc(START + 1900)
-    with pytest.raises(ValueError, match="predates capture"):
+    with pytest.raises(ValueError, match="capture window"):
         project(tmp_path, probes=probes)
     roster["validators"][0]["operator_label"] = "Private Organization"
     with pytest.raises(ValueError, match="identifier"):
@@ -350,3 +350,34 @@ def test_public_file_bound_before_writing(tmp_path, monkeypatch):
         pub.write_public(tmp_path / "public.json", value)
     assert not (tmp_path / "public.json").exists()
     assert not list(tmp_path.glob(".uptime-*"))
+
+
+def test_unscheduled_handover_probe_never_borrowed_from_another_time(tmp_path):
+    records, _, roster, probes = synthetic(tmp_path)
+    samples = st.schedule(START, START + 3 * st.GRID_SECONDS, [START, START + 3600])
+    value = pub.project(st, records, samples, roster, None, tmp_path, probes, ZERO, 2, START + 3600)
+    assert value["validators"][2]["samples"][0]["state"] == "signed"
+    assert value["validators"][2]["samples"][2]["state"] == "pending"
+    probes.append(
+        {
+            "sample_utc": st.ch.utc(START + 3600),
+            "scheduled_sample": False,
+            "rows": [{"node": "sb-03", "status": "synced"}],
+        }
+    )
+    value = pub.project(st, records, samples, roster, None, tmp_path, probes, ZERO, 2, START + 3600)
+    assert value["validators"][2]["samples"][2]["state"] == "signed"
+
+
+def test_ambiguous_probe_time_refused(tmp_path):
+    records, _, roster, _ = synthetic(tmp_path)
+    samples = st.schedule(START, START + st.GRID_SECONDS, [START + 600])
+    probes = [
+        {
+            "sample_utc": st.ch.utc(START + 900),
+            "scheduled_sample": True,
+            "rows": [{"node": "sb-03", "status": "synced"}],
+        }
+    ]
+    with pytest.raises(ValueError, match="ambiguously"):
+        pub.project(st, records, samples, roster, None, tmp_path, probes, ZERO, 2, START + 900)
