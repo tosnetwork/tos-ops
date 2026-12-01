@@ -57,11 +57,14 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       Check and file one received application package with its receipt time
       (default: now).
 
-  intake-apply DIR --out NEW_DIR [--deadline 2026-12-02T00:00:00Z] [--seats 20]
+  intake-apply DIR --out NEW_DIR --tos-commit SHA --ops-commit SHA
+               [--deadline 2026-12-02T00:00:00Z] [--seats 20]
                [--coordinator HANDLE] [--ceremony DIR --tos-root DIR --fift PATH]
       Build seat-selection.py's applicant table from the filed packages, run it
       (seats, waiting list, ineligible with reasons, the recruitment gate),
       write applicants.csv, seats.json, selection.txt and the notifications;
+      every seat and standby notice names the full tos and tos-ops commits to
+      build (--tos-commit, --ops-commit: refused unless both are 40 hex);
       with --ceremony also the roster (roster.json) and its pool owners.
       Exit 1 when the recruitment gate fails. Personal data: keep NEW_DIR
       outside the repository.
@@ -634,6 +637,9 @@ def read_filed(sidecar: Path, network: str) -> dict:
 
 
 def cmd_intake_apply(args: argparse.Namespace) -> int:
+    # Before anything is written: the seat and standby notices name the exact
+    # revisions to build, as APPLY.md promises.
+    revisions = ta.build_revisions(args.tos_commit, args.ops_commit)
     selection = seat_selection_module()
     network = lib.load_profile(args.profile)["network"]
     entries, refused = [], []
@@ -736,6 +742,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
             roster_entry.get("pool_owner", "<pool owner address>"),
             args.coordinator,
             lib.load_profile(args.profile),
+            revisions,
         )
         name = f"standby-{ta.file_name(handle(entry['name']))}.txt"
         write_private(notices / name, text.encode())
@@ -747,6 +754,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
             entry.get("operator_label", "<operator label>"),
             entry.get("pool_owner", "<pool owner address>"),
             args.coordinator,
+            revisions,
         )
         write_private(notices / f"seat-{ta.file_name(handle(seat['name']))}.txt", text.encode())
     for waiting in result["waiting_list"]:
@@ -1487,6 +1495,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seats", type=int, default=20)
     p.add_argument("--min-disk-free-gib", type=float, default=160)
     p.add_argument("--coordinator", default="<coordinator handle>")
+    p.add_argument(
+        "--tos-commit",
+        required=True,
+        help="the full 40-character tos commit operators build (named in every seat and "
+        "standby notice)",
+    )
+    p.add_argument(
+        "--ops-commit",
+        required=True,
+        help="the full 40-character tos-ops commit operators install (named in every seat "
+        "and standby notice)",
+    )
     p.add_argument("--ceremony", type=Path, help="with --tos-root and --fift: make the roster")
     p.add_argument("--tos-root", type=Path)
     p.add_argument("--fift", type=Path)

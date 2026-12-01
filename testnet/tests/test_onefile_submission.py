@@ -37,6 +37,10 @@ elections = load("testnet_elections_onefile", "testnet-elections.py")
 REV = "d" * 40
 TOS_ROOT = Path(os.environ.get("TOS_ROOT", "/var/lib/tos-build/tos"))
 PROFILE = lib.load_profile()
+TOS_COMMIT, OPS_COMMIT = "a1" * 20, "b2" * 20
+# What every intake-apply call passes: the revisions the seat notices name.
+COMMITS = ["--tos-commit", TOS_COMMIT, "--ops-commit", OPS_COMMIT]
+REVISIONS = ta.build_revisions(TOS_COMMIT, OPS_COMMIT)
 BINARIES = ("lite-client", "tos-pq-consensus-key", "validator-engine")
 
 
@@ -299,7 +303,10 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
     assert sorted(apps.iterdir()) == filed
     out = tmp_path / "out"
     # Exit 1: four qualified independent applicants, below the recruitment gate of five.
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "3"]) == 1
+    assert (
+        coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "3", *COMMITS])
+        == 1
+    )
     seats = json.loads((out / "seats.json").read_text())
     # cat and dan share a machine id but are different handles: never merged.
     assert [s["name"] for s in seats["seats"]] == ["cat", "ann (2)", "dan"]
@@ -333,6 +340,39 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
         own = owner_of[path.name]
         body = path.read_text()
         assert not [h for h in handles - {own} if re.search(rf"\b{h}\b", body)], path.name
+    # Seat and standby notices name both revisions to build; the others do not.
+    for path in (out / "notifications").iterdir():
+        body = path.read_text()
+        builds = path.name.startswith(("seat-", "standby-"))
+        assert (REVISIONS in body) is builds, path.name
+        assert (TOS_COMMIT in body and OPS_COMMIT in body) is builds, path.name
+    # Without the confirmation, the seat goes to standby #1, not to the waiting list.
+    assert "the seat goes to the first\nstandby seat in order" in text
+    assert "goes to the waiting\nlist." not in text
+
+
+@pytest.mark.parametrize(
+    "commits, message",
+    [
+        (["--ops-commit", "b2" * 20], None),  # --tos-commit missing: argparse refuses
+        (["--tos-commit", "a1" * 20], None),  # --ops-commit missing
+        (["--tos-commit", "a1" * 19, "--ops-commit", "b2" * 20], "--tos-commit must be"),
+        (["--tos-commit", "a1" * 20, "--ops-commit", "B2" * 20], "--ops-commit must be"),
+        (["--tos-commit", "a1" * 20, "--ops-commit", "b2" * 20 + "0"], "--ops-commit must be"),
+    ],
+)
+def test_intake_apply_needs_both_full_commits(tmp_path, capsys, commits, message):
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    out = tmp_path / "out"
+    if message is None:
+        with pytest.raises(SystemExit):
+            coordinator.main(["intake-apply", str(apps), "--out", str(out), *commits])
+    else:
+        assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *commits]) == 1
+        assert message in capsys.readouterr().err
+    # Refused before anything is written.
+    assert not out.exists()
 
 
 def test_detected_memory_is_judged_by_the_os_visible_floor_only(tmp_path):
@@ -355,7 +395,7 @@ def test_detected_memory_is_judged_by_the_os_visible_floor_only(tmp_path):
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
         assert coordinator.main(args + ["--received", f"2026-12-01T{hour}:00:00Z"]) == 0
     out = tmp_path / "out"
-    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS])
     seats = json.loads((out / "seats.json").read_text())
     assert [s["name"] for s in seats["seats"]] == ["big", "exact"]
     failed = {a["name"]: a["failed"] for a in seats["ineligible"]}
@@ -378,7 +418,7 @@ def test_one_deadline_for_intake_apply_and_the_manual_csv_path(tmp_path):
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
         assert coordinator.main(args) == 0
     out = tmp_path / "out"
-    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS])
     via_intake = json.loads((out / "seats.json").read_text())
     assert via_intake["deadline"] == "2026-12-02T00:00:00Z"
     assert [s["name"] for s in via_intake["seats"]] == ["noon", "last"]
@@ -403,7 +443,7 @@ def test_notice_file_names_never_collide(tmp_path):
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
         assert coordinator.main(args) == 0
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 0
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 0
     notices = sorted((out / "notifications").iterdir())
     assert len(notices) == 5
     greeted = sorted(p.read_text().split("\n")[2] for p in notices)
@@ -475,7 +515,7 @@ def test_host_matches_compare_handles_case_insensitively(tmp_path):
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps), "--received", received]
         assert coordinator.main(args) == 0
     out = tmp_path / "out"
-    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS])
     # Alice and alice are one handle: one name per handle, not two.
     assert (out / "host-matches.txt").read_text() == "same host fingerprint: Alice, bob\n"
 
@@ -502,7 +542,7 @@ def test_intake_apply_refuses_a_malformed_package_by_name_and_judges_the_rest(tm
     }
     (apps / "z-bad.json").write_text(json.dumps(sidecar))
     out = tmp_path / "out"
-    coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "2"])
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), "--seats", "2", *COMMITS])
     assert "z-bad.tar: refused" in (out / "refused.txt").read_text()
     assert [s["name"] for s in json.loads((out / "seats.json").read_text())["seats"]] == ["ann"]
 
@@ -626,7 +666,7 @@ def test_a_changed_filed_application_is_refused(tmp_path):
     filed.write_bytes(data + b"\0" * 512)
     # Every package refused: a complete, empty result and exit 1 (the gate fails).
     out = tmp_path / "o"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 1
     assert "changed after it was filed" in (out / "refused.txt").read_text()
     assert_empty_selection(out, applicants=0)
 
@@ -648,7 +688,7 @@ def test_intake_apply_with_every_applicant_unavailable(tmp_path):
         args = ["apply-file", str(host_dir / "p.tar"), "--into", str(apps)]
         assert coordinator.main(args + ["--received", f"2026-12-01T0{i}:00:00Z"]) == 0
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 1
     seats = assert_empty_selection(out, applicants=2)
     assert sorted(a["name"] for a in seats["ineligible"]) == ["ann", "bob"]
     notices = sorted((out / "notifications").iterdir())
@@ -660,13 +700,16 @@ def test_intake_apply_with_no_package_filed(tmp_path, capsys):
     apps = tmp_path / "apps"
     apps.mkdir()
     out = tmp_path / "out"
-    assert coordinator.main(["intake-apply", str(apps), "--out", str(out)]) == 1
+    assert coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS]) == 1
     assert "no readable filed applications" in capsys.readouterr().out
     assert_empty_selection(out, applicants=0)
     assert list((out / "notifications").iterdir()) == []
     # A mistyped directory is refused, not taken for "nobody applied".
     missing = tmp_path / "typo"
-    assert coordinator.main(["intake-apply", str(missing), "--out", str(tmp_path / "o2")]) == 1
+    assert (
+        coordinator.main(["intake-apply", str(missing), "--out", str(tmp_path / "o2"), *COMMITS])
+        == 1
+    )
     assert "not a directory of filed applications" in capsys.readouterr().err
     assert not (tmp_path / "o2").exists()
 
@@ -1200,7 +1243,7 @@ def test_intake_apply_outputs_are_owner_only(tmp_path, permissive_umask):
         assert coordinator.main(args + ["--received", f"2026-12-01T0{i}:00:00Z"]) == 0
     assert_owner_only(apps)
     out = tmp_path / "out"
-    coordinator.main(["intake-apply", str(apps), "--out", str(out)])
+    coordinator.main(["intake-apply", str(apps), "--out", str(out), *COMMITS])
     assert (out / "applicants.csv").is_file() and (out / "notifications").is_dir()
     assert len(list((out / "notifications").iterdir())) == 2
     assert_owner_only(out)
