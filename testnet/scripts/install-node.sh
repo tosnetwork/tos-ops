@@ -6,7 +6,16 @@
 #   install-node.sh activate --role validator|fullnode|rpc|dht --global-config FILE --sha256 HEX
 #                            [--genesis DIR [--genesis-ceremony]] [--validator-id HEX] [--no-start]
 #                            [--cache-bytes N --memory-max SIZE [--memory-high SIZE]]   (validator only)
+#                            [--standby]   (validator only)
 #   install-node.sh binaries --role validator|fullnode|rpc|dht --release DIR --rev COMMIT
+#
+# --standby (activate --role validator): a standby host (network/profile.json
+# elections.standby_note). It also serves a public lite server on 30003/tcp
+# (testnet-operator.py configure --liteserver) and keeps the archive for the
+# whole test: the drop-in tos-testnet-validator.service.d/60-standby.conf runs
+# the unit's own command with --archive-ttl set to the profile's
+# retention.standby archive_ttl (2592000 s).
+# A standby elected into the set keeps both; nothing is reinstalled.
 #
 # Validator resources (activate --role validator only; for a host below the
 # profile's memory floor, under a recorded preflight waiver): --cache-bytes N
@@ -101,9 +110,10 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 [ $# -ge 1 ] || die "usage: install-node.sh prepare|activate|binaries --role ROLE ..."
 STEP=$1; shift
 ROLE="" PUBLIC_IP="" RELEASE="" REV="" GLOBAL_CONFIG="" SHA256="" GENESIS="" VALIDATOR_ID="" NO_START="" CEREMONY=""
-CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH=""
+CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --standby) STANDBY=1; shift ;;
     --cache-bytes) CACHE_BYTES=${2-}; shift 2 ;;
     --memory-max) MEMORY_MAX=${2-}; shift 2 ;;
     --memory-high) MEMORY_HIGH=${2-}; shift 2 ;;
@@ -122,6 +132,10 @@ while [ $# -gt 0 ]; do
 done
 case "$ROLE" in validator|fullnode|rpc|dht) ;; *) die "--role must be validator, fullnode, rpc or dht" ;; esac
 [ -z "$NO_START" ] || [ "$STEP" = activate ] || die "--no-start applies only to activate"
+if [ -n "$STANDBY" ]; then
+  [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--standby applies only to activate --role validator"
+  [ -z "$CEREMONY" ] || die "--standby is never a genesis validator (--genesis-ceremony)"
+fi
 if [ -n "$CEREMONY" ]; then
   [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--genesis-ceremony applies only to activate --role validator"
   [ -n "$GENESIS" ] || die "--genesis-ceremony needs --genesis: the ledger starts at that zero state"
@@ -378,6 +392,39 @@ install_resources() {
   echo "validator resources: $(grep -E '^(Memory|Environment)' "$RES_TMP/50-resources.conf" | tr '\n' ' ')"
 }
 
+# A standby validator keeps the archive for the whole test (retention.standby).
+# The drop-in replaces the unit's ExecStart with the same command, generated from
+# the installed template, in which only `--archive-ttl <validator ttl>` becomes the
+# standby value (exactly one occurrence, or it refuses). An existing drop-in with
+# other content is refused, never replaced.
+STANDBY_DROP_IN="$RES_DROP_IN_DIR/60-standby.conf"
+install_standby() {
+  [ -n "$STANDBY" ] || return 0
+  local ttl seat_ttl tmp
+  ttl=$(profile retention standby archive_ttl)
+  seat_ttl=$(profile retention validator archive_ttl)
+  [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || die "retention.standby archive_ttl is not a whole number of seconds"
+  tmp=$(mktemp)
+  python3 - "$TESTNET/systemd/$UNIT" "$seat_ttl" "$ttl" > "$tmp" <<'PY' \
+    || { rm -f "$tmp"; die "cannot derive the standby ExecStart from $UNIT"; }
+import re, sys
+text = open(sys.argv[1]).read()
+block = re.search(r"(?ms)^ExecStart=.*?[^\\]\n", text).group(0)
+old, new = f"--archive-ttl {sys.argv[2]} ", f"--archive-ttl {sys.argv[3]} "
+if block.count(old) != 1:
+    sys.exit(f"expected one '{old.strip()}' in ExecStart")
+sys.stdout.write("[Service]\nExecStart=\n" + block.replace(old, new))
+PY
+  if [ -e "$STANDBY_DROP_IN" ] && ! cmp -s "$tmp" "$STANDBY_DROP_IN"; then
+    rm -f "$tmp"
+    die "$STANDBY_DROP_IN exists with different content; replace it deliberately"
+  fi
+  install -d -m 0755 -o root -g root "$RES_DROP_IN_DIR"
+  install -m 0644 -o root -g root "$tmp" "$STANDBY_DROP_IN"
+  rm -f "$tmp"
+  echo "standby: archive_ttl $ttl s, lite server on TCP $(profile ports liteserver_tcp)"
+}
+
 activate() {
   check_resources
   # prepare set the clock up (setup-time.sh); a validator starts only while it is
@@ -411,10 +458,11 @@ activate() {
     if ! has_console; then
       install -d -m 0700 -o tos -g tos "$DB/console-client"
       as_tos python3 "$HERE/testnet-operator.py" configure --db "$DB" --role "$ROLE" \
-        --client-dir "$DB/console-client"
+        --client-dir "$DB/console-client" ${STANDBY:+--liteserver}
     fi
   fi
   install_resources
+  install_standby
   install_unit
   if [ -n "$NO_START" ]; then
     systemctl enable "$UNIT"

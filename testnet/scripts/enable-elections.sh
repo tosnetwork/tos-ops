@@ -2,6 +2,11 @@
 # Enable the election task on a validator host. Run as root, after onboarding.
 #
 #   enable-elections.sh --name NAME [--stake-tos TOS --max-factor F]
+#   enable-elections.sh --name NAME --standby
+#
+# --standby (a standby pool, elections.standby_note) stakes exactly
+# elections.standby_stake_tos, below a seat's unit, so the Elector considers it
+# only when a seat does not stake; it cannot be combined with --stake-tos.
 #
 # Sets tosctl's election policy from network/profile.json: a fixed stake of
 # elections.stake_tos and tosctl's default max factor
@@ -28,6 +33,7 @@ DIR=/var/lib/tos-ctl
 NAME=""
 STAKE=""
 FACTOR=""
+STANDBY=0
 die() { echo "enable-elections: $*" >&2; exit 1; }
 profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k] for k in sys.argv[2:]]; print(d)' "$PROFILE" "$@"; }
 as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
@@ -38,14 +44,22 @@ while [ $# -gt 0 ]; do
     --name) NAME=$2; shift 2 ;;
     --stake-tos) STAKE=$2; shift 2 ;;
     --max-factor) FACTOR=$2; shift 2 ;;
+    --standby) STANDBY=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lower-case letters, digits and dashes"
 UNIT_STAKE="$(profile elections stake_tos)"
-[ -n "$STAKE" ] || STAKE=$UNIT_STAKE
-[[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "--stake-tos must be a whole number of TOS"
-[ "$STAKE" -ge "$UNIT_STAKE" ] || die "--stake-tos $STAKE is below elections.stake_tos $UNIT_STAKE"
+if [ "$STANDBY" = 1 ]; then
+  [ -z "$STAKE" ] || die "--standby stakes elections.standby_stake_tos; do not pass --stake-tos"
+  STAKE="$(profile elections standby_stake_tos)"
+  [[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "elections.standby_stake_tos is not a whole number of TOS"
+  [ "$STAKE" -lt "$UNIT_STAKE" ] || die "elections.standby_stake_tos must be below elections.stake_tos"
+else
+  [ -n "$STAKE" ] || STAKE=$UNIT_STAKE
+  [[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "--stake-tos must be a whole number of TOS"
+  [ "$STAKE" -ge "$UNIT_STAKE" ] || die "--stake-tos $STAKE is below elections.stake_tos $UNIT_STAKE"
+fi
 [ -n "$FACTOR" ] || FACTOR="$(profile elections external_max_factor)"
 [[ "$FACTOR" =~ ^[1-9][0-9]?(\.[0-9]+)?$|^100(\.0+)?$ ]] || die "--max-factor must be a decimal from 1.0 to 100.0"
 [ -f /etc/tos/tosctl.env ] || die "/etc/tos/tosctl.env is missing; run init-operator.sh first"

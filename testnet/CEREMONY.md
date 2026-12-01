@@ -428,6 +428,17 @@ refuses a mismatch. The coordination packet (section 5, step 0) has the intake
 and reply loop. The steps below remain the path for the team's validator and
 the manual fallback.
 
+**Standby seats** (owner ruling 2026-12-01) take the same path: a standby
+seat's pool owner comes from the same `roster` step, its pool from the same
+derivation, and `intake --register` records it. The manifest registers standby
+records in `genesis-records.json` beside the seats' and lists them in
+`standby-set.json` (`manifest --intake`, or `--standby RECORD` by hand); the
+zero-state set stays the team's. Onboarding, `second-unit` and the operator's
+`onboard --standby` then use the standby amounts (`elections.standby_*`), so a
+standby pool stakes 10,000 TOS against a seat's 10,002 and the Elector
+considers it only for a place no seat takes (`elections.standby_note`).
+`plan` funds S standby pools in the bootstrap wallet and the supply.
+
 On each validator host the operator first makes the operator wallet:
 
 ```bash

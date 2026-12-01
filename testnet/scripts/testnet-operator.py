@@ -27,6 +27,9 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
   ceremony revision (rev-parse; diff --name-only limited to profile.json and
   Markdown), the installed profile.json SHA-256 and the global-config.json
   SHA-256, and writes bundle-<NODE_NAME>-final.tar.
+  A standby seat adds --standby: step 1 then wants a preflight run with
+  --role validator --role archive (the archive disk floor); the bundle holds the
+  same files, nothing more.
 
   Exactly what is collected (testnet_bundle.BUNDLE_FILES; a test keeps this
   list equal to the code):
@@ -185,6 +188,11 @@ Subcommands, in ceremony order:
            unit is active at the end.
       Prints a JSON summary of public facts (written to --out too) to send to
       the coordinator, who checks the result on chain.
+      --standby (a standby seat): step 2 checks the standby stake
+      (elections.standby_stake_tos), step 6 runs enable-elections.sh --standby,
+      and the summary also carries this host's lite server PUBLIC key
+      (console-client/liteserver.pub), which the coordinator's standby-probe
+      connects with, read-only. No private key is read.
 
 Nothing here generates or reads a wallet key.
 """
@@ -369,7 +377,11 @@ def cmd_configure(args: argparse.Namespace) -> None:
                 ],
             }
         ]
-        if args.role == "fullnode":
+        # A full node serves a lite server; so does a standby validator (--liteserver),
+        # whose lite server is how the coordinator measures it and how users read
+        # the archive it keeps.
+        lite = args.role == "fullnode" or getattr(args, "liteserver", False)
+        if lite:
             lite_private, lite_public, lite_id = new_keypair(work, "liteserver")
             lib.write_new(keyring / lite_id.hex().upper(), lite_private, 0o600)
             lib.write_new(client_dir / "liteserver.pub", lite_public, 0o644)
@@ -381,7 +393,9 @@ def cmd_configure(args: argparse.Namespace) -> None:
                 }
             ]
         elif config.get("liteservers"):
-            raise lib.TestnetError("a validator serves no lite server; remove it from config.json")
+            raise lib.TestnetError(
+                "a seat validator serves no lite server; remove it from config.json"
+            )
     tmp_path = db / "config.json.tmp"
     lib.write_new(tmp_path, (json.dumps(config, indent=2) + "\n").encode(), 0o600)
     shutil.copymode(config_path, tmp_path)
@@ -395,7 +409,7 @@ def cmd_configure(args: argparse.Namespace) -> None:
     print(
         f"console on TCP {ports['console_tcp']}: firewall it to loopback; client keys in {client_dir}"
     )
-    if args.role == "fullnode":
+    if args.role == "fullnode" or getattr(args, "liteserver", False):
         print(
             f"lite server on TCP {ports['liteserver_tcp']}; publish {client_dir / 'liteserver.pub'}"
         )
@@ -635,7 +649,9 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         raise lib.TestnetError("--owner is required: the pool owner the coordinator named")
     expected_owner = lib.check_raw_address(args.owner)
     pinned_code = pinned_pool_code_hash(getattr(args, "tos_root", None) or DEFAULT_TOS_ROOT)
-    stake = int(profile["elections"]["stake_tos"]) * NANO
+    standby = bool(getattr(args, "standby", False))
+    stake_key = "standby_stake_tos" if standby else "stake_tos"
+    stake = int(profile["elections"][stake_key]) * NANO
 
     def step(text: str) -> None:
         print(f"== {name}: {text}", flush=True)
@@ -706,7 +722,10 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     if unit == "active":
         step(f"{ELECTIONS_UNIT} is already running; not restarted")
     else:
-        print(host.run(f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}"), end="")
+        flag = " --standby" if standby else ""
+        print(
+            host.run(f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}{flag}"), end=""
+        )
         unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
     if unit != "active":
         raise lib.TestnetError(
@@ -723,7 +742,28 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         "pool_nanotos": pool_balance,
         "custody_validator_id": pool.split(":")[1],
         "elections_unit": unit,
+        "standby": standby,
+        # A standby host's public lite server key, which the coordinator's
+        # standby-probe connects with (read-only); public, never a private key.
+        "liteserver_public_key": standby_liteserver_key() if standby else None,
     }
+
+
+STANDBY_LITESERVER_PUB = Path("/var/lib/tos/validator/console-client/liteserver.pub")
+
+
+def standby_liteserver_key(path: Path = STANDBY_LITESERVER_PUB) -> str:
+    """The base64 Ed25519 public key of this host's lite server (activate --standby)."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise lib.TestnetError(
+            f"{path} is missing: activate the standby host with install-node.sh activate "
+            "--role validator --standby, which adds the lite server"
+        ) from exc
+    if len(data) != 36 or not data.startswith(lib.ED25519_PUBLIC_TL_PREFIX):
+        raise lib.TestnetError(f"{path} is not a generate-random-id Ed25519 public key")
+    return lib.b64(data[4:])
 
 
 def cmd_onboard(args: argparse.Namespace, host=None, reader=None) -> None:
@@ -889,6 +929,7 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
         code=code,
         record=record,
         secrets=host_secrets(seed, args.tosctl_env),
+        standby=bool(getattr(args, "standby", False)),
     )
     return f"bundle-{name}.tar", data
 
@@ -1044,6 +1085,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--db", type=Path, required=True)
     p.add_argument("--role", choices=("validator", "fullnode"), required=True)
     p.add_argument("--client-dir", type=Path, required=True)
+    p.add_argument(
+        "--liteserver",
+        action="store_true",
+        help="validator only: also serve a public lite server (a standby host)",
+    )
     p.set_defaults(func=cmd_configure)
 
     p = sub.add_parser("submission-priority")
@@ -1078,6 +1124,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--rpc", help="this node's JSON-RPC (default: the loopback listener)")
     p.add_argument("--out", type=Path, help="also write the summary here (new file)")
+    p.add_argument(
+        "--standby",
+        action="store_true",
+        help="a standby pool: checks the standby stake and enables elections with --standby",
+    )
     p.set_defaults(func=cmd_onboard)
 
     p = sub.add_parser("bundle")
@@ -1098,6 +1149,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tosctl-env", type=Path, default=TOSCTL_ENV)
     p.add_argument("--out-dir", type=Path, default=Path("."))
     p.add_argument("--final", action="store_true", help="December 4: the final-revision bundle")
+    p.add_argument(
+        "--standby",
+        action="store_true",
+        help="a standby seat: the preflight must be run with --role validator --role archive",
+    )
     p.add_argument("--prep-revision", help="--final: the preparation revision")
     p.add_argument("--final-revision", help="--final: the final ceremony revision")
     p.add_argument("--profile-sha256", help="--final: the announced profile.json SHA-256")

@@ -63,3 +63,5 @@ Running `apply` again gives the same file apart from live measurements (free dis
 ## After you apply
 
 Seated applicants get a notification with their node name, operator label and pool owner address, and then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).
+
+**Every participating validator is rewarded.** The qualified applicants after the 20 validator seats, up to 40, get a **standby seat**: the same validator node with a public lite server (TCP 30003) and the archive of the whole test, so plan for **at least 320 GiB free after the build** if you may end up on one. A standby enters the validator set through the elections whenever a validator seat does not stake, and qualifies for the same 1,000 TOS reward. See [OPERATOR.md, "Standby seats"](OPERATOR.md#standby-seats).

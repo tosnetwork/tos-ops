@@ -2,13 +2,13 @@
 
 **Status: confirmed by the team on 2026-11-30.** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
 
-These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, at most 20 rewards) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
+These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat and standby seat) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
 
 All times are UTC. "Term k" is the k-th elected validator set: it takes office at T + 24 h × k, where T is the genesis time in the coordination packet ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)). A 14-day test has 13 terms.
 
 ## 1. Summary
 
-A seated operator qualifies when **all** of the following are PASS:
+A seated operator qualifies when **all** of the following are PASS (a standby seat's operator under section 8):
 
 | # | Requirement | Threshold | Rationale |
 | --- | --- | --- | --- |
@@ -114,3 +114,21 @@ A validator whose operator reports show its services active and its head agreein
 | Result notification | by 2027-01-05 |
 | Dispute period | 14 days after notification |
 | Exceptions X1–X6 and the not-excused list | As in section 4 |
+| Standby seats (section 8) | A sample counts when the standby was elected and signed, or was not elected and its lite server was synced (newest block at most 60 s old); the same 85 % |
+
+## 8. Standby seats (owner ruling 2026-12-01)
+
+Every participating validator is rewarded. A **standby seat** runs the validator role with a public lite server and the archive of the whole test, and enters the validator set through the elections when a validator seat does not stake (its pool stakes slightly less than a seat's, so the Elector takes it only for a free place). A standby operator qualifies for the same 1,000 TOS when all of the following are PASS:
+
+| # | Requirement | Threshold |
+| --- | --- | --- |
+| S1 | Onboarded in time | The onboarding summary (`testnet-operator.py onboard --standby`, with the lite server's public key) by T + 20 h, and the standby pool's first stake order accepted or returned only for want of a free place in election 1 (or election 2 under an excused A1) |
+| S2 | Availability | **At least 85 %** of the assessed samples count. The samples are those of section 2.2 (00/04/08/12/16/20 UTC and each handover), from the start of term 1 to the end of the test. A sample counts when **either** the standby was in that term's elected set and signed (exactly the validator rule of section 2.2), **or** it was not elected and the coordinator's `standby-probe` found its lite server answering with a newest masterchain block at most 60 s old |
+| S3 | No early stop | As A3 for every term the standby was elected to; otherwise the node and its lite server stay up until the coordinator's release |
+| S4 | Requested tests | R1, R2, R4 and R8 for the terms the standby was elected to (NOT APPLICABLE otherwise); R5, R6 and R7 always; R3 is run against the standby's own lite server |
+| S5 | Evidence and feedback | As A5 |
+
+- **How the standby sample is measured.** `testnet-coordinator.py standby-probe` runs at each sample time from the coordinator's machine. It connects, read-only, to each standby's public lite server (the address and public key from its onboarding summary), runs `lite-client -c last` and records the newest masterchain block it reports and its age. It never logs in to the host and reads nothing private. A missed probe stays PENDING and is never backfilled.
+- **Days elected count as validator days.** A term in which the standby was elected is judged exactly as a validator seat's term (section 2.2); the two kinds of sample add up to one availability figure.
+- **Pro rata and withdrawal** ([policy](VALIDATOR-REWARD-TERMS.md) section 8) apply to standby seats exactly as to validator seats.
+- The exceptions of section 4 apply; an outage of the coordinator's probing machine is a team-caused outage (X2) for every standby sample it misses.

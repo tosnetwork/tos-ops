@@ -421,6 +421,49 @@ revision, the changed files, the installed `profile.json` SHA-256 and the
 global config SHA-256, and holds only a manifest, the wallet address and those
 results.
 
+### Standby seats
+
+Owner ruling 2026-12-01: every participating validator is rewarded. Applicants
+after the 20 validator seats get a **standby seat** (up to 40). A standby host
+runs exactly the same validator (same build, `prepare`, operator wallet, bundle
+and onboarding), with three differences:
+
+1. **Archive node with a public lite server.** It keeps the archive of the whole
+   test (`archive_ttl` 30 days instead of 1) and serves a lite server on
+   **TCP 30003**: open it in the provider and host firewalls (the console,
+   30002, stays closed). Disk: at least **320 GiB free after the build**
+   (`host_requirements.roles.archive`: 84 GB consensus data, 162 GB of archive
+   for 15 days at N = 21, 16 GB of load windows and 12 GB base, with 15 %
+   headroom and the 20 GiB stop level). Run the preflight with both roles:
+
+   ```bash
+   sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <NODE_NAME> \
+     --role validator --role archive --public-ip <PUBLIC_IPV4> \
+     --out /root/tos-bundle/preflight.json
+   ```
+
+2. **Flags.** `testnet-operator.py bundle --standby` (it then requires the
+   archive preflight), `install-node.sh activate --role validator --standby
+   ...` (it adds the lite server and the archive retention as the drop-in
+   `60-standby.conf`) and `testnet-operator.py onboard --standby` (it checks the
+   standby stake, enables elections with `--standby` and adds the lite server's
+   public key to the summary you send).
+3. **Stake and how you enter the set.** The standby pool stakes **10,000 TOS**
+   (`elections.standby_stake_tos`); a seat's pool stakes 10,002. The Elector
+   takes stakes by size, then the earliest among equal ones, up to 21
+   validators. While every seat stakes, no standby stake is chosen; when a
+   seat does not stake, the earliest standby stake takes the free place, and
+   it validates with the same weight as everyone else. Do not raise your
+   pool's stake: the coordinator's registry check flags a standby pool above
+   the standby amount. An elected standby keeps the archive retention and the
+   lite server; nothing is reinstalled or restarted, and its disk floor
+   already holds the whole test.
+
+The coordinator measures a standby seat that is not elected through its public
+lite server, read-only (`testnet-coordinator.py standby-probe`), at the same
+sample times as the validators ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md),
+section 8). Nothing else about the bundle changes: it holds the same files.
+
 ### Manual fallback: separate submissions
 
 If `bundle` cannot run, send the operator wallet address to the coordinator

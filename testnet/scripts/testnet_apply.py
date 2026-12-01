@@ -95,7 +95,8 @@ WHAT YOU SEE, AND WHAT THE COORDINATOR SEES
   The coordinator's intake prints the seats, the waiting list and the
   ineligible applications with every failed item, and writes one notification
   per applicant (seat confirmed with your node name and pool owner address,
-  waiting list position, or not eligible with the reasons).
+  standby seat with the same values and what a standby host runs, waiting list
+  position beyond the standby cap, or not eligible with the reasons).
 
 WHERE IT GOES
   Send the tar and its sha256 privately to your coordinator by Discord direct
@@ -522,8 +523,9 @@ def waiting_notice(entry: dict, coordinator: str) -> str:
 Hello {entry["name"]},
 
 Thank you for applying. Your application package meets the hardware requirement,
-but all 20 external validator seats went to qualified applicants whose packages
-reached us earlier. You are number {entry.get("position", "<p>")} on the waiting list.
+but all 20 external validator seats and all standby seats went to qualified
+applicants whose packages reached us earlier. You are number
+{entry.get("position", "<p>")} on the waiting list.
 
 If a seated operator withdraws, fails the preflight or does not send their bundle
 in time, the seat is offered to the first applicant on the list, then the next.
@@ -532,6 +534,57 @@ a few hours to accept, and you then follow the same steps with less time. Please
 keep your VPS available until then.
 
 Your coordinator is {coordinator}. {NOBODY_ASKS}
+"""
+
+
+def standby_notice(
+    entry: dict, node: str, label: str, owner: str, coordinator: str, profile: dict
+) -> str:
+    """A standby seat (owner ruling 2026-12-01): what to run, the archive disk floor,
+    the deadlines, the reward and how a standby enters the validator set."""
+    floor = profile["host_requirements"]["roles"]["archive"]["min_disk_free_gib"]
+    e = profile["elections"]
+    lite = profile["ports"]["liteserver_tcp"]
+    return f"""Subject: TOS public testnet (December 5, 2026): your standby validator seat is confirmed
+
+Hello {entry["name"]},
+
+Thank you for applying. Your application package meets the hardware requirement.
+The 20 external validator seats went to applicants whose packages reached us
+earlier, and you have standby seat {entry.get("standby", "<n>")}. Every participating
+validator, on a validator seat or a standby seat, can qualify for the same reward
+of 1,000 TOS under the reward terms.
+
+What a standby seat runs: the same validator node as a seat (same build, same
+preparation, same bundle), with two additions:
+ - a public lite server on TCP {lite} (open it in the provider and host firewalls);
+ - archive retention for the whole test, so your node is an archive node: plan for
+   at least {floor} GiB free after the build (not 160), on an SSD/NVMe.
+Run the preflight with --role validator --role archive, the bundle with --standby,
+the activation with --standby and the onboarding with --standby (OPERATOR.md,
+"Standby seats").
+
+How you enter the validator set: your pool stakes {e["standby_stake_tos"]} TOS, a seat's
+pool {e["stake_tos"]}. The election takes the largest stakes first, the earliest
+first among equal ones, up to 21 validators. While every seat stakes, standby
+stakes are not chosen; when a seat does not stake (its operator is offline or
+leaves), the earliest standby stake takes the free place, by the election rule
+alone. Once elected you validate with the same weight as everyone else.
+
+Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm standby {node}", to
+take the seat and confirm you can be reachable at genesis, {GENESIS}.
+
+Your values (keep this message; the bundle needs them):
+  node name:          {node}
+  operator label:     {label}
+  pool owner address: {owner}
+
+Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
+`testnet-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar
+from `bundle --final`.
+
+Your coordinator is {coordinator}. Send everything to them privately by Discord
+direct message. {NOBODY_ASKS}
 """
 
 

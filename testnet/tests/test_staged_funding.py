@@ -8,6 +8,8 @@ the fake chain of test_elections.py.
 """
 
 import argparse
+import json
+from pathlib import Path
 
 import chainbuild
 import fakechain
@@ -132,9 +134,27 @@ def test_participants_of_registered_seats_are_ok(external, capsys):  # noqa: F81
             "name": "node-1",
             "stake_nanotos": 10_002 * NANO,
             "registered": True,
+            "standby": False,
+            "standby_above_its_stake": False,
         }
     ]
     assert result["election_id"] == ELECTION_1
+
+
+def test_a_standby_pool_staking_above_its_amount_is_flagged(external):  # noqa: F811
+    """A standby pool is registered; staking a seat's unit would let it compete with
+    the seats by submission time, so the registry check flags it."""
+    b = external
+    standby_set = Path(b["args"].ceremony) / elections.STANDBY_SET_FILE
+    standby_set.write_text(json.dumps([{"validator_id": pool_id(b)}]))
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {pool_id(b): 10_000 * NANO}})
+    result = participants(b)
+    assert result["status"] == "OK"
+    assert result["participants"][0]["standby"] is True
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {pool_id(b): 10_002 * NANO}})
+    result = participants(b)
+    assert result["status"] == "FLAG" and result["flagged"] == [b["pool"]]
+    assert result["participants"][0]["standby_above_its_stake"] is True
 
 
 def test_a_participant_outside_the_registry_is_flagged(external):  # noqa: F811

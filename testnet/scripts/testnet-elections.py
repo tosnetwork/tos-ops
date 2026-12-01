@@ -1933,6 +1933,8 @@ def recorded_staking(ceremony: Path, name: str, tos_root) -> tuple[str, str, str
 
 GENESIS_RECORDS_FILE = "genesis-records.json"
 GENESIS_SET_FILE = "genesis-set.json"
+# The standby pools among the registered ones (owner ruling 2026-12-01).
+STANDBY_SET_FILE = "standby-set.json"
 
 
 def _validator_ids(ceremony: Path, name: str) -> set[str]:
@@ -1950,19 +1952,32 @@ def registered_validator_ids(ceremony: Path) -> set[str]:
     return _validator_ids(ceremony, GENESIS_RECORDS_FILE)
 
 
+def standby_validator_ids(ceremony: Path) -> set[str]:
+    """The registered standby pools (standby-set.json, written by the manifest; a
+    ceremony without the file has none)."""
+    if not (Path(ceremony) / STANDBY_SET_FILE).is_file():
+        return set()
+    return _validator_ids(ceremony, STANDBY_SET_FILE)
+
+
 def genesis_staking_account(ceremony: Path, pool: str) -> str:
-    """'team' for a pool of the genesis set (genesis-set.json), 'external' for one
-    genesis-records.json registers outside it; refuses any other pool."""
+    """'team' for a pool of the genesis set (genesis-set.json), 'standby' for a
+    standby pool (standby-set.json), 'external' for any other pool
+    genesis-records.json registers; refuses any other pool."""
     account = pool.split(":")[1].lower()
     registered = registered_validator_ids(ceremony)
     genesis_set = _validator_ids(ceremony, GENESIS_SET_FILE)
-    if not genesis_set <= registered:
+    standby = standby_validator_ids(ceremony)
+    if not genesis_set <= registered or not standby <= registered:
         raise lib.TestnetError(
-            f"{GENESIS_SET_FILE} names validators {GENESIS_RECORDS_FILE} does not register"
+            f"{GENESIS_SET_FILE} or {STANDBY_SET_FILE} names validators "
+            f"{GENESIS_RECORDS_FILE} does not register"
         )
     if account not in registered:
         raise lib.TestnetError(f"the pool {pool} is not a validator id in the genesis records")
-    return "team" if account in genesis_set else "external"
+    if account in genesis_set:
+        return "team"
+    return "standby" if account in standby else "external"
 
 
 def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
@@ -2159,7 +2174,7 @@ def onboard(
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)
-    amounts = lib.pool_amounts(profile, role == "team")
+    amounts = lib.pool_amounts(profile, role == "team", role == "standby")
     host = Host(args.host, args.ssh_key)
     scripts = vh.SCRIPTS
     steps = journal_steps(operations, name)
@@ -2280,10 +2295,10 @@ def onboard_mode(args: argparse.Namespace) -> str:
     return "ssh"
 
 
-def operator_command(name: str, pool: str, owner: str) -> str:
+def operator_command(name: str, pool: str, owner: str, standby: bool = False) -> str:
     return (
         f"sudo python3 {vh.SCRIPTS}/testnet-operator.py onboard --name {name} "
-        f"--pool={pool} --owner={owner}"
+        f"--pool={pool} --owner={owner}" + (" --standby" if standby else "")
     )
 
 
@@ -2409,12 +2424,13 @@ def onboard_external(
     previous = previous_wallets(args)
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
-    if genesis_staking_account(ceremony, pool) == "team":
+    role = genesis_staking_account(ceremony, pool)
+    if role == "team":
         raise lib.TestnetError(
             f"{name}'s pool {pool} is in the genesis set: the team pool runs on a team host "
             "and is onboarded with --host and --ssh-key, not by testnet-operator.py onboard"
         )
-    amounts = lib.pool_amounts(profile, team=False)
+    amounts = lib.pool_amounts(profile, team=False, standby=role == "standby")
     steps = journal_steps(operations, name)
     step = steps[0]
     step(f"operator wallet {operator}, staking pool {pool} (operator-run host, no access)")
@@ -2458,7 +2474,7 @@ def onboard_external(
         raise WaitingForOperator(
             f"{name}: every coordinator step is settled; the operator wallet {operator} is "
             f"{state}. Hand off to the operator, who runs on their own host:\n"
-            f"  {operator_command(name, pool, owner)}\n"
+            f"  {operator_command(name, pool, owner, role == 'standby')}\n"
             "then run this command again to check the result on chain"
         )
     balance = operations.balance(operator)
@@ -2560,7 +2576,7 @@ def second_unit(
         raise lib.TestnetError(f"not a node name: {name!r}")
     pool, owner, operator = recorded_staking(Path(args.ceremony), name, args.tos_root)
     role = genesis_staking_account(Path(args.ceremony), pool)
-    amounts = lib.pool_amounts(profile, role == "team")
+    amounts = lib.pool_amounts(profile, role == "team", role == "standby")
     steps = journal_steps(operations, name)
     step, settled, require = steps
     second = amounts["second_unit"]
@@ -2619,10 +2635,25 @@ def second_unit(
     return result
 
 
+def standby_stake_ceiling(profile: dict) -> int:
+    """The largest stake a standby pool may hold in an election, in nanotos: halfway
+    between a standby stake and a seat's unit as the Elector credits them. A standby
+    pool above it competes with the seats by submission time."""
+    e = profile["elections"]
+    surplus = lib.credit_surplus(profile)
+    standby = lib.elector_credit(int(e["standby_stake_tos"]) * NANO, surplus)
+    unit = lib.elector_credit(int(e["stake_tos"]) * NANO, surplus)
+    return (standby + unit) // 2
+
+
 def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
     """Every participant of the open election against the seat registry
-    (genesis-records.json: the team pool and every seated external pool)."""
+    (genesis-records.json: the team pool, every seated external pool and every
+    standby pool). Also flags a standby pool (standby-set.json) that stakes above
+    the standby amount: it would compete with the seats by submission time."""
     registered = registered_validator_ids(Path(args.ceremony))
+    standby = standby_validator_ids(Path(args.ceremony))
+    ceiling = standby_stake_ceiling(lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH)))
     pools = read_pools(Path(args.ceremony))
     names = {str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in pools.items()}
     state = elector_state(operations)
@@ -2637,9 +2668,11 @@ def participants(args: argparse.Namespace, operations: ops.Operations) -> dict:
                 "name": names.get(account),
                 "stake_nanotos": stake,
                 "registered": account in registered,
+                "standby": account in standby,
+                "standby_above_its_stake": account in standby and stake > ceiling,
             }
         )
-    flagged = [r["pool"] for r in rows if not r["registered"]]
+    flagged = [r["pool"] for r in rows if not r["registered"] or r["standby_above_its_stake"]]
     result = {
         "election_id": election["election_id"],
         "elect_close": election["elect_close"],

@@ -119,7 +119,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import testnet_lib as lib  # noqa: E402
 
-ROLES = ("validator", "fullnode", "dht")
+# "archive" is a standby host's extra role (with "validator"): its floor holds the
+# archive of the whole test (network/profile.json host_requirements.roles.archive).
+ROLES = ("validator", "fullnode", "dht", "archive")
 X86_64_V2 = ("cx16", "lahf_lm", "popcnt", "sse4_1", "sse4_2", "ssse3")
 
 

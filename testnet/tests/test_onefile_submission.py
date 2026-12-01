@@ -295,7 +295,10 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
     seats = json.loads((out / "seats.json").read_text())
     # cat and dan share a machine id but are different handles: never merged.
     assert [s["name"] for s in seats["seats"]] == ["cat", "ann (2)", "dan"]
-    assert [w["name"] for w in seats["waiting_list"]] == ["erin"]
+    # The qualified applicant after the seats takes a standby seat (owner ruling
+    # 2026-12-01); nobody waits below the standby cap.
+    assert [w["name"] for w in seats["standby"]] == ["erin"]
+    assert seats["waiting_list"] == []
     assert seats["host_fingerprint_matches"] == [["cat", "dan"]]
     assert (out / "host-matches.txt").read_text() == "same host fingerprint: cat, dan\n"
     failed = {a["name"]: a["failed"] for a in seats["ineligible"]}
@@ -307,7 +310,7 @@ def test_intake_apply_orders_by_receipt_and_dedupes(tmp_path):
     expected = {
         "not-eligible": ["bob", "dave", "eve", "fay"],
         "seat": ["ann", "cat", "dan"],
-        "waiting": ["erin"],
+        "standby": ["erin"],
     }
     owner_of = {f"{kind}-{ta.file_name(h)}.txt": h for kind, hs in expected.items() for h in hs}
     notices = sorted(p.name for p in (out / "notifications").iterdir())
