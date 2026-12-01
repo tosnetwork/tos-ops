@@ -194,10 +194,12 @@ echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i <
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 # The kernel flag alone can stay "yes" while the daemon has no server at all (seen with ntpsec
 # preferring unreachable IPv6 servers), so also count the daemon's selected source.
+# ntpq asks 127.0.0.1: ntpd runs with -4 and does not listen on ::1, which "localhost"
+# may resolve to first.
 if command -v ntpq >/dev/null; then
-  echo "ntp_source=ntpd:$(ntpq -pn 2>/dev/null | grep -c '^\*')"
+  echo "ntp_source=ntpd:$(ntpq -pn 127.0.0.1 2>/dev/null | grep -c '^\*')"
   # The system offset (NTP time minus local clock), turned to local minus NTP below.
-  echo "ntp_system_offset_ms=$(ntpq -c 'rv 0 offset' 2>/dev/null | sed -n 's/.*offset=\([-+0-9.eE]*\).*/\1/p' | head -n 1)"
+  echo "ntp_system_offset_ms=$(ntpq -c 'rv 0 offset' 127.0.0.1 2>/dev/null | sed -n 's/.*offset=\([-+0-9.eE]*\).*/\1/p' | head -n 1)"
 elif command -v chronyc >/dev/null; then
   echo "ntp_source=chrony:$(chronyc -n sources 2>/dev/null | grep -c '^.\*')"
 elif systemctl is-active --quiet systemd-timesyncd; then

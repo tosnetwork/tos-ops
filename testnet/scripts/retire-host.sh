@@ -91,7 +91,7 @@ free_bytes=$(df -B1 --output=avail "$ARCHIVE_DIR" | tail -1 | tr -d ' ')
   echo "## free -m"; free -m
   echo "## df -h"; df -h
   echo "## processes by RSS"; ps -eo pid,rss,vsz,etime,stat,comm --sort=-rss | head -15
-  echo "## ntpq -pn"; ntpq -pn 2>&1 || true
+  echo "## ntpq -pn 127.0.0.1"; ntpq -pn 127.0.0.1 2>&1 || true
   for unit in $(present_units); do
     echo "## systemctl show $unit"
     systemctl show "$unit" -p ActiveState -p SubState -p ActiveEnterTimestamp -p NRestarts \
