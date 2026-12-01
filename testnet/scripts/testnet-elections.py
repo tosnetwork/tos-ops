@@ -1637,7 +1637,10 @@ def sweep_standing(
     for name in sorted(pools):
         account = str(pools[name]["pool"]).split(":")[-1].lower()
         second = journal.record(journal.newest(f"principal2-{name}"))
-        if account in promoted and ops.state_of(second) != "settled":
+        # A promoted standby vacated in its turn is excluded by its vacancy instead
+        # (second-unit refuses a vacated pool, so waiting for it would never end).
+        missing = ops.state_of(second) != "settled"
+        if account in promoted and account not in vacated and missing:
             if not test_ended:
                 raise lib.TestnetError(
                     f"promoted standby {name} has no second unit yet: run `testnet-elections.py "
@@ -2974,36 +2977,46 @@ PROMOTE_FUND_STEP = "fund-promote"
 RECOVER_MESSAGE_NANOTOS = 1_200_000_000  # pays the Elector's recover-stake round trip
 
 
-def recover_stake_body(args: argparse.Namespace, work: Path, run=subprocess.run) -> Path:
-    """A RECOVER_STAKE body (op 0x47657424), from the pool's own recover-stake.fif.
-    The owner sends it to the pool once it holds the pool's validator role (vacate)."""
-    smartcont = Path(args.tos_root) / "crypto" / "smartcont"
-    result = run(
-        [
-            args.fift,
-            "-I",
-            f"{Path(args.tos_root) / 'crypto' / 'fift' / 'lib'}:{smartcont}",
-            "-s",
-            str(smartcont / "single-nominator-pool" / "recover-stake.fif"),
-            "recover-query.boc",
-        ],
-        cwd=work,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+# The RECOVER_STAKE query id. recover-stake.fif uses the current time; a fixed one
+# keeps the body, and so the operation's parameters, the same across a resumed
+# attempt (the Elector only echoes it back).
+RECOVER_QUERY_ID = 1
+
+
+def recover_stake_body(args: argparse.Namespace, work: Path) -> Path:
+    """A RECOVER_STAKE body (op 0x47657424, query id), as recover-stake.fif builds it
+    but with a fixed query id. The owner sends it to the pool once it holds the
+    pool's validator role (vacate)."""
     body = work / "recover-query.boc"
-    if result.returncode != 0 or not body.is_file():
-        raise lib.TestnetError(f"recover-stake body: {(result.stdout + result.stderr)[-400:]}")
+    bits = format(0x47657424, "032b") + format(RECOVER_QUERY_ID, "064b")
+    body.write_bytes(lib.serialize_boc(lib.cell_from_bits(bits)))
     return body
 
 
 def _next_op_id(operations: ops.Operations, prefix: str) -> str:
-    """prefix-1, prefix-2, ...: the first id the journal has not used."""
-    n = 1
-    while operations.journal.record(f"{prefix}-{n}") is not None:
-        n += 1
-    return f"{prefix}-{n}"
+    """The step to run for prefix-1, prefix-2, ...: the latest step while its newest
+    attempt is not settled (Operations.run continues an open attempt, refuses a
+    failed one until a person authorizes `retry --step`, and then runs that
+    attempt), and the next number only once the latest has settled."""
+    journal = operations.journal
+    latest = 0
+    while journal.attempts(f"{prefix}-{latest + 1}"):
+        latest += 1
+    if latest == 0:
+        return f"{prefix}-1"
+    step = f"{prefix}-{latest}"
+    if ops.state_of(journal.record(journal.newest(step))) == "settled":
+        return f"{prefix}-{latest + 1}"
+    return step
+
+
+def _unsettled(operations: ops.Operations, step: str) -> bool:
+    """Whether the step has an attempt that is not settled (open, or failed and
+    waiting for an authorized retry): vacate continues it before anything new."""
+    journal = operations.journal
+    return bool(journal.attempts(step)) and (
+        ops.state_of(journal.record(journal.newest(step))) != "settled"
+    )
 
 
 def elector_credit_of(data: lib.Cell, account: str, shared) -> int:
@@ -3188,8 +3201,9 @@ def vacate(
             _append_jsonl(ceremony, VACANCIES_FILE, record)
             print(f"== {name}: vacancy complete (validator role is the owner, no stake)")
         free = operations.balance(pool) - POOL_STORAGE_NANOTOS
-        if free > NANO:
-            op_id = _next_op_id(operations, f"vacate-withdraw-{name}")
+        withdraw_step = _next_op_id(operations, f"vacate-withdraw-{name}")
+        if free > NANO or _unsettled(operations, withdraw_step):
+            op_id = withdraw_step
 
             def withdraw_prerequisites() -> None:
                 owner_role_check(operations, args.tos_root, pool, owner)
@@ -3213,8 +3227,13 @@ def vacate(
         holdings = _elector_holdings(operations, pool)
         frozen = holdings["frozen"]
         now = int(clock())
-        if holdings["credit_nanotos"] > 0 or any(u["unfreeze_at"] <= now for u in frozen):
-            op_id = _next_op_id(operations, f"vacate-recover-{name}")
+        recover_step = _next_op_id(operations, f"vacate-recover-{name}")
+        if (
+            holdings["credit_nanotos"] > 0
+            or any(u["unfreeze_at"] <= now for u in frozen)
+            or _unsettled(operations, recover_step)
+        ):
+            op_id = recover_step
 
             def recover_prerequisites() -> None:
                 if pool_roles_both(operations, pool)[1] != owner:

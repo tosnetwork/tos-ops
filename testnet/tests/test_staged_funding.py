@@ -472,6 +472,57 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
         second(b)
 
 
+def test_vacate_continues_an_unsettled_step_and_needs_a_retry_after_a_failure(
+    boarding,  # noqa: F811
+    monkeypatch,
+):
+    """A failed withdrawal is never succeeded by a new numbered step: vacate stops
+    until a person authorizes `retry --step`, then runs that retry attempt, and only
+    after it settles is the next step numbered."""
+    import test_elections as te
+
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    journal = b["ops"].journal
+    assert elections._next_op_id(b["ops"], "vacate-withdraw-node-1") == "vacate-withdraw-node-1-2"
+    # More principal arrives (a recovered unit); the pool refuses this withdrawal.
+    accepting = b["chain"].behaviour[pool]
+    b["chain"].behaviour[pool] = te.pool_behaviour(b["owner"], refuse=True)
+    b["chain"].account(pool)["balance"] += 100 * NANO
+    with pytest.raises(lib.TestnetError):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7000)
+    step = "vacate-withdraw-node-1-2"
+    assert ops_state(journal, step) == "failed"
+    # A rerun neither opens a third step nor resends: it asks for a retry.
+    with pytest.raises(lib.TestnetError, match="retry --step"):
+        elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7000)
+    assert elections._next_op_id(b["ops"], "vacate-withdraw-node-1") == step
+    assert journal.attempts("vacate-withdraw-node-1-3") == []
+    # The retry attempt is continued, not skipped.
+    b["ops"].retry(step, "the pool refused; fixed")
+    b["chain"].behaviour[pool] = accepting
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7000)
+    assert step in result["sent"]
+    assert journal.newest(step) == f"{step}.attempt-2" and ops_state(journal, step) == "settled"
+    assert journal.attempts("vacate-withdraw-node-1-3") == []
+    # Settled: the next one is numbered 3, and only when there is more to withdraw.
+    assert elections._next_op_id(b["ops"], "vacate-withdraw-node-1") == "vacate-withdraw-node-1-3"
+
+
+def test_the_recover_body_is_the_same_on_every_attempt(tmp_path):
+    first = elections.recover_stake_body(None, tmp_path).read_bytes()
+    (tmp_path / "again").mkdir()
+    assert elections.recover_stake_body(None, tmp_path / "again").read_bytes() == first
+    s = lib.Slice(lib.parse_boc(first))
+    assert s.bits(32) == 0x47657424 and s.bits(64) == elections.RECOVER_QUERY_ID
+
+
+def ops_state(journal, step):
+    return journal.record(journal.newest(step)).get("state")
+
+
 def test_a_stake_in_the_gap_cancels_the_vacancy(boarding, monkeypatch):  # noqa: F811
     """The intent is recorded; the seat's stake lands before the validator role
     changes. The re-read finds it: the role goes back to the operator, the vacancy is
