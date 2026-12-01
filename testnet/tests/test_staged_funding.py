@@ -677,6 +677,33 @@ def test_a_seat_waiting_for_its_second_unit_is_no_vacancy(external):  # noqa: F8
     result = participants(b)
     assert result["seats_without_stake"] == []
     assert result["seats_waiting_for_second_unit"] == ["node-1"]
+    # The first unit, unfrozen, is a credit now: still waiting, still no vacancy.
+    set_elector(
+        b,
+        elect={"election_id": ELECTION_1 + 86400, "participants": {}},
+        past_members={FOREIGN: (10_002 * NANO, False)},
+        credits={pool_id(b): 10_002 * NANO},
+    )
+    assert participants(b)["seats_waiting_for_second_unit"] == ["node-1"]
+
+
+def test_a_promoted_standby_that_never_staked_is_a_seat_without_stake(external):  # noqa: F811
+    """Promoted in a later election, its first stake never went in: other elections
+    have results, but none holds this pool's unit, so no second unit explains the
+    missing stake. It is a vacancy, not a seat waiting for its second unit."""
+    b = external
+    make_standby(b)
+    ceremony = Path(b["args"].ceremony)
+    entry = {"name": "node-1", "validator_id": pool_id(b), "vacated": "node-2"}
+    elections._append_jsonl(ceremony, elections.PROMOTIONS_FILE, dict(entry, state="complete"))
+    set_elector(
+        b,
+        elect={"election_id": ELECTION_1 + 86400, "participants": {}},
+        past_members={FOREIGN: (10_002 * NANO, False)},
+    )
+    result = participants(b)
+    assert result["seats_without_stake"] == ["node-1"]
+    assert result["seats_waiting_for_second_unit"] == []
 
 
 def test_an_unpromoted_standby_holding_principal_or_staking_is_flagged(external):  # noqa: F811

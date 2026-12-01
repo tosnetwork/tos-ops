@@ -2941,8 +2941,15 @@ def participants(args: argparse.Namespace, operations: ops.Operations, clock=tim
         record = journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))
         return ops.state_of(record) != "settled"
 
+    def first_unit_held(account: str) -> bool:
+        """This pool's own first unit is with the Elector: frozen in a past election
+        or waiting as a credit. Only then can a missing second unit explain a missing
+        stake; a pool whose first stake never went in is a seat without a stake."""
+        holdings = _elector_holdings(operations, f"-1:{account}")
+        return bool(holdings["frozen"]) or holdings["credit_nanotos"] > 0
+
     absent = seats - staking
-    waiting = {i for i in absent if second_unit_missing(i) and state["past"]}
+    waiting = {i for i in absent if second_unit_missing(i) and first_unit_held(i)}
     excused_now = {
         i for i in absent - waiting if excused(ceremony, names.get(i), election["election_id"])
     }
