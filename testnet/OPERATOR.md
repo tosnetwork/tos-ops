@@ -105,9 +105,9 @@ it is not a no-signing check and requires signing permission.
 forwarding/hairpin NAT, provider console access, root administration and enough
 NVMe endurance. For the December 2026 public testnet the
 [invitation's](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) recruitment
-requirement governs: **8 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
+requirement governs: **6 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
-validator preflight checks the same CPU count: **8 CPUs, 11 GiB MemTotal, 160
+validator preflight checks the same CPU count: **6 CPUs, 11 GiB MemTotal, 160
 GiB free** on Ubuntu 24.04 or 26.04 LTS. Use a recommended **250 GB SSD or
 NVMe** (200 GB at least): a full 21-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states

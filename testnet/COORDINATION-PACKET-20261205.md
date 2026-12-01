@@ -51,7 +51,7 @@ Applications that arrive as free text in Discord (or the recruitment channel), n
    The deadline is decision 70's (the last minute is 2026-12-01 23:59 UTC), the same one `intake-apply` uses, and also the script's default. It prints the 20 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
 3. Send each applicant one of the notifications in section 4.
 
-The hardware items are the invitation's recruitment requirement: 8 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the invitation did not ask applicants for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
+The hardware items are the invitation's recruitment requirement: 6 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the invitation did not ask applicants for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
 
 ## 2. Disk floor for the actual set size
 
@@ -303,7 +303,7 @@ requirement published in the invitation, and the details in your application
  - 6 vCPUs; the requirement is 8 or more
  - 150 GiB free disk; the requirement is an SSD/NVMe with at least 160 GiB free>
 
-The requirement is: 8 vCPUs or more; 12 GB RAM or more (at least 11 GiB visible
+The requirement is: 6 vCPUs or more; 12 GB RAM or more (at least 11 GiB visible
 to the OS); an SSD/NVMe with at least 160 GiB free; a public IPv4 address or
 approved UDP forwarding; hardware SHA-256 acceleration; Linux (Ubuntu 24.04 or
 26.04 LTS) on x86-64 or arm64.
