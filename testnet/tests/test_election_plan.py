@@ -528,6 +528,7 @@ def test_the_plan_command_writes_a_planned_copy(tmp_path, capsys):
     printed = json.loads(capsys.readouterr().out.split("\nwrote ")[0])
     assert printed["set_in_profile"] == {
         "elections.external_validators": 3,
+        "elections.standby_validators": 0,
         "elections.bootstrap_wallet_tos": expected_bootstrap(profile(), 3),
         "genesis.total_supply_tos": expected_bootstrap(profile(), 3) + 1000,
     }

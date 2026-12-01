@@ -179,16 +179,23 @@ world-readable) and release binaries in `/usr/local/bin`.
   they stop with `ModuleNotFoundError`; operators never run them. Operator
   commands (`testnet-operator.py apply` and `bundle`, `preflight.py`,
   `check-clock.py`) need only the system `python3`.
-- **The team's two hosts need at least 200 GB disks (250 GB recommended), and
-  the preflight must pass them at the 160 GiB floor with no disk waiver. Owner
-  action: budget.** The epoch-6 to 8 team VPSs had about 70 GiB free on about
-  98 GiB disks. O1 is the team's validator: it is the whole genesis set, so a
-  full disk on it before the first elected set takes office halts the chain.
-  O2 is the team's full node (`install-node.sh prepare --role fullnode`, with
-  the RPC loopback): the second team node that `signer-tally.py` and
-  `check-handover.py` need, so a full disk there leaves uptime samples PENDING.
-  Both build the pinned release on Dec 1–2 as the reference for the Dec 3
-  checksum comparison. Do not waive the floor for them.
+- **The team's validator host (O1) runs under a recorded disk waiver.** Owner
+  ruling 2026-12-01: O1 has about 77 GiB free, below the 160 GiB validator
+  floor, and starts the test on it. Record the waiver in the team inventory
+  (`"waive": {"disk": "owner 2026-12-01: team validator, 77 GiB free; expand on
+  the 48 h growth measurement"}`), or pass `--waive "disk=<the same reason>"` to
+  `preflight.py --local` on O1: the disk check then reports WAIVED with the
+  measured value, and nothing else in the ceremony path judges O1's disk (O1 is
+  the genesis set and never goes through `bundle` or `intake`, whose disk check
+  applies to external validators only). O1 is the whole genesis set, so a full
+  disk on it before the first elected set takes office halts the chain: the
+  first 48 h growth measurement ([Disk: measure in the first 48 h](#disk-measure-in-the-first-48-h))
+  is the trigger to expand it (owner action: budget). O2 is the team's full
+  node (`install-node.sh prepare --role fullnode`, with the RPC loopback): the
+  second team node that `signer-tally.py` and `check-handover.py` need, so a
+  full disk there leaves uptime samples PENDING; it keeps the full node's
+  160 GiB floor with no waiver. Both build the pinned release on Dec 1–2 as the reference for the
+  Dec 3 checksum comparison. External validators get no disk waiver.
 
 - Decision D03: the global id is 2, confirmed 2026-10-12 (`network/profile.json`,
   status `CONFIRMED`; `genesis` refuses any other status). Freeze the genesis
@@ -427,6 +434,128 @@ each accepted pool through this step's `pool` code, which derives it again and
 refuses a mismatch. The coordination packet (section 5, step 0) has the intake
 and reply loop. The steps below remain the path for the team's validator and
 the manual fallback.
+
+**Standby seats** (owner ruling 2026-12-01) take the same path: a standby
+seat's pool owner comes from the same `roster` step, its pool from the same
+derivation, and `intake --register` records it. The manifest registers standby
+records in `genesis-records.json` beside the seats' and lists them in
+`standby-set.json` (`manifest --intake`, or `--standby RECORD` by hand); the
+zero-state set stays the team's. `standby-set.json` is always written (an
+empty list without standby seats), and every `testnet-elections.py` command
+that tells a seat from a standby refuses a ceremony without it.
+
+- **A standby pool holds no principal until promotion** (coordinator decision
+  2026-12-01, `elections.standby_note`). Onboarding a standby (`onboard`,
+  either form) funds its operator wallet and its owner with only
+  `pool_owner_reserve_tos` + `pool_deploy_tos`, deploys the pool and enables
+  the election task with `--standby`: the task is set to a seat's stake and
+  stays idle, because the pool cannot fund one (tosctl logs "not enough funds"
+  every 40 s). There is no `principal-` and no `second-unit` for it;
+  `second-unit` refuses an unpromoted standby. `plan` funds every standby
+  pool's onboarding and, since any may be promoted, a seat's principal and
+  second unit each.
+- **Security argument: no participant can fund a standby pool.** A stake
+  needs at least ConfigParam 17's `min_stake`, 10,000 TOS. A participant holds
+  only its operator wallet's `operator_funding_tos` (10 TOS; `election_plan`
+  refuses a profile in which it reaches `min_stake`); every pool owner key,
+  the bootstrap wallet and the load-test wallets are the coordinator's; a seat
+  pool's stake and rewards stay in a pool only its coordinator-held owner can
+  withdraw; the 1,000 TOS reward is paid only after the test; and tos-ops
+  runs no faucet (README D11: a faucet would be an ordinary wallet funded from
+  validator-donated rewards, opening on day 3 at the earliest; its total
+  payout to participants must stay far below `min_stake`, and it is the
+  coordinator's to run). All 60 operator wallets together hold about 600 TOS.
+  So no amount, attached value or top-up trick can make an unpromoted standby
+  stake. Backstop: `participants` flags an unpromoted standby pool holding more
+  than its deployment credit (`unpromoted_standby_holding_principal`) and any
+  stake from one; the coordinator withdraws such funds with the owner key
+  (`withdraw --name <standby> --all`).
+- **Vacancy and promotion, in each election window.** At
+  `elections.vacancy_check_before_close_seconds` (2 h) before the Elector's
+  `elect_close`, run `participants`. For each seat listed in
+  `seats_without_stake` (a seat under a recorded exception is listed under
+  `seats_excused` instead: before the check, record any X1–X6 exception with
+  `excuse --name <seat> --election-id <id> --exception Xn --reason TEXT`):
+  1. `vacate --name <seat>`, two-phase: it records an intent in
+     `vacancies.jsonl` (refused if the seat has a stake or a recorded exception
+     for that election), makes the pool owner the pool's validator role (the
+     departed operator's task can never stake again), reads that role on chain
+     and the election again, and only then records `complete`. If the seat's
+     stake landed in the gap, it gives the validator role back to the operator
+     and records `cancelled`: no vacancy, no promotion (each intent has its own
+     role-change and restore operations, keyed by its election, so a later
+     miss changes the role again). If the intent's election produced no result
+     (it failed) and the next one is open, `vacate` records `lapsed` and stops:
+     the role stays with the owner, and the next election's check decides
+     afresh. It then withdraws the
+     pool's free principal. Rerun it until it reports `principal_recovered`:
+     after each frozen unit's `unfreeze_at`, and whenever the Elector holds a
+     credit for the pool (an unfrozen unit moves from the past election to
+     `credits`), it sends RECOVER_STAKE as the validator role, then withdraws.
+  2. `promote --name <next_standby> --vacated <seat> --summary <its onboarding
+     summary> --probes <standby-probe samples>`: refused, with nothing
+     written, unless the standby-probe samples show its lite server synced
+     within the last 8 h (two sample times; a standby that died since day 0 is
+     not ready), the vacancy is
+     `complete`; on chain now, the seat's validator role is its owner and it
+     has no stake in the open election; the standby is #1
+     (`standby-set.json` order, less promoted and skipped ones) and ready (its
+     onboarding operations settled, its operator wallet active, and its
+     summary showing this pool, its wallet and an active election unit; a team
+     host onboarded over SSH needs instead the `onboard-complete.jsonl` record
+     that `onboard` writes only after custody is checked and the election task
+     enabled, so an interrupted onboarding is not ready); its pool still holds no
+     principal; and the election, still open, closes at least
+     `elections.promotion_min_seconds_before_close` (30 min) from now. A
+     standby that is not ready is passed over with `skip-standby --name
+     <standby> --reason not-ready`, and the next becomes #1. `promote` records
+     an intent in `promotions.jsonl`, sends `fund-promote-<standby>`
+     (bootstrap wallet to the owner, `pool_tos`) and `principal-<standby>`
+     (owner to the pool), then records `complete`. The idle task stakes
+     10,002 TOS at its next tick (40 s); confirm with `participants`. With a
+     2 h check, the stake lands about 1 h 55 min before the close. A rerun
+     after an interruption resumes the intent; one that completes after the
+     close is fine (the pool stakes in the next election). A stuck intent whose
+     principal was never sent is cancelled with `promote ... --cancel` (the
+     standby leaves the queue and the seat goes to the next standby).
+  3. Once that election's result is final: `second-unit --name <standby>`, as
+     for every seat. From the completed promotion on, the standby is a seat in
+     every respect (`genesis_staking_account` reports it `external`).
+  If no standby is left, the seat stays empty. The team pool is never vacated.
+  The vacated operator is paid pro rata (VALIDATOR-REWARD-TERMS, "Losing a
+  seat").
+- **Role and flag must agree.** `testnet-operator.py onboard` refuses
+  `--standby` on a funded pool and a seat's onboarding on an unfunded one,
+  before it changes anything; the coordinator's own `onboard` (team host) and
+  the command `onboard --no-host` prints take the flag from
+  `standby-set.json`. `participants` flags a seat stake below a seat's unit.
+- **Sweep.** The sweep burns the bootstrap wallet's whole balance, which holds
+  the funding of every standby that may still be promoted: it is refused while
+  any standby is waiting (not promoted, not skipped), unless `--test-ended`.
+  An unpromoted standby needs only `fund-op-` and `fund-owner-` settled and
+  never stands in an elected set; a promoted one follows the seat
+  prerequisites, and one without its second unit blocks the sweep (run
+  `second-unit` first; only with `--test-ended` is it excluded); a vacated seat
+  is excluded by its vacancy; an unfinished, uncancelled promotion stops the
+  sweep.
+- **Vacancies (before Dec 3 12:00 UTC).** A vacated seat goes to standby #1:
+  `roster --vacate <seat node> --promote <standby #1's applicant>` keeps the
+  standby's node, label and pool owner and makes it a seat (its pool is then
+  funded and onboarded as a seat; the host keeps its lite server and archive and
+  onboards without `--standby`). `roster` refuses any other standby or an
+  overflow applicant while a standby is left. Every standby slot that a
+  promotion, a vacancy or a refusal frees is refilled by `roster` from the
+  overflow list, in order, with the first applicant whose application stated at
+  least the archive floor (320 GiB) free; an applicant with 160 to 319 GiB stays
+  on the overflow list and can still be promoted into a seat once no standby is
+  left.
+- **A unit-template change.** The standby drop-in `60-standby.conf` is a
+  snapshot of the validator unit's command. After a change of
+  `systemd/tos-testnet-validator.service`, `install-node.sh activate --standby`
+  refuses the old drop-in and prints its SHA-256; the operator stops the unit
+  and reruns `activate --role validator --standby ...
+  --replace-standby-drop-in <that SHA-256>` (the old drop-in is kept as
+  `.replaced-<UTC>`). Nothing is replaced silently.
 
 On each validator host the operator first makes the operator wallet:
 
@@ -885,6 +1014,17 @@ the operators for `df -h /var/lib/tos` at the same UTC times. If any part grows
 faster than its rate above, raise the floor and tell the operators before free
 space falls under 20 GiB anywhere.
 
+**The team validator host (O1) and its disk waiver.** O1 starts with about
+77 GiB free under a recorded disk waiver (section 0). The same 48 h
+measurement is the trigger to expand it: from O1's measured growth per hour
+(the three parts together, `check-host-disk.py` `free_bytes` every hour),
+project its free space to the end of the test, the worst point being after a
+4 h load window and before a GC point passes a key block. If the projection
+falls below 20 GiB free at any point, or the measured rate is above the table's
+2.8 + 0.45 GB/h, the owner expands O1's disk before free space reaches 40 GiB
+(`check-host-disk.py --min-free-gib 40` exits 1 from then on); record the
+projection and the decision in the run log either way.
+
 ### 8.1 Onboarding a genesis validator for elections
 
 Onboarding has two forms, chosen by who runs the host. Both move value through
@@ -909,7 +1049,8 @@ and runs nothing on the host. The operator runs the host-side steps
 | 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, a stake in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
 | 4 | Operator | sends the printed JSON summary | (informational: the coordinator decides from the chain) |
 | 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and stake unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
-| 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded pool, team and external | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
+| 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2 and its validator misses term 2 (exception X2; `participants` does not list it as a vacancy) | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
+| 6a | Coordinator | for a promoted standby, once the election it was promoted in has a final result: `second-unit --name <standby>` | as row 6; an unpromoted standby is refused (it holds no principal) |
 
 **The second unit, `second-unit`.** Staged funding (owner decision 68):
 
@@ -917,10 +1058,13 @@ and runs nothing on the host. The operator runs the host-side steps
 python3 /opt/tos-testnet/scripts/testnet-elections.py second-unit --name node-1 "${C[@]}"
 ```
 
-Run it for every onboarded pool once election 1 closes with a result. It is
-refused before then, and before the pool's `principal-` is settled; a rerun
-sends nothing. A pool without its second unit by election 2's close (T + 46 h)
-misses election 2: its first stake is frozen until T + 54 h. A coordinator delay
+Run it for every onboarded seat pool once election 1 closes with a result,
+as early in T + 22 h to T + 36 h as possible. It is refused before then, and
+before the pool's `principal-` is settled; a rerun sends nothing. A pool
+without its second unit by election 2's close (T + 46 h) misses election 2: its
+first stake is frozen until T + 54 h. `participants` lists such a seat under
+`seats_waiting_for_second_unit`, not as a vacancy: the delay is the
+coordinator's. A promoted standby gets its second unit as a seat (row 6a). A coordinator delay
 that costs a pool an election is exception X2. The sweep waits for both operations of every pool it keeps.
 
 ```bash

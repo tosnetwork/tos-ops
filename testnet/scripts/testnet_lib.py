@@ -693,7 +693,10 @@ def simulate_election(
 
 
 def election_plan(
-    profile: dict[str, Any], required: bool = True, external: int | None = None
+    profile: dict[str, Any],
+    required: bool = True,
+    external: int | None = None,
+    standby: int | None = None,
 ) -> dict[str, Any] | None:
     """What the profile's election parameters imply for E external validators, checked.
 
@@ -767,6 +770,12 @@ def election_plan(
     from_profile = external is None
     if from_profile:
         if given["external_validators"] is None:
+            if e.get("standby_validators") is not None:
+                raise TestnetError(
+                    "profile elections.standby_validators is set but "
+                    "elections.external_validators is not; the ceremony sets them together"
+                )
+            standby_terms(profile, limits, unit, factor)
             if any(value is not None for value in given.values()):
                 raise TestnetError(
                     f"profile {[k for k, v in given.items() if v is not None]} are set but "
@@ -796,6 +805,17 @@ def election_plan(
     plan = _plan_for(
         limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, factor, external
     )
+    if standby is None:
+        standby = e.get("standby_validators") if from_profile else 0
+    terms = standby_terms(profile, limits, unit, factor)
+    standby = _whole(0 if standby is None else standby, "elections.standby_validators")
+    if standby > terms["max_standby"]:
+        raise TestnetError(
+            f"{standby} standby pools exceed elections.max_standby {terms['max_standby']}"
+        )
+    plan = _add_standby(
+        plan, terms, standby, limits, factor, reserve, deploy, operator, margin, transfer_fee
+    )
     if from_profile:
         for section, key in PLAN_INPUTS[1:]:
             if given[key] != plan[key]:
@@ -803,6 +823,121 @@ def election_plan(
                     f"profile {section}.{key} {given[key]!r} is not {plan[key]}, what "
                     f"{external} external validators need (testnet-coordinator.py plan)"
                 )
+    return plan
+
+
+# The Elector's registration bound (elector-code.fc participant_limit): an election
+# holds at most this many stakes, and a full one evicts its smallest.
+ELECTOR_PARTICIPANT_LIMIT = 256
+# What a single-nominator pool keeps for storage (MIN_TOS_FOR_STORAGE): it stakes at
+# most its balance less this.
+POOL_STORAGE_RESERVE_NANOTOS = 1_000_000_000
+
+
+def standby_terms(profile: dict[str, Any], limits: dict, unit: int, factor) -> dict[str, Any]:
+    """The standby terms (owner ruling 2026-12-01; coordinator redesign 2026-12-01).
+
+    A standby pool holds no principal until it is promoted: at onboarding its owner
+    gets only the reserve and the deployment, so the pool cannot fund any stake and
+    its election task stays idle. Promotion (testnet-elections.py promote) funds it
+    with exactly a seat's amounts, after which it is a seat. max_standby keeps every
+    election far below the Elector's participant_limit, and bounds the bootstrap
+    wallet, which holds a seat's funding for every standby (any of them may be
+    promoted).
+    """
+    e = profile.get("elections", {})
+    stale = [key for key in REMOVED_STANDBY_KEYS if key in e]
+    if stale:
+        raise TestnetError(
+            f"profile elections {stale} belong to the earlier standby-stake design; a "
+            "standby pool now holds no principal until promotion (remove them)"
+        )
+    cap = _whole(e.get("max_standby"), "elections.max_standby")
+    if limits["max_validators"] + cap > ELECTOR_PARTICIPANT_LIMIT:
+        raise TestnetError(
+            f"elections.max_standby {cap} with {limits['max_validators']} seats exceeds the "
+            f"Elector's {ELECTOR_PARTICIPANT_LIMIT} registrations per election"
+        )
+    # No participant can fund a stake: the Elector refuses anything below min_stake.
+    if limits["min_stake_tos"] <= int(e["operator_funding_tos"]):
+        raise TestnetError(
+            "an operator wallet's funding reaches ConfigParam 17's min_stake: an unfunded "
+            "standby pool would no longer be unable to stake"
+        )
+    return {"max_standby": cap, "unit_credit_nanotos": elector_credit(unit * NANOTOS, factor[2])}
+
+
+def standby_pool_cap_nanotos(profile: dict[str, Any]) -> int:
+    """The most an unpromoted standby pool can hold from its own onboarding: the
+    deployment's credit (elections.pool_deploy_tos). More means someone else funded it."""
+    return int(profile["elections"]["pool_deploy_tos"]) * NANOTOS
+
+
+# The earlier design gave standby pools a smaller stake of their own.
+REMOVED_STANDBY_KEYS = ("standby_stake_tos", "standby_pool_tos", "standby_second_unit_tos")
+
+
+def _add_standby(
+    plan, terms, standby, limits, factor, reserve, deploy, operator, margin, transfer_fee
+) -> dict[str, Any]:
+    """The seat plan with S standby pools funded: their onboarding (operator funding,
+    the owner's reserve and deployment, no principal) and, since any of them may be
+    promoted, a seat's principal and second unit each. Simulated: unfunded standby
+    pools never stake, so every election elects exactly the seats that stake; a
+    promoted standby stakes a seat's unit and weighs the same as every seat."""
+    team, external = plan["team_validators"], plan["external_validators"]
+    pools = team + external
+    pool_tos, unit = plan["pool_principal_tos"], plan["unit_stake_tos"]
+    onboarding_owner = reserve + deploy
+    per_standby = operator + onboarding_owner + pool_tos + unit + margin
+    # Seats: fund-op-, fund-owner-, fund-second-. Standby pools: fund-op- and
+    # fund-owner- at onboarding, fund-promote- and fund-second- at promotion.
+    transfers = 3 * pools + 4 * standby + 1
+    fees = -(-transfers * transfer_fee // NANOTOS)
+    bootstrap = plan["bootstrap_wallet_tos"] - plan["bootstrap_transfer_fees_tos"]
+    bootstrap += standby * per_standby + fees
+    team_f16 = int(factor[0] * MAX_FACTOR_ONE)
+    external_f16 = int(factor[1] * MAX_FACTOR_ONE)
+    unit_credit = terms["unit_credit_nanotos"]
+    seats = [(f"team-{i}", unit_credit, team_f16) for i in range(team)]
+    seats += [(f"external-{i:02d}", unit_credit, external_f16) for i in range(external)]
+    promotion = None
+    if standby and external:
+        # One seat does not stake. Unfunded standby pools submit nothing, so the
+        # election holds only the seats that stake; once standby #1 is promoted it
+        # stakes a seat's unit like the rest.
+        short = seats[:-1]
+        absent, why = simulate_election(short, limits)
+        if absent is None or len(absent) != len(short):
+            raise TestnetError(f"an election with one seat absent fails ({why})")
+        promoted = (f"standby-{0:02d}", unit_credit, external_f16)
+        elected, why = simulate_election(short + [promoted], limits)
+        if elected is None or promoted[0] not in [m["label"] for m in elected]:
+            raise TestnetError(f"a promoted standby pool would not be elected ({why})")
+        weights = {m["weight"] for m in elected}
+        if len(weights) != 1:
+            raise TestnetError("a promoted standby pool and the seats would not weigh the same")
+        promotion = {
+            "without_promotion_elected": len(absent),
+            "with_promotion_elected": len(elected),
+            "equal_weights": True,
+        }
+    plan = dict(plan)
+    plan.update(
+        {
+            "standby_validators": standby,
+            "standby_onboarding_owner_funding_tos": onboarding_owner,
+            "standby_promotion_principal_tos": pool_tos,
+            "standby_promotion_second_unit_tos": unit,
+            "max_standby": terms["max_standby"],
+            "standby_promotion_one_seat_absent": promotion,
+            "bootstrap_transfers": transfers,
+            "bootstrap_transfer_fees_tos": fees,
+            "bootstrap_margin_tos": plan["bootstrap_margin_tos"] + margin * standby,
+            "bootstrap_wallet_tos": bootstrap,
+            "total_supply_tos": bootstrap + GENESIS_SYSTEM_ACCOUNTS_TOS,
+        }
+    )
     return plan
 
 
@@ -968,29 +1103,38 @@ def _partial_election(team_members, external_members, limits) -> dict[str, Any]:
     }
 
 
-def pool_amounts(profile: dict[str, Any], team: bool) -> dict[str, int]:
+def pool_amounts(profile: dict[str, Any], team: bool, standby: bool = False) -> dict[str, int]:
     """One pool's onboarding amounts in nanotos: {"stake", "principal", "owner_funding",
     "operator_funding", "deploy", "second_unit"}, and "max_factor", the decimal its
     tosctl election task stakes with. "principal" is the first stake (and the pool's
     headroom) sent at onboarding; "second_unit" goes out only once election 1's
-    result is final (staged funding). Every pool stakes the unit amounts; a team pool stakes with
-    elections.max_factor and only once the ceremony's plan is set (the genesis set
-    exists only then), an external pool with tosctl's default and without a plan."""
+    result is final (staged funding). An unpromoted standby pool (`standby`) gets no
+    principal: its owner receives only the reserve and the deployment, and its
+    election task, set to a seat's stake, stays idle until promotion funds the pool
+    with a seat's amounts. A team pool stakes with elections.max_factor and only once
+    the ceremony's plan is set (the genesis set exists only then), an external pool
+    with tosctl's default and without a plan."""
     e = profile["elections"]
+    if team and standby:
+        raise TestnetError("a team pool is never a standby pool")
     stake, principal = int(e["stake_tos"]), int(e["pool_tos"])
+    second = int(e["second_unit_tos"])
     if team:
         election_plan(profile)
         factor = max_factor_text(tosctl_max_factor(profile))
     else:
         factor = max_factor_text(tosctl_max_factor(profile, "external_max_factor"))
     deploy = int(e["pool_deploy_tos"])
+    if standby:
+        principal = 0
+    owner = principal + int(e["pool_owner_reserve_tos"]) + deploy
     return {
         "stake": stake * NANOTOS,
         "principal": principal * NANOTOS,
-        "owner_funding": (principal + int(e["pool_owner_reserve_tos"]) + deploy) * NANOTOS,
+        "owner_funding": owner * NANOTOS,
         "operator_funding": int(e["operator_funding_tos"]) * NANOTOS,
         "deploy": deploy * NANOTOS,
-        "second_unit": int(e["second_unit_tos"]) * NANOTOS,
+        "second_unit": second * NANOTOS,
         "max_factor": factor,
     }
 

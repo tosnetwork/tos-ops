@@ -95,7 +95,8 @@ WHAT YOU SEE, AND WHAT THE COORDINATOR SEES
   The coordinator's intake prints the seats, the waiting list and the
   ineligible applications with every failed item, and writes one notification
   per applicant (seat confirmed with your node name and pool owner address,
-  waiting list position, or not eligible with the reasons).
+  standby seat with the same values and what a standby host runs, waiting list
+  position beyond the standby cap, or not eligible with the reasons).
 
 WHERE IT GOES
   Send the tar and its sha256 privately to your coordinator by Discord direct
@@ -464,6 +465,8 @@ SEAT_CONFIRM_BY = "2026-12-02 18:00 UTC"
 BUNDLE_BY = "2026-12-03 12:00 UTC"
 FINAL_ON = "2026-12-04, after the final ceremony revision and the genesis files are sent"
 GENESIS = "2026-12-05 00:00 UTC"
+# The last time a vacated seat or standby seat is refilled.
+VACANCY_BY = "2026-12-03 12:00 UTC"
 FIRST_ELECTION = "2026-12-05 12:00 to 22:00 UTC"
 NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payment."
 
@@ -517,21 +520,88 @@ direct message. {NOBODY_ASKS}
 
 
 def waiting_notice(entry: dict, coordinator: str) -> str:
+    """The overflow list: qualified, without a seat or a standby seat. Says why
+    (every standby seat taken, or less free disk than a standby seat needs) and the
+    order vacancies follow."""
+    if entry.get("standby_eligible", True):
+        why = "and every standby seat went to applicants before you"
+    else:
+        why = "and a standby seat needs at least 320 GiB free, more than your application\nstated"
     return f"""Subject: TOS public testnet (December 5, 2026): you are on the waiting list, position {entry.get("position", "<p>")}
 
 Hello {entry["name"]},
 
 Thank you for applying. Your application package meets the hardware requirement,
 but all 20 external validator seats went to qualified applicants whose packages
-reached us earlier. You are number {entry.get("position", "<p>")} on the waiting list.
+reached us earlier, {why}. You are number
+{entry.get("position", "<p>")} on the waiting list.
 
-If a seated operator withdraws, fails the preflight or does not send their bundle
-in time, the seat is offered to the first applicant on the list, then the next.
+A vacated validator seat goes first to the standby seats, in order. A standby
+seat freed that way, or vacated, goes to the first applicant on this list whose
+application stated at least 320 GiB free; once no standby seat is left, a
+vacated validator seat goes to the first applicant on this list, then the next.
 Seats can be offered until 2026-12-03 12:00 UTC; if we offer you one you will have
 a few hours to accept, and you then follow the same steps with less time. Please
 keep your VPS available until then.
 
 Your coordinator is {coordinator}. {NOBODY_ASKS}
+"""
+
+
+def standby_notice(
+    entry: dict, node: str, label: str, owner: str, coordinator: str, profile: dict
+) -> str:
+    """A standby seat (owner ruling 2026-12-01): what to run, the archive disk floor,
+    the deadlines, the reward and how a standby enters the validator set."""
+    floor = profile["host_requirements"]["roles"]["archive"]["min_disk_free_gib"]
+    e = profile["elections"]
+    lite = profile["ports"]["liteserver_tcp"]
+    return f"""Subject: TOS public testnet (December 5, 2026): your standby validator seat is confirmed
+
+Hello {entry["name"]},
+
+Thank you for applying. Your application package meets the hardware requirement.
+The 20 external validator seats went to applicants whose packages reached us
+earlier, and you have standby seat {entry.get("standby", "<n>")}. Every participating
+validator, on a validator seat or a standby seat, can qualify for the same reward
+of 1,000 TOS under the reward terms.
+
+What a standby seat runs: the same validator node as a seat (same build, same
+preparation, same bundle), with two additions:
+ - a public lite server on TCP {lite} (open it in the provider and host firewalls);
+ - archive retention for the whole test, so your node is an archive node: plan for
+   at least {floor} GiB free after the build (not 160), on an SSD/NVMe.
+Run the preflight with --role validator --role archive, the bundle with --standby,
+the activation with --standby and the onboarding with --standby (OPERATOR.md,
+"Standby seats").
+
+How you enter the validator set: your pool is deployed with no stake in it, and
+your election task runs set to a seat's stake ({e["stake_tos"]} TOS), idle. In each
+election, shortly before it closes, the coordinator checks which validator seats
+have not staked. Such a seat is vacated and the standby seats are promoted in
+order, standby seat 1 first: the coordinator funds the promoted pool with a
+seat's stake and your election task stakes it within a minute. From then on you
+hold a validator seat, with the same weight, rules and reward criteria as every
+seat. Keep your node synced and your lite server up while you wait: that is
+what the reward measures for a standby seat.
+
+Until {VACANCY_BY}, a seat vacated before genesis also goes to the standby seats
+in order: you would keep your node name, label and pool owner.
+
+Please reply by {SEAT_CONFIRM_BY} with one line, "I confirm standby {node}", to
+take the seat and confirm you can be reachable at genesis, {GENESIS}.
+
+Your values (keep this message; the bundle needs them):
+  node name:          {node}
+  operator label:     {label}
+  pool owner address: {owner}
+
+Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
+`testnet-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar
+from `bundle --final`.
+
+Your coordinator is {coordinator}. Send everything to them privately by Discord
+direct message. {NOBODY_ASKS}
 """
 
 

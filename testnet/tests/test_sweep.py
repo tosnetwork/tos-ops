@@ -96,6 +96,8 @@ class Sweep:
         records = [{"validator_id": pool_of(name).split(":")[1]} for name in NAMES]
         (ceremony / "genesis-records.json").write_text(json.dumps(records))
         (ceremony / "genesis-set.json").write_text(json.dumps(records[:2]))
+        # The manifest always writes the standby set; none by default.
+        (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
         self.operations = ops.Operations(
             ceremony,
             [chain.node("http://a"), chain.node("http://b")],
@@ -234,6 +236,129 @@ def test_the_sweep_prerequisites_hold_after_two_elections(world):
     assert sets["config_param_34"]["set_hash"] == world.second.hash().hex()
     assert set(sets["config_param_34"]["stakes_nanotos"]) == set(pool_ids())
     assert found["operator_floor_nanotos"] == elections.FIRST_RECOVERY_NANOTOS + NANO
+
+
+def test_an_unpromoted_standby_needs_only_its_onboarding_funding(world):
+    """node-4 is a standby never promoted: no principal, no second unit, never in an
+    elected set. The sweep needs only its fund-op- and fund-owner-."""
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    forget(w, "node-4", ("principal", "fund-second", "principal2"))
+    without(w, "node-4")
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-4" not in standing["wanted"] and standing["standby"] == {
+        "node-4": pool_of("node-4")
+    }
+    elections.sweep_prerequisites(w.args, w.operations)
+    # Without its onboarding funding it is refused.
+    forget(w, "node-4", ("fund-owner",))
+    with pytest.raises(lib.TestnetError, match="standby node-4: operation fund-owner-node-4"):
+        elections.sweep_standing(w.ceremony, w.operations.journal)
+
+
+def test_a_promoted_standby_follows_the_seat_prerequisites(world):
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
+    elections._append_jsonl(w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="intent"))
+    # An unfinished promotion stops the sweep.
+    with pytest.raises(lib.TestnetError, match=r"promotion of \['node-4'\] is not complete"):
+        elections.sweep_standing(w.ceremony, w.operations.journal)
+    elections._append_jsonl(
+        w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
+    )
+    w.operations.journal.append(
+        "fund-promote-node-4", {"state": "planned", "kind": "fund", "wallet": BOOT}
+    )
+    w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-4" in standing["wanted"] and standing["standby"] == {}
+    # The last standby was just promoted and has no second unit yet: the sweep is
+    # refused (it would burn that unit) and names the command to run.
+    forget(w, "node-4", ("fund-second", "principal2"))
+    with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
+        run_sweep(w, dry_run=True)
+    # After the test, a promoted standby without its second unit is excluded.
+    without(w, "node-4")
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, test_ended=True)
+    assert standing["exclusions"]["node-4"].startswith("promoted late")
+    # second-unit runs: the sweep is allowed again, with node-4 standing as a seat.
+    w.first, w.second = (
+        chainbuild.validator_set(pool_ids(), GENESIS_T + 21600, GENESIS_T + 28800),
+        chainbuild.validator_set(pool_ids(), GENESIS_T + 28800, GENESIS_T + 36000),
+    )
+    w.members = {pid: (10_002 * NANO, False) for pid in pool_ids()}
+    w.install()
+    for step, wallet in (("fund-second", BOOT), ("principal2", owner_of("node-4"))):
+        w.operations.journal.append(
+            f"{step}-node-4", {"state": "planned", "kind": "fund", "wallet": wallet}
+        )
+        w.operations.journal.append(f"{step}-node-4", {"state": "settled"})
+    assert "node-4" in elections.sweep_standing(w.ceremony, w.operations.journal)["wanted"]
+    run_sweep(w, dry_run=True)
+
+
+def test_a_promoted_standby_vacated_before_its_second_unit_does_not_block(world):
+    """second-unit refuses a vacated pool, so a promoted standby that was vacated in
+    its turn before its second unit is excluded by the vacancy, not waited for."""
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
+    elections._append_jsonl(
+        w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
+    )
+    w.operations.journal.append(
+        "fund-promote-node-4", {"state": "planned", "kind": "fund", "wallet": BOOT}
+    )
+    w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
+    forget(w, "node-4", ("fund-second", "principal2"))
+    without(w, "node-4")
+    with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
+        run_sweep(w, dry_run=True)
+    elections._append_jsonl(
+        w.ceremony,
+        elections.VACANCIES_FILE,
+        {"name": "node-4", "validator_id": standby, "state": "complete"},
+    )
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert standing["exclusions"]["node-4"].startswith("vacated")
+    run_sweep(w, dry_run=True)
+
+
+def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
+    """The sweep burns the whole bootstrap wallet, which holds the promotion funding:
+    it is refused while a standby is waiting, unless the test has ended."""
+    w = world
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    forget(w, "node-4", ("principal", "fund-second", "principal2"))
+    without(w, "node-4")
+    with pytest.raises(lib.TestnetError, match="may still be promoted"):
+        run_sweep(w, dry_run=True)
+    run_sweep(w, dry_run=True, test_ended=True)
+    # Passed over (skip-standby): nothing is waiting any more.
+    elections._append_jsonl(
+        w.ceremony,
+        elections.STANDBY_SKIPS_FILE,
+        {"name": "node-4", "validator_id": standby, "reason": "not-ready"},
+    )
+    run_sweep(w, dry_run=True)
+
+
+def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
+    w = world
+    vacated = pool_of("node-3").split(":")[1]
+    elections._append_jsonl(
+        w.ceremony,
+        elections.VACANCIES_FILE,
+        {"name": "node-3", "validator_id": vacated, "state": "complete"},
+    )
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    assert "node-3" in standing["excluded"]
+    assert standing["exclusions"]["node-3"].startswith("vacated")
 
 
 def damage_config5_absent(w):

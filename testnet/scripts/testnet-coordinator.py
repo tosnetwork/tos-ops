@@ -18,9 +18,13 @@ FOR APPLICANTS AND OPERATORS: what happens to the files you send
        (identical host fingerprints under different handles are only listed
        for the coordinator, never merged or told), runs seat-selection.py on them
        (hardware first, then receipt time; the latest package before the
-       deadline counts), creates each seat's pool owner (roster) and writes one
-       notification per applicant: seat (with your node name, operator label
-       and pool owner address), waiting list, or not eligible with the reasons.
+       deadline counts), gives the qualified applicants after the 20 seats
+       whose application states the archive disk floor free a standby seat (up
+       to elections.max_standby; the rest form the overflow list, in order),
+       creates each seat's and standby seat's pool owner (roster) and writes
+       one notification per applicant: seat or standby seat (with your node
+       name, operator label and pool owner address), waiting (overflow) list,
+       or not eligible with the reasons.
     3. intake checks every Dec 3 bundle: the preflight (no FAIL; sha256,
        sha256-backend and disk PASS; only the waivers the coordinator
        recorded), the clock line, your checksums against the team's reference
@@ -67,11 +71,25 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       Node names (ext-NN), operator labels and one pool owner per seat
       (testnet-elections.py's offline owner wallet, made before any bundle so
       the owner address goes into the seat notification). Rerun with --vacate
-      and --promote for waiting-list promotions; a node name is never reused.
+      and --promote: a vacated seat goes to standby #1 (it keeps its node and
+      becomes a seat), and to an overflow applicant only once no standby is
+      left; every freed standby slot is refilled from the overflow list, in
+      order, with an applicant who stated the archive disk floor free. A node
+      name is never reused.
 
   reference --release DIR [--tosctl-build-info FILE] --out REF.json
       A team reference build (release SHA256SUMS, BUILD-INFO, tosctl digest)
       for one Ubuntu release, checked against the release files.
+
+  standby-probe --targets FILE --global-config FILE --lite-client PATH --out FILE.jsonl
+      The standby reward measurement (VALIDATOR-REWARD-TERMS.md): at each
+      signer-tally sample time (00, 04, 08, 12, 16 and 20 UTC), ask every
+      standby host's public lite server, read-only, for its newest masterchain
+      block (`lite-client -c last`) and record it as synced when that block is
+      at most 60 s old, else behind or unreachable. FILE lists each standby's
+      node name, public IPv4:port and lite server public key (from its
+      onboarding summary). One JSON line is appended per run; exit 1 unless every
+      host is synced.
 
   intake DIR --roster ROSTER.json --tos-commit COMMIT --tos-root DIR --out NEW_DIR
          [--reference REF.json]... [--waivers FILE] [--reply-by TEXT]
@@ -187,6 +205,7 @@ it so that the genesis set's nodes are installed and started before it, and anno
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import datetime
 import hashlib
@@ -198,6 +217,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -278,20 +298,31 @@ def elections_module():
 
 
 def read_intake(path: Path) -> dict:
-    """An intake.json the `intake` step wrote: the accepted external validators."""
+    """An intake.json the `intake` step wrote: the accepted external validators, seats
+    (external_validators) and standby pools (standby_validators)."""
     intake = json.loads(Path(path).read_text())
     if not isinstance(intake, dict) or intake.get("format") != tb.INTAKE_FORMAT:
         raise lib.TestnetError(f"{path} is not a {tb.INTAKE_FORMAT} intake file")
     if intake.get("kind") != tb.KIND_PREPARATION:
         raise lib.TestnetError(f"{path} is the intake of {intake.get('kind')} bundles")
-    if intake.get("external_validators") != len(intake.get("accepted") or []):
-        raise lib.TestnetError(f"{path}: external_validators is not the accepted count")
+    accepted = intake.get("accepted") or []
+    standby = sum(1 for entry in accepted if entry.get("kind") == "standby")
+    intake.setdefault("standby_validators", 0)
+    if intake.get("standby_validators") != standby:
+        raise lib.TestnetError(f"{path}: standby_validators is not the accepted standby count")
+    if intake.get("external_validators") != len(accepted) - standby:
+        raise lib.TestnetError(f"{path}: external_validators is not the accepted seat count")
     return intake
 
 
-def intake_records(path: Path) -> list[Path]:
+def intake_records(path: Path, kind: str | None = None) -> list[Path]:
+    """The accepted records' paths; `kind` "seat" or "standby" selects one kind."""
     intake = read_intake(path)
-    return [Path(path).resolve().parent / entry["record"] for entry in intake["accepted"]]
+    return [
+        Path(path).resolve().parent / entry["record"]
+        for entry in intake["accepted"]
+        if kind is None or entry.get("kind", "seat") == kind
+    ]
 
 
 def save_roster(path: Path, nodes: dict) -> None:
@@ -320,6 +351,7 @@ def cmd_roster(args: argparse.Namespace) -> None:
         candidates += [f"{node}-{n}" for n in range(2, len(nodes) + 3)]
         return next(c for c in candidates if c not in used)
 
+    standby_prefix = getattr(args, "standby_prefix", None) or "sb"
     if not nodes:
         for seat in seats["seats"]:
             node = f"{args.prefix}-{int(seat['seat']):02d}"
@@ -329,25 +361,88 @@ def cmd_roster(args: argparse.Namespace) -> None:
                 "operator_label": label_for(seat["name"], node),
                 "status": "seated",
             }
+        # Standby seats (owner ruling 2026-12-01): a node, a label and a pool owner
+        # like a seat; their pools stake the standby amount.
+        for entry in seats.get("standby", []):
+            node = f"{standby_prefix}-{int(entry['standby']):02d}"
+            nodes[node] = {
+                "seat": None,
+                "standby": entry["standby"],
+                "applicant": entry["name"],
+                "operator_label": label_for(entry["name"], node),
+                "status": "standby",
+            }
     for node in args.vacate:
-        if node not in nodes or nodes[node]["status"] != "seated":
-            raise lib.TestnetError(f"{node} is not a seated node of the roster")
+        if node not in nodes or nodes[node]["status"] not in ("seated", "standby"):
+            raise lib.TestnetError(f"{node} is not a seated or standby node of the roster")
         nodes[node]["status"] = "vacated"
+
+    def next_node(prefix: str) -> str:
+        numbers = [int(n.rsplit("-", 1)[1]) for n in nodes if n.startswith(f"{prefix}-")]
+        return f"{prefix}-{(max(numbers) + 1 if numbers else 1):02d}"
+
+    def standing_standby() -> list[str]:
+        """Standby nodes in their standby order (standby #1 first)."""
+        return sorted(
+            (n for n, e in nodes.items() if e["status"] == "standby"),
+            key=lambda n: (int(nodes[n].get("standby") or 0), n),
+        )
+
+    overflow = seats.get("waiting_list", [])
     for applicant in args.promote:
-        waiting = {a["name"] for a in seats.get("waiting_list", [])}
-        if applicant not in waiting:
-            raise lib.TestnetError(f"{applicant} is not on the waiting list of {args.seats}")
-        if any(s["applicant"] == applicant for s in nodes.values()):
-            raise lib.TestnetError(f"{applicant} already has a node in the roster")
         if sum(s["status"] == "seated" for s in nodes.values()) >= len(seats["seats"]):
             raise lib.TestnetError("every seat is filled; vacate one first")
-        number = max(int(n.rsplit("-", 1)[1]) for n in nodes) + 1 if nodes else 1
-        node = f"{args.prefix}-{number:02d}"
+        queue = standing_standby()
+        promoted = next((n for n in queue if nodes[n]["applicant"] == applicant), None)
+        if promoted is not None:
+            # A vacated seat goes to standby #1: the standby keeps its node, its
+            # label and its pool owner, and now stakes a seat's unit.
+            if promoted != queue[0]:
+                raise lib.TestnetError(
+                    f"{applicant} is not standby #1: a vacated seat goes to "
+                    f"{nodes[queue[0]]['applicant']} ({queue[0]}) first"
+                )
+            nodes[promoted]["status"] = "seated"
+            nodes[promoted]["promoted_from_standby"] = nodes[promoted].pop("standby", None)
+            continue
+        if applicant not in {a["name"] for a in overflow}:
+            raise lib.TestnetError(
+                f"{applicant} is neither a standby nor on the overflow list of {args.seats}"
+            )
+        if queue:
+            raise lib.TestnetError(
+                f"a vacated seat goes to standby #1, {nodes[queue[0]]['applicant']} "
+                f"({queue[0]}), before any overflow applicant"
+            )
+        if any(s["applicant"] == applicant for s in nodes.values()):
+            raise lib.TestnetError(f"{applicant} already has a node in the roster")
+        node = next_node(args.prefix)
         nodes[node] = {
             "seat": None,
             "applicant": applicant,
             "operator_label": label_for(applicant, node),
             "status": "seated",
+        }
+    # Refill every standby slot a vacancy or a promotion freed, from the overflow
+    # list in order, with applicants who stated the standby (archive) disk floor.
+    slots = len(seats.get("standby", []))
+    numbers = [int(e.get("standby") or 0) for e in nodes.values()]
+    for candidate in overflow:
+        if len(standing_standby()) >= slots:
+            break
+        if not candidate.get("standby_eligible"):
+            continue
+        if any(s["applicant"] == candidate["name"] for s in nodes.values()):
+            continue
+        node = next_node(standby_prefix)
+        number = max(numbers + [0]) + 1
+        numbers.append(number)
+        nodes[node] = {
+            "seat": None,
+            "standby": number,
+            "applicant": candidate["name"],
+            "operator_label": label_for(candidate["name"], node),
+            "status": "standby",
         }
     elections = elections_module()
     lib.private_dir(Path(args.ceremony))
@@ -591,9 +686,16 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     result["applicants"] += len(unavailable)
     result["host_fingerprint_matches"] = matches
     result["refused_packages"] = refused
+    # Owner ruling 2026-12-01: the qualified applicants after the seats take standby
+    # seats, in the same order, up to elections.max_standby, if their application
+    # states the archive floor free; the rest form the overflow list, in order.
+    profile = lib.load_profile(args.profile)
+    disks = {row["name"]: row["disk_free_gib"] for row in rows}
+    result.update(split_standby(result["waiting_list"], disks, profile))
     write_private_json(out / "seats.json", result)
-    write_private(out / "selection.txt", (selection.render(result) + "\n").encode())
-    print(selection.render(result))
+    rendered = selection.render(result) + "\n" + standby_text(result)
+    write_private(out / "selection.txt", (rendered + "\n").encode())
+    print(rendered)
     labels = {name: e["label"] for name, e in info.items()}
     write_private_json(out / "labels.json", labels)
     nodes = {}
@@ -621,7 +723,22 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         return info[name]["answers"]["discord_handle"] if name in info else name
 
     # One notification per Discord handle: a handle's superseded applications get none.
-    notified = {handle(a["name"]).lower() for a in result["seats"] + result["waiting_list"]}
+    notified = {
+        handle(a["name"]).lower()
+        for a in result["seats"] + result["standby"] + result["waiting_list"]
+    }
+    for entry in result["standby"]:
+        node, roster_entry = by_applicant.get(entry["name"], ("<node name>", {}))
+        text = ta.standby_notice(
+            dict(entry, name=handle(entry["name"])),
+            node,
+            roster_entry.get("operator_label", "<operator label>"),
+            roster_entry.get("pool_owner", "<pool owner address>"),
+            args.coordinator,
+            lib.load_profile(args.profile),
+        )
+        name = f"standby-{ta.file_name(handle(entry['name']))}.txt"
+        write_private(notices / name, text.encode())
     for seat in result["seats"]:
         node, entry = by_applicant.get(seat["name"], ("<node name>", {}))
         text = ta.seat_notice(
@@ -650,6 +767,156 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         "keep it outside the repository)"
     )
     return 0 if result["recruitment_gate"]["passes"] else 1
+
+
+# What `lite-client -c last` prints about the server's newest masterchain block.
+LITE_LAST = re.compile(
+    r"latest masterchain block known to server is \(-1,[0-9A-Fa-f]+,(\d+)\)\S*"
+    r"(?: created at (\d+))?"
+)
+# The signer-tally sample times (UTC hours); standby-probe records which it is.
+SAMPLE_HOURS = (0, 4, 8, 12, 16, 20)
+STANDBY_MAX_AGE_SECONDS = 60
+
+
+def standby_probe_config(global_config: dict, address: str, key_b64: str) -> dict:
+    """The published global config with one lite server: the standby host's own."""
+    ip, _, port = address.rpartition(":")
+    if not port.isdigit() or not 0 < int(port) < 65536:
+        raise lib.TestnetError(f"not an IPv4:port lite server address: {address!r}")
+    if len(base64.b64decode(key_b64, validate=True)) != 32:
+        raise lib.TestnetError("a lite server key is 32 bytes of base64")
+    config = {k: v for k, v in global_config.items() if k not in ("liteservers", "liteservers_v2")}
+    config["liteservers"] = [
+        {
+            "ip": lib.ip_to_tl(ip),
+            "port": int(port),
+            "id": {"@type": "pub.ed25519", "key": key_b64},
+        }
+    ]
+    return config
+
+
+def probe_one(target: dict, global_config: dict, lite_client: str, clock, run) -> dict:
+    """One standby host, read-only: its lite server's newest masterchain block and age.
+    The age is measured against the clock read when this probe returns, so slow probes
+    before it never make a lagging server look synced."""
+    row = {"node": target.get("node"), "address": target.get("address")}
+    try:
+        config = standby_probe_config(
+            global_config, str(target["address"]), str(target["liteserver_public_key"])
+        )
+    except (lib.TestnetError, KeyError, ValueError) as exc:
+        return dict(row, status="error", why=str(exc))
+    with tempfile.TemporaryDirectory(prefix="standby-probe-") as work:
+        path = Path(work) / "global-config.json"
+        path.write_text(json.dumps(config))
+        try:
+            out = run(
+                [lite_client, "-C", str(path), "-c", "last", "-t", "15", "-r"],
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+        except subprocess.TimeoutExpired:
+            return dict(row, status="unreachable", why="lite-client timed out")
+    now = int(clock())
+    row["probed_utc"] = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    found = LITE_LAST.search((out.stdout or "") + (out.stderr or ""))
+    if not found:
+        return dict(row, status="unreachable", why=(out.stderr or out.stdout or "")[-200:])
+    seqno = int(found.group(1))
+    created = int(found.group(2)) if found.group(2) else None
+    age = None if created is None else now - created
+    synced = age is not None and age <= STANDBY_MAX_AGE_SECONDS
+    return dict(row, status="synced" if synced else "behind", seqno=seqno, created=created, age=age)
+
+
+def cmd_standby_probe(args: argparse.Namespace, run=subprocess.run, clock=time.time) -> int:
+    """Sample every standby host's lite server once (read-only) and record the result."""
+    targets = json.loads(Path(args.targets).read_text())
+    if not isinstance(targets, list) or not targets:
+        raise lib.TestnetError(f"{args.targets} is not a nonempty list of standby targets")
+    global_config = json.loads(Path(args.global_config).read_text())
+    now = int(clock())
+    moment = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    rows = [probe_one(t, global_config, args.lite_client, clock, run) for t in targets]
+    sample = {
+        "sample_utc": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "scheduled_sample": moment.hour in SAMPLE_HOURS and moment.minute < 30,
+        "max_age_seconds": STANDBY_MAX_AGE_SECONDS,
+        "rows": rows,
+    }
+    with open(args.out, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(sample, sort_keys=True) + "\n")
+    os.chmod(args.out, PRIVATE_FILE_MODE)
+    for row in rows:
+        print(f"{row['node']}: {row['status']} {row.get('age', '')} {row.get('why', '')}".rstrip())
+    return 0 if all(r["status"] == "synced" for r in rows) else 1
+
+
+def archive_floor_gib(profile: dict) -> float:
+    """The standby (archive) disk floor, host_requirements.roles.archive."""
+    return float(profile["host_requirements"]["roles"]["archive"]["min_disk_free_gib"])
+
+
+def disk_number(text) -> float | None:
+    try:
+        value = float(str(text).strip())
+    except ValueError:
+        return None
+    return value if value == value and value >= 0 else None
+
+
+def split_standby(qualified: list[dict], disks: dict[str, str], profile: dict) -> dict:
+    """Standby seats and the overflow list from the qualified applicants after the
+    seats, in their order. A standby seat keeps the archive, so it takes only an
+    applicant whose application states at least the archive floor free, up to
+    elections.max_standby. Everyone else stays on the overflow list, in order, each
+    marked whether it could take a standby slot later (standby_eligible); every one
+    of them may be promoted into a validator seat."""
+    cap = int(profile["elections"]["max_standby"])
+    floor = archive_floor_gib(profile)
+    standby, overflow = [], []
+    for applicant in qualified:
+        entry = {k: v for k, v in applicant.items() if k != "position"}
+        disk = disk_number(disks.get(applicant["name"], ""))
+        entry["disk_free_gib"] = disk
+        entry["standby_eligible"] = disk is not None and disk >= floor
+        if entry["standby_eligible"] and len(standby) < cap:
+            standby.append(dict(entry, standby=len(standby) + 1))
+        else:
+            overflow.append(dict(entry, position=len(overflow) + 1))
+    return {
+        "standby": standby,
+        "waiting_list": overflow,
+        "max_standby": cap,
+        "standby_disk_floor_gib": floor,
+    }
+
+
+def standby_text(result: dict) -> str:
+    """The standby part of the selection, after seat-selection.py's own text."""
+    lines = [
+        f"STANDBY ({len(result['standby'])} of at most {result['max_standby']}; "
+        f"at least {result['standby_disk_floor_gib']:g} GiB free disk):"
+    ]
+    for entry in result["standby"]:
+        lines.append(f"  {entry['standby']:2d}. {entry['name']}  {entry['registered_at']}")
+    lines.append(
+        f"OVERFLOW ({len(result['waiting_list'])}; the waiting list above, renumbered): "
+        "qualified applicants beyond the standby seats, or below the standby disk floor"
+    )
+    for entry in result["waiting_list"]:
+        mark = "standby-eligible" if entry["standby_eligible"] else "seat only"
+        lines.append(f"  {entry['position']:2d}. {entry['name']}  {mark}")
+    lines.append(
+        "A vacated seat goes to standby #1 (roster --promote); a freed standby slot goes to "
+        "the next standby-eligible overflow applicant (roster refills it)."
+    )
+    return "\n".join(lines)
 
 
 def cmd_reference(args: argparse.Namespace) -> None:
@@ -718,6 +985,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
             accepted.append(
                 {
                     "node": row["node"],
+                    "kind": facts.get("kind", "seat"),
                     "operator_label": facts["label"],
                     "record": f"accepted/{row['node']}.json",
                     "wallet": facts["wallet"],
@@ -726,6 +994,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
                     "bundle_sha256": row["sha256"],
                 }
             )
+    standby_count = sum(1 for entry in accepted if entry["kind"] == "standby")
     status = {
         "kind": result["kind"],
         "rows": [{k: v for k, v in r.items() if k != "facts"} for r in result["rows"]],
@@ -738,7 +1007,8 @@ def cmd_intake(args: argparse.Namespace) -> int:
             "kind": tb.KIND_PREPARATION,
             "tos_revision": args.tos_commit,
             "pool_code_hash": code.hash().hex(),
-            "external_validators": len(accepted),
+            "external_validators": len(accepted) - standby_count,
+            "standby_validators": standby_count,
             "accepted": accepted,
         }
         write_private_json(out / "intake.json", intake)
@@ -748,7 +1018,8 @@ def cmd_intake(args: argparse.Namespace) -> int:
     print(f"wrote {out}: status.md, status.json and replies/ (a ready-to-send reply per node)")
     if not args.final:
         print(
-            f"E = {len(accepted)} accepted. Next: `plan --intake {out / 'intake.json'}`, then "
+            f"E = {len(accepted) - standby_count} seats and S = {standby_count} standby "
+            f"accepted. Next: `plan --intake {out / 'intake.json'}`, then "
             f"`manifest --intake {out / 'intake.json'}` once the pools are registered"
         )
     return 0 if all(r["status"] == "accepted" for r in result["rows"]) else 1
@@ -785,12 +1056,17 @@ def cmd_plan(args: argparse.Namespace) -> None:
     intake = getattr(args, "intake", None)
     if (args.external_validators is None) == (intake is None):
         raise lib.TestnetError("give exactly one of --external-validators and --intake")
-    external = (
-        args.external_validators if intake is None else read_intake(intake)["external_validators"]
-    )
-    plan = lib.election_plan(profile, external=external)
+    if intake is None:
+        external, standby = args.external_validators, getattr(args, "standby_validators", 0) or 0
+    else:
+        if getattr(args, "standby_validators", None):
+            raise lib.TestnetError("--intake gives the standby count; do not pass --standby")
+        given = read_intake(intake)
+        external, standby = given["external_validators"], given["standby_validators"]
+    plan = lib.election_plan(profile, external=external, standby=standby)
     settings = {
         "elections.external_validators": plan["external_validators"],
+        "elections.standby_validators": plan["standby_validators"],
         "elections.bootstrap_wallet_tos": plan["bootstrap_wallet_tos"],
         "genesis.total_supply_tos": plan["total_supply_tos"],
     }
@@ -814,14 +1090,17 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     ceremony = staking_ceremony(args.ceremony)
     genesis_set = [json.loads(Path(p).read_text()) for p in args.records]
     external_paths = list(args.external)
+    standby_paths = list(getattr(args, "standby", None) or [])
     intake = getattr(args, "intake", None)
     if intake is not None:
-        if external_paths:
+        if external_paths or standby_paths:
             raise lib.TestnetError(
-                "give the external records with --intake or --external, not both"
+                "give the external records with --intake or --external/--standby, not both"
             )
-        external_paths = intake_records(intake)
+        external_paths = intake_records(intake, "seat")
+        standby_paths = intake_records(intake, "standby")
     external = [json.loads(Path(p).read_text()) for p in external_paths]
+    standby = [json.loads(Path(p).read_text()) for p in standby_paths]
     if len(genesis_set) != limits["validators"]:
         raise lib.TestnetError(
             f"the genesis set is genesis.validators = {limits['validators']} records, "
@@ -832,10 +1111,16 @@ def cmd_manifest(args: argparse.Namespace) -> None:
             f"the profile registers {plan['external_validators']} external validators "
             f"(elections.external_validators), not the {len(external)} --external records given"
         )
+    if len(standby) != plan.get("standby_validators", 0):
+        raise lib.TestnetError(
+            f"the profile registers {plan.get('standby_validators', 0)} standby pools "
+            f"(elections.standby_validators), not the {len(standby)} --standby records given"
+        )
     # One check over every registered record: no identity or host is shared
-    # between the genesis set and the external validators either.
-    records = lib.check_operator_set(genesis_set + external)
+    # between the genesis set, the external validators and the standby pools.
+    records = lib.check_operator_set(genesis_set + external + standby)
     genesis_set = records[: len(genesis_set)]
+    standby_set = records[len(genesis_set) + len(external) :]
     staking = recorded_staking_accounts(ceremony)
     for record in records:
         if record["validator_id"] not in staking:
@@ -854,6 +1139,9 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     lib.write_new_json(ceremony / "operators.json", lib.manifest_input(genesis_set))
     lib.write_new_json(ceremony / "genesis-set.json", genesis_set)
     lib.write_new_json(ceremony / "genesis-records.json", records)
+    # The standby pools among the registered ones (testnet-elections.py funds and
+    # onboards them with the standby amounts).
+    lib.write_new_json(ceremony / "standby-set.json", standby_set)
     independent = lib.pack_manifest(genesis_set)
     if len(genesis_set) == TOS_PACKER_RECORDS:
         packer = args.tos_root / "scripts/prepare-pq-genesis-manifest.py"
@@ -1157,7 +1445,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("plan")
     p.add_argument("--external-validators", type=int)
-    p.add_argument("--intake", type=Path, help="intake.json: E is its accepted count")
+    p.add_argument(
+        "--standby-validators", type=int, default=0, help="with --external-validators: S"
+    )
+    p.add_argument("--intake", type=Path, help="intake.json: E and S are its accepted counts")
     p.add_argument("--write", type=Path)
     p.set_defaults(func=cmd_plan)
 
@@ -1170,7 +1461,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prefix", default="ext")
     p.add_argument("--labels", type=Path, help="JSON: applicant name -> chosen operator label")
     p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
-    p.add_argument("--promote", action="append", default=[], help="a waiting-list applicant")
+    p.add_argument(
+        "--promote",
+        action="append",
+        default=[],
+        help="standby #1's applicant, or an overflow applicant once no standby is left",
+    )
     p.add_argument("--previous-ceremony", action="append", default=[])
     p.set_defaults(func=cmd_roster)
 
@@ -1197,6 +1493,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prefix", default="ext")
     p.add_argument("--previous-ceremony", action="append", default=[])
     p.set_defaults(func=cmd_intake_apply)
+
+    p = sub.add_parser("standby-probe")
+    p.add_argument(
+        "--targets",
+        type=Path,
+        required=True,
+        help="JSON list of {node, address IPv4:port, liteserver_public_key} (from onboarding)",
+    )
+    p.add_argument("--global-config", type=Path, required=True)
+    p.add_argument("--lite-client", required=True, help="the release's lite-client")
+    p.add_argument("--out", type=Path, required=True, help="JSON lines, one sample appended")
+    p.set_defaults(func=cmd_standby_probe)
 
     p = sub.add_parser("reference")
     p.add_argument("--release", type=Path, required=True)
@@ -1247,7 +1555,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--intake",
         type=Path,
-        help="intake.json: its accepted records are the --external records",
+        help="intake.json: its accepted seats and standby pools are the --external and "
+        "--standby records",
+    )
+    p.add_argument(
+        "--standby",
+        type=Path,
+        action="append",
+        default=[],
+        help="a standby pool's record (repeat for each): registered like --external, and "
+        "funded and onboarded with the standby amounts",
     )
     p.add_argument("records", nargs="+", help="the genesis set's records, in index order")
     p.set_defaults(func=cmd_manifest)

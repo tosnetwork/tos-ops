@@ -5,7 +5,7 @@
 #   30001/udp  ADNL (validator, full node)
 #   31001/udp  QUIC = ADNL port + 1000 (validator, full node)
 #   30300/udp  DHT bootstrap node
-#   30003/tcp  lite server (full node only)
+#   30003/tcp  lite server (a full node, or a standby seat's validator)
 #   30002/tcp  console: never public; the engine listens on all interfaces, so
 #              this file is what keeps it on loopback
 #   8081/tcp, 9100/tcp  JSON-RPC and exporter are bound to 127.0.0.1 already
@@ -28,7 +28,7 @@ table inet tos_testnet {
     # --- validator and full node ---
     udp dport { 30001, 31001 } accept
 
-    # --- full node only: public lite server ---
+    # --- full node or standby seat only: public lite server ---
     # tcp dport 30003 accept
 
     # --- rpc host only (a full node too): the TLS reverse proxy for tos-rpc ---

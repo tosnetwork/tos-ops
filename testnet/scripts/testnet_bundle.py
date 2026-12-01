@@ -8,7 +8,8 @@ WHAT `testnet-operator.py bundle` DOES, STEP BY STEP
   1. Loads the network profile of the installed tos-ops bundle (/opt/tos-testnet).
   2. Reads your post-build preflight report (the --preflight file) and refuses
      unless it has no FAIL, `sha256` and `sha256-backend` PASS and the disk floor
-     is the profile's.
+     is the profile's (a standby seat, --standby: run with --role validator
+     --role archive, against the archive floor).
   3. Reads your clock line (the --clock file, from check-clock.py) and refuses
      unless it starts with "clock ok:".
   4. Checks every binary of the release against its SHA256SUMS and reads
@@ -263,13 +264,15 @@ def ubuntu_release(build_info: dict[str, str]) -> str:
 
 
 def preflight_problems(
-    report: Any, node: str, profile: dict, exact_floor: bool = True
+    report: Any, node: str, profile: dict, exact_floor: bool = True, standby: bool = False
 ) -> list[str]:
     """Why a post-build preflight report does not count (empty when it does).
 
     The operator's bundle wants the installed profile's disk floor exactly; the
     coordinator's intake accepts a report run against a floor at or above the
-    profile's (the final ceremony revision may lower it, never raise it).
+    profile's (the final ceremony revision may lower it, never raise it). A standby
+    host's report must be run with --role validator --role archive, against the
+    archive floor (it keeps the archive of the whole test).
     """
     if not isinstance(report, dict):
         return ["the preflight report is not a JSON object"]
@@ -283,7 +286,13 @@ def preflight_problems(
     roles = report.get("roles")
     if not isinstance(roles, list) or "validator" not in roles:
         problems.append("the preflight report was not run with --role validator")
-    floor = profile["host_requirements"]["roles"]["validator"]["min_disk_free_gib"]
+    if standby and (not isinstance(roles, list) or "archive" not in roles):
+        problems.append(
+            "a standby host's preflight report must be run with --role validator --role archive"
+        )
+    table = profile["host_requirements"]["roles"]
+    kinds = ("validator", "archive") if standby else ("validator",)
+    floor = max(table[kind]["min_disk_free_gib"] for kind in kinds)
     floors = report.get("floor")
     reported = floors.get("min_disk_free_gib") if isinstance(floors, dict) else None
     if (
@@ -523,8 +532,10 @@ def build_preparation(
     code: lib.Cell,
     record: dict,
     secrets: list[bytes] = (),
+    standby: bool = False,
 ) -> bytes:
-    """Check every input, then pack the December 3 bundle. Refuses on any problem."""
+    """Check every input, then pack the December 3 bundle. Refuses on any problem.
+    A standby host (`standby`) must bring a preflight run against the archive floor."""
     check_node(node)
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise lib.TestnetError("--rev must be the full 40-character tos commit")
@@ -532,7 +543,7 @@ def build_preparation(
         report = json.loads(preflight)
     except ValueError as exc:
         raise lib.TestnetError(f"the preflight report is not JSON: {exc}") from exc
-    problems = preflight_problems(report, node, profile)
+    problems = preflight_problems(report, node, profile, standby=standby)
     problems += clock_problems(clock.decode("utf-8", "replace"))
     sums_map = parse_sums(sums.decode())
     for name, digest in sorted(sums_map.items()):
@@ -804,16 +815,18 @@ def check_preparation_bundle(
                 "notification.",
             )
         )
-    if seat is None or seat.get("status") != "seated":
+    if seat is None or seat.get("status") not in ("seated", "standby"):
         problems.append(
             Problem("seat", f"{node} is not a seated node in the coordinator's roster", FIX_SEAT)
         )
         return problems, facts
+    standby = seat.get("status") == "standby"
+    facts["kind"] = "standby" if standby else "seat"
     try:
         report = json.loads(files[PREFLIGHT])
     except ValueError:
         report = None
-    for text in preflight_problems(report, node, profile, exact_floor=False):
+    for text in preflight_problems(report, node, profile, exact_floor=False, standby=standby):
         problems.append(Problem("preflight", text, FIX_PREFLIGHT))
     recorded = waivers.get(node, {})
     if isinstance(report, dict) and (report.get("waive") or {}) != recorded:
@@ -1195,7 +1208,7 @@ def run_intake(
     expected_nodes = (
         sorted(accepted_before or {})
         if final
-        else sorted(n for n, s in roster.items() if s.get("status") == "seated")
+        else sorted(n for n, s in roster.items() if s.get("status") in ("seated", "standby"))
     )
     rows = []
     for entry in entries:

@@ -2,6 +2,15 @@
 # Enable the election task on a validator host. Run as root, after onboarding.
 #
 #   enable-elections.sh --name NAME [--stake-tos TOS --max-factor F]
+#   enable-elections.sh --name NAME --standby [--max-factor F]
+#
+# --standby (a standby pool, elections.standby_note): the task is set to a
+# seat's stake (elections.stake_tos) like any seat, but the pool holds no
+# principal until the coordinator promotes it, so the task stays idle (tosctl
+# logs "not enough funds" each tick) and stakes on its own within a tick
+# (40 s) of the promotion's funding. --standby requires the standby lite server
+# (install-node.sh activate --role validator --standby) and cannot be combined
+# with --stake-tos.
 #
 # Sets tosctl's election policy from network/profile.json: a fixed stake of
 # elections.stake_tos and tosctl's default max factor
@@ -28,6 +37,7 @@ DIR=/var/lib/tos-ctl
 NAME=""
 STAKE=""
 FACTOR=""
+STANDBY=0
 die() { echo "enable-elections: $*" >&2; exit 1; }
 profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k] for k in sys.argv[2:]]; print(d)' "$PROFILE" "$@"; }
 as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
@@ -38,11 +48,19 @@ while [ $# -gt 0 ]; do
     --name) NAME=$2; shift 2 ;;
     --stake-tos) STAKE=$2; shift 2 ;;
     --max-factor) FACTOR=$2; shift 2 ;;
+    --standby) STANDBY=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lower-case letters, digits and dashes"
 UNIT_STAKE="$(profile elections stake_tos)"
+STANDBY_LITESERVER=/var/lib/tos/validator/console-client/liteserver.pub
+if [ "$STANDBY" = 1 ]; then
+  [ -f "$STANDBY_LITESERVER" ] || die "--standby on a host without the standby lite server ($STANDBY_LITESERVER is missing): a seat runs without --standby; a standby host is activated with install-node.sh activate --role validator --standby"
+fi
+if [ "$STANDBY" = 1 ]; then
+  [ -z "$STAKE" ] || die "--standby stakes a seat's elections.stake_tos once promoted; do not pass --stake-tos"
+fi
 [ -n "$STAKE" ] || STAKE=$UNIT_STAKE
 [[ "$STAKE" =~ ^[1-9][0-9]{0,9}$ ]] || die "--stake-tos must be a whole number of TOS"
 [ "$STAKE" -ge "$UNIT_STAKE" ] || die "--stake-tos $STAKE is below elections.stake_tos $UNIT_STAKE"

@@ -114,10 +114,13 @@ def open_election(elect: dict) -> lib.Cell:
     return lib.cell_from_bits(value, refs)
 
 
-def elector_data(past: list[dict], elect: dict | None = None) -> lib.Cell:
+def elector_data(
+    past: list[dict], elect: dict | None = None, credits: dict | None = None
+) -> lib.Cell:
     """The Elector's data as network_check.decode_elector reads it: the open election
-    `elect` if given (open_election), no credits, and `past` elections, each
-    {election_id, set (a validator_set cell), members: {validator id: (stake, banned)}}."""
+    `elect` if given (open_election), `credits` {account hex: nanotos} (unfrozen
+    stakes RECOVER_STAKE pays out), and `past` elections, each {election_id, set (a
+    validator_set cell), members: {validator id: (stake, banned)}}."""
     elections = {}
     for election in past:
         members = {
@@ -137,8 +140,13 @@ def elector_data(past: list[dict], elect: dict | None = None) -> lib.Cell:
             value += "0"
         value += coins_bits(sum(s for s, _ in election["members"].values())) + coins_bits(0) + "0"
         elections[election["election_id"]] = (value, refs)
-    head = ("1" if elect else "0") + "0"
+    head = "1" if elect else "0"
     refs = [open_election(elect)] if elect else []
+    if credits:
+        head += "1"
+        refs.append(hashmap({int(a, 16): (coins_bits(v), []) for a, v in credits.items()}, 256))
+    else:
+        head += "0"
     if elections:
         head += "1"
         refs.append(hashmap(elections, 32))
