@@ -2199,6 +2199,10 @@ def onboard(
         # stake this pool with a capped one and cut the team's weight.
         step(f"the host's tosctl accepts max factor {amounts['max_factor']}")
         vh.check_tosctl_max_factor(host, amounts["max_factor"], amounts["stake"] // NANO)
+    # Also before any value moves: the election task's command for this pool, checked
+    # against what enable-elections.sh accepts, so a stake/role mismatch can never
+    # leave a funded and deployed pool without its election task.
+    enable_command = enable_elections_command(name, role, amounts, profile)
     operations.check_network()
 
     fund_from_bootstrap(
@@ -2254,14 +2258,32 @@ def onboard(
         f"election task, a fixed stake of {amounts['stake'] // NANO} TOS, "
         f"max factor {amounts['max_factor']}"
     )
-    print(
-        host.run(
-            f"{scripts}/enable-elections.sh --name {shlex.quote(name)} "
-            f"--stake-tos {amounts['stake'] // NANO} --max-factor {amounts['max_factor']}"
-        ),
-        end="",
-    )
+    print(host.run(enable_command), end="")
     step("done")
+
+
+def enable_elections_command(name: str, role: str, amounts: dict, profile: dict) -> str:
+    """The host's enable-elections.sh command for a pool, refused here (before any
+    funding) unless enable-elections.sh would accept that stake for that role: a
+    standby pool runs with --standby and exactly elections.standby_stake_tos (below a
+    seat's unit), a team or seat pool with --stake-tos at least elections.stake_tos."""
+    e = profile["elections"]
+    stake = amounts["stake"] // NANO
+    unit, standby = int(e["stake_tos"]), int(e["standby_stake_tos"])
+    base = f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}"
+    if role == "standby":
+        if stake != standby or stake >= unit:
+            raise lib.TestnetError(
+                f"{name} is a standby pool but its stake is {stake} TOS, not "
+                f"elections.standby_stake_tos {standby} below the unit {unit}"
+            )
+        return f"{base} --standby --max-factor {amounts['max_factor']}"
+    if stake < unit:
+        raise lib.TestnetError(
+            f"{name} is a {role} pool but its stake {stake} TOS is below elections.stake_tos "
+            f"{unit}: enable-elections.sh would refuse it"
+        )
+    return f"{base} --stake-tos {stake} --max-factor {amounts['max_factor']}"
 
 
 # ---------------------------------------------------------------- onboard, operator-run host

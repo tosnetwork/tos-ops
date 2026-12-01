@@ -382,3 +382,70 @@ def test_standby_probe_passes_when_every_host_is_synced(tmp_path):
     now = 1_800_000_000
     status, sample, _ = probe(tmp_path, [LAST.format(created=now - 1)], now)
     assert status == 0 and sample["rows"][0]["status"] == "synced"
+
+
+def test_each_probe_is_aged_against_the_clock_when_it_returns(tmp_path):
+    """Three slow probes (40 s each), then a server 90 s behind: it must be behind,
+    although its block is newer than the clock read before the batch."""
+    start = 1_800_000_000
+    clock = {"now": start}
+    replies = []
+    targets = []
+    for i in range(4):
+        returns_at = start + 40 * (i + 1)
+        lag = 90 if i == 3 else 2
+        replies.append(LAST.format(created=returns_at - lag))
+        targets.append(
+            {
+                "node": f"sb-0{i}",
+                "address": "1.2.3.4:30003",
+                "liteserver_public_key": "A" * 43 + "=",
+            }
+        )
+    (tmp_path / "targets.json").write_text(json.dumps(targets))
+    (tmp_path / "gc.json").write_text(json.dumps({"validator": {}}))
+    answers = iter(replies)
+
+    def run(argv, **kwargs):
+        clock["now"] += 40  # each probe takes 40 s
+        return subprocess.CompletedProcess(argv, 0, next(answers), "")
+
+    args = argparse.Namespace(
+        targets=tmp_path / "targets.json",
+        global_config=tmp_path / "gc.json",
+        lite_client="lite-client",
+        out=tmp_path / "samples.jsonl",
+    )
+    assert coordinator.cmd_standby_probe(args, run=run, clock=lambda: clock["now"]) == 1
+    rows = json.loads((tmp_path / "samples.jsonl").read_text())["rows"]
+    assert [r["status"] for r in rows] == ["synced", "synced", "synced", "behind"]
+    assert rows[3]["age"] == 90
+
+
+# ---------------------------------------------------------------- the team-host onboarding
+
+
+elections = load("testnet_elections_standby", "testnet-elections.py")
+
+
+def test_ssh_onboarding_enables_a_standby_pool_with_standby():
+    standby = lib.pool_amounts(PROFILE, team=False, standby=True)
+    seat = lib.pool_amounts(PROFILE, team=False)
+    command = elections.enable_elections_command("sb-01", "standby", standby, PROFILE)
+    assert command.endswith(f"--name sb-01 --standby --max-factor {standby['max_factor']}")
+    assert "--stake-tos" not in command
+    seat_command = elections.enable_elections_command("ext-01", "external", seat, PROFILE)
+    assert f"--stake-tos {E['stake_tos']} " in seat_command and "--standby" not in seat_command
+    # A stake/role mismatch is refused here, which onboard() calls before any funding.
+    with pytest.raises(lib.TestnetError, match="standby pool"):
+        elections.enable_elections_command("sb-01", "standby", seat, PROFILE)
+    with pytest.raises(lib.TestnetError, match="below elections.stake_tos"):
+        elections.enable_elections_command("ext-01", "external", standby, PROFILE)
+
+
+def test_ssh_onboarding_checks_the_election_command_before_moving_value():
+    import inspect
+
+    source = inspect.getsource(elections.onboard)
+    assert source.index("enable_elections_command(") < source.index("fund_from_bootstrap(")
+    assert "host.run(enable_command)" in source

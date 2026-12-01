@@ -745,8 +745,10 @@ def standby_probe_config(global_config: dict, address: str, key_b64: str) -> dic
     return config
 
 
-def probe_one(target: dict, global_config: dict, lite_client: str, now: int, run) -> dict:
-    """One standby host, read-only: its lite server's newest masterchain block and age."""
+def probe_one(target: dict, global_config: dict, lite_client: str, clock, run) -> dict:
+    """One standby host, read-only: its lite server's newest masterchain block and age.
+    The age is measured against the clock read when this probe returns, so slow probes
+    before it never make a lagging server look synced."""
     row = {"node": target.get("node"), "address": target.get("address")}
     try:
         config = standby_probe_config(
@@ -766,6 +768,10 @@ def probe_one(target: dict, global_config: dict, lite_client: str, now: int, run
             )
         except subprocess.TimeoutExpired:
             return dict(row, status="unreachable", why="lite-client timed out")
+    now = int(clock())
+    row["probed_utc"] = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     found = LITE_LAST.search((out.stdout or "") + (out.stderr or ""))
     if not found:
         return dict(row, status="unreachable", why=(out.stderr or out.stdout or "")[-200:])
@@ -784,7 +790,7 @@ def cmd_standby_probe(args: argparse.Namespace, run=subprocess.run, clock=time.t
     global_config = json.loads(Path(args.global_config).read_text())
     now = int(clock())
     moment = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
-    rows = [probe_one(t, global_config, args.lite_client, now, run) for t in targets]
+    rows = [probe_one(t, global_config, args.lite_client, clock, run) for t in targets]
     sample = {
         "sample_utc": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "scheduled_sample": moment.hour in SAMPLE_HOURS and moment.minute < 30,
