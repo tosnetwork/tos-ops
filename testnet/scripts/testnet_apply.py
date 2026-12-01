@@ -22,7 +22,7 @@ WHAT IT DOES, STEP BY STEP
      sha256-backend line is a WARN until you build) and removes every IPv4
      address from the result.
   5. Scans every file for private material and refuses to package on a hit.
-  6. Writes apply-<label>.tar (fixed order, time stamps and owners, so it is
+  6. Writes apply-<discord handle>.tar (fixed order, time stamps and owners, so it is
      reproducible apart from live measurements such as free disk and the NTP
      offset) and prints its sha256.
 
@@ -81,17 +81,17 @@ WHAT IS NEVER COLLECTED
       the fixed file contents are the real guarantee, and your own look at
       the tar is the last check;
     - you can inspect the tar before sending it:
-        tar -tvf apply-<label>.tar                 # list the files
-        tar -xOf apply-<label>.tar host.json       # print one file
+        tar -tvf apply-<discord handle>.tar                 # list the files
+        tar -xOf apply-<discord handle>.tar host.json       # print one file
 
 WHAT YOU SEE, AND WHAT THE COORDINATOR SEES
   On your screen:
-    apply-<label>.tar  sha256=<64 hex>
+    apply-<discord handle>.tar  sha256=<64 hex>
     contents: manifest.json, answers.json, host.json, preflight.json
     detected: Ubuntu 24.04 x86_64, 8 vCPUs, 15.6 GB RAM (14.5 GiB visible),
       ssd, 212 GiB free, public IPv4 yes, SHA-256 acceleration yes
-    inspect it with: tar -tvf apply-<label>.tar; tar -xOf apply-<label>.tar host.json
-    send apply-<label>.tar and this sha256 privately to your coordinator
+    inspect it with: tar -tvf apply-<discord handle>.tar; tar -xOf apply-<discord handle>.tar host.json
+    send apply-<discord handle>.tar and this sha256 privately to your coordinator
   The coordinator's intake prints the seats, the waiting list and the
   ineligible applications with every failed item, and writes one notification
   per applicant (seat confirmed with your node name and pool owner address,

@@ -97,7 +97,7 @@ FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
   terms read) and asks again on a bad answer; reads the host facts with
   preflight.py's read-only facts script and the disk's rotational flag; judges
   them with the preflight floors (pre-build) and removes every IPv4 address;
-  scans for private material and any IPv4 address; writes apply-<label>.tar
+  scans for private material and any IPv4 address; writes apply-<discord handle>.tar
   (reproducible apart from live measurements such as free disk and the NTP
   offset) and prints its sha256.
   Collected (testnet_apply.APPLY_FILES): manifest.json, answers.json (your
@@ -109,10 +109,10 @@ FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
   vault credential, no password, no shell history, no environment variables,
   no other file, and no real name, e-mail address or ID document.
   What you see:
-    apply-<label>.tar  sha256=<64 hex>
+    apply-<discord handle>.tar  sha256=<64 hex>
     contents: manifest.json, answers.json, host.json, preflight.json
     detected: Ubuntu 24.04 x86_64, 8 vCPUs, ... SHA-256 acceleration yes
-    inspect it with: tar -tvf apply-<label>.tar; tar -xOf apply-<label>.tar host.json
+    inspect it with: tar -tvf apply-<discord handle>.tar; tar -xOf apply-<discord handle>.tar host.json
   Send it privately to your coordinator by Discord direct message before
   2026-12-01 23:59 UTC. testnet_apply.py has the full description; APPLY.md
   the short guide.
@@ -1076,7 +1076,7 @@ def cmd_apply(args: argparse.Namespace, run=None, ask_line=input, say=print) -> 
     )
     results = ta.preflight_summary(preflight.evaluate_host(checked, facts, profile))
     data = ta.pack(answers, host, results, profile["network"])
-    filename = f"apply-{answers['operator_label']}.tar"
+    filename = f"apply-{answers['discord_handle']}.tar"
     digest = write_bundle(args.out_dir, filename, data)
     say(f"{filename}  sha256={digest}")
     say(f"contents: {', '.join(ta.APPLY_FILES)}")
