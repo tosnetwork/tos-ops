@@ -1039,8 +1039,31 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
     p.add_argument("--excuses", type=Path)
     p.add_argument("--out", type=Path, required=True)
     add_schedule_args(p, True)
+    v = sub.add_parser("view", help="render the public uptime JSON offline")
+    v.add_argument("--file", type=Path, required=True)
+    v.add_argument("--role", choices=("all", "seat", "standby", "team"), default="all")
+    v.add_argument("--sort", choices=("name", "uptime", "credits"), default="uptime")
+    v.add_argument("--chain-file", type=Path, help="saved query-service validator statistics JSON")
+    v.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "view":
+            import uptime_publish as public
+
+            text = args.file.read_text()
+            report = json.loads(text)
+            public.validate(report)
+            print(
+                text.rstrip()
+                if args.json
+                else public.terminal(
+                    report,
+                    args.role,
+                    args.sort,
+                    json.loads(args.chain_file.read_text()) if args.chain_file else None,
+                )
+            )
+            return 0
         if args.command == "publish":
             import uptime_publish as public
 
@@ -1055,6 +1078,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
                 ch.zero_state(json.loads(args.genesis_config.read_text())),
                 default_global_id(args),
                 int(time.time()),
+                period_end=args.to,
             )
             public.write_public(args.out, report)
             print(json.dumps({"ok": True, "published": str(args.out)}))

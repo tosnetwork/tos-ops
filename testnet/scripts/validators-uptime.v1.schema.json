@@ -9,7 +9,8 @@
     "generated_at",
     "threshold_percent",
     "samples",
-    "validators"
+    "validators",
+    "terms"
   ],
   "properties": {
     "version": {
@@ -117,7 +118,11 @@
           "role",
           "events",
           "samples",
-          "uptime"
+          "uptime",
+          "public_profile",
+          "funding_state",
+          "signing",
+          "term_history"
         ],
         "properties": {
           "node": {
@@ -199,7 +204,8 @@
                 "assessed",
                 "probe",
                 "exception",
-                "elected"
+                "elected",
+                "basis"
               ],
               "properties": {
                 "sample_id": {
@@ -241,6 +247,12 @@
                   "type": [
                     "boolean",
                     "null"
+                  ]
+                },
+                "basis": {
+                  "enum": [
+                    "signing",
+                    "standby"
                   ]
                 }
               }
@@ -296,10 +308,207 @@
                 ]
               }
             }
+          },
+          "public_profile": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "website",
+              "description",
+              "icon"
+            ],
+            "properties": {
+              "website": {
+                "enum": [
+                  null
+                ]
+              },
+              "description": {
+                "enum": [
+                  null
+                ]
+              },
+              "icon": {
+                "enum": [
+                  null
+                ]
+              }
+            }
+          },
+          "funding_state": {
+            "enum": [
+              "funded",
+              "unfunded",
+              "unknown",
+              "vacated"
+            ]
+          },
+          "signing": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "credits",
+              "ratio_to_best",
+              "delinquent",
+              "last_signed_sample",
+              "last_signed_at"
+            ],
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ratio_to_best": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "delinquent": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "last_signed_sample": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_signed_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "term_history": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "term_id",
+                "uptime",
+                "signing_credits",
+                "signing_assessed",
+                "signing_counted",
+                "ratio_to_best"
+              ],
+              "properties": {
+                "term_id": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uptime": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "signed",
+                    "missed",
+                    "pending",
+                    "excused",
+                    "assessed",
+                    "percent",
+                    "result"
+                  ],
+                  "properties": {
+                    "signed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "missed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "excused": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "assessed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "percent": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "result": {
+                      "enum": [
+                        "PASS",
+                        "FAIL",
+                        "PENDING"
+                      ]
+                    }
+                  }
+                },
+                "signing_credits": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "signing_assessed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "signing_counted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ratio_to_best": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              }
+            }
           }
         }
       },
       "maxItems": 256
+    },
+    "terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "since",
+          "until"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "maxItems": 10000
     }
   }
 }

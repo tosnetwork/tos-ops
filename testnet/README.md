@@ -954,3 +954,36 @@ replacement. It never copies RPC endpoints, host addresses, applicant details,
 excuse reasons or file paths. Copy only this JSON to the explorer's public data
 location, never the ceremony or ledger. Serve it without caching; publication
 is a coordinator projection, not chain authority or a reward decision.
+
+### Validator statistics and terminal view
+
+The pre-launch public schema also carries explicit term intervals, per-term
+availability/signing counts, sample-credit ratios to the best observed signer,
+last signed sample times, funding state and an unknown-aware delinquent flag.
+A standby probe is availability evidence, never a signing credit. A missing
+latest window does not make a validator delinquent. Optional website,
+description and icon fields remain null: no opted-in public profiles are
+collected today. Real operator/application names are still never serialized.
+
+```bash
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --sort uptime --role all
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --sort credits --chain-file <chain-statistics.json>
+python3 testnet/scripts/signer-tally.py view \
+  --file <validators-uptime.v1.json> --json
+```
+
+The terminal command never calls a node or changes a journal. `--json` passes
+through the validated coordinator projection. The optional chain file is the
+query service's `/explorer/validators/statistics` response; its network identity
+must match, and it adds separate weight/stake/credit/production/score columns.
+Figures describe the named input publication/checkpoint, not a fresh live read.
+Keep the original input timestamps when sharing a terminal snapshot.
+
+Commission, stake, block production, software and network-observed location do
+not belong in the coordinator file. The explorer query service computes those
+from its own chain/network sources. Unknown evidence remains unknown. Its
+source-limit documentation explains why a raw voting weight is not a stake
+amount, a uniform production reference is not a skipped-slot count, and retained
+Elector allocations are not realized reward payments.

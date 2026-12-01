@@ -381,3 +381,97 @@ def test_ambiguous_probe_time_refused(tmp_path):
     ]
     with pytest.raises(ValueError, match="ambiguously"):
         pub.project(st, records, samples, roster, None, tmp_path, probes, ZERO, 2, START + 900)
+
+
+def test_term_history_signing_delinq_and_unprovided_profile(tmp_path):
+    value = project(tmp_path, now=START)
+    first, second, standby = value["validators"]
+    assert first["signing"] == {
+        "credits": 2,
+        "ratio_to_best": 100.0,
+        "delinquent": False,
+        "last_signed_sample": st.sample_id("handover", START),
+        "last_signed_at": START,
+    }
+    assert second["signing"]["delinquent"] is True
+    assert standby["signing"]["delinquent"] is None
+    assert standby["signing"]["credits"] == 0  # a probe is never signing credit
+    assert first["term_history"][0]["uptime"] == first["uptime"]
+    assert first["public_profile"] == dict(website=None, description=None, icon=None)
+    assert (
+        project(tmp_path)["validators"][0]["signing"]["delinquent"] is None
+    )  # latest window pending
+
+
+def test_terminal_sort_filter_and_json_passthrough(tmp_path, capsys):
+    value = project(tmp_path)
+    text = pub.terminal(value, "standby", "name")
+    assert "sb-03" in text and "ext-01" not in text
+    assert "not chain authority" in text
+    target = tmp_path / "public.json"
+    pub.write_public(target, value)
+    assert st.main(["view", "--file", str(target), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == value
+    assert st.main(["view", "--file", str(target), "--sort", "credits"]) == 0
+    assert "CREDITS" in capsys.readouterr().out
+
+
+def test_thirteen_term_history_and_chain_console_identity(tmp_path):
+    records, _, roster, probes = synthetic(tmp_path)
+    expected = st.schedule(START, START + 13 * 86400, [START + i * 86400 for i in range(13)])
+    value = pub.project(st, records, expected, roster, None, tmp_path, probes, ZERO, 2, START)
+    assert len(value["terms"]) == len(value["validators"][0]["term_history"]) == 13
+    assert value["validators"][0]["term_history"][0]["signing_credits"] == 2
+    assert value["validators"][2]["term_history"][0]["signing_assessed"] == 0
+    assert value["validators"][0]["term_history"][-1]["uptime"]["percent"] is None
+    chain = {
+        "result": {
+            "version": 1,
+            "network": value["network"],
+            "observed_mc_seqno": 42,
+            "elected_count": 1,
+            "total_weight": "100",
+            "halting": {"coefficient": 1},
+            "control": {"coefficient": 1},
+            "validators": [
+                {
+                    "validator_id": "1" * 64,
+                    "weight": "100",
+                    "active_stake": "1000000000",
+                    "held_stake": "2000000000",
+                    "returned_credit": "0",
+                    "production": {"ratio": None},
+                }
+            ],
+        }
+    }
+    text = pub.terminal(value, chain=chain)
+    assert "Chain block 42" in text and "1 TOS" in text and "score" in text
+    chain["result"]["network"] = dict(value["network"], global_id=3)
+    with pytest.raises(ValueError, match="different networks"):
+        pub.terminal(value, chain=chain)
+
+
+def test_profile_and_funding_never_copy_private_fields(tmp_path):
+    (tmp_path / "pools.json").write_text(
+        json.dumps(
+            {
+                "ext-01": {
+                    "principal_sent": True,
+                    "organization": "PRIVATE-CANARY",
+                    "contact": "PRIVATE-CANARY",
+                }
+            }
+        )
+    )
+    value = project(tmp_path)
+    assert value["validators"][0]["funding_state"] == "funded"
+    assert "PRIVATE-CANARY" not in json.dumps(value)
+    value["validators"][0]["public_profile"]["description"] = "PRIVATE-CANARY"
+    with pytest.raises(ValueError):
+        pub.write_public(tmp_path / "public.json", value)
+
+
+def test_half_up_percent_and_missing_signatures_do_not_become_healthy():
+    cells = [{"state": "signed" if i == 0 else "missed", "assessed": True} for i in range(32)]
+    assert pub.totals(cells)["percent"] == 3.13

@@ -36,6 +36,13 @@
       "status": "PENDING"
     }
   ],
+  "terms": [
+    {
+      "id": 1,
+      "since": 1796515200,
+      "until": 1796558400
+    }
+  ],
   "threshold_percent": 85,
   "validators": [
     {
@@ -43,16 +50,23 @@
         "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       ],
       "events": [],
+      "funding_state": "unknown",
       "key_ids": [
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       ],
       "node": "ext-01",
       "operator_label": "ext-01",
       "pool": "-1:1111111111111111111111111111111111111111111111111111111111111111",
+      "public_profile": {
+        "description": null,
+        "icon": null,
+        "website": null
+      },
       "role": "seat",
       "samples": [
         {
           "assessed": true,
+          "basis": "signing",
           "elected": true,
           "exception": null,
           "probe": null,
@@ -61,6 +75,7 @@
         },
         {
           "assessed": true,
+          "basis": "signing",
           "elected": true,
           "exception": null,
           "probe": null,
@@ -69,6 +84,7 @@
         },
         {
           "assessed": true,
+          "basis": "signing",
           "elected": null,
           "exception": null,
           "probe": null,
@@ -77,11 +93,37 @@
         },
         {
           "assessed": true,
+          "basis": "signing",
           "elected": null,
           "exception": null,
           "probe": null,
           "sample_id": "scheduled-20261206T080000Z",
           "state": "pending"
+        }
+      ],
+      "signing": {
+        "credits": 2,
+        "delinquent": null,
+        "last_signed_at": 1796515200,
+        "last_signed_sample": "handover-20261206T000000Z",
+        "ratio_to_best": 100.0
+      },
+      "term_history": [
+        {
+          "ratio_to_best": 100.0,
+          "signing_assessed": 4,
+          "signing_counted": 2,
+          "signing_credits": 2,
+          "term_id": 1,
+          "uptime": {
+            "assessed": 4,
+            "excused": 0,
+            "missed": 0,
+            "pending": 2,
+            "percent": 50.0,
+            "result": "PENDING",
+            "signed": 2
+          }
         }
       ],
       "uptime": {
@@ -100,16 +142,23 @@
         "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       ],
       "events": [],
+      "funding_state": "unknown",
       "key_ids": [
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       ],
       "node": "ext-02",
       "operator_label": "ext-02",
       "pool": "-1:2222222222222222222222222222222222222222222222222222222222222222",
+      "public_profile": {
+        "description": null,
+        "icon": null,
+        "website": null
+      },
       "role": "seat",
       "samples": [
         {
           "assessed": true,
+          "basis": "signing",
           "elected": false,
           "exception": null,
           "probe": null,
@@ -118,6 +167,7 @@
         },
         {
           "assessed": true,
+          "basis": "signing",
           "elected": true,
           "exception": null,
           "probe": null,
@@ -126,6 +176,7 @@
         },
         {
           "assessed": true,
+          "basis": "signing",
           "elected": null,
           "exception": null,
           "probe": null,
@@ -134,11 +185,37 @@
         },
         {
           "assessed": false,
+          "basis": "signing",
           "elected": null,
           "exception": "X2",
           "probe": null,
           "sample_id": "scheduled-20261206T080000Z",
           "state": "excused"
+        }
+      ],
+      "signing": {
+        "credits": 0,
+        "delinquent": null,
+        "last_signed_at": null,
+        "last_signed_sample": null,
+        "ratio_to_best": 0.0
+      },
+      "term_history": [
+        {
+          "ratio_to_best": 0.0,
+          "signing_assessed": 3,
+          "signing_counted": 0,
+          "signing_credits": 0,
+          "term_id": 1,
+          "uptime": {
+            "assessed": 3,
+            "excused": 1,
+            "missed": 2,
+            "pending": 1,
+            "percent": 0.0,
+            "result": "FAIL",
+            "signed": 0
+          }
         }
       ],
       "uptime": {
@@ -155,14 +232,21 @@
     {
       "adnl_ids": [],
       "events": [],
+      "funding_state": "unknown",
       "key_ids": [],
       "node": "sb-03",
       "operator_label": "sb-03",
       "pool": "-1:3333333333333333333333333333333333333333333333333333333333333333",
+      "public_profile": {
+        "description": null,
+        "icon": null,
+        "website": null
+      },
       "role": "standby",
       "samples": [
         {
           "assessed": true,
+          "basis": "standby",
           "elected": false,
           "exception": null,
           "probe": "synced",
@@ -171,6 +255,7 @@
         },
         {
           "assessed": true,
+          "basis": "standby",
           "elected": false,
           "exception": null,
           "probe": "synced",
@@ -179,6 +264,7 @@
         },
         {
           "assessed": true,
+          "basis": "standby",
           "elected": null,
           "exception": null,
           "probe": null,
@@ -187,11 +273,37 @@
         },
         {
           "assessed": true,
+          "basis": "standby",
           "elected": null,
           "exception": null,
           "probe": null,
           "sample_id": "scheduled-20261206T080000Z",
           "state": "pending"
+        }
+      ],
+      "signing": {
+        "credits": 0,
+        "delinquent": null,
+        "last_signed_at": null,
+        "last_signed_sample": null,
+        "ratio_to_best": 0.0
+      },
+      "term_history": [
+        {
+          "ratio_to_best": 0.0,
+          "signing_assessed": 0,
+          "signing_counted": 0,
+          "signing_credits": 0,
+          "term_id": 1,
+          "uptime": {
+            "assessed": 4,
+            "excused": 0,
+            "missed": 0,
+            "pending": 2,
+            "percent": 50.0,
+            "result": "PENDING",
+            "signed": 2
+          }
         }
       ],
       "uptime": {

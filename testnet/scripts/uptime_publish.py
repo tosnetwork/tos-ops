@@ -8,7 +8,10 @@ labels are machine aliases, not free text. No network access or chain writes.
 
 from __future__ import annotations
 
+import base64
+import decimal
 import json
+import math
 import os
 import re
 import tempfile
@@ -96,7 +99,9 @@ def totals(cells):
     )
 
 
-def project(st, records, expected, roster, excuses, ceremony, probes, zero, global_id, now):
+def project(
+    st, records, expected, roster, excuses, ceremony, probes, zero, global_id, now, period_end=None
+):
     """Use the tally's summary decisions; project journals through an allow-list."""
     names = st.parse_roster(roster)
     if any(not NODE.fullmatch(name) for name in names):
@@ -114,6 +119,16 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
         raise ValueError("public roster omits ledger validators")
     by_id = {r["sample"]["id"]: r for r in records}
     public = []
+    starts = sorted({s["start"] for s in expected if s["kind"] == "handover"})
+    if period_end is None:
+        period_end = expected[-1]["start"] + st.GRID_SECONDS if expected else now
+    terms = [
+        {"id": i + 1, "since": start, "until": starts[i + 1] if i + 1 < len(starts) else period_end}
+        for i, start in enumerate(starts)
+    ]
+    pools_path = ceremony / "pools.json"
+    pools = json.loads(pools_path.read_text()) if pools_path.exists() else {}
+
     standby = {
         r["validator_id"].lower() for r in json.loads((ceremony / "standby-set.json").read_text())
     }
@@ -174,6 +189,12 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
                 (e["exception"] for e in detail["excused"] if e["sample"] == sid), None
             )
             probe = probe_map.get((sid, name))
+            basis = (
+                "standby"
+                if vid in standby
+                and (promoted is None or sample["start"] < promoted["election_id"])
+                else "signing"
+            )
             state = "pending"
             if sid in detail["counted"]:
                 state = "signed"
@@ -191,6 +212,7 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
             assessed = state != "excused" and not (vacated and sample["start"] >= vacated["at"])
             cells.append(
                 {
+                    "basis": basis,
                     "sample_id": sid,
                     "state": state,
                     "assessed": bool(assessed),
@@ -199,8 +221,80 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
                     "elected": bool(row and row["in_set"]) if sid in by_id else None,
                 }
             )
+        verified = [
+            s
+            for s in samples
+            if by_id.get(s["id"], {}).get("validators", {}).get(vid, {}).get("in_set")
+            and by_id[s["id"]]["validators"][vid]["signed_any"]
+        ]
+        last_signed = max(
+            verified, key=lambda s: (s["start"], s["kind"] == "handover"), default=None
+        )
+        last_sample = max(
+            samples, key=lambda s: (s["start"], s["kind"] == "handover"), default=None
+        )
+        delinquent = None
+        if (
+            last_sample
+            and last_sample["id"] in by_id
+            and not (
+                vid in standby
+                and (promoted is None or last_sample["start"] < promoted["election_id"])
+            )
+        ):
+            latest = by_id[last_sample["id"]]["validators"].get(vid)
+            delinquent = not bool(latest and latest["in_set"] and latest["signed_any"])
+        funding = pools.get(name, {}).get("principal_sent")
+        funding_state = (
+            "vacated"
+            if vacated
+            else "funded"
+            if funding is True
+            else "unfunded"
+            if funding is False
+            else "unknown"
+        )
         public.append(
             {
+                "public_profile": {"website": None, "description": None, "icon": None},
+                "funding_state": funding_state,
+                "signing": {
+                    "credits": len(verified),
+                    "ratio_to_best": None,
+                    "delinquent": delinquent,
+                    "last_signed_sample": last_signed["id"] if last_signed else None,
+                    "last_signed_at": last_signed["start"] if last_signed else None,
+                },
+                "term_history": [
+                    {
+                        "term_id": term["id"],
+                        "signing_credits": sum(
+                            term["since"] <= sample["start"] < term["until"] for sample in verified
+                        ),
+                        "signing_assessed": sum(
+                            cell["assessed"]
+                            and cell["basis"] == "signing"
+                            and term["since"] <= sample["start"] < term["until"]
+                            for cell, sample in zip(cells, samples, strict=True)
+                        ),
+                        "signing_counted": sum(
+                            cell["assessed"]
+                            and cell["basis"] == "signing"
+                            and cell["state"] == "signed"
+                            and term["since"] <= sample["start"] < term["until"]
+                            for cell, sample in zip(cells, samples, strict=True)
+                        ),
+                        "ratio_to_best": None,
+                        "uptime": totals(
+                            [
+                                cell
+                                for cell, sample in zip(cells, samples, strict=True)
+                                if term["since"] <= sample["start"] < term["until"]
+                            ]
+                        ),
+                    }
+                    for term in terms
+                ],
                 "node": name,
                 "operator_label": next(
                     r.get("operator_label", name) for r in roster["validators"] if r["name"] == name
@@ -219,7 +313,28 @@ def project(st, records, expected, roster, excuses, ceremony, probes, zero, glob
                 "uptime": totals(cells),
             }
         )
+    best = max((row["signing"]["credits"] for row in public), default=0)
+    for row in public:
+        row["signing"]["ratio_to_best"] = (
+            ((row["signing"]["credits"] * 20000 + best) // (2 * best)) / 100 if best else None
+        )
+    for term in terms:
+        peak = max(
+            (
+                h["signing_credits"]
+                for row in public
+                for h in row["term_history"]
+                if h["term_id"] == term["id"]
+            ),
+            default=0,
+        )
+        for row in public:
+            history = next(h for h in row["term_history"] if h["term_id"] == term["id"])
+            history["ratio_to_best"] = (
+                ((history["signing_credits"] * 20000 + peak) // (2 * peak)) / 100 if peak else None
+            )
     result = {
+        "terms": terms,
         "version": 1,
         "network": {
             "global_id": global_id,
@@ -269,3 +384,117 @@ def write_public(path, value):
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
+
+
+def terminal(value, role="all", order="uptime", chain=None):
+    """Render only the public projection; no live calls, signing or journal writes."""
+    validate(value)
+    chain_rows = {}
+    if chain is not None:
+        if not isinstance(chain, dict) or not isinstance(chain.get("result"), dict):
+            raise ValueError("invalid chain statistics envelope")
+        data = chain["result"]
+        network = data.get("network") or {}
+        zero = network.get("zero_state") or {}
+
+        def digest(text):
+            return (
+                bytes.fromhex(text)
+                if re.fullmatch(r"[0-9a-f]{64}", text)
+                else base64.b64decode(text, validate=True)
+            )
+
+        if (
+            data.get("version") != 1
+            or network.get("global_id") != value["network"]["global_id"]
+            or any(
+                digest(zero.get(k, "")) != digest(value["network"]["zero_state"][k])
+                for k in ("root_hash", "file_hash")
+            )
+        ):
+            raise ValueError("chain statistics and tally name different networks")
+        if not isinstance(data.get("validators"), list) or len(data["validators"]) > 256:
+            raise ValueError("invalid chain statistics members")
+        for row in data["validators"]:
+            if not isinstance(row, dict):
+                raise ValueError("invalid chain statistics member")
+            if not re.fullmatch(r"[0-9a-f]{64}", row.get("validator_id", "")):
+                raise ValueError("invalid chain validator identity")
+            chain_rows[row["validator_id"]] = row
+    rows = [v for v in value["validators"] if role == "all" or v["role"] == role]
+
+    def key(row):
+        amount = row["signing"]["credits"] if order == "credits" else row["uptime"]["percent"]
+        return (
+            (False, 0, row["node"])
+            if order == "name"
+            else (amount is None, -(amount or 0), row["node"])
+        )
+
+    rows.sort(key=key)
+    live = [v for v in value["validators"] if v["funding_state"] != "vacated"]
+    lines = [
+        f"Global ID {value['network']['global_id']} | publication {value['generated_at']} | threshold 85%",
+        f"Seats/team {sum(v['role'] != 'standby' for v in live)} | standby {sum(v['role'] == 'standby' for v in live)} | vacated {len(value['validators']) - len(live)}",
+        "Source: coordinator projection; not chain authority or reward qualification.",
+        "NODE          ROLE      UPTIME   CREDITS BEST%   DELINQUENT LAST_SIGNED  FUNDING",
+    ]
+
+    def public_number(value):
+        if value is None:
+            return "unknown"
+        if isinstance(value, bool) or not re.fullmatch(r"[0-9]{1,40}", str(value)):
+            raise ValueError("invalid public chain number")
+        return str(value)
+
+    if chain is not None:
+        data = chain["result"]
+        lines.append(
+            f"Chain block {public_number(data.get('observed_mc_seqno'))} | elected {public_number(data.get('elected_count'))} | weight {public_number(data.get('total_weight'))} | halting {public_number(data.get('halting', {}).get('coefficient'))} | control {public_number(data.get('control', {}).get('coefficient'))}"
+        )
+        lines.append(
+            "CHAIN columns: voting weight | active stake | held stake | returned credit | production ratio | country/ASN | score"
+        )
+    for row in rows:
+        uptime = (
+            "pending" if row["uptime"]["percent"] is None else f"{row['uptime']['percent']:.2f}%"
+        )
+        signing = row["signing"]
+        ratio = "unknown" if signing["ratio_to_best"] is None else f"{signing['ratio_to_best']:.2f}"
+        delinquent = (
+            "unknown" if signing["delinquent"] is None else str(signing["delinquent"]).lower()
+        )
+        lines.append(
+            f"{row['node']:<13} {row['role']:<9} {uptime:<8} {signing['credits']:<7} {ratio:<7} {delinquent:<10} {str(signing['last_signed_at'] or 'unknown'):<12} {row['funding_state']}"
+        )
+        c = chain_rows.get(row["validator_id"])
+        if c:
+
+            def amount(text):
+                if text is None:
+                    return "unknown"
+                if not isinstance(text, str) or not re.fullmatch(r"[0-9]{1,40}", text):
+                    raise ValueError("invalid chain amount")
+                return format(decimal.Decimal(text) / decimal.Decimal(10**9), "f") + " TOS"
+
+            production = c.get("production", {}).get("ratio")
+            factors = [row["signing"]["ratio_to_best"], row["uptime"]["percent"], production]
+            if any(
+                x is not None and (not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0)
+                for x in factors
+            ):
+                raise ValueError("invalid chain statistics ratio")
+            score = (
+                "unknown"
+                if any(x is None for x in factors)
+                else str(
+                    (
+                        sum(min(decimal.Decimal(str(x)), decimal.Decimal(100)) for x in factors) / 3
+                    ).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
+                )
+            )
+            location = c.get("location") or {}
+            lines.append(
+                f"  chain: {public_number(c.get('weight'))} | {amount(c.get('active_stake'))} | {amount(c.get('held_stake'))} | {amount(c.get('returned_credit'))} | {production if production is not None else 'unknown'} | {location.get('country') if isinstance(location.get('country'), str) and re.fullmatch(r'[A-Z]{2}', location['country']) else 'unknown'}/{public_number(location.get('asn'))} | {score}"
+            )
+    return "\n".join(lines)
