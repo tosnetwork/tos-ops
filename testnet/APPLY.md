@@ -4,7 +4,7 @@ A short, Discord-ready guide. The [invitation](ANNOUNCEMENT-20261205.md) has the
 
 **Deadline: send your application package by 2026-12-01 23:59 UTC.** Seats are notified on 2026-12-02 at 06:00 UTC, and seated operators confirm by 2026-12-02 18:00 UTC.
 
-**Use exactly the commit shown below, `7037582a54a6e891319e242e6179afb50e0de081`**, the current application revision (packages made at the earlier announced commit 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; this one names the file after your Discord handle); the commit for building the node comes with your seat notification.
+**Use exactly the commit shown below, `04bb2b0409dd09a59f66242de5620cefa5daf18c`**, the current application revision. Packages made at the earlier announced commits 7037582a54a6e891319e242e6179afb50e0de081 and 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; the package format is unchanged. This revision fixes the preflight `time` check on hosts where `localhost` also resolves to `::1`: there the earlier revisions report FAIL even when ntpsec is synchronized. The commit for building the node comes with your seat notification.
 
 ## Copy and paste
 
@@ -15,7 +15,7 @@ How to apply for the TOS public testnet (December 5, 2026)
 
    sudo apt-get update && sudo apt-get install -y git python3
    git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
-   git -C "$HOME/tos-ops" checkout --detach 7037582a54a6e891319e242e6179afb50e0de081
+   git -C "$HOME/tos-ops" checkout --detach 04bb2b0409dd09a59f66242de5620cefa5daf18c
    mkdir -p "$HOME/tos-apply"
    sudo python3 "$HOME/tos-ops/testnet/scripts/testnet-operator.py" apply \
      --out-dir "$HOME/tos-apply"
