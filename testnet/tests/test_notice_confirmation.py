@@ -74,7 +74,9 @@ def test_waiting_and_ineligible_notices_stay_byte_identical(kind, entry, digest)
     assert hashlib.sha256(notice(entry, "<coordinator>").encode()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("name", ["COORDINATION-PACKET-20261205.md", "APPLY.md", "OPERATOR.md"])
+# APPLY.md and OPERATOR.md point to the published seat list instead (owner decision
+# 2026-12-02); the coordinator packet keeps the notice text for later campaigns.
+@pytest.mark.parametrize("name", ["COORDINATION-PACKET-20261205.md"])
 def test_operator_documents_quote_the_same_confirmation(name):
     text = (SCRIPTS.parent / name).read_text()
     assert ACK.format(node="<node>") in " ".join(text.split())
