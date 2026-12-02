@@ -1,8 +1,8 @@
 {
   "format": "tos-testnet.seat-list.v1",
   "network": "tos-public-testnet",
-  "note": "Seats of the December 5, 2026 public testnet, from the coordinator roster of 2026-12-02 (seats 1-19 at 00:05 UTC; seat 20 added by owner decision at 01:25 UTC). Public values only: find your entry by the operator label you applied with.",
-  "selected_utc": "2026-12-02T00:05:19Z",
+  "note": "Published seats of the December 5, 2026 public testnet. Find your entry by the operator label you applied with. Public values only.",
+  "selected_utc": "2026-12-02",
   "revisions": {
     "tos": "dbbe385b5d8db79ad3556521f1ff17571505c22b",
     "tos-ops": "d02612c94e19c21b63a959b0c548332ccdb815af"

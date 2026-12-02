@@ -18,7 +18,7 @@ The December 5, 2026 network has two kinds of registered validator:
   record and a pool before genesis (application packages close on December 1, 23:59 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
-  ([Onboarding an operator-run host](#onboarding-an-operator-run-host)) and stand
+  ([Onboarding an operator-run host](#81-onboarding-a-genesis-validator-for-elections)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
 
 `manifest` writes both: `genesis-set.json` (the zero state's set) and

@@ -23,8 +23,11 @@ def test_seat_list_has_the_expected_shape():
     for name in ("tos", "tos-ops"):
         assert COMMIT.fullmatch(data["revisions"][name]), name
     seats = data["seats"]
-    assert seats, "the seat list is empty"
-    assert 1 <= len(seats) <= 20
+    assert set(data) == {
+        "format", "network", "note", "selected_utc", "revisions",
+        "deadlines", "external_validators", "standby", "seats",
+    }
+    assert len(seats) == 20, "20 external seats (owner decision 2026-12-02)"
     assert data["external_validators"] == len(seats)
     assert data["standby"] == []
 
