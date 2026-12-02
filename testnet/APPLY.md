@@ -2,9 +2,9 @@
 
 A short, Discord-ready guide. The [invitation](ANNOUNCEMENT-20261205.md) has the full conditions and the [reward terms](VALIDATOR-REWARD-TERMS.md) the reward rules.
 
-**Deadline: send your application package by 2026-12-01 23:59 UTC.** Seats are notified on 2026-12-02 at 06:00 UTC, and seated operators confirm by 2026-12-02 18:00 UTC.
+**Deadline: send your application package by 2026-12-01 23:59 UTC.** The seats are published on 2026-12-02 in the [seat list](network/seats-20261205.json); there is nothing to confirm.
 
-**Use exactly the commit shown below, `3ae056d5299393a7ca82dcb9031cd11c8bf9d9c3`**, the current application revision. Packages made at the earlier announced commits 04bb2b0409dd09a59f66242de5620cefa5daf18c, 7037582a54a6e891319e242e6179afb50e0de081 and 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; the package format and the application and preflight checks are unchanged. Since 04bb2b04 the seat notices ask for the one-seat confirmation described below; revisions before 04bb2b04 report a preflight `time` FAIL on hosts where `localhost` also resolves to `::1` even when ntpsec is synchronized. The commit for building the node comes with your seat notification.
+**Use exactly the commit shown below, `3ae056d5299393a7ca82dcb9031cd11c8bf9d9c3`**, the current application revision. Packages made at the earlier announced commits 04bb2b0409dd09a59f66242de5620cefa5daf18c, 7037582a54a6e891319e242e6179afb50e0de081 and 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; the package format and the application and preflight checks are unchanged. Revisions before 04bb2b04 report a preflight `time` FAIL on hosts where `localhost` also resolves to `::1` even when ntpsec is synchronized. The commits for building the node are in the seat list, [`network/seats-20261205.json`](network/seats-20261205.json).
 
 ## Copy and paste
 
@@ -43,8 +43,7 @@ Nobody will ever ask you for a key, a seed, a password or a payment.
 
 If no public IPv4 is on the host's interfaces and you answered `forwarding`,
 prove ingress yourself **after the build**, using another machine with a public
-IPv4 and the same tos-ops preparation commit. Your seat or standby notice gives
-both commands; see [OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight).
+IPv4 and the same tos-ops preparation commit. The commands are in [OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight).
 The coordinator does not send these probes. The listener's complete report must
 show `udp:30001` and `udp:31001` PASS; pass it directly as `bundle --preflight`
 for the December 3 bundle. Non-forwarding applicants may keep the UDP WARN.
@@ -75,12 +74,7 @@ Running `apply` again gives the same file apart from live measurements (free dis
 
 ## After you apply
 
-Seated applicants get a notification with their node name, operator label and pool owner address, and then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).
-
-For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
-with the node name from your notice in this exact declaration:
-
-> `I confirm seat <node> and that I operate no other seat in this test`
+The seats are published in [`network/seats-20261205.json`](network/seats-20261205.json) (owner decision 2026-12-02): every applicant has a seat, so there are no individual seat notifications and no confirmation to send. Find your entry by the operator label you applied with; it gives your node name and pool owner address, and the file gives the `tos` and `tos-ops` commits to build and the deadlines. Then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).
 
 One person or organization may hold only one seat under
 [Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator

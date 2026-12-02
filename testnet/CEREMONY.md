@@ -18,7 +18,7 @@ The December 5, 2026 network has two kinds of registered validator:
   record and a pool before genesis (application packages close on December 1, 23:59 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
-  ([Onboarding an operator-run host](#onboarding-an-operator-run-host)) and stand
+  ([Onboarding an operator-run host](#81-onboarding-a-genesis-validator-for-elections)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
 
 `manifest` writes both: `genesis-set.json` (the zero state's set) and
@@ -426,7 +426,9 @@ and 70) take a shorter path with the same derivation: the coordinator creates
 every seat's pool owner before any operator wallet exists
 (`testnet-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
 step's `ensure_pool_owner`), and the seat notification carries the owner
-address. The operator derives the pool on the host (`testnet-operator.py
+address (for December 5, 2026: the published seat list,
+[`network/seats-20261205.json`](network/seats-20261205.json), owner decision
+2026-12-02). The operator derives the pool on the host (`testnet-operator.py
 bundle`, from the profile's `elections.pool_code_hash`, the owner and the
 operator wallet) and sends it inside one bundle with `record.json`; the
 coordinator's `intake` checks the derivation and `intake --register` records

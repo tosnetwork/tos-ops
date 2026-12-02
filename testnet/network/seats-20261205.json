@@ -1,0 +1,140 @@
+{
+  "format": "tos-testnet.seat-list.v1",
+  "network": "tos-public-testnet",
+  "note": "Published seats of the December 5, 2026 public testnet. Find your entry by the operator label you applied with. Public values only.",
+  "selected_utc": "2026-12-02",
+  "revisions": {
+    "tos": "dbbe385b5d8db79ad3556521f1ff17571505c22b",
+    "tos-ops": "d02612c94e19c21b63a959b0c548332ccdb815af"
+  },
+  "deadlines": {
+    "bundle_by": "2026-12-03 12:00 UTC",
+    "corrections_by": "2026-12-03 23:59 UTC",
+    "final_bundle_on": "2026-12-04",
+    "genesis": "2026-12-05 00:00 UTC"
+  },
+  "external_validators": 20,
+  "standby": [],
+  "seats": [
+    {
+      "seat": 1,
+      "node": "ext-01",
+      "operator_label": "2nh",
+      "pool_owner": "-1:0f48ecf37fa663aecbcd27b0160728ec80f9ee1663fd2604a5f0856da7b65e49"
+    },
+    {
+      "seat": 2,
+      "node": "ext-02",
+      "operator_label": "jackieluong",
+      "pool_owner": "-1:5aa89ddf0d5603a5e4ae56625225039136f03c4caa829a60e3ade97db1c2c428"
+    },
+    {
+      "seat": 3,
+      "node": "ext-03",
+      "operator_label": "luctatio",
+      "pool_owner": "-1:e8bf26e53c43530cb321ac45e89d639cf411048dc5396430a278e878ba3beaee"
+    },
+    {
+      "seat": 4,
+      "node": "ext-04",
+      "operator_label": "utsa",
+      "pool_owner": "-1:9f7af694ceae1134615f3e30e8e416c11b4ed47345ac15fc3ebaf0349f84713f"
+    },
+    {
+      "seat": 5,
+      "node": "ext-05",
+      "operator_label": "anode-team",
+      "pool_owner": "-1:7651fff95bb138471dd658eb0f28616e44bfbe816c425d8469009b7211ac1582"
+    },
+    {
+      "seat": 6,
+      "node": "ext-06",
+      "operator_label": "stingray",
+      "pool_owner": "-1:0c9c261e72d5f470497ac92290214d2ef45882789f8cf376bb934b214bf5e015"
+    },
+    {
+      "seat": 7,
+      "node": "ext-07",
+      "operator_label": "incentivedorg",
+      "pool_owner": "-1:dc79a69816e23640e0702b01e8c6e5bd1ad7e030568769f2676195e23c557282"
+    },
+    {
+      "seat": 8,
+      "node": "ext-08",
+      "operator_label": "nlz",
+      "pool_owner": "-1:b1d347e8b444fcbdfdc7eabba37019a2f9bb67220c2b8b9cc5248ae28846347a"
+    },
+    {
+      "seat": 9,
+      "node": "ext-09",
+      "operator_label": "heronodevietnamese",
+      "pool_owner": "-1:226b1f589e3dcdb8e3063589ff0332c5fb133fd95c137e5f02306e891e71e051"
+    },
+    {
+      "seat": 10,
+      "node": "ext-10",
+      "operator_label": "meduza",
+      "pool_owner": "-1:cba16437d65a04475ec71fe9f9c3559026af62679ebc1e824b8368b0b33bb1f8"
+    },
+    {
+      "seat": 11,
+      "node": "ext-11",
+      "operator_label": "nodeinvite",
+      "pool_owner": "-1:b97daa89195bf93999d7b1aa4843660eca766dc02498435022644991d61fc5a3"
+    },
+    {
+      "seat": 12,
+      "node": "ext-12",
+      "operator_label": "lazypenguin",
+      "pool_owner": "-1:8669d96697a1e75962e5ed10ff4e8bb3ea7e314cf016ce217386b1e85edda667"
+    },
+    {
+      "seat": 13,
+      "node": "ext-13",
+      "operator_label": "encipher",
+      "pool_owner": "-1:73f4989c899bae385b701d476e4d773c0211b050881d751ea245a5cecba8e164"
+    },
+    {
+      "seat": 14,
+      "node": "ext-14",
+      "operator_label": "kynraze",
+      "pool_owner": "-1:590e98c94ca477261ac63acd5d9e364061c79fb09a968b1be0034d25da8d7085"
+    },
+    {
+      "seat": 15,
+      "node": "ext-15",
+      "operator_label": "brednik",
+      "pool_owner": "-1:3e981f0c20b41fb21adb466338cec3709dd48131c95c33b8308ab7694954a165"
+    },
+    {
+      "seat": 16,
+      "node": "ext-16",
+      "operator_label": "khunchan",
+      "pool_owner": "-1:da8edb68c9ef4b01a3dcc4355b937557723fbe3e79c980f2cdd7691f2cd6df5f"
+    },
+    {
+      "seat": 17,
+      "node": "ext-17",
+      "operator_label": "elena",
+      "pool_owner": "-1:c7935cd28462092c962cb920976de1ef99fe64151b63a6ab1087e95810180d53"
+    },
+    {
+      "seat": 18,
+      "node": "ext-18",
+      "operator_label": "beehiveteam",
+      "pool_owner": "-1:77de4a55f6a9cbca7253a05365fdef597f805c14539bd7e7191749d5f55d3355"
+    },
+    {
+      "seat": 19,
+      "node": "ext-19",
+      "operator_label": "poetic-validator",
+      "pool_owner": "-1:5b484551bf669ead430dd8990cf8566c70f91f1090a28994599d2dc4d1b0b029"
+    },
+    {
+      "seat": 20,
+      "node": "ext-20",
+      "operator_label": "valiy87-validator",
+      "pool_owner": "-1:64974dc3b78adea785474620352df5349b6886e907e76f17b0cb8f44a8df1e2e"
+    }
+  ]
+}

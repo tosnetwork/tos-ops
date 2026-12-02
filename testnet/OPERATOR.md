@@ -26,10 +26,11 @@ coordinator never logs in to your host.
 
 ## Start here
 
-For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
-with the node name from your notice in this exact declaration:
-
-> `I confirm seat <node> and that I operate no other seat in this test`
+For the December 5, 2026 public testnet the seats are published in
+[`network/seats-20261205.json`](network/seats-20261205.json) (owner decision
+2026-12-02): find your entry by your operator label. It gives your node name
+and pool owner address; the file gives the `tos` and `tos-ops` commits to build
+and the deadlines. There is no seat notification and no confirmation to send.
 
 One person or organization may hold only one seat under
 [Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
@@ -400,8 +401,8 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
   --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
 ```
 
-`<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are in your seat
-notification. Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
+`<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are your entry in
+[`network/seats-20261205.json`](network/seats-20261205.json). Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
 here): `bundle` refuses a directory inside it, and so does `bundle --final`.
 If your application said `forwarding`, replace the command's `--preflight` file
 with `/tmp/preflight-udp-<NODE_NAME>.json` from the post-build UDP listener step
