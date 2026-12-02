@@ -826,6 +826,7 @@ def check_preparation_bundle(
     code: lib.Cell,
     tos_commit: str,
     waivers: dict,
+    published_sums: dict[str, str] | None = None,
 ) -> tuple[list[Problem], dict]:
     """The per-bundle checks of a December 3 bundle. Returns problems and the parsed facts."""
     problems: list[Problem] = []
@@ -908,7 +909,9 @@ def check_preparation_bundle(
             for r in (results if isinstance(results, list) else [])
             if isinstance(r, dict) and r.get("check") == "os"
         ]
-        if not any(re.search(rf"\b{re.escape(ubuntu)}\b", str(d)) for d in os_seen):
+        if published_sums is None and not any(
+            re.search(rf"\b{re.escape(ubuntu)}\b", str(d)) for d in os_seen
+        ):
             problems.append(
                 Problem(
                     "build",
@@ -917,6 +920,28 @@ def check_preparation_bundle(
                     FIX_BUILD,
                 )
             )
+        if published_sums is not None:
+            differ = sorted(n for n in sums.keys() | published_sums.keys()
+                            if sums.get(n) != published_sums.get(n))
+            if ctl.get("sha256") != published_sums.get("tosctl") and "tosctl" not in differ:
+                differ.append("tosctl")
+            build_digest = published_sums["BUILD-INFO"]
+            if hashlib.sha256(files[BUILD_INFO]).hexdigest() != build_digest:
+                differ.append("bundled BUILD-INFO")
+            if differ:
+                problems.append(Problem(
+                    "checksums", f"differs from the signed validator release: {', '.join(differ)}",
+                    "Verify and install the announced validator release, then regenerate the bundle.",
+                ))
+            if not any(
+                isinstance(r, dict) and r.get("check") == "validator-release"
+                and r.get("status") == "PASS" and r.get("detail") == f"BUILD-INFO sha256={build_digest}"
+                for r in (results if isinstance(results, list) else [])
+            ):
+                problems.append(Problem(
+                    "preflight", "preflight does not identify the signed validator release",
+                    "Run preflight with the announced release, signature and ceremony keyring.",
+                ))
         for what, value in ((BUILD_INFO, info), (TOSCTL_BUILD_INFO, ctl)):
             if value.get("tos_revision") != tos_commit:
                 problems.append(
@@ -1152,7 +1177,8 @@ def check_final_bundle(
 
 
 def check_one_bundle(
-    entry, data, final, roster, profile, code, tos_commit, waivers, final_expect, accepted_before
+    entry, data, final, roster, profile, code, tos_commit, waivers, final_expect, accepted_before,
+    published_sums=None,
 ) -> None:
     kind, files = unpack(data)
     expected_kind = KIND_FINAL if final else KIND_PREPARATION
@@ -1167,7 +1193,7 @@ def check_one_bundle(
         entry["problems"] += check_final_bundle(node, files, accepted, final_expect)
     else:
         problems, facts = check_preparation_bundle(
-            node, files, roster.get(node), profile, code, tos_commit, waivers
+            node, files, roster.get(node), profile, code, tos_commit, waivers, published_sums
         )
         entry["problems"] += problems
         entry["facts"] = facts
@@ -1184,6 +1210,8 @@ def run_intake(
     reply_by: str,
     final_expect: dict | None = None,
     accepted_before: dict | None = None,
+    *,
+    published_sums: dict[str, str] | None = None,
 ) -> dict:
     """Check every bundle in bundle_dir; returns the status of every seat and every bundle."""
     final = final_expect is not None
@@ -1226,6 +1254,7 @@ def run_intake(
                 waivers,
                 final_expect,
                 accepted_before,
+                published_sums,
             )
         except BundleRefused as exc:
             private = "private" in str(exc) or "seed" in str(exc) or "secret" in str(exc)
@@ -1254,7 +1283,8 @@ def run_intake(
             )
             entry["facts"] = {}
     if not final:
-        checksum_problems(entries, references, tos_commit)
+        if published_sums is None:
+            checksum_problems(entries, references, tos_commit)
         duplicate_problems(entries)
     received = {e["node"] for e in entries}
     expected_nodes = (

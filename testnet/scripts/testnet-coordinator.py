@@ -229,6 +229,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import testnet_apply as ta  # noqa: E402
 import testnet_bundle as tb  # noqa: E402
 import testnet_lib as lib  # noqa: E402
+import validator_release  # noqa: E402
 
 OUTPUTS = (
     "zerostate.boc",
@@ -955,6 +956,17 @@ def cmd_intake(args: argparse.Namespace) -> int:
     code = tb.pinned_pool_code(args.tos_root, profile)
     roster = tb.load_roster(args.roster)
     waivers = json.loads(Path(args.waivers).read_text()) if args.waivers else {}
+    release_args = (args.published_release, args.release_keyring, args.release_signature)
+    published_sums = None
+    if any(release_args):
+        if not all(release_args) or args.reference or args.final:
+            raise lib.TestnetError(
+                "published release intake needs --published-release, --release-keyring and "
+                "--release-signature together, for preparation intake without --reference"
+            )
+        published_sums = validator_release.verify(
+            args.published_release, args.tos_commit, args.release_keyring, args.release_signature
+        )
     final_expect = accepted_before = None
     if args.final:
         for flag in ("accepted", "prep_revision", "final_revision", "profile_sha256"):
@@ -969,7 +981,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
             "global_config_sha256": args.global_config_sha256.lower(),
         }
         accepted_before = {e["node"]: e for e in read_intake(args.accepted)["accepted"]}
-    elif args.register and not args.reference:
+    elif args.register and not args.reference and published_sums is None:
         raise lib.TestnetError("--register needs the --reference builds")
     references = [tb.load_reference(p) for p in args.reference]
     reply_by = args.reply_by or (
@@ -986,6 +998,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
         reply_by,
         final_expect,
         accepted_before,
+        published_sums=published_sums,
     )
     out = private_out(args.out)
     replies = private_subdir(out, "replies")
@@ -1547,6 +1560,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tos-root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True, help="a new directory for the results")
     p.add_argument("--reference", type=Path, action="append", default=[])
+    p.add_argument("--published-release", type=Path, help="compare with the signed validator release")
+    p.add_argument("--release-keyring", type=Path, help="ceremony's trusted release keyring")
+    p.add_argument("--release-signature", type=Path, help="detached signature over SHA256SUMS")
     p.add_argument("--waivers", type=Path, help="JSON: node -> {check: reason} recorded waivers")
     p.add_argument("--reply-by", help="the deadline the replies name")
     p.add_argument("--register", action="store_true", help="record the accepted pools")

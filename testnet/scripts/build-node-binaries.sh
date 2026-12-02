@@ -32,7 +32,7 @@ set -euo pipefail
 
 TOS_REPO_URL=${TOS_REPO_URL:-https://github.com/tosnetwork/tos.git}
 WORK=/var/lib/tos-build
-REV="" ROLE="" JOBS="" WITH_DHT=0
+REV="" ROLE="" JOBS="" WITH_DHT=0 PINNED_BUILDER=0
 die() { echo "build-node-binaries: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -42,6 +42,7 @@ while [ $# -gt 0 ]; do
     --role) ROLE=$2; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
     --with-dht) WITH_DHT=1; shift ;;
+    --pinned-builder) PINNED_BUILDER=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -64,16 +65,23 @@ if [ -z "$JOBS" ]; then
 fi
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq \
-  build-essential git cmake ninja-build ccache autoconf automake libtool texinfo \
-  pkg-config python3 python3-dev libgflags-dev libreadline-dev libgsl-dev libblas-dev \
-  libgslcblas0 libjemalloc-dev libssl-dev libgmp-dev gperf gawk wget curl lsb-release \
-  software-properties-common gnupg >/dev/null
+if [ "$PINNED_BUILDER" = 0 ]; then
+  apt-get update -qq
+  apt-get install -y -qq \
+    build-essential git cmake ninja-build ccache autoconf automake libtool texinfo \
+    pkg-config python3 python3-dev libgflags-dev libreadline-dev libgsl-dev libblas-dev \
+    libgslcblas0 libjemalloc-dev libssl-dev libgmp-dev gperf gawk wget curl lsb-release \
+    software-properties-common gnupg >/dev/null
+fi
 
 install -d -m 0755 "$WORK"
 SRC=$WORK/tos
-if [ -d "$SRC/.git" ]; then
+if [ "$PINNED_BUILDER" = 1 ]; then
+  [ ! -e "$SRC" ] || die "the release builder needs a fresh source directory"
+  git init -q "$SRC"
+  git -C "$SRC" remote add origin "$TOS_REPO_URL"
+  git -C "$SRC" fetch -q --depth=1 origin "$REV"
+elif [ -d "$SRC/.git" ]; then
   git -C "$SRC" fetch -q origin
   [ -z "$(git -C "$SRC" status --porcelain)" ] || die "$SRC has local changes"
 else
@@ -90,7 +98,26 @@ git -C "$SRC" submodule update -q --init --recursive
 SOURCE_DATE_EPOCH=$(git -C "$SRC" log -1 --format=%ct "$REV")
 export SOURCE_DATE_EPOCH
 
-command -v clang++-21 >/dev/null || bash "$SRC/scripts/install-llvm-toolchain.sh" 21
+TOOLCHAIN=()
+if [ "$PINNED_BUILDER" = 1 ]; then
+  [ "$ROLE" = validator ] || die "--pinned-builder requires --role validator"
+  : "${TOS_LINK_TRACE_DIR:?set by the validator release builder}"
+  launcher="$(dirname "$(realpath "$0")")/trace-release-link.py"
+  gcc_dir=/usr/lib/gcc/x86_64-linux-gnu/13
+  TOOLCHAIN=(
+    "-DCMAKE_C_FLAGS=--gcc-install-dir=$gcc_dir"
+    "-DCMAKE_CXX_FLAGS=--gcc-install-dir=$gcc_dir"
+    "-DCMAKE_EXE_LINKER_FLAGS=--ld-path=/usr/bin/ld.bfd"
+    "-DCMAKE_SHARED_LINKER_FLAGS=--ld-path=/usr/bin/ld.bfd"
+    "-DCMAKE_MODULE_LINKER_FLAGS=--ld-path=/usr/bin/ld.bfd"
+    "-DCMAKE_C_LINKER_LAUNCHER=$launcher"
+    "-DCMAKE_CXX_LINKER_LAUNCHER=$launcher"
+    -DTOS_USE_LLD=OFF
+  )
+  export CCACHE_DISABLE=1
+else
+  command -v clang++-21 >/dev/null || bash "$SRC/scripts/install-llvm-toolchain.sh" 21
+fi
 
 BUILD=$WORK/build-$REV
 # Link GSL statically, as the release does, when the source defines the
@@ -100,7 +127,7 @@ STATIC_GSL=()
 if grep -q '^option(TOS_STATIC_GSL ' "$SRC/CMakeLists.txt"; then
   STATIC_GSL=(-DTOS_STATIC_GSL=ON)
 fi
-cmake -S "$SRC" -B "$BUILD" -G Ninja "${STATIC_GSL[@]}" \
+cmake -S "$SRC" -B "$BUILD" -G Ninja "${STATIC_GSL[@]}" "${TOOLCHAIN[@]}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
   -DTOS_ARCH=x86-64-v2 -DPORTABLE=x86-64-v2 \
@@ -156,7 +183,11 @@ done
   echo "compiler $(clang++-21 --version | head -1)"
   echo "build_os $(. /etc/os-release && echo "$PRETTY_NAME")"
   echo "flags TOS_ARCH=x86-64-v2 PORTABLE=x86-64-v2 TOS_PRODUCTION_BUILD=ON TOS_USE_JEMALLOC=ON Release$STATIC_GSL_FLAG"
-  echo "built $(date -u +%FT%TZ)"
+  if [ "$PINNED_BUILDER" = 1 ]; then
+    echo "built $(date -ud "@$SOURCE_DATE_EPOCH" +%FT%TZ)"
+  else
+    echo "built $(date -u +%FT%TZ)"
+  fi
 } > "$OUT.tmp/BUILD-INFO"
 rm -rf "$OUT"
 mv "$OUT.tmp" "$OUT"

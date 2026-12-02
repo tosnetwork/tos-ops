@@ -104,6 +104,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -118,6 +119,7 @@ from typing import Callable, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import testnet_lib as lib  # noqa: E402
+import validator_release  # noqa: E402
 
 # "archive" is a standby host's extra role (with "validator"): its floor holds the
 # archive of the whole test (network/profile.json host_requirements.roles.archive).
@@ -176,8 +178,8 @@ case "$(uname -m)" in
   aarch64) req=TOS_REQUIRE_ARMV8_SHA2 ;;
   *) req= ;;
 esac
-t=$(ls -td /var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors 2>/dev/null | head -n 1)
-v=/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt
+t=${release_test:-$(ls -td /var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors 2>/dev/null | head -n 1)}
+v=${release_vectors:-/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt}
 echo "slhdsa_test=$t"
 [ -f "$v" ] && echo "slhdsa_vectors=$v"
 if [ -n "$req" ] && [ -n "$t" ] && [ -x "$t" ] && [ -f "$v" ]; then
@@ -856,11 +858,18 @@ def run_local(
     run: Runner,
     listen_seconds: int = 0,
     expect_from: list[tuple[str, str | None]] | None = None,
+    *,
+    release: Path | None = None,
 ) -> list[Result]:
     """Every per-host check, read on this machine; nothing is changed or installed."""
     expect_from = list(expect_from or [])
     try:
-        proc = run(host, FACTS_SCRIPT, 60)
+        command = FACTS_SCRIPT
+        if release is not None:
+            test = shlex.quote(str(release / validator_release.PROBE))
+            vectors = shlex.quote(str(release / validator_release.VECTORS))
+            command = f"release_test={test}\nrelease_vectors={vectors}\n{command}"
+        proc = run(host, command, 60)
     except subprocess.TimeoutExpired:
         return [Result(host.name, "facts", "FAIL", "the facts script timed out")]
     if proc.returncode != 0 and not proc.stdout:
@@ -966,17 +975,27 @@ def main(argv: list[str] | None = None) -> int:
         "--expect-from", action="append", default=[], help="--local: a sender that must reach us"
     )
     parser.add_argument("--out", type=Path, help="--local: write the JSON report here (new file)")
+    parser.add_argument("--published-release", type=Path, help="--local: use the signed probe")
+    parser.add_argument("--release-keyring", type=Path, help="ceremony's trusted release keyring")
+    parser.add_argument("--release-signature", type=Path, help="detached signature over SHA256SUMS")
+    parser.add_argument("--release-rev", help="the announced tos commit")
+    parser.add_argument("--audit-library-paths", action="store_true", help="--local: check libgcc and libstdc++ ownership")
     parser.add_argument("--to", help="--send-probes: the target's public IPv4 address")
     parser.add_argument("--seconds", type=int, default=SEND_SECONDS, help="--send-probes")
     args = parser.parse_args(argv)
     try:
+        if not args.local and any(
+            (args.published_release, args.release_keyring, args.release_signature, args.release_rev,
+             args.audit_library_paths)
+        ):
+            raise lib.TestnetError("published release checks require --local")
         profile = lib.load_profile(args.profile)
         if args.local:
             return main_local(args, profile)
         if args.send_probes:
             return main_send(args, profile)
         hosts = load_inventory(args.inventory)
-    except (lib.TestnetError, KeyError, ValueError) as exc:
+    except (lib.TestnetError, KeyError, ValueError, OSError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     results = run_preflight(
@@ -1006,7 +1025,30 @@ def main_local(args: argparse.Namespace, profile: dict, run: Runner | None = Non
     )
     if args.out is not None and (args.out.exists() or args.out.is_symlink()):
         raise lib.TestnetError(f"{args.out} already exists; reports are never overwritten")
-    results = run_local(host, profile, run, args.listen_seconds, expect_from)
+    release = args.published_release
+    release_args = (release, args.release_keyring, args.release_signature, args.release_rev)
+    sums = None
+    if any(release_args):
+        if not all(release_args) or "validator" not in host.roles:
+            raise lib.TestnetError(
+                "give --published-release, --release-keyring, --release-signature and "
+                "--release-rev together for a validator"
+            )
+        sums = validator_release.verify(
+            release, args.release_rev, args.release_keyring, args.release_signature
+        )
+    results = run_local(host, profile, run, args.listen_seconds, expect_from, release=release)
+    if sums is not None:
+        results.append(Result(host.name, "validator-release", "PASS",
+                              f"BUILD-INFO sha256={sums['BUILD-INFO']}"))
+    if sums is not None or args.audit_library_paths:
+        try:
+            warnings = validator_release.audit_libraries()
+            detail = "; ".join(warnings) or "no unowned libgcc_s or libstdc++ candidates found"
+        except (OSError, subprocess.SubprocessError) as exc:
+            warnings = [str(exc)]
+            detail = f"could not inspect library paths: {exc}"
+        results.append(Result(host.name, "library-paths", "WARN" if warnings else "PASS", detail))
     document = local_report(host, profile, results)
     if args.out is not None:
         lib.write_new_json(args.out, document)

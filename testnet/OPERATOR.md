@@ -313,6 +313,12 @@ production capacity guarantee. See [profile](network/profile.json) and
 
 ## 3. Build the pinned binaries and prepare
 
+For a future ceremony that explicitly selects team-published binaries,
+follow [Reproducible validator releases](release/README.md) for installation
+and optional independent verification. For the December 5, 2026 ceremony,
+use the host build below.
+
+
 **Operator, after approval:** set the full ceremony commit, then build on this
 host. Use this recipe on the documented x86_64 build path. For arm64, get the
 approved revision and hardware-SHA-capable artifact instructions from the

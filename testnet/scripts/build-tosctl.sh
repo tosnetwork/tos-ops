@@ -13,7 +13,7 @@ set -euo pipefail
 
 WORK=/var/lib/tos-build
 SRC=$WORK/tos
-REV="" JOBS=""
+REV="" JOBS="" PINNED_BUILDER=0
 die() { echo "build-tosctl: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --rev) REV=$2; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
+    --pinned-builder) PINNED_BUILDER=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -34,6 +35,27 @@ if [ -z "$JOBS" ]; then
 fi
 
 export HOME=/root
+if [ "$PINNED_BUILDER" = 1 ]; then
+  : "${TOS_LINK_TRACE_DIR:?set by the validator release builder}"
+  export PATH="/opt/rust/cargo/bin:$PATH" RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo
+  [[ "$(cd "$SRC" && rustc --version)" == 'rustc 1.100.0 '* ]] \
+    || die "the builder needs the pinned Rust 1.100.0"
+  [[ "$(readlink -f "$(command -v cc)")" == "$(readlink -f /usr/bin/gcc-13)" ]] \
+    || die "the builder's host cc must be gcc-13"
+  export CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 CARGO_INCREMENTAL=0 GIT_BRANCH=HEAD
+  export SOURCE_DATE_EPOCH
+  SOURCE_DATE_EPOCH=$(git -C "$SRC" log -1 --format=%ct "$REV")
+  launcher="$(dirname "$(realpath "$0")")/trace-release-link.py"
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$launcher"
+  export RUSTFLAGS="-C target-cpu=x86-64-v2 -C link-arg=-fuse-ld=bfd"
+  export CARGO_TARGET_DIR
+  CARGO_TARGET_DIR=$WORK/tosctl-release-target
+  mkdir "$CARGO_TARGET_DIR"
+  target=x86_64-unknown-linux-gnu
+  (cd "$SRC/tosctl/src" && cargo build --release --locked -p tosctl --target "$target" -j "$JOBS")
+  install -m 0755 "$CARGO_TARGET_DIR/$target/release/tosctl" "$WORK/tosctl"
+  exit
+fi
 bash "$SRC/scripts/install-rust-toolchain.sh"
 # shellcheck disable=SC1091
 . /root/.cargo/env

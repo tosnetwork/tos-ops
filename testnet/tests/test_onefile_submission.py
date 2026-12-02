@@ -1318,3 +1318,43 @@ def test_final_intake_checks_every_announced_value(tmp_path):
     result = tb.run_intake(folder, {}, PROFILE, None, REV, [], {}, "T + 6 h", stale, accepted)
     reply = {r["node"]: r for r in result["rows"]}["ext-01"]["reply"]
     assert "Do not activate" in reply and "bundle-ext-01-final.tar" in reply
+
+
+def test_signed_release_intake_uses_one_manifest_across_supported_ubuntu_versions(code, tmp_path):
+    build = BUILD_INFO.encode()
+    build_digest = hashlib.sha256(build).hexdigest()
+    digests, _ = release()
+    digests["BUILD-INFO"] = build_digest
+    digests["tosctl"] = "ab" * 32
+
+    def published_bundle(node, ip, ubuntu, *, probe_digest=build_digest, tamper=False):
+        report = json.loads(preflight_report(node, ip))
+        report["results"][1]["detail"] = f"ubuntu {ubuntu} x86_64"
+        report["results"].append(
+            {"host": node, "check": "validator-release", "status": "PASS",
+             "detail": f"BUILD-INFO sha256={probe_digest}"}
+        )
+        sums = dict(digests)
+        if tamper:
+            sums["lite-client"] = "ff" * 32
+        return ok_bundle(
+            code, node, ip,
+            preflight=json.dumps(report).encode(),
+            release_digests=sums,
+            sums="".join(f"{value}  {name}\n" for name, value in sorted(sums.items())).encode(),
+        )
+
+    nodes = roster("ext-01", "ext-02", "ext-03", "ext-04")
+    rows = intake(
+        tmp_path, code,
+        {
+            "ext-01": published_bundle("ext-01", "1.2.3.4", "24.04"),
+            "ext-02": published_bundle("ext-02", "1.2.3.5", "26.04"),
+            "ext-03": published_bundle("ext-03", "1.2.3.6", "24.04", tamper=True),
+            "ext-04": published_bundle("ext-04", "1.2.3.7", "24.04", probe_digest="00" * 32),
+        },
+        nodes, references=[], published_sums=digests,
+    )
+    assert rows["ext-01"]["status"] == rows["ext-02"]["status"] == "accepted"
+    assert "lite-client" in failing(rows, "ext-03", "checksums")
+    assert "preflight does not identify" in failing(rows, "ext-04", "preflight")

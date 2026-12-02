@@ -114,6 +114,7 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 STEP=$1; shift
 ROLE="" PUBLIC_IP="" RELEASE="" REV="" GLOBAL_CONFIG="" SHA256="" GENESIS="" VALIDATOR_ID="" NO_START="" CEREMONY=""
 CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY="" REPLACE_STANDBY=""
+KEYRING="" SIGNATURE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --standby) STANDBY=1; shift ;;
@@ -125,6 +126,8 @@ while [ $# -gt 0 ]; do
     --public-ip) PUBLIC_IP=$2; shift 2 ;;
     --release) RELEASE=$2; shift 2 ;;
     --rev) REV=$2; shift 2 ;;
+    --release-keyring) KEYRING=$2; shift 2 ;;
+    --release-signature) SIGNATURE=$2; shift 2 ;;
     --global-config) GLOBAL_CONFIG=$2; shift 2 ;;
     --sha256) SHA256=$2; shift 2 ;;
     --genesis) GENESIS=$2; shift 2 ;;
@@ -191,6 +194,11 @@ require_role_binaries() {
 verify_release() {
   local dir=$1
   [ -n "$REV" ] || die "--rev COMMIT is required with --release"
+  if [ -n "$KEYRING$SIGNATURE" ] || grep -qx 'source validator-release' "$dir/BUILD-INFO"; then
+    [ -n "$KEYRING" ] && [ -n "$SIGNATURE" ] || die "give both the release keyring and signature"
+    python3 "$HERE/validator_release.py" "$dir" --rev "$REV" \
+      --keyring "$KEYRING" --signature "$SIGNATURE" || die "signed validator release refused"
+  fi
   # shellcheck disable=SC2046 # one word per binary
   bash "$HERE/check-release.sh" "$dir" "$REV" $(role_binaries) || die "release $dir refused"
 }
