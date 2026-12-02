@@ -47,7 +47,7 @@ if [ "$PINNED_BUILDER" = 1 ]; then
   SOURCE_DATE_EPOCH=$(git -C "$SRC" log -1 --format=%ct "$REV")
   launcher="$(dirname "$(realpath "$0")")/trace-release-link.py"
   export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$launcher"
-  export RUSTFLAGS="-C target-cpu=x86-64-v2 -C link-arg=-fuse-ld=bfd"
+  export RUSTFLAGS="-C target-cpu=x86-64-v2"
   export CARGO_TARGET_DIR
   CARGO_TARGET_DIR=$WORK/tosctl-release-target
   mkdir "$CARGO_TARGET_DIR"

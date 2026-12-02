@@ -13,11 +13,15 @@ from pathlib import Path
 def main() -> int:
     arguments = sys.argv[1:]
     # CMake passes its Clang driver as argv[1]. Cargo calls us as its linker.
+    linker_flags = []
     if arguments and Path(arguments[0]).name in {"clang-21", "clang++-21"}:
         driver, *arguments = arguments
     else:
         driver = "/usr/bin/gcc-13"
-    command = [driver, "-v", "-Wl,-v,--trace", *arguments]
+        # Cargo may use the same linker for host build scripts and proc macros.
+        # They do not inherit target RUSTFLAGS and rustc can request LLD itself.
+        linker_flags = ["-fuse-ld=bfd"]
+    command = [driver, "-v", "-Wl,-v,--trace", *arguments, *linker_flags]
     completed = subprocess.run(command, capture_output=True, check=False)
     sys.stdout.buffer.write(completed.stdout)
     sys.stderr.buffer.write(completed.stderr)
