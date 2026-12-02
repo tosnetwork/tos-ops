@@ -1,7 +1,7 @@
 {
   "format": "tos-testnet.seat-list.v1",
   "network": "tos-public-testnet",
-  "note": "Seats of the December 5, 2026 public testnet, from the coordinator roster of 2026-12-02 00:05 UTC. Public values only: find your entry by the operator label you applied with.",
+  "note": "Seats of the December 5, 2026 public testnet, from the coordinator roster of 2026-12-02 (seats 1-19 at 00:05 UTC; seat 20 added by owner decision at 01:25 UTC). Public values only: find your entry by the operator label you applied with.",
   "selected_utc": "2026-12-02T00:05:19Z",
   "revisions": {
     "tos": "dbbe385b5d8db79ad3556521f1ff17571505c22b",
@@ -13,7 +13,7 @@
     "final_bundle_on": "2026-12-04",
     "genesis": "2026-12-05 00:00 UTC"
   },
-  "external_validators": 19,
+  "external_validators": 20,
   "standby": [],
   "seats": [
     {
@@ -129,6 +129,12 @@
       "node": "ext-19",
       "operator_label": "poetic-validator",
       "pool_owner": "-1:5b484551bf669ead430dd8990cf8566c70f91f1090a28994599d2dc4d1b0b029"
+    },
+    {
+      "seat": 20,
+      "node": "ext-20",
+      "operator_label": "valiy87-validator",
+      "pool_owner": "-1:64974dc3b78adea785474620352df5349b6886e907e76f17b0cb8f44a8df1e2e"
     }
   ]
 }
