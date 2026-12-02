@@ -120,6 +120,7 @@ import io
 import json
 import re
 import tarfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +136,14 @@ CLOCK = "clock.txt"
 SUMS = "SHA256SUMS"
 BUILD_INFO = "BUILD-INFO"
 TOSCTL_BUILD_INFO = "TOSCTL-BUILD-INFO"
+INSTALLED_BINARIES = (
+    "generate-random-id",
+    "lite-client",
+    "tos-pq-consensus-key",
+    "tosctl",
+    "validator-engine",
+    "validator-engine-console",
+)
 WALLET = "wallet-address.txt"
 POOL = "pool.json"
 RECORD = "record.json"
@@ -162,6 +171,24 @@ MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 NODE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 SUMS_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class PublishedRelease:
+    """The exact signed manifest bytes and the checksums they contain."""
+
+    manifest: bytes
+    sums: dict[str, str]
+
+    @property
+    def manifest_sha256(self) -> str:
+        return hashlib.sha256(self.manifest).hexdigest()
+
+    @property
+    def manifest_check(self) -> str:
+        return f"SHA256SUMS sha256={self.manifest_sha256}"
+
+
 UBUNTU_RELEASE = re.compile(r"Ubuntu (\d{2}\.\d{2})")
 SINGLE_NOMINATOR_CODE = Path("crypto/smartcont/single-nominator-pool/single-nominator-code.hex")
 
@@ -497,6 +524,38 @@ def check_manifest_files(meta: dict, files: dict[str, bytes]) -> None:
             raise BundleRefused(f"{name} does not match its SHA-256 in {MANIFEST}")
 
 
+def installed_binary_problem(measured: Any, release: PublishedRelease) -> str | None:
+    if not isinstance(measured, dict) or measured.keys() != set(INSTALLED_BINARIES):
+        return "the bundle must report all six installed validator executables"
+    for name, entry in measured.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return f"{name}: no installed executable path"
+        path = entry["path"]
+        if not Path(path).is_absolute():
+            return f"{name}: installed executable path must be absolute"
+        expected = release.sums[name]
+        if entry.get("sha256") != expected or entry.get("running_sha256", expected) != expected:
+            return f"{name}: installed or running executable differs from the signed validator release"
+        if path != f"/usr/local/bin/{name}" and entry.get("default_sha256") != expected:
+            return f"{name}: missing or incorrect hash for the standard installed executable"
+        if entry.get("default_sha256", expected) != expected:
+            return f"{name}: installed or running executable differs from the signed validator release"
+    return None
+
+
+def release_preflight_matches(report: Any, release: PublishedRelease) -> bool:
+    results = report.get("results") if isinstance(report, dict) else None
+    matches = [
+        row for row in (results if isinstance(results, list) else [])
+        if isinstance(row, dict) and row.get("check") == "validator-release"
+    ]
+    return (
+        len(matches) == 1
+        and matches[0].get("status") == "PASS"
+        and matches[0].get("detail") == release.manifest_check
+    )
+
+
 def unpack(data: bytes) -> tuple[str, dict[str, bytes]]:
     """Read a bundle in memory only: allowlisted regular files, matching its manifest."""
     files = read_tar(data)
@@ -558,6 +617,8 @@ def build_preparation(
     record: dict,
     secrets: list[bytes] = (),
     standby: bool = False,
+    published_release: PublishedRelease | None = None,
+    installed_binaries: dict | None = None,
 ) -> bytes:
     """Check every input, then pack the December 3 bundle. Refuses on any problem.
     A standby host (`standby`) must bring a preflight run against the archive floor."""
@@ -570,6 +631,15 @@ def build_preparation(
         raise lib.TestnetError(f"the preflight report is not JSON: {exc}") from exc
     problems = preflight_problems(report, node, profile, standby=standby)
     problems += clock_problems(clock.decode("utf-8", "replace"))
+    if published_release is not None:
+        if sums != published_release.manifest or not release_preflight_matches(
+            report, published_release
+        ):
+            problems.append("run preflight with the same signed SHA256SUMS as the bundle")
+        if problem := installed_binary_problem(installed_binaries, published_release):
+            problems.append(problem)
+        if hashlib.sha256(build_info).hexdigest() != published_release.sums[BUILD_INFO]:
+            problems.append("BUILD-INFO differs from the signed SHA256SUMS")
     sums_map = parse_sums(sums.decode())
     for name, digest in sorted(sums_map.items()):
         if release_digests.get(name) != digest:
@@ -614,9 +684,10 @@ def build_preparation(
         ),
         RECORD: json_bytes(record),
     }
-    files[MANIFEST] = json_bytes(
-        manifest(KIND_PREPARATION, node, record["operator"], profile, revision, files)
-    )
+    meta = manifest(KIND_PREPARATION, node, record["operator"], profile, revision, files)
+    if published_release is not None:
+        meta["installed_binaries"] = installed_binaries
+    files[MANIFEST] = json_bytes(meta)
     return pack(KIND_PREPARATION, files, secrets)
 
 
@@ -826,7 +897,7 @@ def check_preparation_bundle(
     code: lib.Cell,
     tos_commit: str,
     waivers: dict,
-    published_sums: dict[str, str] | None = None,
+    published_release: PublishedRelease | None = None,
 ) -> tuple[list[Problem], dict]:
     """The per-bundle checks of a December 3 bundle. Returns problems and the parsed facts."""
     problems: list[Problem] = []
@@ -909,7 +980,7 @@ def check_preparation_bundle(
             for r in (results if isinstance(results, list) else [])
             if isinstance(r, dict) and r.get("check") == "os"
         ]
-        if published_sums is None and not any(
+        if published_release is None and not any(
             re.search(rf"\b{re.escape(ubuntu)}\b", str(d)) for d in os_seen
         ):
             problems.append(
@@ -920,7 +991,8 @@ def check_preparation_bundle(
                     FIX_BUILD,
                 )
             )
-        if published_sums is not None:
+        if published_release is not None:
+            published_sums = published_release.sums
             differ = sorted(n for n in sums.keys() | published_sums.keys()
                             if sums.get(n) != published_sums.get(n))
             if ctl.get("sha256") != published_sums.get("tosctl") and "tosctl" not in differ:
@@ -933,11 +1005,16 @@ def check_preparation_bundle(
                     "checksums", f"differs from the signed validator release: {', '.join(differ)}",
                     "Verify and install the announced validator release, then regenerate the bundle.",
                 ))
-            if not any(
-                isinstance(r, dict) and r.get("check") == "validator-release"
-                and r.get("status") == "PASS" and r.get("detail") == f"BUILD-INFO sha256={build_digest}"
-                for r in (results if isinstance(results, list) else [])
-            ):
+            elif files[SUMS] != published_release.manifest:
+                problems.append(Problem(
+                    "checksums", "the bundle must carry the exact signed SHA256SUMS", FIX_REBUNDLE,
+                ))
+            if problem := installed_binary_problem(meta.get("installed_binaries"), published_release):
+                problems.append(Problem(
+                    "installed-binaries", problem,
+                    "Install the signed validator release and regenerate the bundle.",
+                ))
+            if not release_preflight_matches(report, published_release):
                 problems.append(Problem(
                     "preflight", "preflight does not identify the signed validator release",
                     "Run preflight with the announced release, signature and ceremony keyring.",
@@ -1178,7 +1255,7 @@ def check_final_bundle(
 
 def check_one_bundle(
     entry, data, final, roster, profile, code, tos_commit, waivers, final_expect, accepted_before,
-    published_sums=None,
+    published_release=None,
 ) -> None:
     kind, files = unpack(data)
     expected_kind = KIND_FINAL if final else KIND_PREPARATION
@@ -1193,7 +1270,7 @@ def check_one_bundle(
         entry["problems"] += check_final_bundle(node, files, accepted, final_expect)
     else:
         problems, facts = check_preparation_bundle(
-            node, files, roster.get(node), profile, code, tos_commit, waivers, published_sums
+            node, files, roster.get(node), profile, code, tos_commit, waivers, published_release
         )
         entry["problems"] += problems
         entry["facts"] = facts
@@ -1211,7 +1288,7 @@ def run_intake(
     final_expect: dict | None = None,
     accepted_before: dict | None = None,
     *,
-    published_sums: dict[str, str] | None = None,
+    published_release: PublishedRelease | None = None,
 ) -> dict:
     """Check every bundle in bundle_dir; returns the status of every seat and every bundle."""
     final = final_expect is not None
@@ -1254,7 +1331,7 @@ def run_intake(
                 waivers,
                 final_expect,
                 accepted_before,
-                published_sums,
+                published_release,
             )
         except BundleRefused as exc:
             private = "private" in str(exc) or "seed" in str(exc) or "secret" in str(exc)
@@ -1283,7 +1360,7 @@ def run_intake(
             )
             entry["facts"] = {}
     if not final:
-        if published_sums is None:
+        if published_release is None:
             checksum_problems(entries, references, tos_commit)
         duplicate_problems(entries)
     received = {e["node"] for e in entries}

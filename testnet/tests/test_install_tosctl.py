@@ -465,3 +465,35 @@ def test_every_host_path_is_under_the_test_prefix():
                 assert "$PREFIX" in line, line
                 seen += 1
     assert seen == 2
+
+def test_signed_validator_release_installs_and_reports_the_manifest(host, tmp_path):
+    import validator_release
+
+    release = make_release(tmp_path)
+    for name in validator_release.FILES - {"BUILD-INFO", "tosctl"}:
+        (release / name).write_text(name)
+    (release / "BUILD-INFO").write_text(
+        f"tos_revision {PIN}\nsource validator-release\n"
+        f"builder_image registry.example/builder@sha256:{'a' * 64}\ntos_ops_revision {OTHER}\n"
+    )
+    manifest = "".join(
+        f"{sha256((release / name).read_bytes())}  {name}\n"
+        for name in sorted(validator_release.FILES)
+    )
+    (release / "SHA256SUMS").write_text(manifest)
+    verifier = host.bin / "gpgv"
+    verifier.write_text('#!/bin/sh\n[ "$4" = - ] && cmp - "$SIGNED_SUMS"\n')
+    verifier.chmod(0o755)
+    result = host(
+        "--release", str(release), "--rev", PIN,
+        "--release-keyring", str(tmp_path / "trusted.gpg"),
+        "--release-signature", str(tmp_path / "SHA256SUMS.asc"),
+        SIGNED_SUMS=str(release / "SHA256SUMS"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"signed validator release SHA256SUMS sha256={sha256(manifest.encode())}" in result.stdout
+    assert host.tosctl.read_bytes() == tosctl_binary()
+    assert f"sha256 {sha256(tosctl_binary())}\n" in host.record.read_text()
+    assert f"release_sha256sums_sha256 {sha256(manifest.encode())}\n" in host.record.read_text()
+    assert "source validator-release\n" in host.record.read_text()
+    assert host.files() == ["etc/tos/TOSCTL-BUILD-INFO", "usr/local/bin/tosctl"]

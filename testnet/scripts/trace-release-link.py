@@ -41,6 +41,12 @@ def main() -> int:
         inputs.append({"path": line, "resolved": str(resolved), "sha256": digest_by_path[resolved]})
     if not inputs:
         sys.exit("ld succeeded but its trace reported no input files")
+    try:
+        output = Path(arguments[arguments.index("-o") + 1]).resolve(strict=True)
+    except (ValueError, IndexError, OSError):
+        sys.exit("ld succeeded but the linked output could not be identified")
+    with output.open("rb") as stream:
+        output_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
     with tempfile.NamedTemporaryFile(
         mode="w", dir=os.environ["TOS_LINK_TRACE_DIR"], suffix=".json", delete=False
     ) as log:
@@ -51,6 +57,8 @@ def main() -> int:
                 "linker": linker,
                 "driver_output": completed.stderr.decode(errors="replace"),
                 "inputs": inputs,
+                "output": str(output),
+                "output_sha256": output_sha256,
             },
             log,
             indent=2,

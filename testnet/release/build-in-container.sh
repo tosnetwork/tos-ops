@@ -31,7 +31,9 @@ dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort > "$RELEASE/PACKAGES"
   echo "tos_ops_revision $OPS_REV"
   echo "rust_toolchain 1.100.0"
 } >> "$RELEASE/BUILD-INFO"
-[ -n "$(find "$TOS_LINK_TRACE_DIR" -name '*.json' -print -quit)" ]
+python3 /check-release-links.py "$TOS_LINK_TRACE_DIR" "$WORK/build-$REV" \
+  "$WORK/tosctl-release-target/x86_64-unknown-linux-gnu/release" "$RELEASE" \
+  > /output/evidence/link-targets.json
 (cd "$RELEASE" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort \
   | xargs sha256sum > SHA256SUMS)
 (cd "$RELEASE" && sha256sum --check --strict --quiet SHA256SUMS)

@@ -957,14 +957,14 @@ def cmd_intake(args: argparse.Namespace) -> int:
     roster = tb.load_roster(args.roster)
     waivers = json.loads(Path(args.waivers).read_text()) if args.waivers else {}
     release_args = (args.published_release, args.release_keyring, args.release_signature)
-    published_sums = None
+    published_release = None
     if any(release_args):
         if not all(release_args) or args.reference or args.final:
             raise lib.TestnetError(
                 "published release intake needs --published-release, --release-keyring and "
                 "--release-signature together, for preparation intake without --reference"
             )
-        published_sums = validator_release.verify(
+        published_release = validator_release.verify(
             args.published_release, args.tos_commit, args.release_keyring, args.release_signature
         )
     final_expect = accepted_before = None
@@ -981,7 +981,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
             "global_config_sha256": args.global_config_sha256.lower(),
         }
         accepted_before = {e["node"]: e for e in read_intake(args.accepted)["accepted"]}
-    elif args.register and not args.reference and published_sums is None:
+    elif args.register and not args.reference and published_release is None:
         raise lib.TestnetError("--register needs the --reference builds")
     references = [tb.load_reference(p) for p in args.reference]
     reply_by = args.reply_by or (
@@ -998,7 +998,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
         reply_by,
         final_expect,
         accepted_before,
-        published_sums=published_sums,
+        published_release=published_release,
     )
     out = private_out(args.out)
     replies = private_subdir(out, "replies")

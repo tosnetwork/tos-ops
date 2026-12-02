@@ -1011,3 +1011,40 @@ def test_send_probes_mode_targets_the_role_ports(monkeypatch):
     assert preflight.main(argv + ["--seconds", "3"]) == 0
     assert calls == [("probe-a", [("203.0.113.10", 30001), ("203.0.113.10", 31001)], 3)]
     assert preflight.main(argv[:-2] + ["--role", "miner"]) == 2
+
+def test_published_preflight_records_the_signed_manifest_used_for_the_probe(
+    as_root, monkeypatch, tmp_path
+):
+    release = tmp_path / "release"
+    release.mkdir()
+    module = preflight.validator_release
+    for name in (module.PROBE, module.VECTORS):
+        (release / name).write_text(name)
+    manifest = b"signed list for the test"
+    published = module.bundle.PublishedRelease(
+        manifest, {p.name: lib.sha256_file(p) for p in release.iterdir()}
+    )
+    monkeypatch.setattr(module, "verify", lambda *args: published)
+    monkeypatch.setattr(module, "audit_libraries", lambda: [])
+    seen = []
+
+    def run_local(*args, release=None, **kwargs):
+        assert release is not None
+        assert all(lib.sha256_file(release / name) == published.sums[name] for name in published.sums)
+        seen.append(release)
+        return [preflight.Result("node-x", "sha256-backend", "PASS", "sha-ni")]
+
+    monkeypatch.setattr(preflight, "run_local", run_local)
+    out = tmp_path / "report.json"
+    argv = local_argv("--published-release", str(release), "--release-rev", "a" * 40,
+                      "--release-keyring", "keyring", "--release-signature", "signature")
+    assert preflight.main([*argv, "--out", str(out)]) == 0
+    assert seen[0] != release and not seen[0].exists()
+    results = json.loads(out.read_bytes())["results"]
+    assert next(row["detail"] for row in results if row["check"] == "validator-release") == (
+        published.manifest_check
+    )
+
+    (release / module.VECTORS).write_text("substituted after verification")
+    assert preflight.main(argv) == 2
+    assert len(seen) == 1

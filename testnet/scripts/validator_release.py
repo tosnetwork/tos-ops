@@ -14,15 +14,13 @@ import testnet_lib as lib
 
 PROBE = "test-pq-slhdsa-vectors"
 VECTORS = "slh-verify-vectors.txt"
-BINARIES = (
-    "generate-random-id",
-    "lite-client",
-    "tos-pq-consensus-key",
-    "tosctl",
-    "validator-engine",
-    "validator-engine-console",
-    PROBE,
-)
+BINARIES = (*bundle.INSTALLED_BINARIES, PROBE)
+BIN_DIR = Path("/usr/local/bin")
+PROC = Path("/proc")
+UNITS = {
+    "validator-engine": "tos-testnet-validator.service",
+    "tosctl": "tos-testnet-elections.service",
+}
 FILES = {
     *BINARIES,
     VECTORS,
@@ -36,31 +34,32 @@ IMAGE = re.compile(r"[^@\s]+@sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 
 
-def verify(release: Path, revision: str, keyring: Path, signature: Path) -> dict[str, str]:
+def verify(release: Path, revision: str, keyring: Path, signature: Path) -> bundle.PublishedRelease:
     if not REVISION.fullmatch(revision):
         raise lib.TestnetError("give the full pinned tos commit")
     for name in {*FILES, "SHA256SUMS"}:
         entry = release / name
         if not entry.is_file() or entry.is_symlink():
             raise lib.TestnetError(f"expected a regular file at {entry}")
-    sums_file = release / "SHA256SUMS"
     if {p.name for p in release.iterdir()} != FILES | {"SHA256SUMS"}:
         raise lib.TestnetError("unexpected files in the release directory")
+    manifest = (release / "SHA256SUMS").read_bytes()
     result = subprocess.run(
         [
             "gpgv",
             "--keyring",
             str(keyring.resolve()),
             str(signature.resolve()),
-            str(sums_file.resolve()),
+            "-",
         ],
+        input=manifest,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
-        raise lib.TestnetError(f"release signature verification failed: {result.stderr.strip()}")
-    sums = bundle.parse_sums(sums_file.read_text())
+        detail = result.stderr.decode(errors="replace").strip()
+        raise lib.TestnetError(f"release signature verification failed: {detail}")
+    sums = bundle.parse_sums(manifest.decode())
     if sums.keys() != FILES:
         raise lib.TestnetError("the signed SHA256SUMS does not cover the validator release files")
     for name, digest in sums.items():
@@ -76,7 +75,71 @@ def verify(release: Path, revision: str, keyring: Path, signature: Path) -> dict
         raise lib.TestnetError(
             "the signed build record must identify the pinned commit and builder"
         )
-    return sums
+    return bundle.PublishedRelease(manifest, sums)
+
+
+def service_executable(unit: str) -> tuple[Path | None, int]:
+    """Read systemd's effective ExecStart, including loaded drop-ins."""
+    result = subprocess.run(
+        ["systemctl", "show", "--property=LoadState,ExecStart,MainPID,NeedDaemonReload", unit],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    fields = dict(line.partition("=")[::2] for line in result.stdout.splitlines() if "=" in line)
+    if result.returncode or not fields.get("MainPID", "").isdigit():
+        raise lib.TestnetError(f"could not read the executable and MainPID of {unit}")
+    pid = int(fields["MainPID"])
+    if fields.get("LoadState") == "not-found" and not pid and not fields.get("ExecStart"):
+        # Preparation is before activation or enrollment of the elections unit.
+        return None, 0
+    if fields.get("NeedDaemonReload") == "yes":
+        raise lib.TestnetError(
+            f"{unit} has pending changes; check its configuration and reload systemd"
+        )
+    paths = re.findall(r"\{\s*path=([^\s;{}]+)\s*;", fields.get("ExecStart", ""))
+    if fields.get("LoadState") != "loaded" or len(paths) != 1 or not paths[0].startswith("/"):
+        raise lib.TestnetError(f"{unit} must select exactly one direct executable in ExecStart")
+    return Path(paths[0]), pid
+
+
+def installed_binaries(release: bundle.PublishedRelease) -> dict[str, dict[str, str]]:
+    """Measure the six installed executables on the operator's host."""
+    measured = {}
+    for name in bundle.INSTALLED_BINARIES:
+        unit = UNITS.get(name)
+        configured, pid = service_executable(unit) if unit else (None, 0)
+        default = BIN_DIR / name
+        path = configured or default
+        digest = installed_digest(name, path, release.sums[name])
+        entry = {"path": str(path), "sha256": digest}
+        if path != default:
+            entry["default_sha256"] = installed_digest(name, default, release.sums[name])
+        if pid:
+            try:
+                running = lib.sha256_file(PROC / str(pid) / "exe")
+            except OSError as exc:
+                raise lib.TestnetError(
+                    f"could not inspect the running executable for {unit}: {exc}"
+                ) from exc
+            if (configured, pid) != service_executable(unit):
+                raise lib.TestnetError(f"{unit} changed during the check; regenerate the bundle")
+            if running != release.sums[name]:
+                raise lib.TestnetError(f"{unit} is still running a different {name} executable")
+            entry["running_sha256"] = running
+        measured[name] = entry
+    return measured
+
+
+def installed_digest(name: str, path: Path, expected: str) -> str:
+    if not path.is_file() or not path.stat().st_mode & 0o111:
+        raise lib.TestnetError(f"{name}: installed executable is missing or not executable: {path}")
+    digest = lib.sha256_file(path)
+    if digest != expected:
+        raise lib.TestnetError(
+            f"{name}: installed executable {path} differs from signed SHA256SUMS"
+        )
+    return digest
 
 
 def package_owner(path: Path) -> str:
@@ -137,13 +200,17 @@ def main() -> int:
     parser.add_argument("--rev", required=True)
     parser.add_argument("--keyring", required=True, type=Path)
     parser.add_argument("--signature", required=True, type=Path)
+    parser.add_argument("--print-install-identity", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        verify(args.release, args.rev, args.keyring, args.signature)
+        published = verify(args.release, args.rev, args.keyring, args.signature)
     except (OSError, ValueError, lib.TestnetError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    print(f"verified signed validator release {args.rev}")
+    if args.print_install_identity:
+        print(f"{published.manifest_sha256} {published.sums['tosctl']}")
+    else:
+        print(f"verified signed validator release {args.rev}")
     return 0
 
 

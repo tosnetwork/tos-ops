@@ -224,6 +224,7 @@ import testnet_bundle as tb  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 import testnet_ops as ops  # noqa: E402
 import validator_host as vh  # noqa: E402
+import validator_release  # noqa: E402
 
 BIN = Path(os.environ.get("TOS_BIN", "/usr/local/bin"))
 
@@ -923,7 +924,19 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
         else vh.raw_from_friendly(args.pool_owner)
     )
     release = args.release or BUILD_DIR / f"release-{args.rev}"
-    sums = (Path(release) / tb.SUMS).read_bytes()
+    build_info = (Path(release) / tb.BUILD_INFO).read_bytes()
+    keyring = getattr(args, "release_keyring", None)
+    signature = getattr(args, "release_signature", None)
+    source = tb.parse_info(build_info.decode(), tb.BUILD_INFO).get("source")
+    published = installed = None
+    if keyring or signature or source == "validator-release":
+        if not keyring or not signature:
+            raise lib.TestnetError(
+                "the signed validator release needs --release-keyring and --release-signature"
+            )
+        published = validator_release.verify(release, args.rev, keyring, signature)
+        installed = validator_release.installed_binaries(published)
+    sums = published.manifest if published else (Path(release) / tb.SUMS).read_bytes()
     names = tb.parse_sums(sums.decode())
     preflight = Path(args.preflight).read_bytes()
     report = json.loads(preflight)
@@ -946,7 +959,7 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
         clock=Path(args.clock).read_bytes(),
         sums=sums,
         release_digests=release_digests(release, names),
-        build_info=(Path(release) / tb.BUILD_INFO).read_bytes(),
+        build_info=build_info,
         tosctl_info=Path(args.tosctl_build_info).read_bytes(),
         wallet=wallet,
         owner=owner,
@@ -954,6 +967,8 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
         record=record,
         secrets=host_secrets(seed, args.tosctl_env),
         standby=bool(getattr(args, "standby", False)),
+        published_release=published,
+        installed_binaries=installed,
     )
     return f"bundle-{name}.tar", data
 
@@ -999,6 +1014,8 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
 
 
 def cmd_bundle(args: argparse.Namespace, host=None) -> None:
+    if args.final and (getattr(args, "release_keyring", None) or getattr(args, "release_signature", None)):
+        raise lib.TestnetError("release verification options apply to preparation bundles")
     if host is None:
         if os.geteuid() != 0:
             raise lib.TestnetError("run bundle as root on the validator host")
@@ -1166,6 +1183,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--clock", type=Path, help="a file holding check-clock.py's output line")
     p.add_argument("--public-ip", help="optional: refused unless it is the preflight's")
     p.add_argument("--release", type=Path, help="default /var/lib/tos-build/release-<rev>")
+    p.add_argument("--release-keyring", type=Path, help="ceremony's trusted release keyring")
+    p.add_argument("--release-signature", type=Path, help="detached signature over SHA256SUMS")
     p.add_argument("--tosctl-build-info", type=Path, default=TOSCTL_BUILD_INFO)
     p.add_argument("--tos-root", type=Path, default=DEFAULT_TOS_ROOT)
     p.add_argument("--db", type=Path, default=VALIDATOR_DB)

@@ -34,6 +34,7 @@ for script in build-node-binaries.sh build-tosctl.sh trace-release-link.py; do
   docker cp "$HERE/$script" "$CONTAINER:/$script"
 done
 docker cp "$HERE/../release/build-in-container.sh" "$CONTAINER:/release-build.sh"
+docker cp "$HERE/../release/check-release-links.py" "$CONTAINER:/check-release-links.py"
 docker start -a "$CONTAINER"
 [ "$(docker inspect --format '{{.State.ExitCode}}' "$CONTAINER")" = 0 ]
 docker cp "$CONTAINER:/output/." "$STAGE"

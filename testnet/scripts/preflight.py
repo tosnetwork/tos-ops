@@ -105,9 +105,11 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1033,21 +1035,31 @@ def main_local(args: argparse.Namespace, profile: dict, run: Runner | None = Non
         raise lib.TestnetError(f"{args.out} already exists; reports are never overwritten")
     release = args.published_release
     release_args = (release, args.release_keyring, args.release_signature, args.release_rev)
-    sums = None
+    published = None
     if any(release_args):
         if not all(release_args) or "validator" not in host.roles:
             raise lib.TestnetError(
                 "give --published-release, --release-keyring, --release-signature and "
                 "--release-rev together for a validator"
             )
-        sums = validator_release.verify(
+        published = validator_release.verify(
             release, args.release_rev, args.release_keyring, args.release_signature
         )
-    results = run_local(host, profile, run, args.listen_seconds, expect_from, release=release)
-    if sums is not None:
-        results.append(Result(host.name, "validator-release", "PASS",
-                              f"BUILD-INFO sha256={sums['BUILD-INFO']}"))
-    if sums is not None or args.audit_library_paths:
+    if published is not None:
+        # The private copies are the files the probe invocation will use.
+        with tempfile.TemporaryDirectory(prefix="validator-probe-") as directory:
+            staged = Path(directory)
+            for name in (validator_release.PROBE, validator_release.VECTORS):
+                path = staged / name
+                shutil.copyfile(release / name, path)
+                if lib.sha256_file(path) != published.sums[name]:
+                    raise lib.TestnetError(f"{name} changed after signature verification")
+            (staged / validator_release.PROBE).chmod(0o700)
+            results = run_local(host, profile, run, args.listen_seconds, expect_from, release=staged)
+        results.append(Result(host.name, "validator-release", "PASS", published.manifest_check))
+    else:
+        results = run_local(host, profile, run, args.listen_seconds, expect_from)
+    if published is not None or args.audit_library_paths:
         try:
             warnings = validator_release.audit_libraries()
             detail = "; ".join(warnings) or "no unowned libgcc_s or libstdc++ candidates found"

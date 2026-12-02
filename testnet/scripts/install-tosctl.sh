@@ -57,10 +57,15 @@ done
 [ ! -L "$RELEASE/tosctl" ] || die "$RELEASE/tosctl is a symbolic link, not the fetched binary"
 
 INFO=$RELEASE/BUILD-INFO
+MANIFEST_DIGEST=""
 if [ -n "$KEYRING$SIGNATURE" ]; then
   [ -n "$KEYRING" ] && [ -n "$SIGNATURE" ] || die "give both the release keyring and signature"
-  python3 "$HERE/validator_release.py" "$RELEASE" --rev "$REV" \
-    --keyring "$KEYRING" --signature "$SIGNATURE" || die "signed validator release refused"
+  IDENTITY=$(python3 "$HERE/validator_release.py" "$RELEASE" --rev "$REV" \
+    --keyring "$KEYRING" --signature "$SIGNATURE" --print-install-identity) \
+    || die "signed validator release refused"
+  read -r MANIFEST_DIGEST EXPECTED <<<"$IDENTITY"
+  [[ "$MANIFEST_DIGEST" =~ ^[0-9a-f]{64}$ ]] || die "missing signed SHA256SUMS digest"
+  RELEASE_LABEL="signed validator release SHA256SUMS sha256=$MANIFEST_DIGEST"
 else
   bash "$HERE/check-release.sh" "$RELEASE" "$REV" tosctl || die "release $RELEASE refused"
   TAG=$(awk '$1 == "source" && $2 == "github-release" && NF == 3 {print $3}' "$INFO")
@@ -68,8 +73,9 @@ else
   [ "$(wc -l <<<"$TAG")" = 1 ] || die "$INFO names more than one source release"
   PROVENANCE=$(awk '$1 == "provenance_sha256" && NF == 2 {print $2}' "$INFO")
   [[ "$PROVENANCE" =~ ^[0-9a-f]{64}$ ]] || die "$INFO carries no provenance_sha256 digest; install only what fetch-release.py --role tosctl wrote"
+  EXPECTED=$(awk '$2 == "tosctl" {print $1}' "$RELEASE/SHA256SUMS")
+  RELEASE_LABEL="release $TAG"
 fi
-EXPECTED=$(awk '$2 == "tosctl" {print $1}' "$RELEASE/SHA256SUMS")
 [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "$RELEASE/SHA256SUMS does not list tosctl exactly once"
 
 install -d -m 0755 -o root -g root "$BIN" "$ETC" || die "cannot create $BIN and $ETC"
@@ -101,7 +107,13 @@ grep -qxF "COMMIT_ID: $REV" <<<"$REPORTED" \
 {
   echo "tos_revision $REV"
   echo "sha256 $EXPECTED"
-  awk '$1 != "tos_revision" && $1 != "sha256" && $1 != "installed"' "$INFO"
+  if [ -n "$MANIFEST_DIGEST" ]; then
+    echo "release_sha256sums_sha256 $MANIFEST_DIGEST"
+  fi
+  awk -v signed="$MANIFEST_DIGEST" '
+    $1 != "tos_revision" && $1 != "sha256" && $1 != "installed" &&
+    (!signed || $1 != "release_sha256sums_sha256")
+  ' "$INFO"
   echo "installed $(date -u +%FT%TZ)"
 } >"$RECORD"
 install -m 0644 -o root -g root "$RECORD" "$STAGED_INFO" || die "cannot write the build record in $ETC"
@@ -111,4 +123,4 @@ STAGED_BIN=""
 mv -fT -- "$STAGED_INFO" "$ETC/TOSCTL-BUILD-INFO" \
   || die "tosctl is installed, but $ETC/TOSCTL-BUILD-INFO could not be written; run this command again"
 STAGED_INFO=""
-echo "installed $BIN/tosctl (sha256 $EXPECTED) from release $TAG at $REV"
+echo "installed $BIN/tosctl (sha256 $EXPECTED) from $RELEASE_LABEL at $REV"

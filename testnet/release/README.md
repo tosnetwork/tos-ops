@@ -58,6 +58,10 @@ compiler-driver invocation and output, and hashes the inputs reported by ld
 in encounter order. `release/BUILD-INFO` binds the source commits and builder
 image to the files listed in `release/SHA256SUMS`.
 
+`evidence/link-targets.json` maps all six shipped executables and the backend
+probe to their link records. Release packaging requires each record to identify
+an actual linked output with the same digest as the packaged file.
+
 Before the first rollout, a team build and an independent build on a separate
 runner must agree on the six validator executables and the backend probe.
 Compare those entries from both `SHA256SUMS` files. Link logs can contain
@@ -100,10 +104,11 @@ sudo python3 "$SCRIPTS/preflight.py" --local --name "$NODE" \
   --release-keyring "$KEYRING" --release-signature "$SIGNATURE"
 ~~~
 
-Keep the verified release directory available for preflight and pass
-`--release "$RELEASE"` to `testnet-operator.py bundle`. Use the usual UDP
-listener flags for forwarding seats. Preflight runs the signed, revision-matched
-SHA-256 backend probe on the host. Its `library-paths` check reports unowned
+Keep the verified release directory available for preflight. Add
+`--release "$RELEASE" --release-keyring "$KEYRING" --release-signature "$SIGNATURE"`
+to `testnet-operator.py bundle`. Use the usual UDP listener flags for
+forwarding seats. Preflight runs the probe and vectors covered by the signature
+and records the exact `SHA256SUMS` digest. Its `library-paths` check reports unowned
 `libgcc_s` and `libstdc++` paths in common search directories and the loader
 cache, with resolved paths and package ownership. A WARN is diagnostic.
 The cache and common directories do not show what a running service selected.
@@ -125,5 +130,9 @@ in place of `--reference`.
 
 Intake verifies the signed release first. It compares every bundle against
 the same release manifest and tosctl digest, and checks that preflight used
-the same signed release. The normal network, clock, custody and host checks
-still apply. Host-build intake and final intake keep their existing work.
+the same signed release. The bundle also reports the hashes of the six
+installed executables. The operator's tool measures systemd's effective
+`ExecStart` for loaded validator and elections units, and hashes the process
+executable when a main PID exists. Before a unit is installed, the tool
+checks the standard installed path. These checks describe the host at bundle
+creation. The normal network, clock, custody and host checks still apply.

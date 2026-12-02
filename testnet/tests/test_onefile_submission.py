@@ -1320,41 +1320,83 @@ def test_final_intake_checks_every_announced_value(tmp_path):
     assert "Do not activate" in reply and "bundle-ext-01-final.tar" in reply
 
 
-def test_signed_release_intake_uses_one_manifest_across_supported_ubuntu_versions(code, tmp_path):
-    build = BUILD_INFO.encode()
-    build_digest = hashlib.sha256(build).hexdigest()
-    digests, _ = release()
-    digests["BUILD-INFO"] = build_digest
+def test_signed_release_intake_checks_the_installed_files_and_exact_manifest(code, tmp_path):
+    digests = {name: hashlib.sha256(name.encode()).hexdigest() for name in tb.INSTALLED_BINARIES}
+    digests["BUILD-INFO"] = hashlib.sha256(BUILD_INFO.encode()).hexdigest()
     digests["tosctl"] = "ab" * 32
+    digests["test-pq-slhdsa-vectors"] = "cd" * 32
 
-    def published_bundle(node, ip, ubuntu, *, probe_digest=build_digest, tamper=False):
+    def signed(sums):
+        manifest = "".join(f"{value}  {name}\n" for name, value in sorted(sums.items())).encode()
+        return tb.PublishedRelease(manifest, sums)
+
+    published = signed(digests)
+    previous = signed(dict(digests, **{"test-pq-slhdsa-vectors": "ef" * 32}))
+    assert previous.sums["BUILD-INFO"] == published.sums["BUILD-INFO"]
+    installed = {
+        name: {"path": f"/usr/local/bin/{name}", "sha256": digests[name]}
+        for name in tb.INSTALLED_BINARIES
+    }
+
+    def published_bundle(node, ip, ubuntu="24.04", *, check=published, measurements=installed):
         report = json.loads(preflight_report(node, ip))
         report["results"][1]["detail"] = f"ubuntu {ubuntu} x86_64"
         report["results"].append(
             {"host": node, "check": "validator-release", "status": "PASS",
-             "detail": f"BUILD-INFO sha256={probe_digest}"}
+             "detail": check.manifest_check}
         )
-        sums = dict(digests)
-        if tamper:
-            sums["lite-client"] = "ff" * 32
-        return ok_bundle(
-            code, node, ip,
-            preflight=json.dumps(report).encode(),
-            release_digests=sums,
-            sums="".join(f"{value}  {name}\n" for name, value in sorted(sums.items())).encode(),
+        data = ok_bundle(
+            code, node, ip, preflight=json.dumps(report).encode(),
+            release_digests=digests, sums=published.manifest,
         )
+        if measurements is None:
+            return data
+        # Synthesize receipts, including mistakes the normal bundler rejects.
+        _, files = tb.unpack(data)
+        meta = json.loads(files[tb.MANIFEST])
+        meta["installed_binaries"] = measurements
+        files[tb.MANIFEST] = tb.json_bytes(meta)
+        return tb.pack(tb.KIND_PREPARATION, files)
 
-    nodes = roster("ext-01", "ext-02", "ext-03", "ext-04")
+    wrong_file = dict(installed, tosctl={"path": "/custom/tosctl", "sha256": "ff" * 32})
+    stale_process = dict(installed, **{
+        "validator-engine": dict(installed["validator-engine"], running_sha256="ff" * 32)
+    })
+    nodes = roster(*(f"ext-{n:02}" for n in range(1, 7)))
     rows = intake(
         tmp_path, code,
         {
-            "ext-01": published_bundle("ext-01", "1.2.3.4", "24.04"),
+            "ext-01": published_bundle("ext-01", "1.2.3.4"),
             "ext-02": published_bundle("ext-02", "1.2.3.5", "26.04"),
-            "ext-03": published_bundle("ext-03", "1.2.3.6", "24.04", tamper=True),
-            "ext-04": published_bundle("ext-04", "1.2.3.7", "24.04", probe_digest="00" * 32),
+            "ext-03": published_bundle("ext-03", "1.2.3.6", measurements=wrong_file),
+            "ext-04": published_bundle("ext-04", "1.2.3.7", check=previous),
+            "ext-05": published_bundle("ext-05", "1.2.3.8", measurements=None),
+            "ext-06": published_bundle("ext-06", "1.2.3.9", measurements=stale_process),
         },
-        nodes, references=[], published_sums=digests,
+        nodes, references=[], published_release=published,
     )
     assert rows["ext-01"]["status"] == rows["ext-02"]["status"] == "accepted"
-    assert "lite-client" in failing(rows, "ext-03", "checksums")
+    assert "tosctl" in failing(rows, "ext-03", "installed-binaries")
     assert "preflight does not identify" in failing(rows, "ext-04", "preflight")
+    assert "all six" in failing(rows, "ext-05", "installed-binaries")
+    assert "running executable differs" in failing(rows, "ext-06", "installed-binaries")
+
+def test_bundle_refuses_stale_installed_executable_before_wallet_lookup(tmp_path, monkeypatch):
+    release = tmp_path / "release"
+    release.mkdir()
+    (release / tb.BUILD_INFO).write_text(BUILD_INFO + "source validator-release\n")
+    signed = tb.PublishedRelease(b"", {})
+    monkeypatch.setattr(operator.validator_release, "verify", lambda *_: signed)
+
+    def check_installed(published):
+        assert published is signed
+        raise lib.TestnetError("validator-engine: installed executable differs")
+
+    monkeypatch.setattr(operator.validator_release, "installed_binaries", check_installed)
+    args = argparse.Namespace(
+        name="ext-01", pool_owner=addr("owner"), preflight=tmp_path / "unused-preflight",
+        clock=tmp_path / "unused-clock", release=release, rev=REV,
+        release_keyring=tmp_path / "keyring", release_signature=tmp_path / "signature",
+    )
+    with pytest.raises(lib.TestnetError, match="installed executable differs"):
+        operator.bundle_preparation(args, None, PROFILE)
