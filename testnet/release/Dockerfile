@@ -9,6 +9,7 @@ COPY toolchain/ /opt/tos-toolchain/
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates=20240203 \
+      openssl=3.0.13-0ubuntu3.17 libssl3t64=3.0.13-0ubuntu3.17 \
     && printf '%s\n' \
       "deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT noble main universe" \
       "deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT noble-updates main universe" \

@@ -151,6 +151,10 @@ SHA256_HOSTS = {
 # Where build-node-binaries.sh leaves the backend test program and its vectors.
 SLHDSA_TEST_GLOB = "/var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors"
 SLHDSA_VECTORS = "/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt"
+SLHDSA_DISCOVERY = (
+    f"t=$(ls -td {SLHDSA_TEST_GLOB} 2>/dev/null | head -n 1)\n"
+    f"v={SLHDSA_VECTORS}"
+)
 NOT_YET_VERIFIABLE = "not yet verifiable, re-run after build"
 PROBE_REPEATS = 3
 CAPTURE_SECONDS = 20
@@ -178,8 +182,7 @@ case "$(uname -m)" in
   aarch64) req=TOS_REQUIRE_ARMV8_SHA2 ;;
   *) req= ;;
 esac
-t=${release_test:-$(ls -td /var/lib/tos-build/build-*/crypto/pq/test-pq-slhdsa-vectors 2>/dev/null | head -n 1)}
-v=${release_vectors:-/var/lib/tos-build/tos/test/pq-slhdsa/slh-verify-vectors.txt}
+""" + SLHDSA_DISCOVERY + r"""
 echo "slhdsa_test=$t"
 [ -f "$v" ] && echo "slhdsa_vectors=$v"
 if [ -n "$req" ] && [ -n "$t" ] && [ -x "$t" ] && [ -f "$v" ]; then
@@ -868,7 +871,7 @@ def run_local(
         if release is not None:
             test = shlex.quote(str(release / validator_release.PROBE))
             vectors = shlex.quote(str(release / validator_release.VECTORS))
-            command = f"release_test={test}\nrelease_vectors={vectors}\n{command}"
+            command = command.replace(SLHDSA_DISCOVERY, f"t={test}\nv={vectors}", 1)
         proc = run(host, command, 60)
     except subprocess.TimeoutExpired:
         return [Result(host.name, "facts", "FAIL", "the facts script timed out")]
@@ -979,7 +982,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--release-keyring", type=Path, help="ceremony's trusted release keyring")
     parser.add_argument("--release-signature", type=Path, help="detached signature over SHA256SUMS")
     parser.add_argument("--release-rev", help="the announced tos commit")
-    parser.add_argument("--audit-library-paths", action="store_true", help="--local: check libgcc and libstdc++ ownership")
+    parser.add_argument(
+        "--audit-library-paths", action="store_true",
+        help="--local: check libgcc and libstdc++ ownership",
+    )
     parser.add_argument("--to", help="--send-probes: the target's public IPv4 address")
     parser.add_argument("--seconds", type=int, default=SEND_SECONDS, help="--send-probes")
     args = parser.parse_args(argv)

@@ -17,7 +17,7 @@ def main() -> int:
         driver, *arguments = arguments
     else:
         driver = "/usr/bin/gcc-13"
-    command = [driver, "-v", "-Wl,--trace", *arguments]
+    command = [driver, "-v", "-Wl,-v,--trace", *arguments]
     completed = subprocess.run(command, capture_output=True, check=False)
     sys.stdout.buffer.write(completed.stdout)
     sys.stderr.buffer.write(completed.stderr)
@@ -26,7 +26,11 @@ def main() -> int:
 
     digest_by_path = {}
     inputs = []
-    for line in completed.stdout.decode(errors="replace").splitlines():
+    trace = completed.stdout.decode(errors="replace").splitlines()
+    linker = next((line for line in trace if line.startswith("GNU ld ")), None)
+    if linker is None:
+        sys.exit("the link did not report GNU ld")
+    for line in trace:
         path = Path(line)
         if not path.is_file():
             continue
@@ -44,6 +48,7 @@ def main() -> int:
             {
                 "cwd": os.getcwd(),
                 "command": command,
+                "linker": linker,
                 "driver_output": completed.stderr.decode(errors="replace"),
                 "inputs": inputs,
             },

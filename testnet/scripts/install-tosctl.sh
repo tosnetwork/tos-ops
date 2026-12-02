@@ -54,22 +54,20 @@ done
 [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || die "--rev must be a full 40-character commit id"
 [ -d "$RELEASE" ] || die "$RELEASE is not a directory"
 
-bash "$HERE/check-release.sh" "$RELEASE" "$REV" tosctl || die "release $RELEASE refused"
 [ ! -L "$RELEASE/tosctl" ] || die "$RELEASE/tosctl is a symbolic link, not the fetched binary"
 
-# The lines fetch-release.py writes: without them the directory is not a
-# fetched release, and the installed record would name no source.
 INFO=$RELEASE/BUILD-INFO
 if [ -n "$KEYRING$SIGNATURE" ]; then
   [ -n "$KEYRING" ] && [ -n "$SIGNATURE" ] || die "give both the release keyring and signature"
   python3 "$HERE/validator_release.py" "$RELEASE" --rev "$REV" \
     --keyring "$KEYRING" --signature "$SIGNATURE" || die "signed validator release refused"
 else
-TAG=$(awk '$1 == "source" && $2 == "github-release" && NF == 3 {print $3}' "$INFO")
-[ -n "$TAG" ] || die "$INFO names no 'source github-release <tag>'; install only what fetch-release.py --role tosctl wrote"
-[ "$(wc -l <<<"$TAG")" = 1 ] || die "$INFO names more than one source release"
-PROVENANCE=$(awk '$1 == "provenance_sha256" && NF == 2 {print $2}' "$INFO")
-[[ "$PROVENANCE" =~ ^[0-9a-f]{64}$ ]] || die "$INFO carries no provenance_sha256 digest; install only what fetch-release.py --role tosctl wrote"
+  bash "$HERE/check-release.sh" "$RELEASE" "$REV" tosctl || die "release $RELEASE refused"
+  TAG=$(awk '$1 == "source" && $2 == "github-release" && NF == 3 {print $3}' "$INFO")
+  [ -n "$TAG" ] || die "$INFO names no 'source github-release <tag>'; install only what fetch-release.py --role tosctl wrote"
+  [ "$(wc -l <<<"$TAG")" = 1 ] || die "$INFO names more than one source release"
+  PROVENANCE=$(awk '$1 == "provenance_sha256" && NF == 2 {print $2}' "$INFO")
+  [[ "$PROVENANCE" =~ ^[0-9a-f]{64}$ ]] || die "$INFO carries no provenance_sha256 digest; install only what fetch-release.py --role tosctl wrote"
 fi
 EXPECTED=$(awk '$2 == "tosctl" {print $1}' "$RELEASE/SHA256SUMS")
 [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "$RELEASE/SHA256SUMS does not list tosctl exactly once"

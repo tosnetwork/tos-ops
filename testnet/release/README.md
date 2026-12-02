@@ -80,6 +80,11 @@ the Ubuntu runtime dependency and hardware requirements in
 [the operator guide](../OPERATOR.md). Run these commands only when the
 ceremony has selected the published-release workflow.
 
+Keep the unpacked release in a directory writable only by the administrator
+who verifies it. On Noble the runtime packages include libreadline8t64,
+libjemalloc2, libblas3, libssl3t64, libstdc++6 and libgcc-s1. Install gpgv for
+signature verification.
+
 ~~~sh
 SCRIPTS=/opt/tos-testnet/scripts
 python3 "$SCRIPTS/validator_release.py" "$RELEASE" --rev "$TOS_COMMIT" \
