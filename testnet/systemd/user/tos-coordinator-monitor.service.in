@@ -1,0 +1,14 @@
+[Unit]
+Description=TOS coordinator schedule and election checks (read only)
+Wants=tos-coordinator-tunnel-1.service tos-coordinator-tunnel-2.service
+After=tos-coordinator-tunnel-1.service tos-coordinator-tunnel-2.service
+OnFailure=tos-coordinator-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ tick
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+MemoryMax=1G

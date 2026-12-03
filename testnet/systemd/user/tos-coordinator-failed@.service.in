@@ -1,0 +1,10 @@
+[Unit]
+Description=Report failed coordinator user unit %i through the alert relay
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ unit-failed %i
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=true
+Nice=10

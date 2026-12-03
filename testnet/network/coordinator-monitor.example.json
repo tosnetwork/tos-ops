@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "python": "/<TOS_ROOT>/.venv/bin/python",
+  "tos_root": "/<TOS_ROOT>",
+  "fift": "/<TOS_BUILD>/crypto/fift",
+  "ceremony": "/<CEREMONY_DIR>",
+  "genesis_config": "/<GENESIS_CONFIG>",
+  "profile": "/<MONITOR_CHECKOUT>/testnet/network/profile.json",
+  "state_dir": "/<MONITOR_STATE>",
+  "ledger": "/<UPTIME_LEDGER>",
+  "first_term": 1796515200,
+  "end": 1797638400,
+  "team_nodes": [
+    {
+      "ssh_alias": "TEAM_VALIDATOR_SSH_ALIAS",
+      "local_port": 18881
+    },
+    {
+      "ssh_alias": "TEAM_FULLNODE_SSH_ALIAS",
+      "local_port": 18882
+    }
+  ],
+  "sync_reports": "/<PUBLIC_SYNC_REPORTS>",
+  "onboarding_summaries": "/<PUBLIC_ONBOARDING_SUMMARIES>",
+  "alert": {
+    "token_file": "/<EXISTING_TOKEN_FILE>",
+    "chat_file": "/<EXISTING_CHAT_FILE>",
+    "state_dir": "/<DEDICATED_MONITOR_ALERT_STATE>"
+  }
+}
