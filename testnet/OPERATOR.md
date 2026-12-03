@@ -28,6 +28,13 @@ not requested. There are no standby seats (S = 0) or waiting list. Confirm the
 final accepted E on December 4 from the December 3 23:59 UTC intake; do not
 infer admission from an old generated notice.
 
+A missed December election does not vacate your seat. The coordinator does not
+run `vacate` this campaign: your pool keeps its principal and you stake again in
+the next election. Missed samples count under the normal 85 % availability rule,
+subject to the existing exceptions, rather than an automatic pro-rata reward
+reduction. A "seat without stake" alert prompts the coordinator to contact you.
+Voluntary withdrawal under reward terms section 8 is unchanged.
+
 One person or organization may hold only one seat under
 [Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
 are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)

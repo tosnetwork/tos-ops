@@ -431,6 +431,12 @@ the manual fallback.
 Keep an empty `standby-set.json`; do not create standby pools, fund standby
 allocations or plan a replacement from a nonexistent queue. The following
 procedures remain available for campaigns that explicitly allocate standbys.
+In December, a missed election does not vacate the seat: do not run `vacate`.
+Keep the principal in the pool and help the operator stake in the next election.
+Missed samples count under the normal availability rule, subject to the existing
+exceptions; there is no automatic pro-rata reward reduction. The monitor's
+"seat without stake" alert remains a prompt to contact the operator, not an
+instruction to reclaim principal or change the pool's validator role.
 
 **Standby seats** in such a campaign take the same path: a standby
 seat's pool owner comes from the same `roster` step, its pool from the same
