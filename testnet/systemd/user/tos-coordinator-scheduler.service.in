@@ -1,0 +1,12 @@
+[Unit]
+Description=TOS fast live-sample dispatcher (local state only)
+OnFailure=tos-coordinator-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ dispatch
+TimeoutStartSec=30s
+UMask=0077
+NoNewPrivileges=true
+Nice=5
+MemoryMax=256M

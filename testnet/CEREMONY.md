@@ -819,6 +819,156 @@ After the first ordinary election, drop `--genesis-set`.
 
 ## 8. After genesis
 
+### Coordinator automation (user timers)
+
+Install the reviewed monitoring change in a **permanent pinned checkout**; keep
+its paths separate from ceremony keys and generated output. The existing
+coordinator preparation checkout and its tools remain at the announced preparation
+revision. These units run only on the coordinator as its ordinary user. They
+never run a system unit, sign, fund, stake, promote, vacate or change a host.
+
+`coordinator-monitor.py` wraps the existing `signer-tally.py` collector and tally,
+`testnet-elections.py participants`, the two-node agreement checker and
+`alert-relay.py notify`. It does not create an alternative verifier or reward rule.
+
+| Check | Schedule and result |
+| --- | --- |
+| Signing samples | 00/04/08/12/16/20 UTC from term 1 to the test end, plus each handover's `utime_since`; 600 blocks, both team nodes, original certificate verification and append-only ledger |
+| Team stake and participant registry | From five minutes after an election opens, every five minutes while open: missing team stake and every existing participant flag alert; second-unit and excuse classifications remain those of `participants` |
+| Election result | At close + 15 minutes, ConfigParam 36 must name the expected next term (or ConfigParam 34 must already be that term); absence alerts `election failed` immediately and is checked again until observed installed |
+| First-election readiness | At close - 2 hours, then every five minutes until close, compare each staked pool's fresh operator head report with the full block id on both team nodes; save per-pool SYNCED / UNSYNCED / UNKNOWN |
+
+Election times come from live ConfigParam 15 and the current set's actual term
+boundary (ConfigParam 34); ConfigParam 36 supplies an incoming term. With the
+December values, a next term at S opens at S-12h, closes at S-2h, gets its first
+readiness check at S-4h and its result check at S-1h45m. Configuration is read at
+one agreed, fresh masterchain block on both team nodes, bound to the ceremony's
+zero state and global id. A node error or disagreement alerts UNKNOWN; a failed
+read is never interpreted as an absent next set. Late result checks are flagged
+as late, not presented as evidence from the deadline.
+
+**RPC tunnels.** Configure two existing SSH aliases, one for O1 (team-validator),
+one for the team's full node, in the coordinator user's SSH configuration. Each
+must work unattended in BatchMode, with the host key already verified and pinned.
+Use an account permitted to forward only to the remote node's loopback RPC port
+8081. The units run `ssh -NT` with strict host-key checking, forwarding failure
+checks and keepalives; no remote command, root action or public RPC port is needed.
+The local listeners use distinct configurable unprivileged ports on `localhost`.
+No credentials, addresses or host-specific configuration belong in the repository.
+
+**Enable before the first election opens (December 5 12:00 UTC), and prove
+collection before December 6 00:00 UTC.** Install templates once the public
+genesis files are available; start the timers after genesis is live, during the
+morning of December 5. First fill a private copy of
+[`coordinator-monitor.example.json`](network/coordinator-monitor.example.json),
+outside the checkout, with absolute paths. Its first-term and end timestamps are
+December 6 and December 19 00:00 UTC. Set the exact ceremony, public genesis
+config, preparation profile and pinned tool Python/fift; use the same uptime
+ledger the publisher reads. `state_dir` must be outside the checkout and private
+(mode 0700); the JSON must be mode 0600. `alert` refers to the **existing** private
+token/chat files. Give it a **dedicated** relay receipt directory, not the running
+alert coordinator's state directory; no credential is copied. The Python needs
+`dilithium-py==1.1.0` for the existing verifier. The installer checks templates
+with `systemd-analyze --user verify` and refuses to overwrite different units
+without `--replace`.
+
+Use the variables below for the reviewed permanent checkout, private JSON and
+its configured tool Python (replace the placeholders; no root shell):
+
+```bash
+MONITOR_CHECKOUT=<PINNED_MONITOR_CHECKOUT>
+MONITOR_CONFIG=<PRIVATE_MONITOR_CONFIG_JSON>
+TOS_PYTHON=<PINNED_TOOL_PYTHON>
+# Read-only check: unattended user services require Linger=yes already.
+loginctl show-user "$USER" --property=Linger
+python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG"
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG" dry-run
+# Once genesis is live, before the first election opens:
+python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG" --start
+# Full 600-block diagnostic collection and verification, separate diagnostic
+# ledger, and an explicit test message through the relay.
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG" dry-run --live --notify-test
+systemctl --user list-timers 'tos-coordinator-*'
+systemctl --user is-active tos-coordinator-tunnel-1 tos-coordinator-tunnel-2
+journalctl --user -u tos-coordinator-monitor -u tos-coordinator-scheduler --since today
+```
+
+If user lingering is not already enabled, `--start` refuses: ask the coordinator
+to resolve the account's existing unattended-session policy; this installer never
+changes it with root privileges. Allow **up to two hours** for the live dry run;
+at normal block rate it typically takes tens of minutes. It uses both real
+endpoints and the same 600-block collector/verifier as a reward sample, but writes
+only under `state_dir/dry-run/<time>/`, never into the reward ledger or jobs. A
+refusal or missing test alert is a launch hold: inspect the private configuration,
+SSH aliases, `state_dir/check-failure.json`, user journal, diagnostic collection
+and its bounded command-failure output, and relay receipts; correct the
+cause and rerun the diagnostic with a new directory, never relabel it as a sample.
+
+**Live operation and failures.** Both timers are persistent, UTC, every minute.
+The fast scheduler has its own lock and does no RPC or notification send, so a
+slow election check cannot block a scheduled sample. It starts independent
+`tos-coordinator-sample@<kind>-<unix time>` user services. At a handover coinciding
+with the grid there are two samples, sharing per-endpoint request-spacing locks
+with the election checks (at least 0.6 seconds between requests to either node).
+These monotonic pacing locks live in the private user runtime directory, not
+persistent state, so a reboot cannot leave a stale monotonic timestamp blocking
+new samples. The worker has a two-hour ceiling. A launch grace of 90 seconds admits ordinary
+timer jitter while the live 600-block window is still forming. Any older sample
+stays **PENDING**, is alerted and is **never backfilled**. A recorded attempt is
+not automatically repeated after a crash or a partial collection. Retain its
+files for diagnosis; any exception remains a human decision under the reward
+rules. A persistent timer means "wake up and report missed work", not permission
+to manufacture missed samples.
+
+Read `state_dir/status.txt`: one timestamped line with status, pending samples,
+alert delivery and latest observed block. It should be fresh within five minutes;
+a stale line is not OK. Collections, per-election participant results, per-check
+sync evidence, a zero-state identity binding, dispatched/failed sample intents and a durable alert queue remain
+under that directory. Failures use the existing relay; unsent notifications stay
+queued for subsequent checks. Systemd unit failures use the same relay path.
+Recovered team/registry conditions get recovery notifications; failed or missed
+reward samples remain explicit PENDING incidents. No automatic excuse is written.
+The existing alert coordinator/peer dead-man arrangement must remain active:
+a stopped or powered-off coordinator cannot itself send an alert.
+
+**First-election sync evidence and its limit.** An ordinary onboarding summary
+proves pool identity, custody and an active election task at onboarding, **not** a
+current node head. Ordinary seats have no public lite server. File public
+onboarding summaries as `onboarding_summaries/<node>.json`. To supply a current
+signal without coordinator SSH access to operators, file a fresh operator report
+as `sync_reports/<node>.json`:
+
+```text
+{"version":1,"name":"<NODE>","pool":"<POOL>","observed_at":<UTC_UNIX_TIME>,
+ "head":{"workchain":-1,"shard":"<MASTERCHAIN_SHARD>","seqno":<HEAD>,
+         "root_hash":"<ROOT_HASH>","file_hash":"<FILE_HASH>"}}
+```
+
+Substitute the placeholders to make valid JSON. The operator obtains the
+**node's own** `getMasterchainInfo.last` via its existing
+local read-only tooling, never by copying the team's head. Reports must be at
+most ten minutes old; both team nodes must return that full id and a block time
+at most 120 seconds old. The report is still **operator-reported**, not independent
+proof of the operator's process. A missing, malformed, stale or uncorroborated
+report is UNKNOWN, never inferred as synchronized from a stake or old summary.
+The equal-stake December risk check counts UNSYNCED **and UNKNOWN** conservatively,
+against at most ConfigParam 16's elected masterchain limit; seven of twenty
+triggers **first term at risk of halting**, six does not. It does not claim to
+predict which candidates an election will select or to measure unequal weights.
+Read the saved per-pool classifications before announcing a confirmed outage.
+Standby lite-server availability samples and the full handover acceptance check
+remain their existing separate procedures; these timers do not fabricate either.
+
+To stop only this automation, use `systemctl --user disable --now
+ tos-coordinator-monitor.timer tos-coordinator-scheduler.timer`, then stop the
+`tos-coordinator-tunnel-1` and `tos-coordinator-tunnel-2` **user** services. Inspect
+any running sample jobs first and retain their evidence. Never restart a node or
+edit operation journals to repair a monitoring refusal.
+
 ### Liveness: what keeps blocks final
 
 A block is final with at least two thirds of the elected set's weight. The plan
@@ -868,7 +1018,8 @@ check `journalctl -u tos-testnet-elections` on the team validator host, fix the
 election task and let it resubmit while the window is open; if the window
 closes without it, record it: the set then runs on the external validators
 alone, and the team pool stands again in the next election.
-No monitor raises this today (see [Known limits](#known-limits)).
+The [coordinator user timers](#coordinator-automation-user-timers) now check and
+alert this through `participants`; operators still investigate and repair it.
 
 **Seat registry check, every election.** In the same window, before it closes,
 list every participant of the open election against the registered seats
@@ -904,7 +1055,9 @@ procedure at once: the
 coordinator announces it in the official channel, then decides and announces
 within 12 hours of that close whether the network continues (the Elector
 retries the election when new stakes arrive), restarts from a new genesis or
-ends. No watch raises this today ([Known limits](#known-limits)).
+ends. The [coordinator user timers](#coordinator-automation-user-timers) now check
+both team endpoints and alert at close +15 minutes; they do not choose a recovery
+or change the election.
 
 A halt shows first as head age. `watch-testnet.py` (`--max-head-age`, default
 120 s) reports `ANOMALY <host>:head_age=...` and, with `--stuck-samples`, a head
@@ -1902,16 +2055,12 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
   set; the two-record December 5 set is packed by `testnet_lib.pack_manifest`
   alone, and the cross-check is the zero state's validator set, which `genesis`
   reads back and compares with `genesis-set.json`.
-- **No monitor checks the team stakes in an open election.** `watch-testnet.py`
-  samples the hosts (head age, units, disk), not the Elector, and no existing
-  watch reads an election's participants. The check that the team pool has
-  staked before each election closes is a manual runbook step
-  ([Liveness](#liveness-what-keeps-blocks-final)).
-- **No monitor raises "election closed with no ConfigParam 36".** The host
-  probe reads the hosts, not configuration: telling a failed election from one
-  still open would mean decoding ConfigParam 34 and 15 on each host as well. The
-  check at every close is the manual `getconfig 36` above
-  ([Liveness](#liveness-what-keeps-blocks-final)).
+- **External node heads are not independently public for ordinary seats.**
+  The [coordinator timers](#coordinator-automation-user-timers) monitor team stakes,
+  participant flags, next-set installation and conservative first-election sync
+  risk. Fresh external head evidence is operator-reported and corroborated with
+  both team nodes; missing evidence stays UNKNOWN and can trigger the risk alert.
+  An onboarding summary alone cannot close this observation gap.
 - **The CON-01 history observer assumes 7,200 s terms by default.**
   `acceptance/con01_history/observer.py` (the epoch-6 CON-01 record) checks each
   incoming term's length against its configuration's `term_lengths`, which

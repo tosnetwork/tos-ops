@@ -1,0 +1,15 @@
+[Unit]
+Description=TOS live signer sample %i (read only)
+Wants=tos-coordinator-tunnel-1.service tos-coordinator-tunnel-2.service
+After=tos-coordinator-tunnel-1.service tos-coordinator-tunnel-2.service
+OnFailure=tos-coordinator-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ sample %i
+TimeoutStartSec=2h
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+CPUQuota=100%
+MemoryMax=2G

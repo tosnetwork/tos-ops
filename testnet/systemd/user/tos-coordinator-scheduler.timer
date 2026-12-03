@@ -1,0 +1,12 @@
+[Unit]
+Description=TOS coordinator live-sample scheduler (UTC; missed samples stay pending)
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=tos-coordinator-scheduler.service
+
+[Install]
+WantedBy=timers.target

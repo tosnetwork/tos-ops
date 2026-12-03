@@ -524,7 +524,19 @@ def test_intake_apply_refuses_a_malformed_package_by_name_and_judges_the_rest(tm
     apps = tmp_path / "apps"
     data, host_dir = make_application(tmp_path, "ann", "ann")
     (host_dir / "a.tar").write_bytes(data)
-    assert coordinator.main(["apply-file", str(host_dir / "a.tar"), "--into", str(apps)]) == 0
+    assert (
+        coordinator.main(
+            [
+                "apply-file",
+                str(host_dir / "a.tar"),
+                "--into",
+                str(apps),
+                "--received",
+                "2026-12-01T10:00:00Z",
+            ]
+        )
+        == 0
+    )
     files = tb.read_tar(data)
     files[ta.HOST] = b"{}"
     meta = json.loads(files[ta.MANIFEST])
