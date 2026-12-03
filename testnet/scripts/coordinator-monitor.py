@@ -690,7 +690,6 @@ def tick(c, reader=None, now=None, runner=run):
                         snap["parameters"],
                     ),
                 )
-                resolve(c, "monitor")
                 if len(state["cycles"]) > MAX_EVENTS:
                     raise ValueError("cycle bound reached")
                 atomic(root / "schedule.json", state)
@@ -782,6 +781,7 @@ def tick(c, reader=None, now=None, runner=run):
                         state["checks"][f"result-{key}"] = now
                 state["last_block"] = snap["block"]
                 atomic(root / "schedule.json", state)
+                resolve(c, "monitor")
             except Exception as exc:
                 atomic(
                     root / "check-failure.json",

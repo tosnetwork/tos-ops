@@ -260,6 +260,35 @@ def test_two_node_failure_alerts_and_never_fabricates_a_pass(cfg):
     assert (Path(cfg["state_dir"]) / "jobs" / f"scheduled-{S}.json").exists()
 
 
+@pytest.mark.parametrize("failing_check", ["participants", "sync"])
+def test_monitor_incident_recovers_only_after_every_check_succeeds(cfg, failing_check):
+    class FailingCheck(Reader):
+        def participants(self):
+            if failing_check == "participants":
+                raise ValueError("participant read failed")
+            return super().participants()
+
+        def sync(self, participants, now):
+            raise ValueError("sync read failed")
+
+    run = Runner()
+    start = S - 14400
+    for now in (start, start + 60):
+        m.tick(cfg, FailingCheck(), now=now, runner=run)
+    assert set(alerts(cfg)) == {"monitor"}
+    assert alerts(cfg)["monitor"]["active"] is True
+    assert len(run.calls) == 1
+    assert "checks FAILED" in run.calls[0][1]["input"]
+    assert "RECOVERED" not in run.calls[0][1]["input"]
+
+    m.tick(cfg, Reader(), now=start + 120, runner=run)
+    assert alerts(cfg)["monitor"]["active"] is False
+    assert len(run.calls) == 2
+    assert run.calls[1][1]["input"] == "COORDINATOR RECOVERED monitor"
+    m.tick(cfg, Reader(), now=start + 180, runner=run)
+    assert len(run.calls) == 2
+
+
 def test_templates_render_and_are_valid_user_units(cfg, tmp_path):
     units = install.render(cfg, tmp_path / "config.json")
     assert "Persistent=true" in units["tos-coordinator-scheduler.timer"]
