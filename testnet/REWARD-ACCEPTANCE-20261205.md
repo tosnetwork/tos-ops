@@ -4,6 +4,11 @@
 
 These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat and standby seat) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
 
+**December allocation:** the published seat list replaces individual seat
+confirmations. There are no standby seats (S = 0) or waiting list this campaign;
+section 8 is the general standby mechanism, not a December allocation. E is
+confirmed on December 4 from the accepted December 3 23:59 UTC intake.
+
 All times are UTC. "Term k" is the k-th elected validator set: it takes office at T + 24 h × k, where T is the genesis time in the coordination packet ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)). A 14-day test has 13 terms.
 
 ## 1. Summary
@@ -77,7 +82,7 @@ An excused sample is removed from the assessed samples (it neither counts nor co
 | X2 | **Team-caused outage**: the team's validator, its full node, a DHT host or the coordinator's node is down so that the sample cannot be read, or the coordinator's funding, pool deployment or stake-principal transfer for that pool came after the window it was needed for | Excused for every affected validator |
 | X3 | **Coordinator-scheduled downtime**: an upgrade slot, restart or recovery exercise the coordinator scheduled for that validator | Excused for that validator, inside the scheduled slot plus 1 h |
 | X4 | **Election outcome not caused by the operator**: the stake was submitted in the window but not elected for a reason the coordinator traces to the Elector or the configuration (for example a postponed election) | Excused for the terms affected |
-| X5 | **Restart from a new genesis**: the samples between the announced stall and the new genesis. A stall in which more than a third of the elected weight is offline may resume if the offline validators come back before the term ends; otherwise it cannot elect a new set and ends this way. The rehearsal before launch confirms which | Excused for everyone except a validator that X1 does not excuse, whose samples in this period count as missed; assessment continues on the new network after the new seat confirmation |
+| X5 | **Restart from a new genesis**: the samples between the announced stall and the new genesis. In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. | Excused for everyone except a validator that X1 does not excuse, whose samples in this period count as missed; assessment continues on the new network after the replacement seat list and genesis records are published |
 | X6 | **Test ended early by the team** | The thresholds apply to the period that ran |
 
 **How a stall is recorded.** During a stall no blocks are made, so `signer-tally.py` judges none of its samples and leaves them PENDING; nothing is inferred. The coordinator records the outcome explicitly in the excuses file, one entry per stalled sample: an X1 (or X5) entry naming the validators that were online, which excuses them, and an X1 (or X5) entry with `"effect": "missed"` naming each validator that was not, with the reason and the evidence (the signatures found, or not found, in the hour before the halt). `summary` then counts those samples as missed for that validator, shows the reason and evidence, and refuses such an entry for a sample it judged.
@@ -114,11 +119,13 @@ A validator whose operator reports show its services active and its head agreein
 | Result notification | by 2027-01-05 |
 | Dispute period | 14 days after notification |
 | Exceptions X1–X6 and the not-excused list | As in section 4 |
-| Standby seats (section 8) | While a standby: a sample counts when its lite server was synced (newest block at most 60 s old). From its promotion: the seat's rules. One availability figure, the same 85 % |
+| Standby seats (section 8) | S = 0 this campaign; general rule only. While a standby: a sample counts when its lite server was synced (newest block at most 60 s old). From its promotion: the seat's rules. One availability figure, the same 85 % |
 
 ## 8. Standby seats (owner ruling 2026-12-01)
 
-Every participating validator is rewarded. A **standby seat** runs the validator role with a public lite server and the archive of the whole test. Its pool holds no stake until the coordinator promotes it into a vacated seat (standby #1 first, CEREMONY "Vacancy and promotion"); from its promotion on it is a validator seat in every respect. A standby operator qualifies for the same 1,000 TOS when all of the following are PASS:
+**Not used in December:** S = 0, no standby seats and no waiting list. The
+following general rules apply only to a campaign that allocates standbys; they
+remain documented so the mechanism is not lost. A **standby seat** runs the validator role with a public lite server and the archive of the whole test. Its pool holds no stake until the coordinator promotes it into a vacated seat (standby #1 first, CEREMONY "Vacancy and promotion"); from its promotion on it is a validator seat in every respect. A standby operator qualifies for the same 1,000 TOS when all of the following are PASS:
 
 | # | Requirement | Threshold |
 | --- | --- | --- |
@@ -129,7 +136,7 @@ Every participating validator is rewarded. A **standby seat** runs the validator
 | S5 | Evidence and feedback | As A5 |
 
 - **Promotion.** A promoted standby is judged from its promotion on by the seat criteria (section 2); its standby days before then count under S2's lite server rule.
-- **A vacated seat.** A seat with no stake at the coordinator's check before an election closes, and no exception of section 4 recorded for that election (`testnet-elections.py excuse`), is vacated and goes to standby #1 permanently ([policy](VALIDATOR-REWARD-TERMS.md) section 2, "Losing a seat"). Its operator is paid pro rata for the verified days before the vacancy, by the withdrawal formula and in the same instalments.
+- **A vacated seat.** With S = 0 the seat stays empty; there is no replacement queue. In a campaign with standbys, a seat with no stake at the coordinator's check before an election closes, and no exception of section 4 recorded for that election (`testnet-elections.py excuse`), is vacated and goes to standby #1 permanently ([policy](VALIDATOR-REWARD-TERMS.md) section 2, "Losing a seat"). Its operator is paid pro rata for the verified days before the vacancy, by the withdrawal formula and in the same instalments.
 - **How the standby sample is measured.** `testnet-coordinator.py standby-probe` runs at each sample time from the coordinator's machine. It connects, read-only, to each standby's public lite server (the address and public key from its onboarding summary), runs `lite-client -c last` and records the newest masterchain block it reports and its age. It never logs in to the host and reads nothing private. A missed probe stays PENDING and is never backfilled.
 - **Days elected count as validator days.** A term in which the promoted standby was elected is judged exactly as a validator seat's term (section 2.2); the two kinds of sample add up to one availability figure.
 - **Pro rata and withdrawal** ([policy](VALIDATOR-REWARD-TERMS.md) section 8) apply to standby seats exactly as to validator seats.

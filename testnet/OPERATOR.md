@@ -5,7 +5,7 @@
 Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
 seat: on December 5, 2026 the genesis validator set is the team's one
-validator, and an external validator (up to 20 seats) registers its public record and pool
+validator, and an external validator on the published seat list registers its public record and pool
 before genesis (application packages close on December 1, 23:59 UTC), is written to the
 ceremony's `genesis-records.json` but not to the zero state, and stands from the
 first election (open from T + 12 h to T + 22 h; the elected set takes office at
@@ -14,11 +14,8 @@ ending 2 h before its term (all times UTC). Your
 pool stakes one unit (`elections.stake_tos`, 10,002 TOS), funded by the
 coordinator. The team's one pool stakes the same unit, so every elected
 validator carries the same weight. A block is final with at least two thirds
-of the weight, so two thirds of the elected validators must be online: with all
-21 seats filled, 14 of them, and an eighth validator offline at once halts the
-network. If the offline validators come back before the term ends, it may
-resume; otherwise it cannot elect a new set and is restarted from a new genesis
-(the rehearsal before launch confirms which); see
+of the weight: with N = 1 + E, ceil(2N/3) validators must be online; at N = 20,
+14 are needed and 7 offline halt the chain. In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. See
 [Liveness](CEREMONY.md#liveness-what-keeps-blocks-final). The coordinator handles genesis, staking
 funds and its side of election onboarding. You administer the host alone, run
 every step on it yourself, and hold its consensus key and operator wallet. The
@@ -26,10 +23,10 @@ coordinator never logs in to your host.
 
 ## Start here
 
-For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
-with the node name from your notice in this exact declaration:
-
-> `I confirm seat <node> and that I operate no other seat in this test`
+For December, use the published seat list: individual seat confirmations are
+not requested. There are no standby seats (S = 0) or waiting list. Confirm the
+final accepted E on December 4 from the December 3 23:59 UTC intake; do not
+infer admission from an old generated notice.
 
 One person or organization may hold only one seat under
 [Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
@@ -67,15 +64,15 @@ rules](../AGENTS.md#hard-safety-rules).
 
 ### Node types
 
-tos-ops supports three node types; a standby seat combines all three on one
-host. Ports, retention and floors follow `network/profile.json` (`ports`,
+tos-ops supports three node types; the general standby mechanism combines all
+three on one host, but no standby is allocated this campaign. Ports, retention and floors follow `network/profile.json` (`ports`,
 `retention`, `host_requirements.roles`).
 
 | Node type | What it is | Commands | Public ports | Retention | Free disk |
 |---|---|---|---|---|---|
 | Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `testnet-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
 | Lite server | a full node serving a lite server on TCP 30003 on every address (`testnet-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
-| Archive node | a lite server node that holds the archive of the whole 14-day test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test at N = 21) |
+| Archive node | a lite server node that holds the archive of the whole 14-day test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test estimate at N = 20) |
 | Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `testnet-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
 
 The console (TCP 30002) is never public on any node type. The public RPC role
@@ -138,7 +135,7 @@ requirement governs: **6 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
 validator preflight checks the same CPU count: **6 CPUs, 11 GiB MemTotal, 160
 GiB free** on Ubuntu 24.04 or 26.04 LTS. Use a recommended **250 GB SSD or
-NVMe** (200 GB at least): a full 21-validator set is estimated to hold up to
+NVMe** (200 GB at least): a 20-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
 about 30 h, the archive about 54 h; CEREMONY.md section 8 has the
 arithmetic), and the load guard and the stall rules stop at 20 GiB free. The
@@ -467,8 +464,8 @@ results.
 
 ### Standby seats
 
-Owner ruling 2026-12-01: every participating validator is rewarded. Applicants
-after the 20 validator seats get a **standby seat** (up to 40). A standby host
+**General mechanism, not used in December:** S = 0 and there is no waiting
+list or promotion queue. For a campaign that explicitly allocates standbys, a standby host
 runs exactly the same validator (same build, `prepare`, operator wallet, bundle
 and onboarding), with these differences:
 
@@ -477,7 +474,7 @@ and onboarding), with these differences:
    **TCP 30003**: open it in the provider and host firewalls (the console,
    30002, stays closed). Disk: at least **320 GiB free after the build**
    (`host_requirements.roles.archive`: 84 GB consensus data, 162 GB of archive
-   for 15 days at N = 21, 16 GB of load windows and 12 GB base, with 15 %
+   for 15 days at N = 20, 16 GB of load windows and 12 GB base, with 15 %
    headroom and the 20 GiB stop level). Run the preflight with both roles:
 
    ```bash
@@ -854,7 +851,7 @@ It changes only `local_ls_message_priority` through the node's console, which pe
 | Symptom | Verify / response |
 | --- | --- |
 | Node down | Inspect `systemctl status` and journal; exit 2 is a refusal, not a retry instruction. Check clock, disk, config identity and custody. Ask before a restart. |
-| Head stuck / peers timing out | Compare fresh full block IDs on two validators; check UDP mesh, head versus shard-client lag and memory. Keep logs. Do not reset to cure lag. |
+| Head stuck / peers timing out | Compare fresh full block IDs on two team nodes; check UDP mesh, head versus shard-client lag and memory. Keep logs. Do not reset to cure lag. |
 | Disk filling | Inspect GC progress, key-block/election progress, consensus deletion logs and growth. Escalate before exhaustion; never delete live DB/consensus directories. |
 | Wrong network / zero state | Stop and ask; preserve DB/config. Never overwrite config and reuse keys as a shortcut to another genesis. |
 | Stake refused or not confirmed | Retain the query/transaction evidence; inspect the Elector result, the pool balance, the operator wallet's fee balance and the node's custody line (validator id = the pool). Do not resend or clear journals to force acceptance. |

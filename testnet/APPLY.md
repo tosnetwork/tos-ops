@@ -2,9 +2,9 @@
 
 A short, Discord-ready guide. The [invitation](ANNOUNCEMENT-20261205.md) has the full conditions and the [reward terms](VALIDATOR-REWARD-TERMS.md) the reward rules.
 
-**Deadline: send your application package by 2026-12-01 23:59 UTC.** Seats are notified on 2026-12-02 at 06:00 UTC, and seated operators confirm by 2026-12-02 18:00 UTC.
+**Deadline: send your application package by 2026-12-01 23:59 UTC.** The seat list has been published; no individual seat confirmations are required. This campaign has no standby seats (S = 0) or waiting list.
 
-**Use exactly the commit shown below, `3ae056d5299393a7ca82dcb9031cd11c8bf9d9c3`**, the current application revision. Packages made at the earlier announced commits 04bb2b0409dd09a59f66242de5620cefa5daf18c, 7037582a54a6e891319e242e6179afb50e0de081 and 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; the package format and the application and preflight checks are unchanged. Since 04bb2b04 the seat notices ask for the one-seat confirmation described below; revisions before 04bb2b04 report a preflight `time` FAIL on hosts where `localhost` also resolves to `::1` even when ntpsec is synchronized. The commit for building the node comes with your seat notification.
+**Historical application instructions:** the application deadline is closed. The instructions below use application revision `3ae056d5299393a7ca82dcb9031cd11c8bf9d9c3`; the node-preparation revision is separately pinned to `d02612c94e19c21b63a959b0c548332ccdb815af`. Packages made at the earlier announced commits 04bb2b0409dd09a59f66242de5620cefa5daf18c, 7037582a54a6e891319e242e6179afb50e0de081 and 2178a4196d1013f22739cc9805c91717aeed4385 stay valid; the package format and the application and preflight checks are unchanged. Generated notices since 04bb2b04 contain an individual confirmation request that is superseded by the published seat list for this campaign; revisions before 04bb2b04 report a preflight `time` FAIL on hosts where `localhost` also resolves to `::1` even when ntpsec is synchronized. The packet supplies the pinned commit for building the node; the published seat list supplies your node name and public pool owner address.
 
 ## Copy and paste
 
@@ -43,7 +43,7 @@ Nobody will ever ask you for a key, a seed, a password or a payment.
 
 If no public IPv4 is on the host's interfaces and you answered `forwarding`,
 prove ingress yourself **after the build**, using another machine with a public
-IPv4 and the same tos-ops preparation commit. Your seat or standby notice gives
+IPv4 and the same tos-ops preparation commit. The operator guide gives
 both commands; see [OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight).
 The coordinator does not send these probes. The listener's complete report must
 show `udp:30001` and `udp:31001` PASS; pass it directly as `bundle --preflight`
@@ -75,16 +75,18 @@ Running `apply` again gives the same file apart from live measurements (free dis
 
 ## After you apply
 
-Seated applicants get a notification with their node name, operator label and pool owner address, and then send one bundle after the build (by 2026-12-03 12:00 UTC) and a final bundle on December 4. The steps are in the [operator guide](OPERATOR.md#the-one-file-submission).
-
-For a validator or standby seat, reply to the coordinator by **2026-12-02 18:00 UTC**
-with the node name from your notice in this exact declaration:
-
-> `I confirm seat <node> and that I operate no other seat in this test`
+Seated applicants use the published seat list for their node name, operator
+label and public pool owner address; no individual confirmation is requested.
+Send one bundle after the build (by 2026-12-03 12:00 UTC, with corrections until
+23:59 UTC) and a final bundle on December 4. The steps are in the
+[operator guide](OPERATOR.md#the-one-file-submission).
 
 One person or organization may hold only one seat under
-[Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
-are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
-already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
+[Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility);
+seats found to share an operator are judged under those terms, and bundle intake
+(`testnet-coordinator.py intake`) refuses a shared operator wallet, pool, ADNL id,
+consensus key or public IPv4.
 
-**Every participating validator is rewarded.** The qualified applicants after the 20 validator seats, up to 40, get a **standby seat**: the same validator node with a public lite server (TCP 30003) and the archive of the whole test, so a standby seat goes only to an applicant whose application package reports **at least 320 GiB free** (it measures your disk; plan for 320 GiB free after the build). An applicant with 160 to 319 GiB stays on the waiting list in order and can still take a vacated validator seat once no standby seat is left; a vacated validator seat goes to the standby seats first, in order. A standby holds no stake until a validator seat does not stake in an election: then the coordinator vacates that seat and promotes the standby seats in order, funding the promoted pool with a seat's stake. A standby qualifies for the same 1,000 TOS reward. See [OPERATOR.md, "Standby seats"](OPERATOR.md#standby-seats).
+There are no standby seats (S = 0) or waiting list for this campaign. The general
+standby mechanism remains in [OPERATOR.md](OPERATOR.md#standby-seats); it is not
+an offer of a standby place in December.
