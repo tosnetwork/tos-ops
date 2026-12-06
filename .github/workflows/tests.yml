@@ -123,4 +123,5 @@ jobs:
         working-directory: tos-ops
         env:
           TOS_ROOT: ${{ github.workspace }}/tos
-        run: "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider testnet/tests local/tests
+        run: |
+          "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider testnet/tests local/tests
