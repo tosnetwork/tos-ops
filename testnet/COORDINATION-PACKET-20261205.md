@@ -1,14 +1,14 @@
 # December 1–4 coordination packet · December 5, 2026 public testnet
 
-> **Owner decision 2026-12-02.** For this campaign every applicant has a seat (20 seats, one by owner exception; no standby seats, no waiting list). The seats are published in [`network/seats-20261205.json`](network/seats-20261205.json) instead of individual notifications, and operators send no seat confirmation. Sections 1.1 step 3 and 4 (the notices and the 18:00 confirmation) do not apply this time; the templates stay for later campaigns. Bundle intake must use the roster that includes seat 20, where seat 20 is recorded as `forwarding` so that intake requires its UDP proof. The seat list and its test landed on `main` after the preparation revision `d02612c9`, so the Dec 4 final ceremony revision must be the profile change committed directly on top of `d02612c9` (section 5, step 3), not a later `main` merge commit: `bundle --final` accepts only `testnet/network/profile.json` and Markdown as changes.
+> **Owner decision 2026-12-02.** For this campaign every applicant has a seat (20 seats, one by owner exception; no standby seats, no waiting list). The seats are published in [`network/seats-20261205.json`](network/seats-20261205.json) instead of individual notifications, and operators send no seat confirmation. Section 1.1 step 3 records this: generated notices are kept privately for audit only, and no individual confirmation is requested. Bundle intake must use the roster that includes seat 20, where seat 20 is recorded as `forwarding` so that intake requires its UDP proof. The seat list and its test landed on `main` after the preparation revision `d02612c9`, so the Dec 4 final ceremony revision must be the profile change committed directly on top of `d02612c9` (section 5, step 3), not a later `main` merge commit: `bundle --final` accepts only `testnet/network/profile.json` and Markdown as changes. That revision is `f7955211db0de4cade9f51a6156233bf4107d48a` (tag `testnet-epoch9`), merged into `main` afterwards only to keep `main` in step with the live network.
 
-The coordinator's template for the packet the [invitation](ANNOUNCEMENT-20261205.md) promises for December 1–4, and the seat notifications sent before it. Copy it outside the repository, fill in every `<...>` field, and send the same packet to every seated operator. The launch time, the schedule and the deadlines below were confirmed by the team on 2026-11-30; the application package and the one-file bundle (owner decisions 69 and 70) moved seat selection to December 2 and replaced the operators' separate December 2–3 reports with one file. The other values follow from the repository and the team's decisions.
+The coordinator's template for the packet the [invitation](ANNOUNCEMENT-20261205.md) promises for December 1–4, and the published seat list. Copy it outside the repository, fill in every `<...>` field, and send the same packet to every seated operator. The launch time, the schedule and the deadlines below were confirmed by the team on 2026-11-30; the application package and the one-file bundle (owner decisions 69 and 70) moved seat selection to December 2 and replaced the operators' separate December 2–3 reports with one file. The other values follow from the repository and the team's decisions.
 
 All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator guide](OPERATOR.md), the [reward terms](VALIDATOR-REWARD-TERMS.md) and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md) on `main` stay authoritative; the packet adds the values that were open until registration closed.
 
 ## 1. Seat selection (coordinator, December 2)
 
-Seats follow the invitation's rule ("How seats are assigned"): hardware first, then application order, then the waiting list; 20 external seats, one per operator (21 validators less the team's one; owner decision 65, 2026-11-30).
+The published seat list replaces individual seat confirmations. Seats follow the invitation's hardware and complete-application order rule, one per operator. This campaign has no standby seats (S = 0), waiting list or replacement queue. E is expected to be 19; confirm it on December 4 from the accepted December 3 23:59 UTC intake. The elected set has N = 1 + E validators; the preparation code's capacity of 20 external validators is not the campaign allocation.
 
 ### 1.1 Application packages (owner decision 70)
 
@@ -32,7 +32,7 @@ Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `
      --fift "$TOS_ROOT/build/crypto/fift"
    ```
 
-   `--tos-commit` and `--ops-commit` are required, each the full 40-character commit: every seat and standby notice names them under "Build exactly these revisions" (APPLY.md promises the build commit with the seat notification). `--ops-commit` is the preparation revision operators install and build with.
+   `--tos-commit` and `--ops-commit` are required full 40-character commits. Their values in this packet are the build authority. The tool still generates notice files, but their individual-confirmation requests are superseded by the published seat list and are not sent for this campaign. `--ops-commit` is the preparation revision operators install and build with.
 
    `<SELECTION_DIR>` (outside the repository; personal data) then holds `applicants.csv` (the `seat-selection.py` input), `seats.json` and `selection.txt` (its result), `roster.json` (node name `ext-NN` for a seat and `sb-NN` for a standby seat, the applicant's operator label, filed `public_ipv4` answer and pool owner address), and `notifications/seat-*.txt`, `standby-*.txt`, `waiting-*.txt` and `not-eligible-*.txt`. Exit status 1 means the recruitment gate failed. Intake uses the roster's filed
    `public_ipv4` answer: a forwarding seat or standby must submit exactly one
@@ -46,13 +46,13 @@ Every applicant sends **one application package** by **2026-12-01 23:59 UTC**: `
    from the filed application packages into a new selection directory with this
    revision and the same ceremony (its existing pool-owner keys are reused),
    and use the resulting roster. Never fill the answer from a submitted bundle.
-3. Send the notifications by **2026-12-02 06:00 UTC**. Seated and standby operators confirm with one line by **2026-12-02 18:00 UTC**. For a waiting-list promotion, rerun `roster` with `--vacate <node>` and `--promote <applicant>` and send the promoted applicant the seat notification with the new owner address.
+3. Use the published seat list and distribute this packet. Do not send individual seat-confirmation requests or treat a missing reply as a vacancy. Preserve generated notices privately for audit, not as campaign instructions; there are no standby or waiting-list promotions this campaign.
 
-### 1.1a Standby seats (owner ruling 2026-12-01)
+### 1.1a General standby mechanism (not used this campaign)
 
-Every participating validator is rewarded. The qualified applicants after the 20 validator seats, in the same order and up to `elections.max_standby` (40), get a **standby seat** if their application states at least 320 GiB free (the archive floor; `intake-apply` reads it from the application). The others, and everyone beyond the cap, form the **overflow list** in the same order; an applicant with 160 to 319 GiB stays eligible for a validator seat. Vacancies before Dec 3 12:00: a vacated validator seat goes to standby #1 (`roster --vacate <node> --promote <standby #1>`; the standby keeps its node, label and pool owner and becomes a seat), and every standby slot a promotion or a vacancy frees is refilled by `roster` from the overflow list, in order, with the first applicant who stated 320 GiB; only when no standby is left does a seat go to the first overflow applicant. A standby seat gets a node name, a label and a pool owner like a seat, sends the same Dec 3 bundle (with `--standby`, which requires a preflight run with `--role validator --role archive` against the 320 GiB archive floor), is checked by the same `intake`, and its pool is registered in `genesis-records.json` and listed in `standby-set.json`. The zero-state set stays the team's. `plan --intake` funds every accepted standby pool (`elections.standby_validators`): at onboarding only the operator funding and the owner's reserve and deployment (the pool holds no principal and its election task stays idle), and, since any standby may be promoted, a seat's principal and second unit each, sent only by `promote` and `second-unit` (CEREMONY "Vacancy and promotion"), plus the margin. The election rule, the disk floor, the retention and the reward are in the profile's `elections.standby_note`, OPERATOR.md "Standby seats" and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8. The standby notice says all of it to the applicant.
+December has S = 0 and no overflow or waiting list. The following describes the general mechanism for a campaign that allocates standbys, not an offer or task for this campaign. In such a campaign, qualified applicants beyond the validator-seat allocation, in the same order and up to `elections.max_standby` (40), get a **standby seat** if their application states at least 320 GiB free (the archive floor; `intake-apply` reads it from the application). The others, and everyone beyond the cap, form the **overflow list** in the same order; an applicant with 160 to 319 GiB stays eligible for a validator seat. For a campaign with a standby queue, vacancies before its published promotion cutoff follow this rule: a vacated validator seat goes to standby #1 (`roster --vacate <node> --promote <standby #1>`; the standby keeps its node, label and pool owner and becomes a seat), and every standby slot a promotion or a vacancy frees is refilled by `roster` from the overflow list, in order, with the first applicant who stated 320 GiB; only when no standby is left does a seat go to the first overflow applicant. A standby seat gets a node name, a label and a pool owner like a seat, sends the same Dec 3 bundle (with `--standby`, which requires a preflight run with `--role validator --role archive` against the 320 GiB archive floor), is checked by the same `intake`, and its pool is registered in `genesis-records.json` and listed in `standby-set.json`. The zero-state set stays the team's. `plan --intake` funds every accepted standby pool (`elections.standby_validators`): at onboarding only the operator funding and the owner's reserve and deployment (the pool holds no principal and its election task stays idle), and, since any standby may be promoted, a seat's principal and second unit each, sent only by `promote` and `second-unit` (CEREMONY "Vacancy and promotion"), plus the margin. The election rule, the disk floor, the retention and the reward are in the profile's `elections.standby_note`, OPERATOR.md "Standby seats" and the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8. The standby notice says all of it to the applicant.
 
-The pool owner address in each seat notification is what lets the operator derive their own staking pool on their host; the owner's key stays in `ceremony/secret/`.
+The public pool owner address in the published seat list lets each seated operator derive their own staking pool on their host; the owner's key stays in `ceremony/secret/`.
 
 ### 1.2 Manual fallback: an applicant table
 
@@ -68,14 +68,14 @@ Applications that arrive as free text in Discord (or the recruitment channel), n
      --out <RESULT.json>
    ```
 
-   The deadline is decision 70's (the last minute is 2026-12-01 23:59 UTC), the same one `intake-apply` uses, and also the script's default. It prints the 20 seats, the waiting list in order, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of sending seat notifications.
-3. Send each applicant one of the notifications in section 4.
+   The deadline is decision 70's (the last minute is 2026-12-01 23:59 UTC), the same one `intake-apply` uses, and also the script's default. It prints the selected seats and any general waiting-list output, the ineligible applicants with every failed item, the recruitment gate (at least five distinct independent external applicants who qualify) and E with its disk floor. Exit status 1 means the gate failed: the campaign does not proceed (invitation, "Pre-launch recruitment threshold"), and the team announces that instead of proceeding with launch.
+3. Use the published seat list and packet for seated operators; do not send individual seat-confirmation requests. Use section 4.3 only for eligibility refusals.
 
 The hardware items are the invitation's recruitment requirement: 6 vCPUs or more; 12 GB RAM or more, at least 11 GiB OS-visible; an SSD/NVMe with at least 160 GiB free; a public IPv4 address or approved UDP forwarding; hardware SHA-256 acceleration; Linux on x86-64 or arm64. The supported OS is Ubuntu 24.04 or 26.04 LTS. An applicant on another Linux keeps the seat and reinstalls before the preflight. Items the invitation did not ask applicants for (disk type, IPv4, SHA-256 acceleration, OS-visible memory) are confirmed by the December 1–4 preflight, and failing it loses the seat. The preflight checks the SHA-256 acceleration itself: its `sha256` line fails a validator host whose CPU flags lack it (not waivable), and its `sha256-backend` line, once the node is built, checks that the built node selects the hardware backend; before the build that line is a WARN, "not yet verifiable, re-run after build".
 
 ## 2. Disk floor for the actual set size
 
-The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) is for N = 21 validators. The packet's floor is set from the registered set, N = 1 + E, the team's one validator and E external ones ([CEREMONY.md](CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
+The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) also covers the expected N = 20: both N = 20 and the preparation capacity N = 21 require 14 signatures. The packet's floor is set from the registered set, N = 1 + E, the team's one validator and E external ones ([CEREMONY.md](CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
 
 Each finality certificate and each masterchain block proof carries k = ceil(2N/3) ML-DSA-44 signatures of 2,420 bytes. The two signature-dependent rates are scaled linearly in k between the measured 4-validator values (k = 3) and the full-set estimate (k = 14):
 
@@ -88,9 +88,9 @@ floor_GiB    = ceil10( size_GB x 1.15 x 10^9 / 2^30 + 20 )
 ```
 
 - 30 h and 54 h are how long consensus data and states, and archive slices, are held (`retention` note).
-- 0.70 GB/h at k = 3 is the measured 0.56–0.62 GB/h of consensus data with 4–5 validators, plus states. 0.25 GB/h is the measured archive rate with 4 validators. 2.8 and 0.45 GB/h are the profile's N = 21 estimates.
+- 0.70 GB/h at k = 3 is the measured 0.56–0.62 GB/h of consensus data with 4–5 validators, plus states. 0.25 GB/h is the measured archive rate with 4 validators. 2.8 and 0.45 GB/h are the profile's 14-signature estimates, also applicable at N = 20.
 - 1.15 is the 15 % headroom for the estimate. 20 GiB is the level at which operators and the load guard stop. `ceil10` rounds up to the next 10 GiB.
-- At N = 21 this reproduces the profile's basis: 84 + 24 + 8 + 12 = 128 GB, 137 GiB with headroom, 157 GiB with the stop level, floor 160 GiB.
+- At N = 20 this reproduces the profile's basis: 84 + 24 + 8 + 12 = 128 GB, 137 GiB with headroom, 157 GiB with the stop level, floor 160 GiB.
 
 | E | N | k | size (GB) | need (GiB) | floor (GiB free) |
 | --- | --- | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ floor_GiB    = ceil10( size_GB x 1.15 x 10^9 / 2^30 + 20 )
 | 12–14 | 13–15 | 9–10 | 94.8–101.5 | 121.5–128.7 | 130 |
 | 15 | 16 | 11 | 108.2 | 135.9 | 140 |
 | 16–17 | 17–18 | 12 | 114.9 | 143.0 | 150 |
-| 18–20 | 19–21 | 13–14 | 121.6–128.3 | 150.2–157.4 | 160 |
+| 18–19 | 19–20 | 13–14 | 121.6–128.3 | 150.2–157.4 | 160 |
 
 `seat-selection.py` prints the floor for its E with the same formula. Seat selection uses the announced 160 GiB whatever E is (team decision, 2026-11-29). The packet floor is what the preflight checks: set `host_requirements.roles.validator.min_disk_free_gib` to it in the profile change of section 5. The CEREMONY.md section 8 measurement in the first 48 h can raise it.
 
@@ -114,7 +114,7 @@ The packet names two tos-ops revisions, because the profile depends on E, and E 
 - The **preparation revision** goes out on Dec 1, with [APPLY.md](APPLY.md) for applicants and sections 3.1 and 3.2 for the seated. Applicants run `apply` from it; operators install it and use it to build, run the preflight, create the operator wallet and make the bundle (which creates `record.json`). Its profile still has the E-dependent values unset (`null`), and its validator disk floor is the full-set 160 GiB.
 - The **final ceremony revision** goes out on Dec 4 at 12:00 with the genesis files (section 3.3). It adds the section 5 profile change. Operators update to it before activation (section 3.5, step 7).
 
-The final ceremony revision differs from the preparation revision only in `testnet/network/profile.json` (and in Markdown, if documentation changed). It sets the E values, the disk floor for N, the AUTH tag and the genesis time. The `tos` commit is the same in both, so the binaries and `tosctl` are not rebuilt. If anything else has to change, the Dec 4 message says exactly which files changed and what operators must do; otherwise nothing else changes.
+The final ceremony revision differs from the preparation revision only in `testnet/network/profile.json` (and in Markdown, if documentation changed). It sets the E values, the disk floor for N, the AUTH tag and the genesis time. The `tos` commit is the same in both, so the binaries and `tosctl` are not rebuilt. Any other changed path is refused by `bundle --final`; describing extra files in a message cannot waive that guard. Build the final revision on the preparation revision, not on current main.
 
 ### 3.1 Network and pinned commits
 
@@ -123,15 +123,22 @@ The final ceremony revision differs from the preparation revision only in `testn
 | Network, epoch | `tos-public-testnet`, campaign epoch `<9>` | The next epoch after epoch 8 |
 | Global id | 2 | `network/profile.json` |
 | AUTH network tag | rule `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=<9>`, value `<SHA-256 of the rule>` | Recompute with `testnet_lib.derive_auth_network_tag`; for epoch 9 it is `99556af086d422bbcdec8d40f0bafee0fe5330ac8858f5ae319c470d4f8c74f3` |
-| `tos` commit | `<40-character commit>` | At or after the v2026.12 release commit `b4d6c8e8a08651ea9132c9a3196316226740d251`, which contains ConfigParam 84 (tos #513), the T16 lock caps (#515), the max factor 1–100 (#511), `wallet send --valid-until` (#521), the static GSL release (#526) and the kqueue fix (#527). Use the release tag unless a later main commit is required. |
-| `tos-ops` preparation revision (Dec 1) | `<40-character commit>` | Current `main` on Dec 1, at or after tos-ops #123 (so it contains #108, #111, #113 and #114) and at or after the one-team-validator change of owner decision 65 (genesis set of 1, 20 external seats, equal stakes). The E-dependent profile values are still `null`. |
-| `tos-ops` final ceremony revision (Dec 4 12:00) | `<40-character commit>`, with the SHA-256 of its `testnet/network/profile.json` | The preparation revision plus the section 5 profile change, merged to `main`. It differs from the preparation revision only in `testnet/network/profile.json` and Markdown. |
-| Release | `v2026.12` or `<later tag>` | arm64 operators: arm64 acceptance of the release is still owed; confirm the arm64 build with the coordinator before preparing the host |
-| Disk floor | Preparation: 160 GiB free (N = 21). Final: `<floor>` GiB free for N = `<1 + E>` | Section 2. The final floor is never above 160 GiB, so a host that passed the preflight on the preparation revision still meets it. |
+| `tos` commit | `dbbe385b5d8db79ad3556521f1ff17571505c22b` | Build node binaries and tosctl from this pinned source commit; do not substitute a moving main or an older release artifact. |
+| `tos-ops` preparation revision | `d02612c94e19c21b63a959b0c548332ccdb815af` | Fixed preparation base: one genesis validator, equal stakes and E-dependent profile values still `null`. |
+| `tos-ops` final ceremony revision (Dec 4 12:00) | `<40-character commit>`, with the SHA-256 of its `testnet/network/profile.json` | The `testnet/dec5-final` branch from the exact preparation revision, plus Markdown corrections and the December 4 profile commit. It differs from the preparation revision only in `testnet/network/profile.json` and Markdown; verify the actual artifact commit, not a PR merge commit with unrelated changes. |
+| Release | Source build of the pinned `tos` commit above | Compare release checksums for the same OS and architecture; confirm the arm64 build with the coordinator before preparing an arm64 host. |
+| Disk floor | Preparation: 160 GiB free (also covers N = 20). Final: `<floor>` GiB free for N = `<1 + E>` | Section 2. The final floor is never above 160 GiB, so a host that passed the preflight on the preparation revision still meets it. |
 | Your node name and operator label | `<node name>`, `<operator label>` | Unique per operator |
 | Coordinator contact | `<handle>` | One named person, plus the official channel for urgent problems |
 
 ### 3.2 Launch time and the first election (T = 2026-12-05 00:00:00 UTC)
+
+For N = 1 + E equal-weight validators, ceil(2N/3) must be online; at N = 20,
+14 online are needed and 7 offline halt the chain. In the 2026-12-03 local PQ
+rehearsal, an 18-minute halt within one term resumed automatically 234 seconds
+after the offline validators returned, with no manual step. A halt spanning an
+election window or term end remains exception X5: a coordinator decision within
+12 hours whether to restart from a new genesis ([CEREMONY.md](CEREMONY.md#liveness-what-keeps-blocks-final)).
 
 T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the profile's 24 h schedule (ConfigParam 15: 86400 / 43200 / 7200 / 21600, initial set 86400 s):
 
@@ -165,25 +172,29 @@ Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoo
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
 | Dec 1 (Tue) | Publish the preparation revision and [APPLY.md](APPLY.md); file every application package as it arrives (`apply-file`, section 1.1). Start the reference builds on both team hosts (section 5, step 5) | By 23:59 (12-02 08:59 JST): send the application package (`testnet-operator.py apply`) |
-| Dec 2 (Wed) | 00:00: `intake-apply` (seats, roster, pool owners, notifications); by 06:00 (15:00 JST): send the notifications, with packet sections 3.1 and 3.2 to the seated; answer questions; check the forwarding applicants' own UDP proof in their bundles; give vacated seats to standby #1 and refill standby slots from the overflow list (section 1.1a) | By 18:00 (12-03 03:00 JST): confirm the seat with one line. Prepare the VPS (OS, disk, firewalls), install the tos-ops bundle at the preparation revision, build, prepare, create the operator wallet; forwarding applicants prove UDP ingress from another public-IPv4 machine |
-| Dec 3 (Thu) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; by 12:00: last promotion; at 23:59: final `intake --register` | By 12:00 (21:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 23:59 (12-04 08:59 JST) |
-| Dec 4 (Fri) | By 06:00: `plan --intake`, profile change (section 5) reviewed and merged, which makes the final ceremony revision; `manifest --intake`, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | Verify the checksums; update to the final ceremony revision (section 3.5, step 7); send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
-| Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets, deploy and fund seat pools with one stake each and standby pools with none; check each operator's onboarding on chain; 2 h before each election closes, `participants` (section 5 step 6): each seat without a stake is vacated and standby #1 promoted (CEREMONY "Vacancy and promotion"); once election 1's result is final, the second units (`second-unit`, every seat pool, by T + 36 h: time-critical, a seat pool without it misses election 2) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
+| Dec 2 (Wed) | `intake-apply` records seats, roster and pool owners; publish the seat list and packet sections 3.1 and 3.2; answer questions; check forwarding applicants' own UDP proof in their bundles. No individual confirmations or standby/waiting-list promotions | Use the published seat list. Prepare the VPS (OS, disk, firewalls), install the preparation revision, build, prepare, create the operator wallet; forwarding applicants prove UDP ingress from another public-IPv4 machine |
+| Dec 3 (Thu) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; at 23:59: final `intake --register`; no promotion queue | By 12:00 (21:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 23:59 (12-04 08:59 JST) |
+| Dec 4 (Fri) | By 06:00: confirm E, run `plan --intake`, and add the reviewed profile commit on the final branch from the preparation revision (section 5); `manifest --intake`, genesis and global config; by 12:00 (21:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | Verify the checksums; update to the final ceremony revision (section 3.5, step 7); send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
+| Dec 5 (Sat) | T = 00:00: genesis; fund operator wallets and seat pools with one stake each; no standby allocations; check each operator's onboarding on chain; 2 h before each election closes, `participants` (section 5 step 6): record absent seats and exceptions, contact the operator, and preserve the pool principal; a missed election does not vacate a seat and `vacate` is not run this campaign; once election 1's result is final, the second units (`second-unit`, every seat pool, by T + 36 h: time-critical, a seat pool without it misses election 2) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
 
-A seat whose operator has not confirmed by Dec 2 18:00, or that has no bundle by Dec 3 12:00, or whose bundle is still not accepted by Dec 3 23:59, is vacated and goes to standby #1 (then #2, in order); the freed standby slot goes to the first overflow applicant who stated 320 GiB free, and only when no standby is left does a seat go to the first overflow applicant (section 1.1a). Promotions stop at Dec 3 12:00; an applicant promoted on Dec 3 sends the bundle by Dec 3 23:59, after which nobody can still build and send one before the manifest. E is the number of bundles `intake` accepts by Dec 3 23:59 (`intake.json`), and it is fixed when the manifest is built; after genesis, a vacated seat cannot be refilled (onboarding requires the pool in `genesis-records.json`).
+No individual seat-confirmation deadline applies: the seat list was published.
+A bundle still not accepted by December 3 23:59 UTC is not counted in E. There
+is no standby or waiting list to refill an absent seat. Confirm E on December 4
+from `intake.json` before building the manifest; after genesis admission still
+requires the pool in `genesis-records.json`.
 
 ### 3.5 Operator steps and deadlines
 
-Before December 5 you contact the coordinator three times, each with one message: the application package (Dec 1), the one-line seat confirmation (Dec 2) and **one bundle** (Dec 3), then the final bundle on Dec 4. Everything else is done on your host.
+Before December 5 you send the application package (Dec 1), **one bundle** (Dec 3), then the final bundle on Dec 4. The published seat list replaces individual seat confirmations. Everything else is done on your host.
 
 | # | Step | Guide | Deadline |
 | --- | --- | --- | --- |
 | 0 | Send the application package (`testnet-operator.py apply`) | [APPLY.md](APPLY.md) | Dec 1 23:59 |
-| 1 | Confirm the seat with one line (`I confirm seat <node> and that I operate no other seat in this test`) and your availability for T and the first election window | Section 4 | Dec 2 18:00 |
+| 1 | Find your node name, operator label and public pool owner address on the published seat list; no individual confirmation reply | Section 4 | Before the bundle |
 | 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Before the bundle |
 | 3 | Install the tos-ops bundle at the preparation revision; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Before the bundle |
 | 4 | Build the pinned `tos` commit and `tosctl`, `install-node.sh prepare`, operator wallet (`init-operator.sh --wallet-only`); keep `/var/lib/tos-build` until the coordinator accepts the bundle | [OPERATOR.md §3–§4](OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Before the bundle |
-| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in your seat notification, builds `record.json` and packs the checksums); send `bundle-<node>.tar` and its sha256 | [OPERATOR.md](OPERATOR.md#the-one-file-submission) | Dec 3 12:00 |
+| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in the published seat list, builds `record.json` and packs the checksums); send `bundle-<node>.tar` and its sha256 | [OPERATOR.md](OPERATOR.md#the-one-file-submission) | Dec 3 12:00 |
 | 6 | Verify the global config checksum from both channels | Section 3.3 | Before activation |
 | 7 | Update the bundle to the final ceremony revision and verify it (below). Do not rebuild. Send `bundle-<node>-final.tar` (`bundle --final`), which repeats these checks | Section 3, below | Dec 4; at the latest before activation (T + 6 h) |
 | 8 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
@@ -229,97 +240,23 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle --final \
 
 `--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](OPERATOR.md#the-one-file-submission)). Send `bundle-<NODE_NAME>-final.tar` and its sha256. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
 
-## 4. Seat notification templates
+## 4. Published seats and applicant replies
 
-Send exactly one to each applicant by **Dec 2 06:00 UTC**, privately, in English. `intake-apply` writes them ready to send (`notifications/`, section 1.1), filled in from `testnet_apply.py` with each applicant's values and the seat's pool owner address; only the coordinator handle is a placeholder unless `--coordinator` is given. The templates below are the manual fallback: replace every `<...>`. Do not include another applicant's name or details.
+### 4.1 Published seat list
 
-### 4.1 Seat confirmed
+The seat list was published instead of sending individual seat confirmations.
+Each seated operator takes the node name, operator label and public pool owner
+address from that list and uses the commits and deadlines in section 3. No
+one-line confirmation is requested and no missing reply vacates a seat.
+One person or organization may operate only one seat under the eligibility
+terms; intake refuses a shared operator wallet, pool, ADNL id, consensus key or
+public IPv4. No other applicant's private application details are published.
 
-```text
-Subject: TOS public testnet (December 5, 2026): your validator seat is confirmed
+### 4.2 No waiting list this campaign
 
-Hello <operator name>,
-
-Thank you for registering. Your application meets the hardware requirement, and
-you have external validator seat <n> of 20 for the TOS public testnet that starts
-on December 5, 2026. Seats were assigned by the published rule: hardware first,
-then the time your complete application reached us (your latest one before the
-deadline, if you sent more than one).
-
-This test checks real decentralization: the team runs one validator with the
-same stake and weight as yours, so the network moves only while two thirds of
-the elected validators are online. If more than a third are offline at once,
-the network halts. If they come back before the term ends it may resume;
-otherwise it is restarted from a new genesis. Please keep your node up
-and tell us before any planned downtime.
-
-One person or organization may hold only one seat under
-VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
-are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
-already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
-
-Please reply by 2026-12-02 18:00 UTC (12-03 03:00 JST) with one line,
-"I confirm seat <node> and that I operate no other seat in this test",
-to confirm that you will take the seat and that you can be
-reachable at genesis, <T in UTC>, and during the first election window,
-<T + 12 h> to <T + 22 h> UTC. If you do not confirm by then, the seat goes to
-the first standby seat in order.
-
-The seat stays yours if your host passes the local preflight during
-December 1-4. Please confirm these items with it:
-<list from the worksheet's "confirm" and notes for this applicant, or "none">
-
-Your node name is <node name>, your operator label is <operator label> and your
-pool owner address is <pool owner address> (public; your staking pool is derived
-on your host from it and your operator wallet). The coordination packet follows
-in this message. It has the pinned tos commit, the tos-ops preparation revision
-to build and prepare with, the disk floor and the full schedule. After the build,
-send ONE file by 2026-12-03 12:00 UTC: bundle-<node name>.tar from
-`testnet-operator.py bundle`. The final ceremony revision follows with the
-genesis files on 2026-12-04 12:00 UTC; then send bundle-<node name>-final.tar
-from `bundle --final`.
-
-Your coordinator is <coordinator handle>. Send every file to them privately by
-Discord direct message. The TOS team never logs in to your VPS, and nobody will ever ask you
-for a key, a seed, a password or a payment.
-
-The reward conditions are in the Validator Reward Terms and the reward acceptance
-rules on the main branch of tosnetwork/tos-ops. A seat does not by itself qualify
-you for the reward.
-```
-
-The generated standby notice requests the same one-seat declaration, using the
-standby node name.
-
-### 4.2 Waiting list (the overflow list)
-
-```text
-Subject: TOS public testnet (December 5, 2026): you are on the waiting list, position <p>
-
-Hello <operator name>,
-
-Thank you for registering. Your application meets the hardware requirement, but
-all 20 external validator seats went to qualified applicants whose complete
-applications reached us earlier, and <every standby seat was taken | a standby
-seat needs at least 320 GiB free and your application stated less>. You are
-number <p> on the waiting list.
-
-How the waiting list works: a vacated validator seat goes first to the standby
-seats, in order. A standby seat freed that way, or vacated, goes to the first
-applicant on the list whose application stated at least 320 GiB free; once no
-standby seat is left, a vacated validator seat goes to the first applicant on
-the list, then the next, in application order. Seats can be
-offered until 2026-12-03 12:00 UTC (21:00 JST). If we offer you one, you will have
-<12> hours to accept it, and you then follow the same steps and deadlines as the
-other seated operators, with less time: please keep your VPS available until
-then. If no seat is offered to you by that time, you will not take part in this
-test, and you are not part of its milestone or reward.
-
-You may withdraw from the list at any time by telling us. After genesis you can
-still run an observer node; ask your coordinator, <coordinator handle>.
-
-Nobody will ever ask you for a key, a seed, a password or a payment.
-```
+S = 0: no standby or waiting-list notice is sent, and no replacement is promised.
+The general standby procedure is retained in section 1.1a, CEREMONY and OPERATOR
+for campaigns that explicitly allocate standbys. It is not a December task.
 
 ### 4.3 Not eligible
 
@@ -333,7 +270,7 @@ requirement published in the invitation, and the details in your application
 (your latest complete one before the deadline) do not meet it:
 
 <one line per failed item from the worksheet, for example:
- - 6 vCPUs; the requirement is 8 or more
+ - 4 vCPUs; the requirement is 6 or more
  - 150 GiB free disk; the requirement is an SSD/NVMe with at least 160 GiB free>
 
 The requirement is: 6 vCPUs or more; 12 GB RAM or more (at least 11 GiB visible
@@ -352,6 +289,15 @@ Nobody will ever ask you for a key, a seed, a password or a payment.
 ```
 
 For an applicant who was not eligible because they are not independent, or because the registration duplicates another, send the same template with that item only ("one operator holds at most one seat"; "the team's own members and contractors cannot take part"). For a late application, the item is "received after 2026-12-01 23:59 UTC".
+
+### 4.4 One-seat declaration (later campaigns only)
+
+Not used for December 5: the published seat list replaced it (section 4.1). For
+a later campaign that sends individual seat or standby notices, the notices
+`intake-apply` generates from `testnet_apply.py` ask each seated operator to
+reply with exactly this line, using the node name from their notice:
+
+> `I confirm seat <node> and that I operate no other seat in this test`
 
 ## 5. After the seats are fixed (coordinator)
 
@@ -373,15 +319,32 @@ These follow [CEREMONY.md](CEREMONY.md), "Stake, weight and funding" and section
      --write <PLANNED-PROFILE.json>
    ```
 
-   (`--external-validators <E> --standby-validators <S>` instead of `--intake` is the manual fallback.) It refuses when no plan exists, for E above 20 and for S above `elections.max_standby` (40). Copy the four `set_in_profile` values into `network/profile.json`: `elections.external_validators`, `elections.standby_validators`, `elections.bootstrap_wallet_tos` and `genesis.total_supply_tos` (at E = 20, S = 0: 20, 0, 420,841 and 421,841; at E = 5, S = 0: 5, 0, 120,241 and 121,241; at E = 20, S = 40: 20, 40, 1,222,282 and 1,223,282). The plan also simulates the standby rule: with every pool staking, no standby is elected while the 21 places are full; with one seat absent, the earliest standby is elected and every weight is equal. Every pool, the team's included, stakes one unit; the plan's `liveness` gives the stall threshold to announce (at E = 20: 14 of 21 validators must be online, 8 offline at once halt the network).
+   (`--external-validators <E> --standby-validators 0` is the manual fallback.)
+   Copy the four `set_in_profile` values into `network/profile.json`:
+   `elections.external_validators`, `elections.standby_validators`,
+   `elections.bootstrap_wallet_tos` and `genesis.total_supply_tos`. S = 0 for this
+   campaign. At the expected E = 19, the planner returns 19, 0, 400,801 and
+   401,801; confirm E on December 4 and use the actual planner output, not this
+   provisional example. The `liveness` result gives the required online count:
+   ceil(2N/3) for N = 1 + E; at N = 20, 14 online are needed and 7 offline halt.
+
 2. In the same profile change:
    - `host_requirements.roles.validator.min_disk_free_gib`: the floor from section 2, and the matching sentence in the `host_requirements` note;
    - `genesis.auth_network_tag`: `campaign_epoch`, `rule` and `value` for the new epoch (section 3.1), and the note;
    - `genesis.source_date_epoch`: T, and `status` and `status_note` for the new epoch.
-3. Review and merge the profile change. Its merge commit on `main` is the final ceremony revision. Before sending it, check that `git diff --name-only <PREPARATION_REVISION> <FINAL_CEREMONY_REVISION>` (the whole repository) lists only `testnet/network/profile.json` and Markdown, and record the SHA-256 of its `testnet/network/profile.json` for section 3.3. If `main` gained other changes since the preparation revision, do not send that merge commit. Either commit the profile change directly on top of the preparation revision, push that commit and send it, or list the extra files in the Dec 4 message with what operators must do about them.
-4. Pools (the team validator's with `testnet-elections.py pool`; the accepted external ones are already recorded by `intake --register`), manifest (the team validator's record as the only positional record, the genesis set of 1; `--intake <INTAKE_DIR>/intake.json` for the accepted seat and standby records, or `--external` and `--standby` once per record as the manual fallback; it also writes `standby-set.json`), genesis with `TOS_AUTH_NETWORK_TAG` set, global config, then publish (section 3.3). On Dec 5 onboard the team pool with `testnet-elections.py onboard --host --ssh-key` like any team host; it stakes one unit with max factor 3.0, the same as every external pool. Standby pools are onboarded like external ones (`onboard --no-host`); `testnet-elections.py` reads `standby-set.json`, funds them with the standby amounts and hands the operator `testnet-operator.py onboard ... --standby`, and `second-unit` sends the standby second unit. From term 1, run `testnet-coordinator.py standby-probe --targets <STANDBY-TARGETS.json> --global-config <global-config.json> --lite-client <RELEASE>/lite-client --out <standby-samples.jsonl>` at every sample time (00/04/08/12/16/20 UTC), with each standby's node name, public IPv4:30003 and the lite server key from its onboarding summary; it is read-only and is the standby availability measurement of the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8. `participants` treats standby pools as registered and flags a standby pool that stakes above the standby amount.
-5. The team runs two hosts, each with a disk of at least 200 GB that passes the packet floor without a waiver, both on the pinned release:
-   - **Team validator** (O1): the genesis set. `install-node.sh prepare --role validator`, a record and a pool like every validator, activated with `--genesis-ceremony`.
-   - **Team full node** (O2): does not validate, registers no record and no pool. `install-node.sh prepare --role fullnode` and `activate --role fullnode` with the same global config; its operator JSON-RPC on loopback 8081 is the second team node that `signer-tally.py collect` and `check-handover.py` read through an SSH tunnel (they refuse fewer than two agreeing team nodes), beside the team validator's. Bring it up and synchronized before the first sample (term 1, T + 24 h).
+3. Review the profile change and commit it on `testnet/dec5-final`, descended
+   directly from preparation revision `d02612c94e19c21b63a959b0c548332ccdb815af`.
+   Do not merge current main into that branch. The December 4 profile commit is
+   the artifact revision; before sending it, check the whole-repository
+   `git diff --name-only <PREPARATION_REVISION> <FINAL_CEREMONY_REVISION>` lists
+   only `testnet/network/profile.json` and Markdown, and record the profile's
+   SHA-256. A PR merge commit on main is not automatically the artifact pin.
+   Extra script, test, unit or other changes are refused by `bundle --final`;
+   never instruct operators to override this refusal.
+
+4. Pools (the team validator's with `testnet-elections.py pool`; the accepted external ones are already recorded by `intake --register`), manifest (the team validator's record as the only positional record, the genesis set of 1; `--intake <INTAKE_DIR>/intake.json` for the accepted seat and standby records, or `--external` and `--standby` once per record as the manual fallback; it also writes `standby-set.json`), genesis with `TOS_AUTH_NETWORK_TAG` set, global config, then publish (section 3.3). On Dec 5 onboard the team pool with `testnet-elections.py onboard --host --ssh-key` like any team host; it stakes one unit with max factor 3.0, the same as every external pool. With S = 0, keep `standby-set.json` empty; no standby onboarding, standby second-unit funding or standby availability probe is scheduled. General standby operation remains in section 1.1a and CEREMONY.
+5. The team validator and non-signing full node/RPC run on separate team hosts, both on the pinned release and meeting their disk floors:
+   - **Team validator** (O1): the one-validator genesis set, on a dedicated host with about 412 GiB free; no disk waiver is needed. `install-node.sh prepare --role validator`, a record and a pool like every validator, activated with `--genesis-ceremony`.
+   - **Non-signing team full node/RPC**: does not validate, registers no record and no pool. `install-node.sh prepare --role fullnode` and `activate --role fullnode` with the same global config; its operator JSON-RPC on loopback 8081 is the second team node that `signer-tally.py collect` and `check-handover.py` read through an SSH tunnel (they refuse fewer than two agreeing team nodes), beside the team validator's. Bring it up and synchronized before the first sample (term 1, T + 24 h).
    - **Reference builds** (Dec 1–2): both team hosts run Ubuntu 24.04 and build the pinned `tos` commit with `build-node-binaries.sh` and `build-tosctl.sh` exactly as operators do (OPERATOR.md §3; `--role fullnode` builds the same five binaries as `--role validator`). The two `SHA256SUMS` must agree with each other; the full node's is the reference that operators' 24.04 checksums are compared with on Dec 3. A 26.04 reference needs a 26.04 build host; until one exists, 26.04 operators' checksums are compared with each other and recorded as such.
-6. **Staged funding and the seat registry (owner decision 68).** Onboarding funds each pool with one stake (`pool_tos`, 10,008 TOS); the second unit (10,002) goes out only after election 1's result is final: `testnet-elections.py second-unit --name <name>` for every onboarded pool, team and external, between T + 22 h and T + 36 h (CEREMONY.md §8.1, step 6). Before every election closes, run `testnet-elections.py participants`: it lists the open election's participants and flags any pool that is not a registered seat (`genesis-records.json`: the team pool and the seated external pools); exit 1 means a flag. A flag cannot be blocked on chain; announce it in the official channel and record it. **The test assumes fewer than 7 of the 20 owners collude; with staged funding, election 1 cannot be captured by funding alone.**
+6. **Staged funding and the seat registry (owner decision 68).** Onboarding funds each pool with one stake (`pool_tos`, 10,008 TOS); the second unit (10,002) goes out only after election 1's result is final: `testnet-elections.py second-unit --name <name>` for every onboarded pool, team and external, between T + 22 h and T + 36 h (CEREMONY.md §8.1, step 6). Before every election closes, run `testnet-elections.py participants`: it lists the open election's participants and flags any pool that is not a registered seat (`genesis-records.json`: the team pool and the seated external pools); exit 1 means a flag. A flag cannot be blocked on chain; announce it in the official channel and record it. For December (S = 0), a "seat without stake" alert prompts contact with the operator, never `vacate`: the pool keeps its principal and the operator stakes again in the next election. Missed samples count under the normal availability rule, subject to existing exceptions; a missed election does not automatically trigger pro-rata payment. Voluntary withdrawal under reward terms section 8 is unchanged. **The test assumes fewer than 7 external owners collude; with staged funding, election 1 cannot be captured by funding alone.**

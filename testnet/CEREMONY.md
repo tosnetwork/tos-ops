@@ -9,17 +9,22 @@ The December 5, 2026 network has two kinds of registered validator:
 - **The genesis set** (`genesis.validators` = 1): the team's one validator
   host (O1). It is the zero state's validator set (ConfigParam 34) and
   validates alone until the first election's set takes office at T + 24 h.
-  The team's second host (O2) is a non-validating full node with RPC: the
+  A separate team host runs the non-signing full node and RPC: the
   second team node that `signer-tally.py` and `check-handover.py` read (they
   need two agreeing team nodes), and the reference build host for the Dec 3
   checksum comparison. It registers no record and no pool.
 - **External validators** (E of them, at most `elections.max_external_validators`
-  = 20, the 21-validator limit less the team's one): operators who register a
+  = 20, the protocol capacity rather than the campaign allocation): operators who register a
   record and a pool before genesis (application packages close on December 1, 23:59 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
   ([Onboarding an operator-run host](#81-onboarding-a-genesis-validator-for-elections)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
+
+**December campaign allocation:** no standby seats (`S = 0`) and no waiting list.
+The published seat list replaces individual seat confirmations. E is expected to
+be 19 external validators; confirm E on December 4 from the final December 3
+23:59 UTC intake before setting the profile. N = 1 + E includes the team validator.
 
 `manifest` writes both: `genesis-set.json` (the zero state's set) and
 `genesis-records.json` (every registered record, the genesis set first).
@@ -41,12 +46,9 @@ alone only at E = 0, and from E = 2 the external validators finalize without
 the team; that is what this test is for, and the plan reports it instead of
 refusing it.
 
-**Liveness and the stall risk.** The elected set stalls once more than a third
-of its weight is offline at once. If the offline validators come back before
-the term ends, it may resume; otherwise it cannot elect a new set, and recovery
-is a restart from a new genesis (exception X5 of the reward acceptance rules).
-The rehearsal before launch confirms which, and this text will be updated. With 21 validators (E = 20), 14 must be online and 7 may be offline; an
-eighth stops the chain.
+**Liveness and the stall risk.** For N = 1 + E equal-weight validators,
+ceil(2N/3) must be online. At N = 20, 14 must be online and 7 offline halt the chain.
+In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis.
 
 E is known only when registration closes, so the profile ships with
 `elections.external_validators`, `elections.bootstrap_wallet_tos` and
@@ -69,7 +71,7 @@ section 8:
 - add the load-window allowance, the base, 15 % headroom and the 20 GiB stop
   level.
 
-The 160 GiB default is the value for N = 21. Never set the floor below what this
+The 160 GiB default also covers N = 20 (14 signatures per certificate). Never set the floor below what this
 arithmetic gives, and publish the final floor in the December 1–4 packet. The
 invitation tells participants that the packet's floor is the binding one.
 
@@ -100,7 +102,7 @@ rounded up.
 | 2 | 3 | 60,121 | 33.3 % | 2 | 1 | 1 / 2 |
 | 5 | 6 | 120,241 | 16.7 % | 4 | 2 | 3 / 4 |
 | 10 | 11 | 220,441 | 9.1 % | 8 | 3 | 7 / 8 |
-| 20 | 21 | 420,841 | 4.8 % | 14 | 7 | 13 / 14 |
+| 19 (expected; confirm Dec 4) | 20 | 400,801 | 5.0 % | 14 | 6 | 13 / 14 |
 
 Every stake order carries tosctl's default max factor 3.0 (`elections.max_factor`
 for the team pool, `elections.external_max_factor` for external pools), and the
@@ -115,12 +117,12 @@ of its configuration for `elections.max_factor` before any value moves.
 **One seat per pool, whatever it stakes.** The Elector caps every stake at
 ConfigParam 17's `max_stake` before it chooses the set, and then maximizes k x
 the k-th stake. With the template's 10,000,000 TOS cap, owners pooling their
-principal (20,010 TOS each) into one pool would be elected alone once 8 of 20
-did so. `max_stake` is therefore **10,003 TOS**, the smallest whole TOS above
+principal (20,010 TOS each) into one pool can make that pool the only elected
+validator; the exact threshold depends on the registered population. `max_stake` is therefore **10,003 TOS**, the smallest whole TOS above
 one credited unit (10,002.1788215): every pool counts at most one unit and takes
-exactly one equal seat, so even all 20 owners pooling cannot exclude the team.
-A cartel is bounded by its seat count: with 21 validators, 8 can halt the
-network (the stall above), but finalizing needs 14. `election_plan` refuses any
+exactly one equal seat, so even all external owners pooling cannot exclude the team.
+A cartel is bounded by its seat count: halting needs more than N/3 seats and
+finalizing needs ceil(2N/3); at N = 20, those counts are 7 and 14. `election_plan` refuses any
 other `max_stake_tos`.
 
 **Staged funding and the decentralization assumption (owner decision 68).** On
@@ -130,15 +132,16 @@ stake (`pool_tos`, 10,008 TOS: a unit and the pool's headroom); the second unit
 (`second_unit_tos`, 10,002), which every pool needs from election 2 on, is sent
 only after election 1's result is final (`testnet-elections.py second-unit`,
 section 8.1). With both units up front, 7 colluding owners could each field a
-second pool in election 1 and hold 14 of 21 seats, enough to finalize alone.
-**The test assumes fewer than 7 of the 20 owners collude; with staged funding,
+second pool in election 1 and hold 14 seats, enough to finalize at N = 20.
+**The test assumes fewer than 7 external owners collude; with staged funding,
 election 1 cannot be captured by funding alone.** Every election is also
 checked against the seat registry before it closes (`participants`, under
 Liveness below). The bootstrap wallet still holds both units for every pool, so
 its total is unchanged; it makes one more transfer per pool.
 
 The election limits are genesis values (`genesis.validator_num`,
-`genesis.stake_limits`): ConfigParam 16 is 21 / 21 / 1 (an election the team's
+`genesis.stake_limits`): the preparation ConfigParam 16 cap is 21 / 21 / 1
+(a capacity limit, not the final campaign set size; an election the team's
 one pool alone stands in concludes), and ConfigParam 17 is 10,000 / **10,003** /
 **10,000** / **1**. The template's `min_total_stake` of 40,000 TOS would
 postpone a team-only election, whose one unit stake is 10,002.1788215 TOS in
@@ -162,7 +165,7 @@ For host tasks and failure handling, use [OPERATOR.md](OPERATOR.md). Follow the
 standing testnet fee authority and other live-operation approval boundaries in
 [AGENTS.md](../AGENTS.md); delegated operational fee top-ups need no per-payment approval.
 Commands here are templates, not permission to execute. The reference tos build
-is `85c679c3454f306eb867e25b1960ae3d757bd3dd`; pin the approved ceremony commit.
+is `dbbe385b5d8db79ad3556521f1ff17571505c22b` for December 5; use that pinned commit.
 
 Paths below assume `testnet/` is installed at `/opt/tos-testnet` (root-owned,
 world-readable) and release binaries in `/usr/local/bin`.
@@ -179,23 +182,14 @@ world-readable) and release binaries in `/usr/local/bin`.
   they stop with `ModuleNotFoundError`; operators never run them. Operator
   commands (`testnet-operator.py apply` and `bundle`, `preflight.py`,
   `check-clock.py`) need only the system `python3`.
-- **The team's validator host (O1) runs under a recorded disk waiver.** Owner
-  ruling 2026-12-01: O1 has about 77 GiB free, below the 160 GiB validator
-  floor, and starts the test on it. Record the waiver in the team inventory
-  (`"waive": {"disk": "owner 2026-12-01: team validator, 77 GiB free; expand on
-  the 48 h growth measurement"}`), or pass `--waive "disk=<the same reason>"` to
-  `preflight.py --local` on O1: the disk check then reports WAIVED with the
-  measured value, and nothing else in the ceremony path judges O1's disk (O1 is
-  the genesis set and never goes through `bundle` or `intake`, whose disk check
-  applies to external validators only). O1 is the whole genesis set, so a full
-  disk on it before the first elected set takes office halts the chain: the
-  first 48 h growth measurement ([Disk: measure in the first 48 h](#disk-measure-in-the-first-48-h))
-  is the trigger to expand it (owner action: budget). O2 is the team's full
-  node (`install-node.sh prepare --role fullnode`, with the RPC loopback): the
-  second team node that `signer-tally.py` and `check-handover.py` need, so a
-  full disk there leaves uptime samples PENDING; it keeps the full node's
-  160 GiB floor with no waiver. Both build the pinned release on Dec 1–2 as the reference for the
-  Dec 3 checksum comparison. External validators get no disk waiver.
+- **The team validator (O1) uses a dedicated host with about 412 GiB free**
+  and needs no disk waiver. It is the whole genesis set until the first election,
+  so its disk and liveness remain launch-critical. A separate team host runs the
+  non-signing full node and RPC, the second source for `signer-tally.py` and
+  `check-handover.py`; keep it synchronized and above its disk floor. Both roles
+  use the pinned release and provide reference builds for checksum comparison.
+  Measure both hosts' growth in the first 48 hours (section 8); no O1 waiver
+  or waiver-specific expansion procedure applies.
 
 - Decision D03: the global id is 2, confirmed 2026-10-12 (`network/profile.json`,
   status `CONFIRMED`; `genesis` refuses any other status). Freeze the genesis
@@ -228,7 +222,7 @@ world-readable) and release binaries in `/usr/local/bin`.
 The operator-run onboarding and the first elections of the earlier two-team
 configuration were rehearsed on 2026-11-24 with tos-ops 5268121 and tosctl 6be232ff8, at E = 2 on
 four isolated hosts of one machine with a shortened election schedule: genesis
-with the two-validator set, `onboard --no-host` and
+with the earlier two-team-validator genesis, `onboard --no-host` and
 `testnet-operator.py onboard` for both external pools, team pools staking
 15,002 TOS with max factor 10.0 and external pools 10,002 TOS with 3.0, two
 elections electing all four pools, and stake recovery. Every item passed. The
@@ -236,10 +230,8 @@ measured team share was 59.99826 %, which the Elector simulation reproduces
 exactly (`test_the_simulation_reproduces_the_rehearsed_weights`); the one
 defect found, a `-1:` address given as a separate argument, is fixed in
 8257324. The record is the memo's `public-testnet/DEC5-REHEARSAL-20261124.md`.
-That rehearsal used the earlier two-team model; the one-team configuration of
-decision 65 (one genesis validator, equal stakes, ConfigParam 17 max factor 1,
-`min_validators` 1) is to be rehearsed again before the ceremony, including a
-stall with more than a third of the elected set offline.
+That rehearsal used the earlier two-team model and is historical evidence,
+not the December genesis set. In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis.
 
 ## 0.4 Every host: set the clock first
 
@@ -425,8 +417,8 @@ file or log as an intermediate backup.
 and 70) take a shorter path with the same derivation: the coordinator creates
 every seat's pool owner before any operator wallet exists
 (`testnet-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
-step's `ensure_pool_owner`), and the seat notification carries the owner
-address (for December 5, 2026: the published seat list,
+step's `ensure_pool_owner`), and the published seat list carries the public owner
+address (for December 5, 2026:
 [`network/seats-20261205.json`](network/seats-20261205.json), owner decision
 2026-12-02). The operator derives the pool on the host (`testnet-operator.py
 bundle`, from the profile's `elections.pool_code_hash`, the owner and the
@@ -437,7 +429,18 @@ refuses a mismatch. The coordination packet (section 5, step 0) has the intake
 and reply loop. The steps below remain the path for the team's validator and
 the manual fallback.
 
-**Standby seats** (owner ruling 2026-12-01) take the same path: a standby
+**General standby mechanism (not used in December: S = 0, no waiting list).**
+Keep an empty `standby-set.json`; do not create standby pools, fund standby
+allocations or plan a replacement from a nonexistent queue. The following
+procedures remain available for campaigns that explicitly allocate standbys.
+In December, a missed election does not vacate the seat: do not run `vacate`.
+Keep the principal in the pool and help the operator stake in the next election.
+Missed samples count under the normal availability rule, subject to the existing
+exceptions; there is no automatic pro-rata reward reduction. The monitor's
+"seat without stake" alert remains a prompt to contact the operator, not an
+instruction to reclaim principal or change the pool's validator role.
+
+**Standby seats** in such a campaign take the same path: a standby
 seat's pool owner comes from the same `roster` step, its pool from the same
 derivation, and `intake --register` records it. The manifest registers standby
 records in `genesis-records.json` beside the seats' and lists them in
@@ -977,14 +980,10 @@ reports, under `liveness`, how many external validators must be online:
 - **Before the first elected set (T to T + 24 h)** the set is the team's one
   validator: it must be up.
 - **Every elected validator weighs the same**, so the chain needs two thirds of
-  the elected validators online, whoever they are. At E = 20 (21 validators)
-  that is 14: with the team's validator up, 13 of the 20 external validators;
-  with it down, 14. An eighth validator offline at once stops the chain.
-- **A stall from too much offline weight** may resume if the offline
-  validators come back before the term ends; otherwise the set cannot elect a
-  new one, and recovery is a restart from a new genesis (exception X5 of the
-  reward acceptance rules). The rehearsal before launch confirms which, and
-  this text will be updated. This is what the decentralization test measures.
+  the elected validators online, whoever they are: ceil(2N/3), for N = 1 + E.
+  At N = 20 that is 14: with the team validator up, 13 external validators;
+  with it down, 14. Seven offline at once halt this set.
+- **Measured halt and recovery:** In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis.
 - **The first election elects every external that staked**, synchronized or
   not: a pool whose node is not in sync stands with its weight and does not
   sign, and counts as offline in the numbers above until it is.
@@ -1069,10 +1068,7 @@ announcement's [stall section](ANNOUNCEMENT-20261205.md#if-elections-or-block-pr
 operators keep their nodes and election services running and report free disk,
 and the coordinator announces whether the network continues, restarts from a new
 genesis or ends: within 12 hours of a halt, or of an election close with no
-ConfigParam 36 (above). After a halt from too much offline weight, bring the
-offline validators back before the term ends, since the chain may resume; if it
-has not resumed by then, announce the restart from a new genesis (exception X5).
-The rehearsal before launch confirms which, and this text will be updated.
+ConfigParam 36 (above). Bring offline validators back promptly. In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis.
 
 ### Schedule: 24 h terms
 
@@ -1144,11 +1140,11 @@ key blocks at each close and each term start and the GC point following them.
 ### Disk: measure in the first 48 h
 
 The validator floor is 160 GiB free (`host_requirements`), on a recommended
-250 GB SSD or NVMe (200 GB at least). It is an estimate for a full 21-validator
+250 GB SSD or NVMe (200 GB at least). It is an estimate for a 20-validator
 set at its worst point (`network/profile.json` `retention` and
 `host_requirements`):
 
-| Part | Held | Rate at N = 21 | Size |
+| Part | Held | Rate at N = 20 | Size |
 |---|---|---|---|
 | consensus data and states (GC point: `state_ttl` + serializer) | 30 h | 2.8 GB/h | 84 GB |
 | archive (GC point's time minus `archive_ttl`) | 54 h | 0.45 GB/h | 24 GB |
@@ -1160,7 +1156,7 @@ set at its worst point (`network/profile.json` `retention` and
 The rates scale the measured 4-validator ones (0.56-0.62 GB/h of consensus
 data, about 0.25 GB/h of archive) by the signatures they carry: a certificate
 or a masterchain block proof holds ceil(2N/3) ML-DSA-44 signatures of 2,420
-bytes, 14 at N = 21 against 3 at N = 4. **In the first 48 h of the test, with
+bytes, 14 at N = 20 against 3 at N = 4. **In the first 48 h of the test, with
 the elected set, measure each team host's growth by part**: `consensus/`,
 `archive/` and the states (`celldb/`) separately, `du -s` of each under
 `/var/lib/tos/validator` every hour across at least one key block and one
@@ -1169,21 +1165,16 @@ the operators for `df -h /var/lib/tos` at the same UTC times. If any part grows
 faster than its rate above, raise the floor and tell the operators before free
 space falls under 20 GiB anywhere.
 
-**The team validator host (O1) and its disk waiver.** O1 starts with about
-77 GiB free under a recorded disk waiver (section 0). The same 48 h
-measurement is the trigger to expand it: from O1's measured growth per hour
-(the three parts together, `check-host-disk.py` `free_bytes` every hour),
-project its free space to the end of the test, the worst point being after a
-4 h load window and before a GC point passes a key block. If the projection
-falls below 20 GiB free at any point, or the measured rate is above the table's
-2.8 + 0.45 GB/h, the owner expands O1's disk before free space reaches 40 GiB
-(`check-host-disk.py --min-free-gib 40` exits 1 from then on); record the
-projection and the decision in the run log either way.
+**Team-host disk checks.** The dedicated team validator (O1) has about
+412 GiB free and needs no waiver. Record growth and projected headroom for it
+and for the separate non-signing full node/RPC host. The same floor, 48-hour
+measurement and 20 GiB stop level apply; do not rely on a waiver or defer
+capacity planning because O1 currently has more space.
 
 ### 8.1 Onboarding a genesis validator for elections
 
 Onboarding has two forms, chosen by who runs the host. Both move value through
-the same journaled operations and read the chain on **two** validators: the
+the same journaled operations and read the chain on **two** team nodes: the
 coordinator's own or team-operated nodes, through their loopback JSON-RPC
 (`ssh -L 18081:127.0.0.1:8081 root@<team validator>` and another on 28081 to
 the team's full node). A tunnel is never opened to an external operator's host.
@@ -1355,7 +1346,7 @@ history on both validators. It refuses when:
 - any transaction sent value away and no settled or failed operation explains
   it;
 - another operation of that wallet is still open;
-- the two validators do not agree;
+- the two team nodes do not agree;
 - the history cannot be read completely.
 
 An operation settles only from the chain, matched by hashes: the wallet's
@@ -1758,7 +1749,7 @@ contract's absent-value hash (zero) as its precondition, so two first installati
 cannot overwrite each other. Proposing a value that is already registered (same
 value and precondition, so the same proposal hash) resumes it.
 
-`adopted --also-rpc URL` (repeatable) checks more nodes than the two validators;
+`adopted --also-rpc URL` (repeatable) checks more nodes than the two team nodes;
 use it to show the value on every validator.
 
 ### 8.3 Test USDC through the token bridge (USDC settlement T5)
@@ -1944,7 +1935,7 @@ message, use the supported recovery path rather than editing the journal:
 python3 $S/testnet-elections.py record --ceremony ./ceremony \
   --rpc <VALIDATOR_1_RPC> --confirm-rpc <VALIDATOR_2_RPC> \
   --id <OPERATION_ID> --abandoned --dry-run
-# Review the two-validator evidence, then repeat without --dry-run.
+# Review the two-node evidence, then repeat without --dry-run.
 ```
 
 This applies only to unsigned planned `fund` operations (bootstrap wallet) and
@@ -1980,7 +1971,7 @@ applied". Every read made by the operations and by `load` (refill and top-up
 preflight, balances, seqnos) waits for that node, backing off from 0.5 s up to
 4 s, for at most 30 s; it then fails with the node's answer and the same safety
 stop as before. No other error is retried, `sendBoc` is never repeated, and the
-two validators' answers must still agree.
+two team nodes' answers must still agree.
 
 ### Destination settlement on busy accounts
 
@@ -2052,7 +2043,7 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
 - **The tos genesis manifest packer takes four records.** tos
   `scripts/prepare-pq-genesis-manifest.py` refuses any other count. The
   coordinator runs it and compares its bytes only for a four-record genesis
-  set; the two-record December 5 set is packed by `testnet_lib.pack_manifest`
+  set; the one-record December 5 genesis is packed by `testnet_lib.pack_manifest`
   alone, and the cross-check is the zero state's validator set, which `genesis`
   reads back and compares with `genesis-set.json`.
 - **External node heads are not independently public for ordinary seats.**
@@ -2067,7 +2058,7 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
   defaults to `[7200]`. It is pinned evidence and is left as it is; a December
   run passes `"term_lengths": [86400]` in its configuration.
 - **`scripts/check-validator-keys.py` is the epoch-6 gate.** It pins epoch 6's
-  zero state and checks for four signers; it does not apply to a two-validator
-  genesis set and has not been generalized. Use `check-testnet.py
+  zero state and checks for four signers; it does not apply to the one-validator
+  December genesis set and has not been generalized. Use `check-testnet.py
   --genesis-set ceremony/genesis-set.json` and, after the first election,
   `--elected-set`.
