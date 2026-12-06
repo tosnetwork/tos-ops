@@ -768,6 +768,40 @@ both validators; recovery and maintenance have their own body/value limits. See
 transfers still require human reconciliation. Never automatically baseline or
 assume every small transfer to the pool is the election task's.
 
+### Operating-system updates
+
+On Ubuntu 24.04, `needrestart` restarts the services that use an updated
+library right after the package update, also when `unattended-upgrades`
+installs a security update (by default daily between 06:00 and 07:00 host
+time). A restart of the node is maintenance the coordinator must know about
+first (§9, "Ask before a restart"; [reward terms](REWARD-ACCEPTANCE-20261205.md)
+R7), and hosts on the same time zone update in the same hour. `install-node.sh
+prepare` and `binaries` therefore install
+`/etc/needrestart/conf.d/50-tos-jobs.conf`, which defers every `tos-` system
+service, including transient `tos-` jobs: needrestart lists it as deferred and
+leaves it running on the old library. Keep security updates on. The override
+does not cover user services (`systemctl --user`): needrestart groups those
+under the user's session and reports them as `NEEDRESTART-SESS`, not by unit
+name.
+
+A host prepared before this file existed installs it once:
+
+```bash
+printf '%s\n' '$nrconf{override_rc}{qr(^tos-)} = 0;' \
+  | sudo tee /etc/needrestart/conf.d/50-tos-jobs.conf
+```
+
+In the daily check, list the TOS system services still running an old library
+(user services do not appear here):
+
+```bash
+sudo needrestart -r l -b | grep '^NEEDRESTART-SVC: tos-'
+```
+
+Any line means a restart is pending. Agree a window with the coordinator, then
+restart one host at a time (elections task after the node, as in §8) and run
+the checks above.
+
 ## 8. Upgrade, rollback and key rotation
 
 **Prerequisites:** owner-approved revision/window, healthy quorum, no pending
@@ -787,7 +821,11 @@ sudo systemctl start tos-testnet-elections
 
 `binaries` and `prepare` refuse, before they write anything, if **any** node or
 rpc service on the host is active (validator, full node, DHT, wallet index, public RPC);
-include co-hosted DHT/full-node maintenance in the approved plan. Do not proceed
+include co-hosted DHT/full-node maintenance in the approved plan. Both also
+(re)install the needrestart override of §7, and `build-node-binaries.sh`
+installs it before its first APT call: the build runs while the node is still
+up, so on a host prepared before the override existed its package updates
+would otherwise restart a running `tos-` unit. Do not proceed
 to the next validator until the coordinator verifies convergence. Preserve build
 receipts and the previous release. Stop on exit 2; do not delete a lock or edit
 an installed unit to make it start. Template changes require a reviewed installer
