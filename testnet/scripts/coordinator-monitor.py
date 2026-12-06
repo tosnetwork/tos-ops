@@ -10,6 +10,8 @@
 The minute timer dispatches the four-hour and handover samples into independent
 user services. Late samples stay PENDING, never backfilled. A dispatched sample
 is not retried after a crash; its partial evidence is retained for inspection.
+A failed tick is reported only after MONITOR_ALERT_AFTER consecutive failures, so
+one slow or lost read over a lossy link does not page the operator.
 The existing signer collector/verifier, participants checks and alert relay are
 the authorities; this script only schedules and records their outcomes.
 """
@@ -36,6 +38,8 @@ HERE = Path(__file__).resolve().parent
 GRACE = 90
 JOB_LIMIT = 7200
 MAX_EVENTS = 4096
+# Consecutive failed ticks (one per minute) before the monitor incident is raised.
+MONITOR_ALERT_AFTER = 3
 SAMPLE = re.compile(r"(scheduled|handover)-([0-9]{10})")
 
 
@@ -641,6 +645,24 @@ def worker(c, name, now=time.time, runner=run):
             raise
 
 
+def record_monitor_failure(root, now):
+    """Count consecutive failed ticks; an unreadable counter restarts at one."""
+    path = root / "monitor-failures.json"
+    try:
+        failures = read_json(path, {"count": 0})
+    except (OSError, ValueError):
+        failures = {}
+    count = failures.get("count") if isinstance(failures, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        count = 0
+    first = failures.get("first") if count else None
+    if not isinstance(first, int) or isinstance(first, bool):
+        first = now
+    count = min(count + 1, MAX_EVENTS)
+    atomic(path, {"count": count, "first": first})
+    return count
+
+
 def tick(c, reader=None, now=None, runner=run):
     now = int(time.time()) if now is None else now
     root = Path(c["state_dir"])
@@ -781,18 +803,21 @@ def tick(c, reader=None, now=None, runner=run):
                         state["checks"][f"result-{key}"] = now
                 state["last_block"] = snap["block"]
                 atomic(root / "schedule.json", state)
+                atomic(root / "monitor-failures.json", {"count": 0})
                 resolve(c, "monitor")
             except Exception as exc:
                 atomic(
                     root / "check-failure.json",
                     {"observed_at": now, "type": type(exc).__name__, "detail": str(exc)[:2000]},
                 )
-                issue(
-                    c,
-                    "monitor",
-                    f"checks FAILED ({type(exc).__name__}); "
-                    "team-node agreement, election and sync status UNKNOWN",
-                )
+                count = record_monitor_failure(root, now)
+                if count >= MONITOR_ALERT_AFTER:
+                    issue(
+                        c,
+                        "monitor",
+                        f"checks FAILED ({type(exc).__name__}) for {count} consecutive ticks; "
+                        "team-node agreement, election and sync status UNKNOWN",
+                    )
         delivered = flush_alerts(c, runner)
         alerts = read_json(root / "alerts.json", {})
         jobs = [read_json(p) for p in (root / "jobs").glob("*.json")]

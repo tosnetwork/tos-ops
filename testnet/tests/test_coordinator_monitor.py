@@ -253,7 +253,8 @@ def test_first_term_sync_alarm_at_close_minus_two_hours(cfg, bad):
 
 
 def test_two_node_failure_alerts_and_never_fabricates_a_pass(cfg):
-    m.tick(cfg, Reader(fail=True), now=S - 36000, runner=Runner())
+    for i in range(m.MONITOR_ALERT_AFTER):
+        m.tick(cfg, Reader(fail=True), now=S - 36000 + 60 * i, runner=Runner())
     assert "UNKNOWN" in alerts(cfg)["monitor"]["text"]
     assert "ALERT" in (Path(cfg["state_dir"]) / "status.txt").read_text()
     m.scheduler(cfg, S, Runner())  # Independent even while network reads fail.
@@ -273,20 +274,65 @@ def test_monitor_incident_recovers_only_after_every_check_succeeds(cfg, failing_
 
     run = Runner()
     start = S - 14400
-    for now in (start, start + 60):
-        m.tick(cfg, FailingCheck(), now=now, runner=run)
+    for i in range(m.MONITOR_ALERT_AFTER):
+        m.tick(cfg, FailingCheck(), now=start + 60 * i, runner=run)
     assert set(alerts(cfg)) == {"monitor"}
     assert alerts(cfg)["monitor"]["active"] is True
     assert len(run.calls) == 1
     assert "checks FAILED" in run.calls[0][1]["input"]
     assert "RECOVERED" not in run.calls[0][1]["input"]
 
-    m.tick(cfg, Reader(), now=start + 120, runner=run)
+    later = start + 60 * m.MONITOR_ALERT_AFTER
+    m.tick(cfg, Reader(), now=later, runner=run)
     assert alerts(cfg)["monitor"]["active"] is False
     assert len(run.calls) == 2
-    assert run.calls[1][1]["input"] == "COORDINATOR RECOVERED monitor"
-    m.tick(cfg, Reader(), now=start + 180, runner=run)
+    sent = run.calls[1][1]["input"].splitlines()
+    assert "RECOVERED monitor" in sent
+    # The first sync check really ran more than two minutes after its deadline.
+    assert any("first-election sync deadline was missed" in line for line in sent)
+    m.tick(cfg, Reader(), now=later + 60, runner=run)
     assert len(run.calls) == 2
+
+
+def test_monitor_alerts_only_after_consecutive_failures(cfg):
+    run = Runner()
+    start = S - 36000
+    for i in range(m.MONITOR_ALERT_AFTER - 1):
+        m.tick(cfg, Reader(fail=True), now=start + 60 * i, runner=run)
+        assert "monitor" not in alerts(cfg)
+        assert run.calls == []
+    failures = m.read_json(Path(cfg["state_dir"]) / "monitor-failures.json")
+    assert failures == {"count": m.MONITOR_ALERT_AFTER - 1, "first": start}
+    m.tick(cfg, Reader(fail=True), now=start + 60 * m.MONITOR_ALERT_AFTER, runner=run)
+    assert alerts(cfg)["monitor"]["active"] is True
+    assert len(run.calls) == 1
+    assert f"for {m.MONITOR_ALERT_AFTER} consecutive ticks" in run.calls[0][1]["input"]
+    # Further failures neither repeat the page nor reset the incident.
+    m.tick(cfg, Reader(fail=True), now=start + 60 * (m.MONITOR_ALERT_AFTER + 1), runner=run)
+    assert len(run.calls) == 1
+
+
+def test_one_success_resets_the_failure_count_without_any_page(cfg):
+    run = Runner()
+    now = S - 36000
+    for _ in range(3):
+        for _ in range(m.MONITOR_ALERT_AFTER - 1):
+            m.tick(cfg, Reader(fail=True), now=now, runner=run)
+            now += 60
+        m.tick(cfg, Reader(), now=now, runner=run)
+        now += 60
+        assert m.read_json(Path(cfg["state_dir"]) / "monitor-failures.json") == {"count": 0}
+    assert "monitor" not in alerts(cfg)
+    assert run.calls == []
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"count": -4}', '{"count": true}'])
+def test_unreadable_failure_counter_restarts_at_one(cfg, content):
+    (Path(cfg["state_dir"]) / "monitor-failures.json").write_text(content)
+    m.tick(cfg, Reader(fail=True), now=S - 36000, runner=Runner())
+    failures = m.read_json(Path(cfg["state_dir"]) / "monitor-failures.json")
+    assert failures == {"count": 1, "first": S - 36000}
+    assert "monitor" not in alerts(cfg)
 
 
 def test_templates_render_and_are_valid_user_units(cfg, tmp_path):
