@@ -104,6 +104,7 @@ ETC=$PREFIX/etc/tos
 DB_ROOT=$PREFIX/var/lib/tos
 LOG_ROOT=$PREFIX/var/log/tos
 UNIT_DIR=$PREFIX/etc/systemd/system
+NEEDRESTART_DIR=$PREFIX/etc/needrestart/conf.d
 
 die() { echo "install-node: $*" >&2; exit 1; }
 if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
@@ -239,15 +240,25 @@ preflight() {
   fi
 }
 
+# Keep needrestart from restarting tos- units after a package update (Ubuntu
+# 24.04 restarts services automatically, also from unattended-upgrades): a node
+# restart is announced maintenance. needrestart then lists them as deferred.
+install_needrestart_override() {
+  install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
+  install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+}
+
 # Replace the installed binaries with another verified release.
 binaries() {
   install_release "$RELEASE"
+  install_needrestart_override
   "$BIN/$(role_binaries | cut -d' ' -f1)" -V | head -1
 }
 
 prepare_rpc() {
   if [ -n "$RELEASE" ]; then install_release "$RELEASE"; fi
   require_role_binaries
+  install_needrestart_override
   id tos-rpc >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent \
     --shell /usr/sbin/nologin tos-rpc
   echo "next: activate the full node (--role fullnode), then activate --role rpc"
@@ -257,6 +268,7 @@ prepare() {
   if [ "$ROLE" = rpc ]; then prepare_rpc; return; fi
   # Time first: consensus timeouts and consensus-key validity read the wall clock.
   bash "$HERE/setup-time.sh" || die "the clock is not following NTP; fix it before preparing a node"
+  install_needrestart_override
   id tos >/dev/null 2>&1 || useradd --system --home-dir "$DB_ROOT" --shell /usr/sbin/nologin tos
   tos_can_read_bundle
   if [ -n "$RELEASE" ]; then install_release "$RELEASE"; fi
