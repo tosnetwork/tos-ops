@@ -1,0 +1,128 @@
+name: Tests
+
+# The repository's test suites against a tos checkout built at the commit named
+# in .github/tos-revision: the node revision the public testnet runs. Changing
+# that file is how tos-ops moves to a newer tos; the run then shows whether the
+# scripts still agree with it.
+#
+# Every pull request is tested, whatever its base (a ceremony branch included),
+# and so is every push to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit cancels a pull request's earlier run; every push to main runs
+# to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  whitespace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: No whitespace errors in the change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # A push that creates main has no previous commit; check the last one.
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=HEAD^
+          fi
+          git diff --check "$BASE" HEAD
+
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - name: Check out tos-ops
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: tos-ops
+
+      - name: Read the tos revision
+        id: pin
+        run: |
+          set -euo pipefail
+          rev=$(tr -d '[:space:]' < tos-ops/.github/tos-revision)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::.github/tos-revision must hold one full commit id"; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+      - name: Check out tos at that revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: tosnetwork/tos
+          ref: ${{ steps.pin.outputs.rev }}
+          path: tos
+          submodules: recursive
+
+      - name: Install build prerequisites
+        # The packages build-node-binaries.sh installs on an operator host, and
+        # shellcheck: the privilege-script lint test skips without it.
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential git cmake ninja-build ccache autoconf automake libtool texinfo \
+            pkg-config python3 python3-dev libgflags-dev libreadline-dev libgsl-dev libblas-dev \
+            libgslcblas0 libjemalloc-dev libssl-dev libgmp-dev gperf gawk wget curl lsb-release \
+            software-properties-common gnupg shellcheck
+
+      - name: Install Clang 21
+        run: sudo tos/scripts/install-llvm-toolchain.sh 21 all
+
+      - name: Restore the compiler cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          # One entry per tos revision; a new revision starts from the newest one.
+          key: ${{ runner.os }}-${{ runner.arch }}-tos-${{ steps.pin.outputs.rev }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-tos-
+
+      - name: Build the tos tools the tests run
+        # fift, func and gen_fif (build/crypto/smartcont) for the genesis
+        # template; create-state for zero states; toslibjson, lite-client and
+        # tos-proof-embedded (libtosproofverify.so) for the client and proof
+        # paths. OpenSSL >= 3.5 under build/third-party/openssl comes with them
+        # and serves the certificate verifier.
+        working-directory: tos
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_BUILD_TYPE=Release -DTOS_ARCH=x86-64 -DTOS_USE_JEMALLOC=ON
+          ccache --zero-stats
+          cmake --build build --parallel 4 --target \
+            gen_fif create-state toslibjson func fift lite-client tos-proof-embedded
+          ccache --show-stats
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Prepare the tos Python environment and the test requirements
+        run: |
+          set -euo pipefail
+          (cd tos && uv sync --python 3.14)
+          uv pip install --python tos/.venv/bin/python --require-hashes -r tos-ops/requirements-test.txt
+
+      - name: Run the test suites
+        working-directory: tos-ops
+        env:
+          TOS_ROOT: ${{ github.workspace }}/tos
+        run: |
+          "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider testnet/tests local/tests
