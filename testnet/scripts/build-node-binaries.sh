@@ -33,8 +33,16 @@ set -euo pipefail
 TOS_REPO_URL=${TOS_REPO_URL:-https://github.com/tosnetwork/tos.git}
 WORK=/var/lib/tos-build
 REV="" ROLE="" JOBS="" WITH_DHT=0
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TESTNET="$(dirname "$HERE")"
+# TOS_INSTALL_PREFIX roots the needrestart directory under a directory, for the
+# test that runs this script unprivileged; as in install-node.sh, a run whose
+# effective uid (from the absolute /usr/bin/id) is 0 refuses it.
+PREFIX=${TOS_INSTALL_PREFIX:-}
+NEEDRESTART_DIR=$PREFIX/etc/needrestart/conf.d
 die() { echo "build-node-binaries: $*" >&2; exit 1; }
 
+if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
 [ "$(id -u)" = 0 ] || die "run as root"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,6 +70,13 @@ if [ -z "$JOBS" ]; then
   [ "$JOBS" -ge 1 ] || JOBS=1
   [ "$JOBS" -le "$(nproc)" ] || JOBS=$(nproc)
 fi
+
+# Before any APT call. OPERATOR.md section 8 builds while the node still runs,
+# and on a host prepared before install-node.sh shipped the override, the
+# package hook would restart a running tos- unit on an updated library
+# (section 7). The same file install-node.sh prepare and binaries install.
+install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
+install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
