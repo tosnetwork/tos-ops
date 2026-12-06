@@ -23,6 +23,13 @@ belong outside the repository.
 
 ## Test environment
 
+CI ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs both
+suites on every pull request and every push to main. It builds tos at the
+commit in [`.github/tos-revision`](.github/tos-revision), the node revision the
+public testnet runs, with only the targets the tests use. To move tos-ops to a
+newer tos, change that file in its own pull request; its run shows whether the
+scripts still agree with that tos.
+
 Use a built tos checkout and its Python environment, then install this
 repository's exact, hash-locked test dependencies (including real ML-DSA-44
 verification):
