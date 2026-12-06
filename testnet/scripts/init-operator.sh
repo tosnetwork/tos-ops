@@ -52,7 +52,9 @@ done
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lower-case letters, digits and dashes"
 command -v tosctl >/dev/null || die "tosctl is missing; run build-tosctl.sh first"
 if [ "$WALLET_ONLY" = 0 ]; then
-  [ -f "$CC/client" ] && [ -f "$CC/server.pub" ] || die "$CC has no console keys; run install-node.sh activate first"
+  if [ ! -f "$CC/client" ] || [ ! -f "$CC/server.pub" ]; then
+    die "$CC has no console keys; run install-node.sh activate first"
+  fi
 fi
 
 if ! id -u "$USER_NAME" >/dev/null 2>&1; then

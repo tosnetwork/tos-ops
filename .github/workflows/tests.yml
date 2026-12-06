@@ -71,7 +71,8 @@ jobs:
           submodules: recursive
 
       - name: Install build prerequisites
-        # The packages build-node-binaries.sh installs on an operator host.
+        # The packages build-node-binaries.sh installs on an operator host, and
+        # shellcheck: the privilege-script lint test skips without it.
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -79,7 +80,7 @@ jobs:
             build-essential git cmake ninja-build ccache autoconf automake libtool texinfo \
             pkg-config python3 python3-dev libgflags-dev libreadline-dev libgsl-dev libblas-dev \
             libgslcblas0 libjemalloc-dev libssl-dev libgmp-dev gperf gawk wget curl lsb-release \
-            software-properties-common gnupg
+            software-properties-common gnupg shellcheck
 
       - name: Install Clang 21
         run: sudo tos/scripts/install-llvm-toolchain.sh 21 all

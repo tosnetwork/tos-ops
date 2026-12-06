@@ -610,6 +610,13 @@ def test_shared_destination_flag_reaches_the_actual_send_parser(
     bridge = tmp_path / "bridge"
     bridge.mkdir(mode=0o700)
     (bridge / "state.json").write_text("{}")
+    # The command reads the zero-state identity from --data; give it its own
+    # rather than whatever a host's default /data happens to hold.
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "network.json").write_text(
+        json.dumps({"zerostate_root": "root", "zerostate_file": "file"})
+    )
     captured = []
     monkeypatch.setattr(
         module, "archived_action", lambda args, state, chain, action: action()
@@ -625,6 +632,8 @@ def test_shared_destination_flag_reaches_the_actual_send_parser(
         [
             str(SCRIPT),
             "send",
+            "--data",
+            str(data),
             "--state",
             str(tmp_path / "state"),
             "--bridge-state",
