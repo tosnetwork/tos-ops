@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import testnet_lib as lib
-from testnet_support import SCRIPTS, profile_fixture
+from testnet_support import SCRIPTS, profile_fixture, unplanned_profile
 
 
 def load_script(name: str, module: str):
@@ -860,7 +860,10 @@ def test_genesis_records_the_bootstrap_check(tmp_path, monkeypatch):
 
 def test_genesis_refuses_until_the_ceremony_sets_the_external_count(tmp_path, monkeypatch, capsys):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0b" * 32)
-    assert coordinator.main(args[2:]) == 1  # the repository profile, E still null
+    unplanned = tmp_path / "unplanned-profile.json"
+    unplanned.write_text(json.dumps(unplanned_profile()))
+    assert args[0] == "--profile"
+    assert coordinator.main(["--profile", str(unplanned), *args[2:]]) == 1  # E still null
     assert "external_validators is not set" in capsys.readouterr().err
     assert runs == [] and published(ceremony) == []
 

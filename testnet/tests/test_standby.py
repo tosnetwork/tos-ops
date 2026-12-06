@@ -468,11 +468,14 @@ def test_the_reward_terms_reward_every_qualified_participant():
         "standby-probe",
         "read-only",
         "**Promotion.**",
-        "paid pro rata",
+        "pro-rata payment for the vacated operator",
         "standby #1 permanently",
-        "excuse",
+        "no recorded exception",
     ):
         assert needed in section, needed
+    # December allocates no standbys: a missed election does not vacate a seat.
+    flat = " ".join(section.split())
+    assert "December has S = 0: a missed election does not vacate the seat" in flat
     # The earlier design's stake-in-every-election criterion is gone.
     assert "S6" not in section and "standby_not_staking" not in section
     announcement = (REPO / "ANNOUNCEMENT-20261205.md").read_text()

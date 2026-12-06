@@ -29,7 +29,7 @@ from test_elections import (  # noqa: F401 (boarding and pinned_tos are fixtures
     pinned_tos,
     settled_ids,
 )
-from testnet_support import SCRIPTS, profile_fixture
+from testnet_support import SCRIPTS, profile_fixture, unplanned_profile
 
 spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "testnet-operator.py")
 operator_tool = importlib.util.module_from_spec(spec)
@@ -45,7 +45,7 @@ def no_host_args(b):
 
 
 def coordinator(b):
-    return elections.onboard_external(no_host_args(b), b["ops"], 2, lib.load_profile())
+    return elections.onboard_external(no_host_args(b), b["ops"], 2, unplanned_profile())
 
 
 def operator_args(b, **extra):
@@ -68,7 +68,7 @@ def operator(b, **extra):
         operator_args(b, **extra),
         b["host"],
         reader,
-        lib.load_profile(),
+        unplanned_profile(),
         sleep=lambda s: chain.tick(),
     )
 
@@ -734,8 +734,8 @@ def test_an_external_pool_outside_the_genesis_set_onboards_without_a_host(extern
     assert [r["validator_id"] for r in registered] == [b["pool"].split(":")[1]]
     assert json.loads((b["ceremony"] / "genesis-set.json").read_text()) == []
     assert elections.genesis_staking_account(b["ceremony"], b["pool"]) == "external"
-    # No plan is needed for an external pool: E may still be unset here.
-    assert lib.load_profile()["elections"]["external_validators"] is None
+    # No plan is needed for an external pool: coordinator() runs with E unset.
+    assert unplanned_profile()["elections"]["external_validators"] is None
     coordinator_until_hand_off(b)
     operator(b)
     done = coordinator(b)

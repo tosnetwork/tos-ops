@@ -15,7 +15,7 @@ from pathlib import Path
 import fakechain
 import pytest
 import testnet_lib as lib
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, unplanned_profile
 
 spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "testnet-elections.py")
 elections = importlib.util.module_from_spec(spec)
@@ -1012,7 +1012,7 @@ def boarding(tmp_path, pinned_tos, monkeypatch):
 
 
 def onboard(b):
-    elections.onboard(b["args"], b["ops"], 2, lib.load_profile())
+    elections.onboard(b["args"], b["ops"], 2, unplanned_profile())
 
 
 def settled_ids(b):
