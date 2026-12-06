@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import testnet_lib as lib
-from testnet_support import SCRIPTS
+from testnet_support import SCRIPTS, unplanned_profile
 
 NANO = 10**9
 PROFILE_PATH = SCRIPTS.parent / "network" / "profile.json"
@@ -26,12 +26,13 @@ PRODUCTION = SCRIPTS.parent / "network" / "profile-production-timing.json"
 
 
 def profile():
-    return copy.deepcopy(lib.load_profile())
+    """The repository profile before its ceremony values were set."""
+    return unplanned_profile()
 
 
 def planned(external, base=None):
     """The repository profile with the ceremony's values for `external` set."""
-    p = copy.deepcopy(base or lib.load_profile())
+    p = copy.deepcopy(base or unplanned_profile())
     plan = lib.election_plan(p, external=external)
     p["elections"]["external_validators"] = external
     p["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
@@ -91,14 +92,20 @@ def test_the_repository_profile_is_the_decided_configuration():
     assert e["stake_tos"] == 10002 and e["bootstrap_margin_tos_per_pool"] == 13
     for key in lib.REMOVED_ELECTION_KEYS:
         assert key not in e
-    # The ceremony sets these once registration closes.
-    for value in (e["external_validators"], e["bootstrap_wallet_tos"], g["total_supply_tos"]):
-        assert value is None
-    assert lib.election_plan(p, required=False) is None
+    # The December 4 ceremony set these once registration closed: E = 19
+    # external validators, no standby seats, and what `plan` derives for E.
+    assert e["external_validators"] == 19 and e["standby_validators"] == 0
+    assert e["bootstrap_wallet_tos"] == 400801 and g["total_supply_tos"] == 401801
+    assert g["source_date_epoch"] == 1796428800  # T = 2026-12-05 00:00:00 UTC
+    assert lib.election_plan(p) == lib.election_plan(unplanned_profile(), external=19)
+    assert lib.genesis_supply_targets(p) == (400801 * NANO, 401801 * NANO)
+    # Before a ceremony sets them, the plan and the genesis refuse.
+    before = unplanned_profile()
+    assert lib.election_plan(before, required=False) is None
     with pytest.raises(lib.TestnetError, match="external_validators is not set"):
-        lib.election_plan(p)
+        lib.election_plan(before)
     with pytest.raises(lib.TestnetError, match="positive whole number"):
-        lib.genesis_supply_targets(p)
+        lib.genesis_supply_targets(before)
     note = p["status_note"]
     assert "two validator hosts" not in note and "half of the weight" not in note
     assert "Up to 20 external seats" in note and "new genesis" in note

@@ -25,16 +25,16 @@
       "stake_held_for": 32768
     },
     "schedule_note": "The canonical template's schedule unchanged (crypto/smartcont/gen-zerostate.fif: 21,600 s initial set, 65,536 s terms, elections from 16,384 s to 8,192 s before a term, stakes held 32,768 s), which memo STATUS 13.155 asks the bootstrap rehearsal to run at. The first election opens at T + 5,216 s (about 1 h 27 min) and closes at T + 13,408 s (about 3 h 43 min); the elected set takes office at T + 6 h and the second at T + 6 h + 65,536 s, so the sweep comes about 24 h after genesis.",
-    "total_supply_tos": null,
+    "total_supply_tos": 401801,
     "supply_note": "The genesis total the coordinator requires of the generated state: the bootstrap wallet (elections.bootstrap_wallet_tos) plus the Elector's and the Config contract's 500 TOS each in the canonical template. Set by the ceremony with elections.external_validators (testnet-coordinator.py plan). ConfigParam 5 must name the blackhole -1:ff...ff with no fee burning and be critical.",
-    "source_date_epoch": null,
+    "source_date_epoch": 1796428800,
     "source_date_epoch_note": "Chosen and frozen by the coordinator at the ceremony (decision D03). It must lie in the future when the ceremony runs and leave the initial validator set enough lifetime to complete the first two elections.",
     "auth_network_tag": {
-      "campaign_epoch": 8,
-      "rule": "TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=8",
-      "value": "b7d72ce529d8d73dcf0332a2d9984a4ce08191126075e8799cfff7d5211f2011",
+      "campaign_epoch": 9,
+      "rule": "TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=9",
+      "value": "99556af086d422bbcdec8d40f0bafee0fe5330ac8858f5ae319c470d4f8c74f3",
       "status": "CHOSEN",
-      "note": "ConfigParam 48 (AUTH policy) is mandatory and critical from global version 16, and a version-16 genesis needs an explicit public 256-bit network tag; tos assigns none. The value is SHA-256 of the ASCII rule, so anyone can recompute it. It changes every epoch: all epochs share global id 2, and Quantum wallet keys and signatures bind the tag, so a fresh tag keeps an epoch's wallets and signed messages from carrying over to the next, as the fresh-identity checks do for everything else. It is never a tos test namespace (one repeated byte, or bytes 00..1f) nor the mainnet admission candidate's 0x42 repeated. The genesis step refuses unless TOS_AUTH_NETWORK_TAG names exactly this value, and records it with the ConfigParam 48 cell hash in genesis.json. Chosen by the test lead on 2026-10-17 for epoch 4 and moved to epoch 5 on 2026-10-24, to epoch 6 on 2026-10-28 and to epoch 7 on 2026-11-17; the owner may replace the rule before the launch."
+      "note": "ConfigParam 48 (AUTH policy) is mandatory and critical from global version 16, and a version-16 genesis needs an explicit public 256-bit network tag; tos assigns none. The value is SHA-256 of the ASCII rule, so anyone can recompute it. It changes every epoch: all epochs share global id 2, and Quantum wallet keys and signatures bind the tag, so a fresh tag keeps an epoch's wallets and signed messages from carrying over to the next, as the fresh-identity checks do for everything else. It is never a tos test namespace (one repeated byte, or bytes 00..1f) nor the mainnet admission candidate's 0x42 repeated. The genesis step refuses unless TOS_AUTH_NETWORK_TAG names exactly this value, and records it with the ConfigParam 48 cell hash in genesis.json. Chosen by the test lead on 2026-10-17 for epoch 4 and moved to epoch 5 on 2026-10-24, to epoch 6 on 2026-10-28 to epoch 7 on 2026-11-17, to epoch 8 on 2026-11-22 and to epoch 9, the December 5 genesis, on 2026-12-04; the owner may replace the rule before the launch."
     }
   },
   "features": {
@@ -64,10 +64,10 @@
   },
   "elections": {
     "note": "What testnet-elections.py onboard moves for each registered validator, team or external. The staking account, and so the validator id the genesis records name, is a single-nominator pool whose owner is an offline wallet on the coordinator and whose validator is the operator wallet on the host. The stake principal never passes through the operator wallet: the bootstrap wallet funds the owner (the pool's principal + pool_owner_reserve_tos + pool_deploy_tos, the last so that an owner that deploys its pool itself, onboard --no-host, still keeps the whole reserve for a later withdrawal), the owner sends the principal to the pool, and the operator wallet gets only fee money (operator_funding_tos: the pool deployment of a team host, and for every election the stake order's fees and a recovery message). Each pool, team or external, holds two fixed stakes from election 2 on, for each election and the overlapping next one: stake_tos (10,002; the Elector subtracts 1 TOS before it compares with the 10,000 minimum) in pool_tos (10,008) at onboarding, and second_unit_tos (10,002) once election 1's result is final (staged_funding_note). The bootstrap wallet holds exactly what testnet_lib.election_plan derives: every pool's operator and owner funding and its second unit, bootstrap_margin_tos_per_pool for every pool, and bootstrap_transfer_fee_nanotos for each of its 3 x pools + 1 transfers (fund-op-, fund-owner-, fund-second-, the sweep) rounded up to whole TOS. The fee allowance is about three times the measured epoch-5 cost (28,622,334 nanotos for eight transfers and the sweep, BOOTSTRAP-AMOUNT.md), and like epoch 6's 1 TOS of transfer fees for four pools it rounds up to 1 TOS for up to 21 pools. Once ConfigParam 34 and 32 are both elected sets holding the stake of the team pool and of every external pool whose principal was sent (a registered external never funded leaves its allocation in the wallet, and an external funded but never elected is excluded by name with a reason recorded in the journal), `sweep` sends what is left (send mode 160) to the ConfigParam 5 blackhole and deletes the wallet; after that operator fee money and load funding come from the pool owners (`top-up`, `load --funding-owner`), never from the bootstrap wallet.",
-    "external_validators": null,
+    "external_validators": 19,
     "external_validators_note": "E, the number of external validators whose records and pools the ceremony registered, set when the bundles close (December 3, 23:59 UTC; testnet-coordinator.py intake writes it to intake.json). With it the ceremony sets bootstrap_wallet_tos and genesis.total_supply_tos to what `testnet-coordinator.py plan --external-validators E` prints; election_plan refuses a profile in which any of them differs, and genesis and team onboarding refuse while E is null. `manifest` refuses unless it is given exactly E external records.",
     "max_external_validators": 20,
-    "standby_validators": null,
+    "standby_validators": 0,
     "max_standby": 40,
     "vacancy_check_before_close_seconds": 7200,
     "promotion_min_seconds_before_close": 1800,
@@ -80,7 +80,7 @@
     "stake_order_note": "The value the election task attaches to a stake order it sends from the operator wallet to the pool: ELECTOR_STAKE_FEE (1 TOS) + NPOOL_COMPUTE_FEE (0.2 TOS), tos tosctl/src/node-control/elections/src/runner.rs send_stake; the pool forwards the stake itself. The history gate explains exactly one outbound internal message to the recorded operator pool: new-stake (at most this value), recover-stake, update-validator-set, validator-deposit or process-withdraw-requests, each with its decoded body and documented value limit (CEREMONY.md, Election task history). Only new-stake carries an election id and requires its transaction time inside that election window, using current ConfigParam 15 on both validators only when it equals genesis. No historical state read is needed.",
     "operator_funding_tos": 10,
     "operator_funding_note": "Epoch 5 measured at most 5.933747311 TOS of operator cash through the first stake recovery and the third stake order, and 1.442093644 TOS for one stake order and recovery, the allowance for one failed submission (BOOTSTRAP-AMOUNT.md); 10 TOS leaves about 2.6 spare. Later fee money comes from the pool owner (`top-up`).",
-    "bootstrap_wallet_tos": null,
+    "bootstrap_wallet_tos": 400801,
     "bootstrap_margin_tos_per_pool": 13,
     "bootstrap_margin_note": "The margin scales with the pool count, 13 TOS a pool (epoch 6's 50 TOS for four pools, rounded up): what it covers, a retried funding transfer or a fee rise before the sweep, happens per pool, and the sweep burns whatever is left, so a larger margin costs nothing.",
     "pool_deploy_tos": 2,

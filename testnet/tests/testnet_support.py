@@ -16,6 +16,31 @@ def profile_fixture():
     return json.loads((SCRIPTS.parent / "network" / "profile.json").read_text())
 
 
+CEREMONY_VALUES = (
+    ("elections", "external_validators"),
+    ("elections", "standby_validators"),
+    ("elections", "bootstrap_wallet_tos"),
+    ("genesis", "total_supply_tos"),
+    ("genesis", "source_date_epoch"),
+)
+
+
+def unplanned_profile():
+    """The loaded repository profile as it stood before a ceremony set its values.
+
+    The repository profile records the values the last ceremony chose; the rules
+    that refuse a profile whose ceremony has not run are exercised on this copy.
+    """
+    import copy
+
+    import testnet_lib as lib
+
+    profile = copy.deepcopy(lib.load_profile())
+    for section, key in CEREMONY_VALUES:
+        profile[section][key] = None
+    return profile
+
+
 def serialize_boc(root) -> bytes:
     import testnet_lib as lib
 
