@@ -771,9 +771,12 @@ time). A restart of the node is maintenance the coordinator must know about
 first (§9, "Ask before a restart"; [reward terms](REWARD-ACCEPTANCE-20261205.md)
 R7), and hosts on the same time zone update in the same hour. `install-node.sh
 prepare` and `binaries` therefore install
-`/etc/needrestart/conf.d/50-tos-jobs.conf`, which defers every `tos-` unit:
-needrestart lists it as deferred and leaves it running on the old library.
-Keep security updates on.
+`/etc/needrestart/conf.d/50-tos-jobs.conf`, which defers every `tos-` system
+service, including transient `tos-` jobs: needrestart lists it as deferred and
+leaves it running on the old library. Keep security updates on. The override
+does not cover user services (`systemctl --user`): needrestart groups those
+under the user's session and reports them as `NEEDRESTART-SESS`, not by unit
+name.
 
 A host prepared before this file existed installs it once:
 
@@ -782,7 +785,8 @@ printf '%s\n' '$nrconf{override_rc}{qr(^tos-)} = 0;' \
   | sudo tee /etc/needrestart/conf.d/50-tos-jobs.conf
 ```
 
-In the daily check, list the TOS services still running an old library:
+In the daily check, list the TOS system services still running an old library
+(user services do not appear here):
 
 ```bash
 sudo needrestart -r l -b | grep '^NEEDRESTART-SVC: tos-'

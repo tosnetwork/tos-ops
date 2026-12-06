@@ -266,9 +266,11 @@ prepare_rpc() {
 
 prepare() {
   if [ "$ROLE" = rpc ]; then prepare_rpc; return; fi
-  # Time first: consensus timeouts and consensus-key validity read the wall clock.
-  bash "$HERE/setup-time.sh" || die "the clock is not following NTP; fix it before preparing a node"
+  # Before anything that can run APT: setup-time.sh may install ntpsec, and the
+  # package hook would otherwise restart a running tos- job on an old library.
   install_needrestart_override
+  # Time next: consensus timeouts and consensus-key validity read the wall clock.
+  bash "$HERE/setup-time.sh" || die "the clock is not following NTP; fix it before preparing a node"
   id tos >/dev/null 2>&1 || useradd --system --home-dir "$DB_ROOT" --shell /usr/sbin/nologin tos
   tos_can_read_bundle
   if [ -n "$RELEASE" ]; then install_release "$RELEASE"; fi

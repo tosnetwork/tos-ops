@@ -229,7 +229,7 @@ ENTRIES = {
 # The first write each entry makes once the preflight passes.
 FIRST_WRITE = {
     "prepare-rpc": "install -m 0755",
-    "prepare-fullnode": "setup-time.sh",
+    "prepare-fullnode": "install -d -m 0755 -o root -g root",
     "binaries-rpc": "install -m 0755",
     "binaries-dht": "install -m 0755",
 }

@@ -86,10 +86,20 @@ def installed(fake_host) -> Path:  # noqa: F811
     return path
 
 
-# The DHT role takes the same path (the override follows the clock setup); the
-# fake release carries no dht-server to prepare it with.
+# The DHT role takes the same path (the override comes before the clock setup);
+# the fake release carries no dht-server to prepare it with.
 @pytest.mark.parametrize("role", ["validator", "fullnode"])
-def test_prepare_installs_the_override_for_every_node_role(fake_host, role):  # noqa: F811
+def test_prepare_installs_the_override_for_every_node_role(fake_host, tmp_path, role):  # noqa: F811
+    # setup-time.sh may run apt-get install ntpsec, whose package hook runs
+    # needrestart: the override must already be in place when it starts.
+    clock = tmp_path / "bundle" / "scripts" / "setup-time.sh"
+    assert clock.exists()
+    clock.write_text(
+        "#!/bin/sh\n"
+        f'[ -f "{fake_host.prefix / INSTALLED}" ] && exit 0\n'
+        'echo "setup-time.sh ran before the needrestart override" >&2\n'
+        "exit 1\n"
+    )
     step = f"{INSTALL} prepare --role {role} --public-ip <PUBLIC_IPV4> {RELEASE}"
     failed = fake_host([step])
     assert failed is None, (failed.args, failed.stderr) if failed else ""
@@ -127,7 +137,9 @@ def test_a_refused_prepare_installs_nothing(host):  # noqa: F811
         "validator",
         "--public-ip",
         "192.0.2.10",
-        active="tos-testnet-validator.service",
+        active="tos-testnet-validator",
     )
     assert result.returncode != 0
-    assert "needrestart" not in host.log.read_text()
+    # Refused by the running-service guard itself, not by a later missing binary.
+    assert "is running; stop it first" in result.stderr, result.stderr
+    assert host.log.read_text() == ""
