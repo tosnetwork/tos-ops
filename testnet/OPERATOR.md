@@ -816,7 +816,10 @@ sudo systemctl start tos-testnet-elections
 `binaries` and `prepare` refuse, before they write anything, if **any** node or
 rpc service on the host is active (validator, full node, DHT, wallet index, public RPC);
 include co-hosted DHT/full-node maintenance in the approved plan. Both also
-(re)install the needrestart override of §7. Do not proceed
+(re)install the needrestart override of §7, and `build-node-binaries.sh`
+installs it before its first APT call: the build runs while the node is still
+up, so on a host prepared before the override existed its package updates
+would otherwise restart a running `tos-` unit. Do not proceed
 to the next validator until the coordinator verifies convergence. Preserve build
 receipts and the previous release. Stop on exit 2; do not delete a lock or edit
 an installed unit to make it start. Template changes require a reviewed installer
