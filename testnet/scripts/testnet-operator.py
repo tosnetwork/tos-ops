@@ -195,6 +195,10 @@ Subcommands, in ceremony order:
       and the summary also carries this host's lite server PUBLIC key
       (console-client/liteserver.pub), which the coordinator's standby-probe
       connects with, read-only. No private key is read.
+      --moved (a seat moved to this new host, OPERATOR.md section 9): step 2
+      also counts the Elector's credit for the pool (compute_returned_stake),
+      which the election task recovers before it stakes; it refuses while a
+      stake of the old host is still frozen.
 
 Nothing here generates or reads a wallet key.
 """
@@ -599,6 +603,8 @@ ELECTIONS_UNIT = "tos-testnet-elections.service"
 # What the pool keeps for storage (MIN_TOS_FOR_STORAGE in single-nominator-code.fc).
 POOL_STORAGE_NANOTOS = NANO
 WAIT_ACTIVE_SECONDS = 120
+# The Elector (ConfigParam 1 of the testnet genesis; testnet-elections.py ELECTOR).
+ELECTOR = "-1:" + "3" * 64
 # The pinned single-nominator code (the coordinator derives and checks the pool from
 # the same file), in the tos checkout build-tosctl.sh built this host's tosctl from.
 SINGLE_NOMINATOR_CODE = Path("crypto/smartcont/single-nominator-pool/single-nominator-code.hex")
@@ -632,6 +638,27 @@ class NodeReader:
         result = self.rpc(self.url, "runGetMethod", address=address, method="get_roles", stack=[])
         return vh.decode_pool_roles(result, address)
 
+    def elector_credit(self, pool: str) -> int:
+        """What the Elector holds ready for the pool to recover (compute_returned_stake:
+        unfrozen stakes and bonuses, in `credits` until RECOVER_STAKE takes them)."""
+        account = int(pool.split(":")[1], 16)
+        result = self.rpc(
+            self.url,
+            "runGetMethod",
+            address=ELECTOR,
+            method="compute_returned_stake",
+            stack=[["num", str(account)]],
+        )
+        if result.get("exit_code") != 0:
+            raise lib.TestnetError(f"compute_returned_stake exited {result.get('exit_code')}")
+        stack = result.get("stack") or []
+        if len(stack) != 1 or not isinstance(stack[0], list | tuple) or stack[0][0] != "num":
+            raise lib.TestnetError(f"compute_returned_stake returned {stack!r}, not one number")
+        credit = int(str(stack[0][1]), 0)
+        if credit < 0:
+            raise lib.TestnetError(f"compute_returned_stake returned a negative credit {credit}")
+        return credit
+
     def code_hash(self, address: str) -> bytes | None:
         """The representation hash of the account's code (None without code)."""
         info = self.rpc(self.url, "getAddressInformation", address=address)
@@ -652,6 +679,11 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     expected_owner = lib.check_raw_address(args.owner)
     pinned_code = pinned_pool_code_hash(getattr(args, "tos_root", None) or DEFAULT_TOS_ROOT)
     standby = bool(getattr(args, "standby", False))
+    moved = bool(getattr(args, "moved", False))
+    if standby and moved:
+        raise lib.TestnetError(
+            "--moved and --standby exclude each other: a moved seat already stood in elections"
+        )
     stake = int(profile["elections"]["stake_tos"]) * NANO
     check_standby_role(standby, pool, reader, profile)
 
@@ -686,8 +718,18 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     if owner != expected_owner:
         raise lib.TestnetError(f"the pool's owner is {owner}, not {expected_owner}")
     # Staged funding: onboarding sends one stake; the second unit follows election 1.
-    # A standby pool holds none until promotion (check_standby_role).
-    if not standby and pool_balance - POOL_STORAGE_NANOTOS < stake:
+    # A standby pool holds none until promotion (check_standby_role). A seat moved to
+    # a new host has its principal at the Elector: its election task recovers the
+    # credit before it stakes, so the credit counts. A stake still frozen does not.
+    credit = reader.elector_credit(pool) if moved else 0
+    if moved and pool_balance - POOL_STORAGE_NANOTOS + credit < stake:
+        raise lib.TestnetError(
+            f"the pool holds {pool_balance / NANO:.9f} TOS and the Elector {credit / NANO:.9f} TOS "
+            f"for it to recover, less than a stake of {stake / NANO:.9f} and its reserve: a stake "
+            "of the old host is still frozen. Rerun after its term ends and the stake unfreezes "
+            "(nothing was changed)"
+        )
+    if not standby and not moved and pool_balance - POOL_STORAGE_NANOTOS < stake:
         raise lib.TestnetError(
             f"the pool holds {pool_balance / NANO:.9f} TOS, less than a stake of "
             f"{stake / NANO:.9f} and its reserve: the coordinator has not sent the principal yet "
@@ -747,6 +789,8 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         "custody_validator_id": pool.split(":")[1],
         "elections_unit": unit,
         "standby": standby,
+        "moved": moved,
+        "elector_credit_nanotos": credit,
         # A standby host's public lite server key, which the coordinator's
         # standby-probe connects with (read-only); public, never a private key.
         "liteserver_public_key": standby_liteserver_key() if standby else None,
@@ -1152,6 +1196,12 @@ def main(argv: list[str] | None = None) -> int:
         "--standby",
         action="store_true",
         help="a standby pool: checks it holds no principal and enables elections with --standby",
+    )
+    p.add_argument(
+        "--moved",
+        action="store_true",
+        help="a seat moved to this new host: counts the Elector's credit for the pool "
+        "toward its stake (OPERATOR.md, move a validator to a new host)",
     )
     p.set_defaults(func=cmd_onboard)
 

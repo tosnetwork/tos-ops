@@ -519,11 +519,11 @@ def flaky_pool_reads(monkeypatch, b, failures):
     the pool is active, as a validator's JSON-RPC behind a proxy does."""
     real = elections.verify_pool_both
 
-    def verify(operations, tos_root, pool, owner, operator):
+    def verify(operations, tos_root, pool, owner, operator, validator=None):
         if failures[0] > 0 and b["chain"].account(pool)["state"] == "active":
             failures[0] -= 1
             raise lib.TestnetError("http://a getAddressInformation: HTTP 502")
-        return real(operations, tos_root, pool, owner, operator)
+        return real(operations, tos_root, pool, owner, operator, validator)
 
     monkeypatch.setattr(elections, "verify_pool_both", verify)
 
@@ -830,3 +830,99 @@ def test_the_probe_reads_a_throwaway_copy_of_the_configuration():
     assert subprocess.run(["bash", "-n"], input=command, text=True).returncode == 0
     with pytest.raises(lib.TestnetError, match="not a max factor"):
         elections.vh.max_factor_probe_command("10; rm -rf /", 1)
+
+
+# ---------------------------------------------------------------- a seat moved to a new host
+
+
+def elector_credit(b, credit, calls=None):
+    """The Elector's compute_returned_stake on the fake chain, `credit` for any pool."""
+
+    def returned():
+        if calls is not None:
+            calls.append(credit)
+        return {"exit_code": 0, "stack": [["num", hex(credit)]]}
+
+    b["chain"].account(operator_tool.ELECTOR)["getters"] = {"compute_returned_stake": returned}
+
+
+def principal_at_the_elector(b):
+    """The old host staked the principal: the pool keeps its storage reserve only."""
+    coordinator_until_hand_off(b)
+    b["chain"].account(b["pool"])["balance"] = operator_tool.POOL_STORAGE_NANOTOS
+
+
+def test_a_moved_seat_counts_the_elector_credit_toward_its_stake(external):
+    b = external
+    principal_at_the_elector(b)
+    stake = E["stake_tos"] * NANO
+    calls = []
+    elector_credit(b, stake, calls)
+    result = operator(b, moved=True)
+    assert calls == [stake]
+    assert result["moved"] is True and result["elector_credit_nanotos"] == stake
+    assert result["elections_unit"] == "active"
+    assert sum("enable-elections.sh" in c for c in b["host"].commands) == 1
+
+
+def test_without_moved_the_same_pool_is_refused(external):
+    b = external
+    principal_at_the_elector(b)
+    elector_credit(b, E["stake_tos"] * NANO)
+    with pytest.raises(lib.TestnetError, match="has not sent the principal yet"):
+        operator(b)
+    assert not any("enable-elections" in c for c in b["host"].commands)
+
+
+def test_a_moved_seat_with_a_stake_still_frozen_is_refused(external):
+    b = external
+    principal_at_the_elector(b)
+    elector_credit(b, E["stake_tos"] * NANO - 1)
+    with pytest.raises(lib.TestnetError, match="still frozen"):
+        operator(b, moved=True)
+    assert not any("enable-elections" in c for c in b["host"].commands)
+    assert not any(c.startswith("tosctl config pool") for c in b["host"].commands)
+
+
+def test_moved_and_standby_exclude_each_other(external):
+    b = external
+    with pytest.raises(lib.TestnetError, match="exclude each other"):
+        operator(b, moved=True, standby=True)
+    assert b["host"].commands == []
+
+
+class AnswerRpc:
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    def __call__(self, url, rpc_method, /, **params):
+        self.calls.append((rpc_method, params))
+        return self.answer
+
+
+def test_the_elector_credit_read_names_the_pool_account():
+    pool = "-1:" + "ab" * 32
+    rpc = AnswerRpc({"exit_code": 0, "stack": [["num", "0x2a"]]})
+    reader = operator_tool.NodeReader("http://local", rpc)
+    assert reader.elector_credit(pool) == 42
+    method, params = rpc.calls[0]
+    assert method == "runGetMethod" and params["address"] == operator_tool.ELECTOR
+    assert params["method"] == "compute_returned_stake"
+    assert params["stack"] == [["num", str(int("ab" * 32, 16))]]
+
+
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        ({"exit_code": 11, "stack": []}, "exited 11"),
+        ({"exit_code": 0, "stack": []}, "not one number"),
+        ({"exit_code": 0, "stack": [["cell", "x"]]}, "not one number"),
+        ({"exit_code": 0, "stack": [["num", "0x1"], ["num", "0x2"]]}, "not one number"),
+        ({"exit_code": 0, "stack": [["num", "-1"]]}, "negative"),
+    ],
+)
+def test_an_unreadable_elector_credit_is_refused(answer, message):
+    reader = operator_tool.NodeReader("http://local", AnswerRpc(answer))
+    with pytest.raises(lib.TestnetError, match=message):
+        reader.elector_credit("-1:" + "ab" * 32)

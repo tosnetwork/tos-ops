@@ -1367,6 +1367,54 @@ def validator_adnl_id(config: dict[str, Any]) -> bytes:
 RECORD_FIELDS = ("operator", "validator_id", "adnl_id", "public_key", "key_id", "address")
 
 
+# The completed changes of a pool's validator role (testnet-elections.py
+# change-validator appends one line each, after the change is read on chain).
+VALIDATOR_CHANGES_FILE = "validator-changes.jsonl"
+_CHANGE_FIELDS = ("name", "pool", "previous", "validator")
+
+
+def validator_changes(ceremony: Path) -> list[dict[str, Any]]:
+    """Every completed validator-role change in the ceremony, oldest first."""
+    path = Path(ceremony) / VALIDATOR_CHANGES_FILE
+    if not path.is_file():
+        return []
+    changes = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError as exc:
+            raise TestnetError(f"{path}:{number} is not JSON") from exc
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(k), str) and entry[k] for k in _CHANGE_FIELDS
+        ):
+            raise TestnetError(f"{path}:{number}: a change needs {', '.join(_CHANGE_FIELDS)}")
+        changes.append(entry)
+    return changes
+
+
+def change_wallets(ceremony: Path, name: str, pool: str) -> list[str]:
+    """Every wallet the recorded changes of NAME's pool name, as the wallet replaced
+    or the new one, oldest first, without repeats. This is history: which wallet
+    holds the role now is read on chain (get_roles), never from this file, which a
+    crash may leave without its last change. Refuses a change of NAME that names
+    another pool."""
+    wallets: list[str] = []
+    for entry in validator_changes(ceremony):
+        if entry["name"] != name:
+            continue
+        if entry["pool"] != pool:
+            raise TestnetError(
+                f"{VALIDATOR_CHANGES_FILE}: change {entry.get('id', '?')} of {name} names pool "
+                f"{entry['pool']}, not {pool}"
+            )
+        for wallet in (entry["previous"], entry["validator"]):
+            if wallet not in wallets:
+                wallets.append(wallet)
+    return wallets
+
+
 def check_operator_record(record: dict[str, Any]) -> dict[str, Any]:
     """Validate one operator's public submission. Returns it normalized to lower-case hex."""
     if not isinstance(record, dict):

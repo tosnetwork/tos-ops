@@ -3305,3 +3305,33 @@ def test_owner_transfer_exports_through_run():
     sign = body[body.index("    def sign(") : body.index("    def export(")]
     assert "write_new" not in sign and "sent" not in sign
     assert "export=export" in body
+
+
+def test_a_moved_seats_new_wallet_explains_its_election_messages(election_world):
+    """After change-validator the pool's task runs from a new wallet: its messages are
+    the election task's once validator-changes.jsonl records the change, not before."""
+    chain, operations, ceremony, body, _ = election_world
+    old = "-1:" + "0a" * 32
+    (ceremony / "pools.json").write_text(json.dumps({"node-1": {"operator": old, "pool": DEST}}))
+    send_election_message(chain, body)
+    assert len(operations.reconcile([BOOT])["unexplained"]) == 1
+    change = {
+        "id": "change-node-1-1",
+        "name": "node-1",
+        "pool": DEST,
+        "previous": old,
+        "validator": BOOT,
+    }
+    (ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(change) + "\n")
+    report = operations.reconcile([BOOT])
+    assert report["unexplained"] == []
+    assert [row["explained_by"] for row in report["explained"]] == ["election-new-stake"]
+
+
+def test_an_unreadable_change_file_leaves_the_message_unknown_not_the_report(election_world):
+    chain, operations, ceremony, body, _ = election_world
+    send_election_message(chain, body)
+    (ceremony / lib.VALIDATOR_CHANGES_FILE).write_text("{not json\n")
+    report = operations.reconcile([BOOT])
+    assert report["explained"] == []
+    assert len(report["unexplained"]) == 1

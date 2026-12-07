@@ -650,7 +650,7 @@ WITHDRAWALS_FILE = "withdrawals.jsonl"
 # The value an owner message carries; the pool sends what it does not spend back
 # with the withdrawal (mode 64), so this is only an upper bound on the fee.
 OWNER_MESSAGE_NANOTOS = NANO
-VALIDATOR_CHANGES_FILE = "validator-changes.jsonl"
+VALIDATOR_CHANGES_FILE = lib.VALIDATOR_CHANGES_FILE
 # CHANGE_VALIDATOR_ADDRESS sends nothing back: the pool keeps the message value.
 CHANGE_MESSAGE_NANOTOS = NANO // 10
 # What the pool keeps for storage (MIN_TOS_FOR_STORAGE in single-nominator-code.fc).
@@ -701,14 +701,23 @@ class PoolMismatch(lib.TestnetError):
     is never this."""
 
 
-def verify_pool(chain: Chain, tos_root: Path | str, pool: str, owner: str, operator: str) -> None:
+def verify_pool(
+    chain: Chain,
+    tos_root: Path | str,
+    pool: str,
+    owner: str,
+    operator: str,
+    validator: str | None = None,
+) -> None:
     """Refuse unless `pool` is the single-nominator pool of exactly these roles.
 
     Three checks, all made from this machine: the address is the one the pinned
-    code and the roles derive to; on chain the account is active and runs the
-    pinned code; and its get_roles answers this owner and this operator wallet as
-    validator. A host that prints another address, or a pool it owns itself, is
-    refused before any principal is sent to it.
+    code and the deployment roles (owner, `operator`) derive to; on chain the
+    account is active and runs the pinned code; and its get_roles answers this
+    owner and `validator` (by default `operator`): the wallet that must hold the
+    role now, another one after change-validator moved it (seat_validator). A host
+    that prints another address, or a pool it owns itself, is refused before any
+    principal is sent to it.
     """
     code = single_nominator_code(tos_root)
     pool = check_raw_address(pool)
@@ -730,8 +739,9 @@ def verify_pool(chain: Chain, tos_root: Path | str, pool: str, owner: str, opera
             f"single-nominator code {code.hash().hex()}"
         )
     roles = chain.pool_roles(pool)
-    if roles != (owner, operator):
-        raise PoolMismatch(f"{pool} reports roles {roles}, not {(owner, operator)}")
+    expected_roles = (owner, validator or operator)
+    if roles != expected_roles:
+        raise PoolMismatch(f"{pool} reports roles {roles}, not {expected_roles}")
 
 
 def pool_owner_paths(ceremony: Path, name: str) -> dict[str, Path]:
@@ -1027,9 +1037,9 @@ def owner_role_check(operations: ops.Operations, tos_root, pool: str, owner: str
             raise lib.TestnetError(f"{pool}'s owner is {roles[0]}, not {owner}")
 
 
-def verify_pool_both(operations: ops.Operations, tos_root, pool, owner, operator):
+def verify_pool_both(operations: ops.Operations, tos_root, pool, owner, operator, validator=None):
     for node in operations.nodes:
-        verify_pool(Chain(node.url, node.rpc), tos_root, pool, owner, operator)
+        verify_pool(Chain(node.url, node.rpc), tos_root, pool, owner, operator, validator)
 
 
 def pool_deployment_outcome(operations, tos_root, pool, owner, operator, evidence):
@@ -1269,9 +1279,18 @@ def change_validator(args: argparse.Namespace, operations: ops.Operations, globa
         else set()
     )
     if args.id not in recorded:
+        # History only (role_holder reads the role on chain), but kept durable before
+        # the change is reported, like the journal.
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
         with os.fdopen(fd, "a") as out:
             out.write(json.dumps(result, sort_keys=True) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     print(json.dumps(result, indent=2))
     return result
 
@@ -1303,9 +1322,11 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
     owner = address_from_file(pool_owner_paths(ceremony, name)["addr"])
     if pool_record["owner"] != owner:
         raise lib.TestnetError(f"the pool's recorded owner {pool_record['owner']} is not {owner}")
-    operator = pool_record["operator"]
+    operator = role_holder(operations, pool_record["pool"])
     if operator == owner:
-        raise lib.TestnetError(f"{name}'s operator wallet is its owner; nothing to top up")
+        raise lib.TestnetError(
+            f"{name}'s validator role is held by its owner (a vacancy); nothing to top up"
+        )
     if not ops.SAFE_ID.match(args.id or ""):
         raise lib.TestnetError(f"not an operation id: {args.id!r}")
     value = parse_tos(str(args.amount), "--amount")
@@ -1735,7 +1756,7 @@ def sweep_prerequisites(
     floor = FIRST_RECOVERY_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS
     operators = {}
     for name in sorted(standing["wanted"]):
-        operator = pools[name]["operator"]
+        operator = role_holder(operations, pools[name]["pool"])
         balance = operations.balance(operator)
         if balance < floor:
             raise lib.TestnetError(
@@ -2036,6 +2057,28 @@ def recorded_staking(ceremony: Path, name: str, tos_root) -> tuple[str, str, str
             f"{POOLS_FILE} records {name}'s pool as {pool}, but its owner and operator derive {expected}"
         )
     return pool, owner, operator
+
+
+def role_holder(operations: ops.Operations, pool: str) -> str:
+    """The wallet holding the pool's validator role now, as get_roles answers on both
+    validators. After change-validator (a seat moved to a new host) it is not the
+    operator pools.json records, which only derives the pool address. Every step
+    that serves or checks the validator role reads it here, never from
+    validator-changes.jsonl, which a crash can leave without its last change."""
+    return pool_roles_both(operations, pool)[1]
+
+
+def seat_validator(
+    operations: ops.Operations, ceremony: Path, name: str, pool: str, owner: str, recorded: str
+) -> str:
+    """The wallet a principal step requires in the pool's validator role: the recorded
+    operator, or the wallet a recorded change-validator moved it to (a seat moved to a
+    new host). A change the ceremony did not record keeps the recorded operator, so
+    verify_pool refuses the pool instead of funding a role nobody approved."""
+    holder = role_holder(operations, pool)
+    if holder not in (recorded, owner) and holder in lib.change_wallets(Path(ceremony), name, pool):
+        return holder
+    return recorded
 
 
 GENESIS_RECORDS_FILE = "genesis-records.json"
@@ -2340,14 +2383,17 @@ def send_principal(
     operator: str,
     principal: int,
     steps,
+    validator: str | None = None,
 ) -> None:
-    """principal-: the owner sends the stake principal to the verified pool."""
+    """principal-: the owner sends the stake principal to the verified pool. The
+    pool's validator role must be `operator`, unless `validator` names another
+    (seat_validator: a promotion serves a seat that may have moved)."""
     step, settled, require = steps
 
     def principal_prerequisites() -> None:
         require(f"fund-owner-{name}")
         require(f"activate-owner-{name}")
-        verify_pool_both(operations, args.tos_root, pool, owner, operator)
+        verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
         balance = operations.balance(owner)
         if balance < principal + ops.FEE_ALLOWANCE_NANOTOS // 10:
             raise lib.TestnetError(
@@ -2857,7 +2903,14 @@ def second_unit(
 
     def prerequisites() -> None:
         require(f"{SECOND_FUND_STEP}-{name}")
-        verify_pool_both(operations, args.tos_root, pool, owner, operator)
+        verify_pool_both(
+            operations,
+            args.tos_root,
+            pool,
+            owner,
+            operator,
+            seat_validator(operations, Path(args.ceremony), name, pool, owner, operator),
+        )
         balance = operations.balance(owner)
         if balance < second + ops.FEE_ALLOWANCE_NANOTOS // 10:
             raise lib.TestnetError(
@@ -3118,7 +3171,7 @@ def vacate(
     if not SAFE_NAME.match(name):
         raise lib.TestnetError(f"not a node name: {name!r}")
     ceremony = Path(args.ceremony)
-    pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+    pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
     account = pool.split(":")[1].lower()
     role = genesis_staking_account(ceremony, pool)
     if role == "team":
@@ -3195,15 +3248,32 @@ def vacate(
                 print(json.dumps(result, indent=2))
                 return result
 
+            take_step = f"vacate-validator-{name}-{intent}"
+
+            def taken_from() -> str:
+                """The wallet this intent took the role from: its own change's
+                `previous` (in the journal), else the wallet holding it now."""
+                taken = operations.journal.record(take_step)
+                if taken is not None and taken.get("previous"):
+                    return taken["previous"]
+                holder = role_holder(operations, pool)
+                if holder == owner:
+                    raise lib.TestnetError(
+                        f"{pool}'s validator role is the owner's, but no {take_step} records "
+                        "which wallet it was taken from; restore it with change-validator"
+                    )
+                return holder
+
             if operations.journal.attempts(restore_step):
                 # A restore was decided for this intent (the seat staked after all);
                 # the run that decided it may have died before recording `cancelled`.
                 # Finish it (owner_transfer continues an open attempt and reports a
                 # settled one) and record the outcome; never take the seat over.
-                change_to(restore_step, operator, owner)
+                change_to(restore_step, taken_from(), owner)
                 return cancelled()
-            if pool_roles_both(operations, pool)[1] != owner:
-                change_to(f"vacate-validator-{name}-{intent}", owner, operator)
+            holder = role_holder(operations, pool)
+            if holder != owner:
+                change_to(take_step, owner, holder)
             if pool_roles_both(operations, pool)[1] != owner:
                 raise lib.TestnetError(f"{pool}'s validator role is not the owner yet; rerun")
             staked = pool_staked_in(operations, account, intent)
@@ -3226,7 +3296,7 @@ def vacate(
                 )
             if staked:
                 # The seat staked after all: it keeps its seat and its validator role.
-                change_to(restore_step, operator, owner)
+                change_to(restore_step, taken_from(), owner)
                 return cancelled()
             record = dict(record, state="complete", utc=int(clock()))
             _append_jsonl(ceremony, VACANCIES_FILE, record)
@@ -3554,7 +3624,15 @@ def promote(
             raise lib.TestnetError(f"{seat}'s validator role is not its owner: not vacated")
         if seat_account in election["participants"]:
             raise lib.TestnetError(f"{seat} has a stake in election {election['election_id']}")
-        standby_ready(args, operations, name, operator, clock)
+        # Readiness is the host that holds the role now: after a recorded move, the
+        # new wallet and its summary, never the deployment wallet's old host.
+        standby_ready(
+            args,
+            operations,
+            name,
+            seat_validator(operations, ceremony, name, pool, owner, operator),
+            clock,
+        )
         standby_pool_unfunded(operations, pool, profile)
         mine = {
             "name": name,
@@ -3582,7 +3660,18 @@ def promote(
         f"pool-owner-{name}",
     )
     # send_principal requires fund-owner- and activate-owner-, both settled at onboarding.
-    send_principal(args, operations, global_id, name, pool, owner, operator, principal, steps)
+    send_principal(
+        args,
+        operations,
+        global_id,
+        name,
+        pool,
+        owner,
+        operator,
+        principal,
+        steps,
+        seat_validator(operations, ceremony, name, pool, owner, operator),
+    )
     _append_jsonl(ceremony, PROMOTIONS_FILE, dict(mine, state="complete", utc=int(clock())))
     result = {
         "name": name,
@@ -5415,6 +5504,14 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
                         record["destination"],
                         entry.get("owner"),
                         entry.get("operator"),
+                        seat_validator(
+                            operations,
+                            Path(args.ceremony),
+                            record.get("name") or "",
+                            record["destination"],
+                            entry.get("owner"),
+                            entry.get("operator"),
+                        ),
                     )
                     if (
                         operations.balance(record["wallet"])
