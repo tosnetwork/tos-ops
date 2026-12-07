@@ -15,6 +15,7 @@ import base64
 import copy
 import importlib.util
 import json
+from functools import partial
 
 import pytest
 from test_check_handover import (
@@ -827,6 +828,59 @@ def test_collect_then_tally(tmp_path, kind, rare_counted):
     assert out[0]["result"] == "appended"
     assert (RARE in out[0]["counted"]) is rare_counted
     assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
+
+
+@pytest.mark.parametrize("flags, expected", [([], 0), (["--max-wait", "900"], 2)])
+def test_cli_collect_slow_window(tmp_path, monkeypatch, capsys, flags, expected):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, "scheduled")
+    start = args.start[0]
+    wall = Clock(start + 30)  # The example timer fires 30 seconds into the slot.
+    ready = start + 1200
+    last_block = fake.c["range"][1]
+
+    def transport(url, method, params):
+        reply = fake(url, method, params)
+        if fake.urls[url] == "node-2" and method == "getMasterchainInfo" and wall() < ready:
+            reply = copy.deepcopy(reply)
+            reply["answer"]["result"]["last"]["seqno"] = last_block + st.ch.HEAD_MARGIN - 1
+        return reply
+
+    monkeypatch.setattr(
+        st,
+        "collect",
+        partial(
+            st.collect,
+            transport=transport,
+            clock=wall,
+            now=wall,
+            sleep=wall.sleep,
+            pacer_factory=fake.pacer,
+        ),
+    )
+    argv = [
+        "collect",
+        "--start",
+        str(start),
+        "--blocks",
+        str(args.blocks),
+        "--root",
+        str(args.root),
+        "--genesis-config",
+        str(args.genesis_config),
+    ]
+    for url in args.rpc[:2]:
+        argv += ["--rpc", url]
+    assert st.main(argv + flags) == expected
+    result = json.loads(capsys.readouterr().out)
+    capture = args.root / st.make_sample("scheduled", start)["id"] / "collection.json"
+    if expected == 0:
+        assert wall() >= ready
+        assert json.loads(capture.read_text())["range"] == [KEY_BLOCK, last_block]
+    else:
+        assert "heads did not reach" in result["refused"]
+        assert wall() < ready
+        assert not capture.exists()
 
 
 def test_collect_refuses_partial_directory_and_bad_arguments(tmp_path):

@@ -458,8 +458,10 @@ sample that is not collected in time can never be judged. Therefore:
 1. **Collect live.** `collect` runs from a timer at every sample time (00, 04,
    08, 12, 16 and 20 UTC) and at each handover, against two team nodes, with the
    same `--lock-dir` as `check-handover.py collect` so the per-node spacing holds
-   across both. It waits for the window itself; a 600-block window takes about
-   12 minutes of reads per node at the 0.6 s spacing.
+   across both. By default, `collect` allows 3600 seconds for all nodes to reach
+   5 blocks past the end of the window. Starting before the slot leaves that
+   full wait available after the slot begins. Once the heads are ready, reading
+   the 600 blocks takes about 12 more minutes per node at the 0.6 s spacing.
 
    ```bash
    SLOT=$(( $(date -u +%s) / 14400 * 14400 ))   # the 4-hour slot that just began
@@ -519,7 +521,7 @@ Environment=OPS=%h/tos-ops TN=%h/tos-testnet
 ExecStart=/bin/sh -c 'set -e; \
   slot=$$(( $$(date -u +%%s) / 14400 * 14400 )); \
   id=scheduled-$$(date -u -d "@$$slot" +%%Y%%m%%dT%%H%%M%%SZ); \
-  "$OPS/testnet/scripts/signer-tally.py" collect --start "$$slot" \
+  "$OPS/testnet/scripts/signer-tally.py" collect --start "$$slot" --max-wait 3600 \
     --rpc URL1 --rpc URL2 --genesis-config "$TN/global.config.json" \
     --root "$TN/signer-tally/samples" --lock-dir "$TN/rpc-locks"; \
   exec "$TOS_ROOT/.venv/bin/python" "$OPS/testnet/scripts/signer-tally.py" tally \

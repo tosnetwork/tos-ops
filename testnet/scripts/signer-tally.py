@@ -7,7 +7,7 @@ certificates in each uptime sample, and the per-validator uptime summary.
                             | --from TIME --to TIME [--handover UNIXTIME ...])
                            --rpc URL --rpc URL [--rpc URL ...]
                            --genesis-config global.config.json --root DIR
-                           [--blocks 600] [--interval 0.6] [--max-wait 900] [--lock-dir DIR]
+                           [--blocks 600] [--interval 0.6] [--max-wait 3600] [--lock-dir DIR]
   signer-tally.py tally    (--sample DIR ... | --root DIR) --ledger FILE
                            --genesis-config global.config.json [--global-id N]
   signer-tally.py summary  --ledger FILE [--from TIME --to TIME [--handover UNIXTIME ...]]
@@ -1014,7 +1014,12 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--blocks", type=int, default=WINDOW_BLOCKS, help="window size (default 600)")
     c.add_argument("--interval", type=float, default=ch.MIN_INTERVAL)
-    c.add_argument("--max-wait", type=float, default=900)
+    c.add_argument(
+        "--max-wait",
+        type=float,
+        default=3600,
+        help="seconds to wait for all nodes to pass the sample window (default: %(default)s)",
+    )
     c.add_argument("--lock-dir", type=Path, help="share the per-node spacing with other processes")
     t = sub.add_parser("tally", help="judge collected samples into the ledger (offline)")
     where = t.add_mutually_exclusive_group(required=True)
