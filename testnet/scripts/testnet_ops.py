@@ -1116,14 +1116,20 @@ class Operations:
             return None
         pools = json.loads(path.read_text())
         # Every wallet that has held a pool's validator role sends its task's messages:
-        # the recorded operator, and the wallet of each completed change-validator.
-        matches = [
-            entry["pool"]
-            for name, entry in pools.items()
-            if entry.get("pool")
-            and entry.get("operator")
-            and wallet in lib.operator_wallets(self.ceremony, name, entry)
-        ]
+        # the recorded operator, and the wallets of its recorded changes (a seat moved
+        # to a new host). An unreadable change file leaves this one unknown; it does
+        # not stop the rest of a reconciliation.
+        matches = []
+        for name, entry in pools.items():
+            if not (entry.get("pool") and entry.get("operator")):
+                continue
+            try:
+                changed = lib.change_wallets(self.ceremony, name, entry["pool"])
+            except lib.TestnetError as exc:
+                raise Unknown(f"{name}'s validator changes: {exc}") from exc
+            wallets = {entry["operator"], *changed} - {entry.get("owner")}
+            if wallet in wallets:
+                matches.append(entry["pool"])
         if len(matches) != 1 or not took_effect(tx) or tx["in_kind"] != "external":
             return None
         if len(tx["out"]) != 1:

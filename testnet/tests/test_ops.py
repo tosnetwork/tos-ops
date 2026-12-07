@@ -3326,3 +3326,12 @@ def test_a_moved_seats_new_wallet_explains_its_election_messages(election_world)
     report = operations.reconcile([BOOT])
     assert report["unexplained"] == []
     assert [row["explained_by"] for row in report["explained"]] == ["election-new-stake"]
+
+
+def test_an_unreadable_change_file_leaves_the_message_unknown_not_the_report(election_world):
+    chain, operations, ceremony, body, _ = election_world
+    send_election_message(chain, body)
+    (ceremony / lib.VALIDATOR_CHANGES_FILE).write_text("{not json\n")
+    report = operations.reconcile([BOOT])
+    assert report["explained"] == []
+    assert len(report["unexplained"]) == 1

@@ -854,3 +854,67 @@ def test_participants_needs_an_open_election(external):  # noqa: F811
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
     with pytest.raises(lib.TestnetError, match="no election is open"):
         participants(b)
+
+
+MOVED = "-1:" + "6a" * 32
+
+
+def hold_role(b, wallet):
+    """The pool's validator role moved to `wallet` (CHANGE_VALIDATOR_ADDRESS)."""
+    b["chain"].account(b["pool"])["data"] = lib.cell_from_bits(
+        elections.address_bits(b["owner"]) + elections.address_bits(wallet)
+    )
+
+
+def test_the_second_unit_reaches_a_pool_whose_role_moved(external):  # noqa: F811
+    """A seat moved to a new host: the pool still derives from the recorded operator,
+    and its role is the new wallet's. The second unit goes out all the same."""
+    b = external
+    onboarded(b)
+    set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
+    hold_role(b, MOVED)
+    # A change the ceremony did not record is refused: nobody approved that wallet.
+    with pytest.raises(lib.TestnetError, match="reports roles"):
+        second(b)
+    entry = {
+        "id": "change-node-1-1",
+        "name": "node-1",
+        "pool": b["pool"],
+        "previous": b["host"].operator,
+        "validator": MOVED,
+    }
+    (b["ceremony"] / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(entry) + "\n")
+    before = b["chain"].account(b["pool"])["balance"]
+    second(b)
+    assert b["ops"].journal.record("principal2-node-1")["state"] == "settled"
+    assert b["chain"].account(b["pool"])["balance"] == before + E["second_unit_tos"] * NANO
+
+
+def test_no_second_unit_while_the_owner_holds_the_role(external):  # noqa: F811
+    b = external
+    onboarded(b)
+    set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
+    hold_role(b, b["owner"])
+    with pytest.raises(lib.TestnetError, match="reports roles"):
+        second(b)
+    assert b["ops"].journal.record("principal2-node-1") is None or (
+        b["ops"].journal.record("principal2-node-1")["state"] != "settled"
+    )
+
+
+def test_a_cancelled_vacancy_of_a_moved_seat_restores_the_new_wallet(boarding, monkeypatch):  # noqa: F811
+    """The seat moved to a new host's wallet before the vacancy check; its stake lands
+    in the gap. The role goes back to the wallet the vacancy took it from (the
+    journal's `previous`), not to the operator pools.json records."""
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    b["chain"].account(pool)["data"] = lib.cell_from_bits(
+        elections.address_bits(b["owner"]) + elections.address_bits(MOVED)
+    )
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: True)
+    result = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
+    assert result["state"] == "cancelled"
+    taken = b["ops"].journal.record(f"vacate-validator-node-1-{ELECTION_1}")
+    assert taken["previous"] == MOVED
+    assert elections.pool_roles_both(b["ops"], pool)[1] == MOVED

@@ -519,11 +519,11 @@ def flaky_pool_reads(monkeypatch, b, failures):
     the pool is active, as a validator's JSON-RPC behind a proxy does."""
     real = elections.verify_pool_both
 
-    def verify(operations, tos_root, pool, owner, operator):
+    def verify(operations, tos_root, pool, owner, operator, validator=None):
         if failures[0] > 0 and b["chain"].account(pool)["state"] == "active":
             failures[0] -= 1
             raise lib.TestnetError("http://a getAddressInformation: HTTP 502")
-        return real(operations, tos_root, pool, owner, operator)
+        return real(operations, tos_root, pool, owner, operator, validator)
 
     monkeypatch.setattr(elections, "verify_pool_both", verify)
 

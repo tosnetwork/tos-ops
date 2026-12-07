@@ -1394,38 +1394,25 @@ def validator_changes(ceremony: Path) -> list[dict[str, Any]]:
     return changes
 
 
-def operator_wallets(ceremony: Path, name: str, record: dict[str, Any]) -> list[str]:
-    """Every wallet that has held NAME's validator role, oldest first: the operator
-    pools.json records (the one the pool address derives from), then the wallet of
-    each completed change. The last holds the role now. `record` is NAME's pools.json
-    entry. Refuses a change of another pool, or one that does not start from the
-    wallet holding the role before it."""
-    if not record.get("pool") or not record.get("operator"):
-        raise TestnetError(f"pools.json records no pool and operator for {name}")
-    wallets = [str(record["operator"])]
+def change_wallets(ceremony: Path, name: str, pool: str) -> list[str]:
+    """Every wallet the recorded changes of NAME's pool name, as the wallet replaced
+    or the new one, oldest first, without repeats. This is history: which wallet
+    holds the role now is read on chain (get_roles), never from this file, which a
+    crash may leave without its last change. Refuses a change of NAME that names
+    another pool."""
+    wallets: list[str] = []
     for entry in validator_changes(ceremony):
         if entry["name"] != name:
             continue
-        label = entry.get("id", "?")
-        if entry["pool"] != record["pool"]:
+        if entry["pool"] != pool:
             raise TestnetError(
-                f"{VALIDATOR_CHANGES_FILE}: change {label} of {name} names pool {entry['pool']}, "
-                f"not {record['pool']}"
+                f"{VALIDATOR_CHANGES_FILE}: change {entry.get('id', '?')} of {name} names pool "
+                f"{entry['pool']}, not {pool}"
             )
-        if entry["previous"] != wallets[-1]:
-            raise TestnetError(
-                f"{VALIDATOR_CHANGES_FILE}: change {label} of {name} replaced {entry['previous']}, "
-                f"but {wallets[-1]} held the role before it; reconcile the file with the chain"
-            )
-        if entry["validator"] == entry["previous"]:
-            raise TestnetError(f"{VALIDATOR_CHANGES_FILE}: change {label} of {name} changes nothing")
-        wallets.append(entry["validator"])
+        for wallet in (entry["previous"], entry["validator"]):
+            if wallet not in wallets:
+                wallets.append(wallet)
     return wallets
-
-
-def current_operator(ceremony: Path, name: str, record: dict[str, Any]) -> str:
-    """The wallet that holds NAME's validator role now (see operator_wallets)."""
-    return operator_wallets(ceremony, name, record)[-1]
 
 
 def check_operator_record(record: dict[str, Any]) -> dict[str, Any]:

@@ -86,6 +86,10 @@ class Sweep:
             }
             chain.wallet(operator_of(name), 10 * NANO, public_key="6" + "0" * 63, subwallet=7)
             chain.wallet(owner_of(name), 5 * NANO, public_key=owner_key(name), subwallet=0x504F4F4C)
+            # get_roles of the pool: its owner, and the operator in the validator role.
+            chain.account(pool_of(name))["data"] = lib.cell_from_bits(
+                elections.address_bits(owner_of(name)) + elections.address_bits(operator_of(name))
+            )
             paths = elections.pool_owner_paths(ceremony, name)
             paths["key"].write_bytes(b"\x02" * 32)
             paths["addr"].write_bytes(
@@ -984,44 +988,71 @@ def test_an_exclusion_of_a_name_without_a_pool_is_refused_up_front(world, dry_ru
 MOVED = "-1:" + "6a" * 32
 
 
-def moved(world, name="node-1", wallet=MOVED, previous=None):
-    """A completed change-validator of NAME's pool to `wallet`, as change-validator
-    records it in validator-changes.jsonl."""
+def hold_role(world, name, wallet):
+    """NAME's pool on the fake chain, with `wallet` in its validator role (get_roles)."""
+    world.chain.account(pool_of(name))["data"] = lib.cell_from_bits(
+        elections.address_bits(owner_of(name)) + elections.address_bits(wallet)
+    )
+
+
+def record_change(world, name, previous, wallet, pool=None):
+    """One line of validator-changes.jsonl, as change-validator appends it."""
     entry = {
-        "id": f"change-{name}-1",
+        "id": f"change-{name}-{wallet[3:7]}",
         "name": name,
-        "pool": pool_of(name),
-        "previous": previous or operator_of(name),
+        "pool": pool or pool_of(name),
+        "previous": previous,
         "validator": wallet,
     }
-    path = world.ceremony / lib.VALIDATOR_CHANGES_FILE
-    with path.open("a") as out:
+    with (world.ceremony / lib.VALIDATOR_CHANGES_FILE).open("a") as out:
         out.write(json.dumps(entry) + "\n")
 
 
-def test_a_top_up_after_a_move_pays_the_wallet_holding_the_role(world, tmp_path):
+@pytest.fixture
+def roles(world):
+    """The world, whose pools answer get_roles with their recorded roles."""
+    return world
+
+
+def test_a_top_up_pays_the_wallet_holding_the_role_on_chain(roles, tmp_path):
+    world = roles
     swept(world, tmp_path)
-    moved(world)
+    hold_role(world, "node-1", MOVED)
     world.chain.wallet(MOVED, NANO)
     old = world.chain.account(operator_of("node-1"))["balance"]
+    # No validator-changes.jsonl at all (a crash lost the line): the chain decides.
+    assert not (world.ceremony / lib.VALIDATOR_CHANGES_FILE).exists()
     elections.top_up(top_up_args(world), world.operations, 2)
     assert world.signed[-1]["to"] == MOVED
     assert world.chain.account(MOVED)["balance"] == 3 * NANO
     assert world.chain.account(operator_of("node-1"))["balance"] == old
 
 
-def test_a_move_back_pays_the_first_wallet_again(world, tmp_path):
+def test_a_top_up_after_a_move_back_pays_the_first_wallet(roles, tmp_path):
+    world = roles
     swept(world, tmp_path)
-    moved(world)
-    moved(world, wallet=operator_of("node-1"), previous=MOVED)
+    record_change(world, "node-1", operator_of("node-1"), MOVED)
+    record_change(world, "node-1", MOVED, operator_of("node-1"))
     old = world.chain.account(operator_of("node-1"))["balance"]
     elections.top_up(top_up_args(world), world.operations, 2)
     assert world.signed[-1]["to"] == operator_of("node-1")
     assert world.chain.account(operator_of("node-1"))["balance"] == old + 2 * NANO
 
 
-def test_the_sweep_checks_the_recovery_fee_of_the_wallet_holding_the_role(world):
-    moved(world)
+def test_no_top_up_while_the_owner_holds_the_role(roles, tmp_path):
+    world = roles
+    swept(world, tmp_path)
+    hold_role(world, "node-1", owner_of("node-1"))
+    signed = len(world.signed)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match="held by its owner"):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert len(world.signed) == signed
+
+
+def test_the_sweep_checks_the_recovery_fee_of_the_wallet_holding_the_role(roles):
+    world = roles
+    hold_role(world, "node-1", MOVED)
     world.chain.wallet(MOVED, NANO)
     with pytest.raises(lib.TestnetError, match="op-node-1 holds 1.000000000 TOS"):
         elections.sweep_prerequisites(world.args, world.operations)
@@ -1030,44 +1061,36 @@ def test_the_sweep_checks_the_recovery_fee_of_the_wallet_holding_the_role(world)
     assert found["operator_balances_nanotos"]["node-1"] == elections.FIRST_RECOVERY_NANOTOS + NANO
 
 
-def test_the_wallet_history_of_a_pool(world):
-    record = {"pool": pool_of("node-1"), "operator": operator_of("node-1")}
+def test_the_change_history_of_a_pool(world):
     ceremony = world.ceremony
-    assert lib.operator_wallets(ceremony, "node-1", record) == [operator_of("node-1")]
-    moved(world, name="node-2")  # another pool's change is not node-1's
-    moved(world)
-    assert lib.operator_wallets(ceremony, "node-1", record) == [operator_of("node-1"), MOVED]
-    assert lib.current_operator(ceremony, "node-1", record) == MOVED
+    assert lib.change_wallets(ceremony, "node-1", pool_of("node-1")) == []
+    record_change(world, "node-2", operator_of("node-2"), MOVED)  # not node-1's
+    record_change(world, "node-1", operator_of("node-1"), MOVED)
+    record_change(world, "node-1", MOVED, operator_of("node-1"))
+    # A vacancy's owner takeover is not in the file: a later change from the owner
+    # is still history, not an inconsistency.
+    record_change(world, "node-1", owner_of("node-1"), MOVED)
+    assert lib.change_wallets(ceremony, "node-1", pool_of("node-1")) == [
+        operator_of("node-1"),
+        MOVED,
+        owner_of("node-1"),
+    ]
+
+
+def test_a_change_of_another_pool_is_refused(world):
+    record_change(world, "node-1", operator_of("node-1"), MOVED, pool="-1:" + "99" * 32)
+    with pytest.raises(lib.TestnetError, match="names pool"):
+        lib.change_wallets(world.ceremony, "node-1", pool_of("node-1"))
 
 
 @pytest.mark.parametrize(
-    "entry, message",
+    "line, message",
     [
-        ({"pool": "-1:" + "99" * 32}, "names pool"),
-        ({"previous": "-1:" + "98" * 32}, "held the role before it"),
-        ({"validator": None}, "needs name, pool, previous, validator"),
-        ({"validator": "SAME"}, "changes nothing"),
+        ("{not json", "is not JSON"),
+        (json.dumps({"name": "node-1", "pool": "p", "previous": "a"}), "needs name, pool"),
     ],
 )
-def test_a_change_record_that_disagrees_is_refused(world, entry, message):
-    base = {
-        "id": "change-node-1-1",
-        "name": "node-1",
-        "pool": pool_of("node-1"),
-        "previous": operator_of("node-1"),
-        "validator": MOVED,
-    }
-    base.update(entry)
-    if base["validator"] == "SAME":
-        base["validator"] = base["previous"]
-    (world.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(base) + "\n")
-    record = {"pool": pool_of("node-1"), "operator": operator_of("node-1")}
+def test_an_unreadable_change_file_is_refused(world, line, message):
+    (world.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(line + "\n")
     with pytest.raises(lib.TestnetError, match=message):
-        lib.operator_wallets(world.ceremony, "node-1", record)
-
-
-def test_an_unreadable_change_file_is_refused(world):
-    (world.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text("{not json\n")
-    record = {"pool": pool_of("node-1"), "operator": operator_of("node-1")}
-    with pytest.raises(lib.TestnetError, match="is not JSON"):
-        lib.operator_wallets(world.ceremony, "node-1", record)
+        lib.change_wallets(world.ceremony, "node-1", pool_of("node-1"))

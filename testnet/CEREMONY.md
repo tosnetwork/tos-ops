@@ -1446,14 +1446,19 @@ new validator. While another wallet holds the role, the host's election task
 cannot stake or recover through the pool: restore it before the next election.
 
 Each completed change is appended to `validator-changes.jsonl` in the ceremony
-directory. `pools.json` keeps the operator the pool address derives from; every
-step that serves or checks the validator role (`top-up`, the sweep's recovery-fee
-check, `second-unit`, `vacate`, `promote` and the reconciliation of election-task
-messages) uses the wallet of the latest change instead. That is how a seat moved
-to a new host ([OPERATOR.md §9](OPERATOR.md#move-a-validator-to-a-new-host))
-keeps the new wallet. A change missing from the file, or one that does not
-start from the wallet holding the role before it, is refused; never edit
-`pools.json` to follow a change.
+directory (synced to disk before it is reported). `pools.json` keeps the operator
+the pool address derives from, and every step still derives the address from it.
+Which wallet holds the validator role now is read on chain: `top-up` and the
+sweep's recovery-fee check use the wallet `get_roles` reports on both validators,
+and `vacate` takes the role from that wallet and restores it to the same one. A
+principal (`second-unit`, `promote`, a principal `resubmit`) goes out only while
+the role is the recorded operator or a wallet a recorded change moved it to, so a
+change made outside this tool stops funding until it is recorded. That is how a
+seat moved to a new host ([OPERATOR.md §9](OPERATOR.md#move-a-validator-to-a-new-host))
+keeps the new wallet. The file also lets the reconciliation explain election-task
+messages from every wallet the seat has used; an unreadable file leaves those
+unexplained instead of stopping the report. Never edit `pools.json` to follow a
+change.
 
 To take principal out, between elections (a stake at the Elector comes back
 to the pool only when the election task recovers it, `stake_held_for` after
