@@ -161,6 +161,9 @@ CLOCK_DAEMONS = ("ntpd",)
 
 # Read-only facts, one key=value per line.
 FACTS_SCRIPT = r"""
+# The checks parse command output (ufw status, timedatectl, ntpq), which a localized
+# host prints in its own language: "Состояние: активен" is not "Status: active".
+export LC_ALL=C
 . /etc/os-release 2>/dev/null
 echo "os_id=$ID"
 echo "os_version=$VERSION_ID"

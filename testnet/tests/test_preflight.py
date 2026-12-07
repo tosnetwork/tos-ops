@@ -430,6 +430,24 @@ def test_an_open_console_port_fails():
     assert next(r for r in results if r.check == "ufw").status == "FAIL"
 
 
+def test_facts_script_reads_ufw_in_english_on_a_localized_host(tmp_path):
+    stub = tmp_path / "ufw"
+    stub.write_text(
+        "#!/bin/sh\n"
+        'if [ "$LC_ALL" = C ]; then echo "Status: active"; else echo "Состояние: активен"; fi\n'
+    )
+    stub.chmod(0o755)
+    script = preflight.FACTS_SCRIPT
+    preamble = script[: script.index(". /etc/os-release")]
+    ufw_line = next(line for line in script.splitlines() if line.startswith('echo "ufw='))
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "LANG": "ru_RU.UTF-8", "LC_ALL": "ru_RU.UTF-8"}
+    proc = subprocess.run(
+        ["bash", "-c", preamble + ufw_line], capture_output=True, text=True, env=env, check=True
+    )
+    facts = preflight.parse_facts(proc.stdout)
+    assert preflight.parse_ufw(facts["ufw"])[0] == "active"
+
+
 def test_inactive_ufw_is_a_warning():
     facts = dict(GOOD_FACTS, ufw="Status: inactive|")
     assert statuses(preflight.evaluate_host(host(), facts, PROFILE))["ufw"] == "WARN"
