@@ -36,10 +36,10 @@
 # compiles its own binaries from the pinned tos commit. --rev is that pinned
 # commit; check-release.sh refuses a release built from any other.
 #
-# prepare, binaries and activate (every role but rpc) set the kernel's UDP
-# buffer ceilings net.core.rmem_max and wmem_max to 33554432 in
-# /etc/sysctl.d/90-udp-buffer.conf, unless they are already at least that;
-# see install_udp_buffers.
+# prepare, binaries and activate (every role but rpc) raise the kernel's UDP
+# buffer ceilings net.core.rmem_max and wmem_max to at least 33554432 in
+# /etc/sysctl.d/90-udp-buffer.conf, never lowering either; nothing is written
+# when both are already at least that. See install_udp_buffers.
 #
 # prepare and binaries first run a preflight that writes nothing: it refuses
 # while any node or rpc service on this host is active (validator, full node,
@@ -261,26 +261,34 @@ install_needrestart_override() {
   install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
-# Raise the UDP buffer ceilings to UDP_BUFFER_BYTES, persistently. Limits
-# already at or above it are left alone, whatever file set them. A different
-# 90-udp-buffer.conf under limits below it is refused, never overwritten. A
-# socket keeps the buffer it was created with: the node's next start uses the
-# new ceiling.
+# Raise the UDP buffer ceilings to UDP_BUFFER_BYTES, persistently, never
+# lowering either: each limit is written as the larger of its current value and
+# UDP_BUFFER_BYTES. Limits already at or above it are left alone, whatever file
+# set them. A 90-udp-buffer.conf other than this installer's (the standard one
+# of OPERATOR.md section 2 step 5, or the one it would write now) under a low
+# limit is refused, never overwritten. A socket keeps the buffer it was created
+# with: the node's next start uses the new ceiling.
 install_udp_buffers() {
   [ "$ROLE" != rpc ] || return 0
-  local key have low="" want="$UDP_BUFFER_BYTES" text tmp
-  for key in net.core.rmem_max net.core.wmem_max; do
-    have=$(sysctl -n "$key") || die "cannot read $key"
-    [[ "$have" =~ ^[0-9]+$ ]] || die "$key reads '$have', not a number"
-    [ "$have" -ge "$want" ] || low=1
-  done
+  local want="$UDP_BUFFER_BYTES" rmem wmem low="" key have text standard tmp
+  rmem=$(sysctl -n net.core.rmem_max) || die "cannot read net.core.rmem_max"
+  wmem=$(sysctl -n net.core.wmem_max) || die "cannot read net.core.wmem_max"
+  [[ "$rmem" =~ ^[0-9]+$ ]] || die "net.core.rmem_max reads '$rmem', not a number"
+  [[ "$wmem" =~ ^[0-9]+$ ]] || die "net.core.wmem_max reads '$wmem', not a number"
+  [ "$rmem" -ge "$want" ] || low=1
+  [ "$wmem" -ge "$want" ] || low=1
   if [ -z "$low" ]; then
     echo "udp buffers: net.core.rmem_max and wmem_max are already at least $want"
     return 0
   fi
-  text=$(printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s' "$want" "$want")
-  if [ -e "$UDP_BUFFER_CONF" ] && [ "$(cat "$UDP_BUFFER_CONF")" != "$text" ]; then
-    die "$UDP_BUFFER_CONF exists with other content and the UDP buffer limits are below $want; set them deliberately (OPERATOR.md section 2 step 5)"
+  local rmem_to=$(( rmem > want ? rmem : want )) wmem_to=$(( wmem > want ? wmem : want ))
+  text=$(printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s' "$rmem_to" "$wmem_to")
+  standard=$(printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s' "$want" "$want")
+  if [ -e "$UDP_BUFFER_CONF" ]; then
+    have=$(cat "$UDP_BUFFER_CONF")
+    if [ "$have" != "$text" ] && [ "$have" != "$standard" ]; then
+      die "$UDP_BUFFER_CONF exists with other content and a UDP buffer limit is below $want; set them deliberately (OPERATOR.md section 2 step 5)"
+    fi
   fi
   install -d -m 0755 -o root -g root "$SYSCTL_DIR"
   tmp=$(mktemp)
@@ -288,11 +296,11 @@ install_udp_buffers() {
   install -m 0644 -o root -g root "$tmp" "$UDP_BUFFER_CONF"
   rm -f "$tmp"
   sysctl -q -p "$UDP_BUFFER_CONF" || die "sysctl could not apply $UDP_BUFFER_CONF"
-  for key in net.core.rmem_max net.core.wmem_max; do
-    have=$(sysctl -n "$key") || die "cannot read $key"
-    [ "$have" -ge "$want" ] || die "$key is $have after applying $UDP_BUFFER_CONF, below $want"
+  for key in net.core.rmem_max:$rmem_to net.core.wmem_max:$wmem_to; do
+    have=$(sysctl -n "${key%%:*}") || die "cannot read ${key%%:*}"
+    [ "$have" -ge "${key##*:}" ] || die "${key%%:*} is $have after applying $UDP_BUFFER_CONF, below ${key##*:}"
   done
-  echo "udp buffers: net.core.rmem_max and wmem_max raised to $want ($UDP_BUFFER_CONF); a running node keeps its old buffers until it restarts"
+  echo "udp buffers: net.core.rmem_max $rmem -> $rmem_to, wmem_max $wmem -> $wmem_to ($UDP_BUFFER_CONF); a running node keeps its old buffers until it restarts"
 }
 
 # Replace the installed binaries with another verified release.

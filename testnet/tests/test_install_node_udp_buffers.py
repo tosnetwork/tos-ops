@@ -73,11 +73,31 @@ def test_higher_limits_are_left_alone(fake_host):  # noqa: F811
     assert "sysctl -p" not in fake_host.log.read_text()
 
 
-def test_one_low_limit_is_enough_to_raise_both(fake_host):  # noqa: F811
+@pytest.mark.parametrize("high", KEYS)
+def test_one_low_limit_is_raised_and_the_higher_one_kept(fake_host, high):  # noqa: F811
+    # Each limit becomes the larger of its value and WANT: the low one rises,
+    # the one already above WANT keeps its value, in the system and in the file.
+    low = next(k for k in KEYS if k != high)
+    set_sysctl(fake_host, high, 2 * WANT)
+    ok(fake_host([BINARIES]))
+    assert sysctl(fake_host, high) == 2 * WANT
+    assert sysctl(fake_host, low) == WANT
+    values = {k: (2 * WANT if k == high else WANT) for k in KEYS}
+    assert (fake_host.prefix / INSTALLED).read_text() == "".join(
+        f"{k} = {values[k]}\n" for k in KEYS
+    )
+
+
+def test_the_standard_file_is_rewritten_to_keep_a_higher_limit(fake_host):  # noqa: F811
+    # The installer's own standard file, under one limit raised elsewhere and the
+    # other low: rewritten with the higher value kept, not refused, not lowered.
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    path.write_text(CONTENT)
     set_sysctl(fake_host, "net.core.rmem_max", 2 * WANT)
     ok(fake_host([BINARIES]))
-    assert (fake_host.prefix / INSTALLED).read_text() == CONTENT
-    assert sysctl(fake_host, "net.core.wmem_max") == WANT
+    assert sysctl(fake_host, "net.core.rmem_max") == 2 * WANT
+    assert path.read_text() == f"net.core.rmem_max = {2 * WANT}\nnet.core.wmem_max = {WANT}\n"
 
 
 def test_an_operators_own_file_is_never_overwritten(fake_host):  # noqa: F811
