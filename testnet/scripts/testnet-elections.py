@@ -650,7 +650,7 @@ WITHDRAWALS_FILE = "withdrawals.jsonl"
 # The value an owner message carries; the pool sends what it does not spend back
 # with the withdrawal (mode 64), so this is only an upper bound on the fee.
 OWNER_MESSAGE_NANOTOS = NANO
-VALIDATOR_CHANGES_FILE = "validator-changes.jsonl"
+VALIDATOR_CHANGES_FILE = lib.VALIDATOR_CHANGES_FILE
 # CHANGE_VALIDATOR_ADDRESS sends nothing back: the pool keeps the message value.
 CHANGE_MESSAGE_NANOTOS = NANO // 10
 # What the pool keeps for storage (MIN_TOS_FOR_STORAGE in single-nominator-code.fc).
@@ -1303,7 +1303,7 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
     owner = address_from_file(pool_owner_paths(ceremony, name)["addr"])
     if pool_record["owner"] != owner:
         raise lib.TestnetError(f"the pool's recorded owner {pool_record['owner']} is not {owner}")
-    operator = pool_record["operator"]
+    operator = lib.current_operator(ceremony, name, pool_record)
     if operator == owner:
         raise lib.TestnetError(f"{name}'s operator wallet is its owner; nothing to top up")
     if not ops.SAFE_ID.match(args.id or ""):
@@ -1735,7 +1735,7 @@ def sweep_prerequisites(
     floor = FIRST_RECOVERY_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS
     operators = {}
     for name in sorted(standing["wanted"]):
-        operator = pools[name]["operator"]
+        operator = lib.current_operator(ceremony, name, pools[name])
         balance = operations.balance(operator)
         if balance < floor:
             raise lib.TestnetError(
@@ -2036,6 +2036,14 @@ def recorded_staking(ceremony: Path, name: str, tos_root) -> tuple[str, str, str
             f"{POOLS_FILE} records {name}'s pool as {pool}, but its owner and operator derive {expected}"
         )
     return pool, owner, operator
+
+
+def operator_now(ceremony: Path, name: str) -> str:
+    """The wallet holding NAME's validator role now: the recorded operator after every
+    completed change-validator (a seat moved to a new host has a new one). Every
+    owner-side step that serves or checks the validator role uses this wallet;
+    recorded_staking's operator only derives the pool address."""
+    return lib.current_operator(Path(ceremony), name, read_pools(Path(ceremony)).get(name) or {})
 
 
 GENESIS_RECORDS_FILE = "genesis-records.json"
@@ -2821,7 +2829,8 @@ def second_unit(
     name = args.name
     if not SAFE_NAME.match(name):
         raise lib.TestnetError(f"not a node name: {name!r}")
-    pool, owner, operator = recorded_staking(Path(args.ceremony), name, args.tos_root)
+    pool, owner, _ = recorded_staking(Path(args.ceremony), name, args.tos_root)
+    operator = operator_now(Path(args.ceremony), name)
     role = genesis_staking_account(Path(args.ceremony), pool)
     amounts = lib.pool_amounts(profile, role == "team", role == "standby")
     steps = journal_steps(operations, name)
@@ -3118,7 +3127,8 @@ def vacate(
     if not SAFE_NAME.match(name):
         raise lib.TestnetError(f"not a node name: {name!r}")
     ceremony = Path(args.ceremony)
-    pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+    pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
+    operator = operator_now(ceremony, name)
     account = pool.split(":")[1].lower()
     role = genesis_staking_account(ceremony, pool)
     if role == "team":
@@ -3490,7 +3500,8 @@ def promote(
         if not SAFE_NAME.match(value or ""):
             raise lib.TestnetError(f"not a node name: {value!r}")
     ceremony = Path(args.ceremony)
-    pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+    pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
+    operator = operator_now(ceremony, name)
     account = pool.split(":")[1].lower()
     seat_record = read_pools(ceremony).get(seat) or {}
     if not seat_record.get("pool"):

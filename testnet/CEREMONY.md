@@ -1445,6 +1445,16 @@ are the recorded ones. It settles when `get_roles` on both validators shows the
 new validator. While another wallet holds the role, the host's election task
 cannot stake or recover through the pool: restore it before the next election.
 
+Each completed change is appended to `validator-changes.jsonl` in the ceremony
+directory. `pools.json` keeps the operator the pool address derives from; every
+step that serves or checks the validator role (`top-up`, the sweep's recovery-fee
+check, `second-unit`, `vacate`, `promote` and the reconciliation of election-task
+messages) uses the wallet of the latest change instead. That is how a seat moved
+to a new host ([OPERATOR.md §9](OPERATOR.md#move-a-validator-to-a-new-host))
+keeps the new wallet. A change missing from the file, or one that does not
+start from the wallet holding the role before it, is refused; never edit
+`pools.json` to follow a change.
+
 To take principal out, between elections (a stake at the Elector comes back
 to the pool only when the election task recovers it, `stake_held_for` after
 its term), name the withdrawal's operation id:

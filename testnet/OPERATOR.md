@@ -943,8 +943,8 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    new key's public `key_id`.
 3. **After the term that still lists you has ended**, the coordinator, outside an
    election window, points the pool's validator role at the new wallet
-   (CEREMONY.md, `change-validator`, dry run first), and the new wallet gets
-   fee money. From then on only the new host can stake or recover for the
+   (CEREMONY.md, `change-validator`, dry run first; its coordinator tools then
+   use the new wallet), and tops the new wallet up with fee money. From then on only the new host can stake or recover for the
    pool. Stop the old node now; it has no duty left:
 
    ```bash

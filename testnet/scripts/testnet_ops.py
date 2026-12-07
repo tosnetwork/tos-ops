@@ -1115,10 +1115,14 @@ class Operations:
         if not path.is_file() or not wallet.startswith("-1:"):
             return None
         pools = json.loads(path.read_text())
+        # Every wallet that has held a pool's validator role sends its task's messages:
+        # the recorded operator, and the wallet of each completed change-validator.
         matches = [
             entry["pool"]
-            for entry in pools.values()
-            if entry.get("operator") == wallet and entry.get("pool")
+            for name, entry in pools.items()
+            if entry.get("pool")
+            and entry.get("operator")
+            and wallet in lib.operator_wallets(self.ceremony, name, entry)
         ]
         if len(matches) != 1 or not took_effect(tx) or tx["in_kind"] != "external":
             return None
