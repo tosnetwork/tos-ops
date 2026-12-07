@@ -15,7 +15,7 @@ Proposed starting profile, subject to representative-load measurements:
 | Resource | Proposal / verification |
 | --- | --- |
 | Host | Dedicated bare metal in a data center, one validator identity per host; no shared VPS, no residential connection, no unknown CPU/disk tenants |
-| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS (x86-64: SHA-NI, e.g. AMD Zen 2 or later, Intel Ice Lake or later); prefer high single-core performance, because one I/O thread serves ADNL, QUIC and RPC; record model, instruction baseline and frequency policy |
+| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS (x86-64: SHA-NI, e.g. AMD Zen 2 or later, Intel Ice Lake or later); prefer high single-core performance, because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O; record model, instruction baseline and frequency policy |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
 | RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
 | Storage | NVMe, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical |
@@ -54,10 +54,16 @@ representative load. Alert on remaining capacity and write rate separately.
 ### 1.4 Public-testnet observations (December 2026)
 
 Twenty validators, one evening of term 2 (76 minutes), with no user load. The
-measure is the share of a validator's appearances in the basechain and
-masterchain notarize/finalize certificates, read from one validator's log. A
-certificate lists only the first two-thirds of votes, so a low share means slow
-or absent, not necessarily silent.
+measure is the share of the basechain and masterchain notarize/finalize
+certificates accepted by one observing validator that contain a validator's
+signature. A certificate needs signatures carrying at least two-thirds of the
+total weight; once that quorum is available it can omit other valid votes, and
+it can carry more than the minimum. A low share can indicate that a
+validator's votes reached the certificate producers late or not at all, but it
+does not by itself prove silence or show the cause.
+
+This is an observation, not a controlled comparison: host class, NAT, loss,
+latency and contention varied together.
 
 | Host class | Validators | Share of certificates |
 | --- | --- | --- |
@@ -65,20 +71,24 @@ or absent, not necessarily silent.
 | Residential connection behind NAT | 5 | 0–94%; three of them at 0–20% |
 | Shared VPS | 4 | one at 98.5%; three at 0% |
 
-What the observations support:
+What the observations show:
 
-- **Network quality decided the outcome, not CPU size.** The residential hosts
-  that barely voted had 24–32-thread desktop CPUs; three 12-thread Zen 2 hosts
-  voted in at least 98.9% of certificates.
+- **Inclusion differed strongly by host and path class; more CPU threads did
+  not guarantee high inclusion.** The residential hosts with the lowest shares
+  had 24–32-thread desktop CPUs; three 12-thread Zen 2 data-center hosts
+  appeared in at least 98.9% of certificates.
 - **Shared VPS results vary within one plan.** Three VPSs of the same plan and
   provider gave 98.5%, 0% and 0%. One showed jitter from the provider's first
   hop, which the tenant cannot fix.
 - **Some residential paths drop QUIC.** On two residential hosts, QUIC (UDP
   31001) did not pass in either direction, or stopped after about a dozen
   packets per flow, while ADNL (UDP 30001) between the same hosts worked.
-  The probe in the UDP path row detects this before a host joins.
-- **Latency costs votes.** A host about 156 ms from the others, with 20% probe
-  loss, appeared in about 20% of certificates.
+  The probe in the UDP path row screens for this before a host joins; it
+  checks reachability of handshake packets, not a complete session or
+  sustained throughput.
+- **High latency came with loss.** The one host about 156 ms from the others
+  also had 20% probe loss and appeared in about 20% of certificates; latency
+  alone was not isolated.
 - **Upload is sustained.** Validators reported about 60–90 Mbit/s each way at 20
   validators; one host with a saturated upload queued 1.75 MiB in the QUIC send
   queue. [Validator.md](https://github.com/tosnetwork/tos/blob/main/doc/Validator.md#bandwidth)
@@ -87,8 +97,10 @@ What the observations support:
   validator counted about 5,700 send-buffer errors a minute; after raising the
   limits to 32 MiB and restarting it counted none.
 
-What they do not support: CPU, memory and disk headroom were never tested under
-load. Hosts with about 16 GiB of memory voted normally on this idle network; the
+What they do not show: the hosting, latency and path rows in section 1.1 are
+operating targets informed by these observations, not thresholds the window
+proves necessary or sufficient. CPU, memory and disk headroom were never tested
+under load. Hosts with about 16 GiB of memory voted normally on this idle network; the
 32 GiB floor and 64 GiB recommendation are a margin, not a measured need. Revisit
 every row after the load measurements in section 5.
 
@@ -131,8 +143,12 @@ equal weight. No script here enforces these targets.
 
 Before renting, verify current terms permit validators, declared CPU/drive models,
 NVMe endurance/replacement, dedicated resources, unfiltered UDP and actual route
-reachability. Confirm both provider security groups and host firewall. NAT needs
-correct ADNL/QUIC forwarding and, where applicable, hairpin routing. Keep console
+reachability. Confirm both provider security groups and host firewall. Verify
+that the public IPv4 address is assigned to the host's own interface and that
+no provider NAT or port forwarding is involved; a NAT-backed host does not meet
+this proposal. (The public testnet admits verified forwarding; see
+[OPERATOR.md](../testnet/OPERATOR.md#2-host-requirements-clock-and-preflight).
+That exception does not carry over to production.) Keep console
 access for recovery. Do not commit real provider accounts, addresses or credentials.
 
 ### 4.4 Spread the rest of the network too
