@@ -369,11 +369,26 @@ production capacity guarantee. See [profile](network/profile.json) and
      | python3 /opt/tos-testnet/scripts/quic-probe.py --count 40 --interval 0.5
    ```
 
+   Before the node first starts on this host, add `--source-port 31001`: the
+   validator dials from that port, and a firewall or NAT rule can treat it
+   differently from the ephemeral port the probe otherwise uses. The first
+   line of the output names the source port used.
+
    It sends tokenless QUIC Initial packets, which a node answers with a
    stateless Retry, and needs no root. Expected: about 0% loss to every target
-   and a final `PASS`. Heavy loss or no replies to several targets, while a
-   host elsewhere passes, means the path drops QUIC: choose another network
-   before staking from this host. Send the output to the coordinator.
+   and a final `PASS`.
+
+   A missing reply does not by itself prove the path drops QUIC. A node checks
+   its admission limit for your address before it answers (10 new connections
+   at once, then one every 0.2 s), and a node already running on your host
+   spends the same quota; the probe sends no faster than one packet per target
+   every 0.25 s. A node can also refuse an address it holds too many
+   handshakes from. So before you change networks, send the output to the
+   coordinator, who checks the target's side (whether your probes arrive and
+   whether they were refused), and repeat the probe from a host on another
+   network. Heavy loss to several targets that the coordinator sees arrive
+   nowhere, while the other host passes, means this network drops QUIC:
+   choose another one before staking from this host.
 
 ## 3. Build the pinned binaries and prepare
 

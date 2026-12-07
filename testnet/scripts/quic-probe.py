@@ -1,26 +1,39 @@
 #!/usr/bin/env python3
 """Check that QUIC on UDP 31001 works between this host and other validators.
 
-  quic-probe.py [--port 31001] [--count 40] [--interval 0.5] [--max-loss 10]
-                [--json] [TARGET ...]
+  quic-probe.py [--port 31001] [--source-port PORT] [--count 40]
+                [--interval 0.5] [--max-loss 10] [--json] [TARGET ...]
 
 A TARGET is IPV4 or NAME=IPV4. Without targets on the command line, one target
 per line is read from standard input, as "NAME IPV4" or "IPV4".
 
 For each target, the probe sends --count QUIC v1 Initial packets of 1200 bytes,
-without a token, one every --interval seconds, from one ordinary UDP socket.
-A node answers a tokenless Initial with a stateless Retry: it keeps no state for
-it and charges no admission. The probe matches each reply to the packet it
-answers and reports, per target, the replies received, the loss and the round
-trip time. It needs no root, writes no file and runs no other program.
+without a token, one every --interval seconds, all from one UDP socket. A node
+answers a tokenless Initial with a stateless Retry and keeps no state for it.
+The probe matches each well-formed reply to the packet it answers and reports,
+per target, the replies received, the loss and the round trip time. It needs
+no root (unless --source-port is below 1024), writes no file and runs no other
+program.
 
 Why: some paths drop QUIC on UDP 31001 while plain UDP on 30001 passes, so a
 UDP ingress test (preflight.py) can pass while the node's QUIC handshakes time
-out. Run it from the operator's host towards a few validators, and compare with
-another host if the result is poor.
+out.
+
+A missing reply is not always the path. A node checks its per-address admission
+limit before it answers: 10 new connections at once, then one every 0.2 s. The
+probe therefore sends at most one packet per target every 0.25 s, and a node
+running on the same host spends the same per-address quota. A node also refuses
+an address it is already holding too many handshakes for. Before concluding
+that a network drops QUIC, compare with another host and ask the coordinator to
+look at the target's side.
+
+The validator dials from its own QUIC port (normally 31001). The probe uses an
+ephemeral source port unless --source-port is given; use --source-port 31001
+before the node starts on this host, to cover firewall or NAT rules that differ
+by source port. The local port used is reported.
 
 Exit status: 0 when every target lost at most --max-loss percent, 1 when any
-lost more, 2 on a usage error.
+lost more or the socket failed, 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -30,17 +43,22 @@ import ipaddress
 import json
 import os
 import socket
+import statistics
 import struct
 import sys
-import threading
 import time
 from dataclasses import dataclass, field
 
 QUIC_V1 = 1
 INITIAL_SIZE = 1200
 CID_LEN = 8
+MAX_CID_LEN = 20
+RETRY_TAG_LEN = 16
 TAIL_WAIT = 2.0
-LONG_TYPES = {0: "Initial", 1: "0-RTT", 2: "Handshake", 3: "Retry"}
+# A node allows one new connection per address every 0.2 s after its burst;
+# probing slower than that keeps the probe under the limit on its own.
+MIN_INTERVAL = 0.25
+TYPE_NAMES = {0: "Initial", 1: "0-RTT", 2: "Handshake", 3: "Retry"}
 
 
 def initial_packet(dcid: bytes, scid: bytes, number: int, size: int = INITIAL_SIZE) -> bytes:
@@ -65,19 +83,60 @@ def initial_packet(dcid: bytes, scid: bytes, number: int, size: int = INITIAL_SI
     return header + struct.pack(">H", 0x4000 | length) + struct.pack(">I", number) + os.urandom(length - 4)
 
 
-def reply_kind(data: bytes) -> tuple[bytes, str] | None:
-    """(destination connection id, packet kind) of a long-header reply, None otherwise.
-
-    A server's reply carries our source connection id as its destination id."""
-    if len(data) < 6 or not data[0] & 0x80:
+def read_varint(data: bytes, offset: int) -> tuple[int, int] | None:
+    """(value, next offset) of a QUIC variable-length integer, None if truncated."""
+    if offset >= len(data):
         return None
+    size = 1 << (data[offset] >> 6)
+    if offset + size > len(data):
+        return None
+    value = data[offset] & 0x3F
+    for byte in data[offset + 1 : offset + size]:
+        value = (value << 8) | byte
+    return value, offset + size
+
+
+def reply_kind(data: bytes) -> tuple[bytes, str] | None:
+    """(destination connection id, packet kind) of a well-formed long-header reply
+    to a v1 Initial, None otherwise. A server's reply carries our source
+    connection id as its destination id.
+
+    Checked per RFC 9000 §17.2: Version Negotiation has whole 4-byte versions
+    after the ids; a Retry has a non-empty token and a 16-byte integrity tag; an
+    Initial or Handshake has its length field and that many bytes. The Retry tag
+    itself is not verified (that needs AES-GCM, outside the standard library)."""
+    if len(data) < 7 or not data[0] & 0x80:
+        return None
+    version = data[1:5]
     dcid_len = data[5]
-    if dcid_len > 20 or len(data) < 6 + dcid_len:
+    if dcid_len > MAX_CID_LEN or len(data) < 7 + dcid_len:
         return None
     dcid = data[6 : 6 + dcid_len]
-    if data[1:5] == b"\x00\x00\x00\x00":
+    scid_len = data[6 + dcid_len]
+    rest = 7 + dcid_len + scid_len
+    if scid_len > MAX_CID_LEN or len(data) < rest:
+        return None
+    if version == b"\x00\x00\x00\x00":
+        versions = len(data) - rest
+        if versions == 0 or versions % 4:
+            return None
         return dcid, "VersionNegotiation"
-    return dcid, LONG_TYPES[(data[0] >> 4) & 3]
+    if version != struct.pack(">I", QUIC_V1) or not data[0] & 0x40:
+        return None
+    kind = TYPE_NAMES[(data[0] >> 4) & 3]
+    if kind == "Retry":
+        if len(data) - rest < 1 + RETRY_TAG_LEN:
+            return None
+        return dcid, kind
+    if kind == "Initial":
+        token = read_varint(data, rest)
+        if token is None:
+            return None
+        rest = token[1] + token[0]
+    length = read_varint(data, rest)
+    if length is None or length[0] < 1 or length[1] + length[0] > len(data):
+        return None
+    return dcid, kind
 
 
 @dataclass
@@ -99,11 +158,14 @@ class Result:
             return 100.0
         return 100.0 * (self.sent - self.replies) / self.sent
 
-    def percentile(self, fraction: float) -> float | None:
+    def median(self) -> float | None:
+        return statistics.median(self.rtts_ms) if self.rtts_ms else None
+
+    def p95(self) -> float | None:
         if not self.rtts_ms:
             return None
         ordered = sorted(self.rtts_ms)
-        return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
+        return ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
 
     def as_dict(self) -> dict:
         return {
@@ -112,56 +174,65 @@ class Result:
             "sent": self.sent,
             "replies": self.replies,
             "loss_percent": round(self.loss_percent, 1),
-            "rtt_median_ms": self.percentile(0.5),
-            "rtt_p95_ms": self.percentile(0.95),
+            "rtt_median_ms": self.median(),
+            "rtt_p95_ms": self.p95(),
             "kinds": self.kinds,
             "error": self.error,
         }
 
 
-def probe(result: Result, port: int, count: int, interval: float) -> None:
-    """Send count probes to one target and record the replies in result."""
-    sent_at: dict[bytes, float] = {}
+def open_socket(source_port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    except OSError as e:
-        result.error = f"socket: {e}"
-        return
-    with sock:
-        sock.settimeout(0.05)
+        sock.bind(("0.0.0.0", source_port))
+    except OSError:
+        sock.close()
+        raise
+    sock.settimeout(0.05)
+    return sock
 
-        def receive_until(deadline: float) -> None:
-            while time.monotonic() < deadline:
-                try:
-                    data, _ = sock.recvfrom(4096)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    # An ICMP port unreachable surfaces here on some systems; the
-                    # probe it answers simply counts as lost.
-                    continue
-                parsed = reply_kind(data)
-                if parsed is None:
-                    continue
-                dcid, kind = parsed
-                started = sent_at.pop(dcid, None)
-                if started is None:
-                    continue  # not ours, or a second reply to the same probe
-                result.rtts_ms.append((time.monotonic() - started) * 1000.0)
-                result.kinds[kind] = result.kinds.get(kind, 0) + 1
 
-        for number in range(count):
+def run_probes(results: list[Result], port: int, count: int, interval: float, sock: socket.socket) -> None:
+    """Send count probes to every target, one per target every interval seconds,
+    from sock, and record the matching replies in results."""
+    outstanding: dict[bytes, tuple[Result, float]] = {}
+
+    def receive_until(deadline: float) -> None:
+        while time.monotonic() < deadline:
+            try:
+                data, _ = sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                # An ICMP port unreachable surfaces here on some systems; the
+                # probe it answers simply counts as lost.
+                continue
+            parsed = reply_kind(data)
+            if parsed is None:
+                continue
+            dcid, kind = parsed
+            entry = outstanding.pop(dcid, None)
+            if entry is None:
+                continue  # not ours, or a second reply to the same probe
+            result, started = entry
+            result.rtts_ms.append((time.monotonic() - started) * 1000.0)
+            result.kinds[kind] = result.kinds.get(kind, 0) + 1
+
+    for number in range(count):
+        round_end = time.monotonic() + interval
+        for result in results:
+            if result.error:
+                continue
             scid = os.urandom(CID_LEN)
-            sent_at[scid] = time.monotonic()
             try:
                 sock.sendto(initial_packet(os.urandom(CID_LEN), scid, number), (result.address, port))
             except OSError as e:
-                del sent_at[scid]
                 result.error = f"send: {e}"
-                return
+                continue
+            outstanding[scid] = (result, time.monotonic())
             result.sent += 1
-            receive_until(time.monotonic() + interval)
-        receive_until(time.monotonic() + TAIL_WAIT)
+        receive_until(round_end)
+    receive_until(time.monotonic() + TAIL_WAIT)
 
 
 def parse_target(text: str) -> tuple[str, str]:
@@ -181,34 +252,40 @@ def parse_target(text: str) -> tuple[str, str]:
 
 
 def format_result(result: Result) -> str:
-    if result.error:
+    if result.error and not result.sent:
         return f"{result.name:<12} {result.address:<16} error: {result.error}"
-    median = result.percentile(0.5)
-    p95 = result.percentile(0.95)
+    median, p95 = result.median(), result.p95()
     rtt = f"rtt median {median:7.1f} ms  p95 {p95:7.1f} ms" if median is not None else "no reply"
     kinds = " ".join(f"{k}={v}" for k, v in sorted(result.kinds.items()))
+    error = f"  error: {result.error}" if result.error else ""
     return (
         f"{result.name:<12} {result.address:<16} {result.replies:3d}/{result.sent:<3d} replies  "
         f"loss {result.loss_percent:5.1f}%  {rtt}  {kinds}".rstrip()
+        + error
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("targets", nargs="*", help="IPV4 or NAME=IPV4; read from stdin when absent")
-    parser.add_argument("--port", type=int, default=31001)
+    parser.add_argument("--port", type=int, default=31001, help="the targets' QUIC port")
+    parser.add_argument("--source-port", type=int, default=0, help="local port to send from; 0 picks one (default)")
     parser.add_argument("--count", type=int, default=40, help="probes per target (1-1000)")
-    parser.add_argument("--interval", type=float, default=0.5, help="seconds between probes (0.05-10)")
+    parser.add_argument(
+        "--interval", type=float, default=0.5, help=f"seconds between probes to one target ({MIN_INTERVAL}-10)"
+    )
     parser.add_argument("--max-loss", type=float, default=10.0, help="loss percent above which a target fails")
     parser.add_argument("--json", action="store_true", help="print one JSON document instead of lines")
     args = parser.parse_args(argv)
 
     if not 1 <= args.port <= 65535:
         parser.error("--port must be 1-65535")
+    if not 0 <= args.source_port <= 65535:
+        parser.error("--source-port must be 0-65535")
     if not 1 <= args.count <= 1000:
         parser.error("--count must be 1-1000")
-    if not 0.05 <= args.interval <= 10:
-        parser.error("--interval must be 0.05-10 seconds")
+    if not MIN_INTERVAL <= args.interval <= 10:
+        parser.error(f"--interval must be {MIN_INTERVAL}-10 seconds")
     if not 0 <= args.max_loss <= 100:
         parser.error("--max-loss must be 0-100")
 
@@ -225,15 +302,16 @@ def main(argv: list[str] | None = None) -> int:
     if len(set(names)) != len(names):
         parser.error("target names must be unique")
 
+    try:
+        sock = open_socket(args.source_port)
+    except OSError as e:
+        hint = " (is the node running on this host?)" if args.source_port else ""
+        print(f"FAIL: cannot bind UDP source port {args.source_port}: {e}{hint}", file=sys.stderr)
+        return 1
     results = [Result(name, address) for name, address in targets]
-    threads = [
-        threading.Thread(target=probe, args=(r, args.port, args.count, args.interval), daemon=True)
-        for r in results
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    with sock:
+        local_port = sock.getsockname()[1]
+        run_probes(results, args.port, args.count, args.interval, sock)
 
     failed = [r for r in results if r.error or r.loss_percent > args.max_loss]
     if args.json:
@@ -242,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "version": "tos-testnet.quic-probe.v1",
                     "port": args.port,
+                    "source_port": local_port,
+                    "source_port_requested": args.source_port or None,
                     "count": args.count,
                     "interval": args.interval,
                     "max_loss_percent": args.max_loss,
@@ -252,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     else:
+        kind = "requested" if args.source_port else "ephemeral"
+        print(f"source port {local_port} ({kind}), target port {args.port}")
         for r in results:
             print(format_result(r))
         print("PASS" if not failed else "FAIL: " + ", ".join(r.name for r in failed))
