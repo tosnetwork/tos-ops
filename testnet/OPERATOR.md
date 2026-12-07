@@ -911,6 +911,72 @@ then have the offline owner withdraw in a quiet window. Removing a host while
 its key remains in a set can halt the network. Permanent departure is not itself
 permission to run the ended-epoch reset script.
 
+### Move a validator to a new host
+
+Move the **seat**, not the identity: the new host gets a new consensus key and a
+new operator wallet, and the coordinator points the pool's validator role at the
+new wallet. The pool, the validator id and the principal stay as they are. No
+key, seed, vault or database leaves the old host, and the new key has never
+signed, so the two hosts can never sign as one validator.
+
+Do **not** copy `/var/lib/tos/validator`, `/var/lib/tos-ctl` or
+`/etc/tos/tosctl.env` to the new host. A copied signing ledger is detected and
+distrusted, and its safety depends on the old host never starting again; the
+tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
+
+1. **Sit out one election.** Before the next window opens, on the old host stop
+   only the election task, and tell the coordinator:
+
+   ```bash
+   sudo systemctl stop tos-testnet-elections
+   ```
+
+   Leave the validator running. A validator leaves the set only at the first
+   term whose election it did not stake in, so it keeps its current duties until
+   that term begins. Its stakes stay at the Elector for the pool, with no
+   deadline, and are recovered later.
+2. **Prepare the new host** as for any validator: §2 (requirements, the UDP
+   buffer step, preflight with the UDP probe) and §3 (the pinned build), then
+   `install-node.sh prepare --role validator`, which generates its consensus
+   key, and `init-operator.sh --name <NODE_NAME> --wallet-only`, which creates
+   its operator wallet. Send the coordinator the new wallet's address and the
+   new key's public `key_id`.
+3. **After the term that still lists you has ended**, the coordinator, outside an
+   election window, points the pool's validator role at the new wallet
+   (CEREMONY.md, `change-validator`, dry run first), and the new wallet gets
+   fee money. From then on only the new host can stake or recover for the
+   pool. Stop the old node now; it has no duty left:
+
+   ```bash
+   sudo systemctl stop tos-testnet-validator
+   ```
+4. **Activate the new host** with the pool as its validator id, without
+   `--genesis-ceremony` (the new key has never signed):
+
+   ```bash
+   sudo /opt/tos-testnet/scripts/install-node.sh activate --role validator \
+     --global-config "$GLOBAL_CONFIG" --sha256 "$CONFIG_SHA256" --validator-id "$VALIDATOR_ID"
+   ```
+
+   Wait until it is in sync (§5): the custody line names the pool and the
+   new key.
+5. **Onboard with `--moved`**, after your last stake has unfrozen (its term's end
+   plus `stake_held_for`):
+
+   ```bash
+   sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --moved --name <NODE_NAME> \
+     --pool=<POOL_ADDRESS> --owner=<POOL_OWNER_ADDRESS> --out /tmp/onboard-<NODE_NAME>.json
+   ```
+
+   `--moved` counts what the Elector holds ready for the pool
+   (`compute_returned_stake`) toward its stake. It refuses, changing nothing,
+   while a stake is still frozen. The election task recovers that credit at
+   the next window, then stakes from the new host with the new key.
+6. **Retire the old host** only after the coordinator confirms the recovery and
+   the new host's stake. Until then keep it stopped, with its database and keys
+   in place. Fee money left in the old operator wallet is yours to move to the new
+   one before you retire the host (`tosctl config wallet send`).
+
 **Ended-epoch retirement/reset**, only on explicit approval: follow
 [CEREMONY §9](CEREMONY.md#9-resetting-the-testnet). The coordinator confirms the
 installed old zero-state root, arranges evidence archive collection and fresh
