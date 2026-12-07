@@ -316,6 +316,41 @@ production capacity guarantee. See [profile](network/profile.json) and
 
    A missing UDP mesh probe is a firewall/routing issue, not permission to open
    console/RPC publicly. See [activation networking](CEREMONY.md#6-everyone-activate-before-the-epoch).
+5. **Raise the kernel's UDP buffer limits before the node first starts.** The
+   node's QUIC server on UDP 31001 asks for a 16 MiB receive and a 16 MiB send
+   buffer, and Linux grants at most `net.core.rmem_max` and `net.core.wmem_max`.
+   The default limit is 212,992 bytes. At that limit a validator's socket
+   overflows and the kernel drops incoming datagrams before the node reads
+   them. A block travels as many datagrams, so the node's large messages
+   time out and other validators skip its leader slots. On the public testnet
+   one validator at the default dropped about one datagram in five.
+
+   ```bash
+   printf 'net.core.rmem_max = 33554432\nnet.core.wmem_max = 33554432\n' \
+     | sudo tee /etc/sysctl.d/90-udp-buffer.conf
+   sudo sysctl --system
+   sysctl net.core.rmem_max net.core.wmem_max
+   ```
+
+   Expected: both print `33554432`. A socket keeps the buffer it was created
+   with, so a node that is **already running** keeps the small buffer until its
+   next restart. Restart it once, after telling the coordinator and outside an
+   election window and the 00:00 UTC handover:
+   `sudo systemctl restart tos-testnet-validator`.
+
+   Check it on a running node, on the node's own UDP sockets:
+
+   ```bash
+   sudo ss -u -l -n -m '( sport = :30001 or sport = :31001 )'
+   ```
+
+   Expected: `rb` and `tb` near 33554432 on the 31001 socket (the kernel
+   reports double the granted 16 MiB), and its drop counter `d` (the last field
+   of `skmem`, packets this socket dropped since the node started) no longer
+   growing when you read it again a few minutes later. The host-wide
+   `RcvbufErrors` in `/proc/net/snmp` counts every UDP socket on the host, so
+   it does not by itself show that the node drops packets. See also
+   [production node §4.1](../production/Production-Node.md#41-kernel-udp-receive-buffer).
 
 ## 3. Build the pinned binaries and prepare
 
@@ -707,7 +742,15 @@ systemctl is-active tos-testnet-validator tos-testnet-elections
 sudo journalctl -u tos-testnet-elections --since '-1 hour' --no-pager
 sudo journalctl -u tos-testnet-validator --since '-1 hour' --no-pager
 df -h /var/lib/tos
+sudo ss -u -l -n -m '( sport = :30001 or sport = :31001 )'
 ```
+
+`rb` should be near 33554432 on both sockets, and `tb` as well on 31001 (the
+ADNL socket on 30001 enlarges only its receive buffer). The drop counter `d` at
+the end of `skmem` should not grow much from one day to the next. A small `rb` means the limit was not raised before the node started
+([§2 step 5](#2-host-requirements-clock-and-preflight)). A large buffer that
+still drops points at a node that stops reading its socket, for example under
+CPU or disk load: tell the coordinator, with the numbers.
 
 Read your local chain head twice, several seconds apart:
 
