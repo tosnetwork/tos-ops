@@ -3624,7 +3624,15 @@ def promote(
             raise lib.TestnetError(f"{seat}'s validator role is not its owner: not vacated")
         if seat_account in election["participants"]:
             raise lib.TestnetError(f"{seat} has a stake in election {election['election_id']}")
-        standby_ready(args, operations, name, operator, clock)
+        # Readiness is the host that holds the role now: after a recorded move, the
+        # new wallet and its summary, never the deployment wallet's old host.
+        standby_ready(
+            args,
+            operations,
+            name,
+            seat_validator(operations, ceremony, name, pool, owner, operator),
+            clock,
+        )
         standby_pool_unfunded(operations, pool, profile)
         mine = {
             "name": name,

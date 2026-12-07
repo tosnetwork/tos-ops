@@ -918,3 +918,50 @@ def test_a_cancelled_vacancy_of_a_moved_seat_restores_the_new_wallet(boarding, m
     taken = b["ops"].journal.record(f"vacate-validator-node-1-{ELECTION_1}")
     assert taken["previous"] == MOVED
     assert elections.pool_roles_both(b["ops"], pool)[1] == MOVED
+
+
+def moved_standby(b, monkeypatch):
+    """A standby onboarded, then moved to a new host: its pool's role is MOVED, the
+    change recorded as change-validator records it. Returns the old host's summary."""
+    summary = standby_onboarded(b, monkeypatch)
+    add_seat(b, monkeypatch)
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    hold_role(b, MOVED)
+    entry = {
+        "id": "change-node-1-1",
+        "name": "node-1",
+        "pool": b["pool"],
+        "previous": b["host"].operator,
+        "validator": MOVED,
+    }
+    (b["ceremony"] / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(entry) + "\n")
+    return summary
+
+
+def test_a_moved_standby_is_promoted_on_its_new_hosts_summary(external, monkeypatch):  # noqa: F811
+    b = external
+    old = moved_standby(b, monkeypatch)
+    b["chain"].wallet(MOVED, NANO)
+    new = old.with_name("summary-node-1-moved.json")
+    new.write_text(json.dumps(dict(json.loads(old.read_text()), operator_wallet=MOVED)))
+    # The old host's summary names the deployment wallet: not the host that holds
+    # the role now.
+    with pytest.raises(lib.TestnetError, match=r"\['operator_wallet'\] differ"):
+        promote(b, old)
+    assert b["ops"].journal.record("principal-node-1") is None
+    result = promote(b, new)
+    assert result["state"] == "complete"
+    assert b["ops"].journal.record("principal-node-1")["state"] == "settled"
+
+
+def test_a_moved_standby_whose_new_wallet_is_not_active_is_not_promoted(external, monkeypatch):  # noqa: F811
+    """The new host never initialized its wallet: the old host's summary must not
+    stand in for it, and nothing is funded."""
+    b = external
+    old = moved_standby(b, monkeypatch)
+    sent = len(b["chain"].sent)
+    with pytest.raises(lib.TestnetError, match=f"operator wallet {MOVED} is not active"):
+        promote(b, old)
+    assert len(b["chain"].sent) == sent
+    assert b["ops"].journal.record("principal-node-1") is None
+    assert b["ops"].journal.record("fund-promote-node-1") is None
