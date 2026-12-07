@@ -605,6 +605,26 @@ while rest:
         args.append(rest.pop(0))
 os.execv("/usr/bin/install", ["install", *args])
 """
+# sysctl on the fake host: each value in $FAKE_SYSCTL/<key>, the Linux
+# default 212992 until set. `-q -p FILE` loads FILE's `key = value` lines, unless
+# $FAKE_SYSCTL/readonly exists (a container that ignores the write).
+FAKE_SYSCTL = """#!/bin/sh
+d="$FAKE_SYSCTL"
+mkdir -p "$d"
+case "$1" in
+  -n) if [ -f "$d/$2" ]; then cat "$d/$2"; else echo 212992; fi ;;
+  -q)
+    [ "$2" = -p ] || exit 2
+    echo "sysctl -p $3" >> "$FAKE_LOG"
+    [ -e "$d/readonly" ] && exit 0
+    while IFS= read -r line; do
+      key=${line%% = *}
+      [ -n "$key" ] && echo "${line##* = }" > "$d/$key"
+    done < "$3"
+    ;;
+  *) exit 2 ;;
+esac
+"""
 FAKE_OK = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$FAKE_LOG"
 exit 0
@@ -672,6 +692,7 @@ def fake_host(tmp_path):
         ("id", FAKE_ID),
         ("systemctl", STATEFUL_SYSTEMCTL),
         ("systemd-analyze", FAKE_OK),
+        ("sysctl", FAKE_SYSCTL),
         ("install", FAKE_INSTALL),
         ("useradd", FAKE_OK),
         ("runuser", FAKE_RUNUSER),
@@ -727,6 +748,7 @@ def fake_host(tmp_path):
         "PATH": f"{fakebin}:/usr/bin:/bin",
         "FAKE_LOG": str(log),
         "FAKE_STATE": str(state),
+        "FAKE_SYSCTL": str(tmp_path / "sysctl"),
         "TOS_INSTALL_PREFIX": str(prefix),
     }
 
@@ -742,6 +764,7 @@ def fake_host(tmp_path):
         return None
 
     run.prefix, run.state, run.log = prefix, state, log
+    run.sysctl = tmp_path / "sysctl"
     return run
 
 
