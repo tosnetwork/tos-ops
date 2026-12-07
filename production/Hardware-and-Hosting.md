@@ -14,18 +14,23 @@ Proposed starting profile, subject to representative-load measurements:
 
 | Resource | Proposal / verification |
 | --- | --- |
-| Host | Dedicated bare metal, one validator identity per host; no unknown CPU/disk tenants |
-| CPU | At least 8 physical cores; record model, instruction baseline and frequency policy |
+| Host | Dedicated bare metal in a data center, one validator identity per host; no shared VPS, no residential connection, no unknown CPU/disk tenants |
+| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS (x86-64: SHA-NI, e.g. AMD Zen 2 or later, Intel Ice Lake or later); prefer high single-core performance, because one I/O thread serves ADNL, QUIC and RPC; record model, instruction baseline and frequency policy |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
-| RAM | At least 16 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
-| Storage | NVMe, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical |
+| RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
+| Storage | NVMe, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical |
 | Endurance | Measure sustained writes and rated TBW/DWPD; keep replacement headroom |
-| Network | Static public IPv4, at least 1 Gbit/s; ADNL and QUIC UDP reachable without filtering |
+| Public address | Static public IPv4 configured on the host's own interface; no NAT or port forwarding |
+| Network | At least 1 Gbit/s symmetric and unmetered, with at least 200 Mbit/s of sustained upload available to the node |
+| UDP path | ADNL (30001) and QUIC (31001) UDP not filtered, shaped or rate-limited anywhere on the path; before activation, probe several current validators from the host with `testnet/scripts/quic-probe.py` (tos-ops #167) and expect about 0% loss |
+| Latency | Round-trip time to most other validators at most about 50–80 ms; prefer the region where most validators run |
+| UDP buffers | `net.core.rmem_max` and `net.core.wmem_max` at least 33554432 (32 MiB) |
 | Time | Selected reachable NTP source; a synchronization flag alone is insufficient |
 | Build | Linux release and CPU-compatible verified binaries; current testnet scripts target Ubuntu 24.04 LTS or a later LTS release, x86_64/x86-64-v2 |
 
-These are candidate floors, not a promise that 16 GiB or a particular disk size
-supports every validator count/load. The original 21-validator sizing exercise
+These are candidate floors, not a promise that 32 GiB or a particular disk size
+supports every validator count/load. Section 1.4 records the observations behind
+the hosting, address, network, latency and buffer rows. The original 21-validator sizing exercise
 remains a measurement requirement, not completed evidence. Testnet VMs are
 permitted for testnet; their timing/capacity observations are not release evidence.
 
@@ -45,6 +50,47 @@ writes per validator under transfer/privacy load. This is a workload observation
 not a production upper bound. Short retention removes old data; it does not reduce
 all writes. Check drive model, wear indicators, replacement policy and growth at
 representative load. Alert on remaining capacity and write rate separately.
+
+### 1.4 Public-testnet observations (December 2026)
+
+Twenty validators, one evening of term 2 (76 minutes), with no user load. The
+measure is the share of a validator's appearances in the basechain and
+masterchain notarize/finalize certificates, read from one validator's log. A
+certificate lists only the first two-thirds of votes, so a low share means slow
+or absent, not necessarily silent.
+
+| Host class | Validators | Share of certificates |
+| --- | --- | --- |
+| Dedicated data-center host, public IPv4 on the interface, RTT 7–40 ms to the others | 11 | 96.6–100%; 10 of them at least 98.9% |
+| Residential connection behind NAT | 5 | 0–94%; three of them at 0–20% |
+| Shared VPS | 4 | one at 98.5%; three at 0% |
+
+What the observations support:
+
+- **Network quality decided the outcome, not CPU size.** The residential hosts
+  that barely voted had 24–32-thread desktop CPUs; three 12-thread Zen 2 hosts
+  voted in at least 98.9% of certificates.
+- **Shared VPS results vary within one plan.** Three VPSs of the same plan and
+  provider gave 98.5%, 0% and 0%. One showed jitter from the provider's first
+  hop, which the tenant cannot fix.
+- **Some residential paths drop QUIC.** On two residential hosts, QUIC (UDP
+  31001) did not pass in either direction, or stopped after about a dozen
+  packets per flow, while ADNL (UDP 30001) between the same hosts worked.
+  The probe in the UDP path row detects this before a host joins.
+- **Latency costs votes.** A host about 156 ms from the others, with 20% probe
+  loss, appeared in about 20% of certificates.
+- **Upload is sustained.** Validators reported about 60–90 Mbit/s each way at 20
+  validators; one host with a saturated upload queued 1.75 MiB in the QUIC send
+  queue. [Validator.md](https://github.com/tosnetwork/tos/blob/main/doc/Validator.md#bandwidth)
+  records the averages and peaks.
+- **The default UDP buffers dropped packets.** With 212992-byte buffers one
+  validator counted about 5,700 send-buffer errors a minute; after raising the
+  limits to 32 MiB and restarting it counted none.
+
+What they do not support: CPU, memory and disk headroom were never tested under
+load. Hosts with about 16 GiB of memory voted normally on this idle network; the
+32 GiB floor and 64 GiB recommendation are a margin, not a measured need. Revisit
+every row after the load measurements in section 5.
 
 ## 2. Bare metal or VM
 
