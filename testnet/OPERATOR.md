@@ -358,6 +358,22 @@ production capacity guarantee. See [profile](network/profile.json) and
    `RcvbufErrors` in `/proc/net/snmp` counts every UDP socket on the host, so
    it does not by itself show that the node drops packets. See also
    [production node §4.1](../production/Production-Node.md#41-kernel-udp-receive-buffer).
+6. **Check that QUIC reaches other validators.** The UDP probes in step 3 prove
+   that plain UDP arrives; some paths still drop QUIC on 31001, and the node's
+   handshakes then time out while 30001 works. From this host, probe a few
+   validators the coordinator names (by private message; the list is not
+   published):
+
+   ```bash
+   printf '<NAME> <VALIDATOR_IPV4>\n<NAME> <VALIDATOR_IPV4>\n' \
+     | python3 /opt/tos-testnet/scripts/quic-probe.py --count 40 --interval 0.5
+   ```
+
+   It sends tokenless QUIC Initial packets, which a node answers with a
+   stateless Retry, and needs no root. Expected: about 0% loss to every target
+   and a final `PASS`. Heavy loss or no replies to several targets, while a
+   host elsewhere passes, means the path drops QUIC: choose another network
+   before staking from this host. Send the output to the coordinator.
 
 ## 3. Build the pinned binaries and prepare
 
