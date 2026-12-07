@@ -5,7 +5,8 @@
                 [--interval 0.5] [--max-loss 10] [--json] [TARGET ...]
 
 A TARGET is IPV4 or NAME=IPV4. Without targets on the command line, one target
-per line is read from standard input, as "NAME IPV4" or "IPV4".
+per line is read from standard input, as "NAME IPV4" or "IPV4". Target names
+and IPv4 addresses must each be unique.
 
 For each target, the probe sends --count QUIC v1 Initial packets of 1200 bytes,
 without a token, one every --interval seconds, all from one UDP socket. A node
@@ -41,6 +42,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import os
 import socket
 import statistics
@@ -54,6 +56,8 @@ INITIAL_SIZE = 1200
 CID_LEN = 8
 MAX_CID_LEN = 20
 RETRY_TAG_LEN = 16
+# RFC 9001 §5.4.2 samples 16 bytes starting 4 bytes into the packet number field.
+MIN_PROTECTED_LENGTH = 4 + 16
 TAIL_WAIT = 2.0
 # A node allows one new connection per address every 0.2 s after its burst;
 # probing slower than that keeps the probe under the limit on its own.
@@ -78,7 +82,7 @@ def initial_packet(dcid: bytes, scid: bytes, number: int, size: int = INITIAL_SI
         + b"\x00"  # token length 0
     )
     length = size - len(header) - 2  # the 2-byte length field itself is not counted
-    if length < 4 + 16:
+    if length < MIN_PROTECTED_LENGTH:
         raise ValueError("packet size too small")
     return header + struct.pack(">H", 0x4000 | length) + struct.pack(">I", number) + os.urandom(length - 4)
 
@@ -134,7 +138,7 @@ def reply_kind(data: bytes) -> tuple[bytes, str] | None:
             return None
         rest = token[1] + token[0]
     length = read_varint(data, rest)
-    if length is None or length[0] < 1 or length[1] + length[0] > len(data):
+    if length is None or length[0] < MIN_PROTECTED_LENGTH or length[1] + length[0] > len(data):
         return None
     return dcid, kind
 
@@ -165,7 +169,7 @@ class Result:
         if not self.rtts_ms:
             return None
         ordered = sorted(self.rtts_ms)
-        return ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+        return ordered[math.ceil(0.95 * len(ordered)) - 1]
 
     def as_dict(self) -> dict:
         return {
@@ -197,8 +201,10 @@ def run_probes(results: list[Result], port: int, count: int, interval: float, so
     from sock, and record the matching replies in results."""
     outstanding: dict[bytes, tuple[Result, float]] = {}
 
-    def receive_until(deadline: float) -> None:
+    def receive_until(deadline: float, *, final: bool = False) -> None:
         while time.monotonic() < deadline:
+            if final and not outstanding:
+                return
             try:
                 data, _ = sock.recvfrom(4096)
             except socket.timeout:
@@ -231,8 +237,10 @@ def run_probes(results: list[Result], port: int, count: int, interval: float, so
                 continue
             outstanding[scid] = (result, time.monotonic())
             result.sent += 1
+        if all(r.error for r in results):
+            break
         receive_until(round_end)
-    receive_until(time.monotonic() + TAIL_WAIT)
+    receive_until(time.monotonic() + TAIL_WAIT, final=True)
 
 
 def parse_target(text: str) -> tuple[str, str]:
@@ -301,17 +309,25 @@ def main(argv: list[str] | None = None) -> int:
     names = [name for name, _ in targets]
     if len(set(names)) != len(names):
         parser.error("target names must be unique")
+    if len({address for _, address in targets}) != len(targets):
+        parser.error("target IPv4 addresses must be unique")
 
+    results = [Result(name, address) for name, address in targets]
+    local_port = None
     try:
         sock = open_socket(args.source_port)
     except OSError as e:
         hint = " (is the node running on this host?)" if args.source_port else ""
-        print(f"FAIL: cannot bind UDP source port {args.source_port}: {e}{hint}", file=sys.stderr)
-        return 1
-    results = [Result(name, address) for name, address in targets]
-    with sock:
-        local_port = sock.getsockname()[1]
-        run_probes(results, args.port, args.count, args.interval, sock)
+        error = f"cannot bind UDP source port {args.source_port}: {e}{hint}"
+        if not args.json:
+            print(f"FAIL: {error}", file=sys.stderr)
+            return 1
+        for result in results:
+            result.error = error
+    else:
+        with sock:
+            local_port = sock.getsockname()[1]
+            run_probes(results, args.port, args.count, args.interval, sock)
 
     failed = [r for r in results if r.error or r.loss_percent > args.max_loss]
     if args.json:

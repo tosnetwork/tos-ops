@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 from testnet_support import SCRIPTS
@@ -190,10 +191,55 @@ def test_reply_kind_reads_initial_and_handshake_with_their_length():
     assert quic_probe.reply_kind(handshake[:-1]) is None
 
 
+@pytest.mark.parametrize("length", [1, 19, 20])
+def test_protected_reply_needs_a_full_header_protection_sample(length):
+    scid = b"clientid"
+    ids = bytes([len(scid)]) + scid + b"\x00"
+    for first_byte, extra, kind in [(0xC0, b"\x00", "Initial"), (0xE0, b"", "Handshake")]:
+        header = bytes([first_byte]) + (1).to_bytes(4, "big") + ids + extra
+        packet = header + bytes([length]) + bytes(length)
+        expected = (scid, kind) if length == 20 else None
+        assert quic_probe.reply_kind(packet) == expected
+
+
 def test_median_of_an_even_sample_is_the_mean_of_the_middle_two():
     result = quic_probe.Result("x", "127.0.0.1", sent=40, rtts_ms=[float(i) for i in range(1, 41)])
     assert result.median() == 20.5
     assert result.as_dict()["rtt_median_ms"] == 20.5
+
+
+def test_p95_uses_nearest_rank_at_an_exact_percentile_boundary():
+    result = quic_probe.Result("local", "127.0.0.1", sent=40, rtts_ms=[100.0] * 2 + [1.0] * 38)
+    assert result.p95() == 1.0
+    assert result.as_dict()["rtt_p95_ms"] == 1.0
+
+
+def test_all_sends_failing_ends_the_run_without_waiting():
+    sock = Mock(spec=socket.socket)
+    sock.sendto.side_effect = OSError("network unreachable")
+    sock.recvfrom.side_effect = AssertionError("no outstanding probes")
+    result = quic_probe.Result("local", "127.0.0.1")
+    quic_probe.run_probes([result], 31001, 1000, 10, sock)
+    sock.sendto.assert_called_once()
+    assert result.sent == 0 and "network unreachable" in result.error
+
+
+def test_final_send_failure_still_collects_an_outstanding_reply():
+    sock = Mock(spec=socket.socket)
+    sock.sendto.side_effect = [None, OSError("network unreachable")]
+    peer = ("127.0.0.1", 31001)
+    result = quic_probe.Result("local", peer[0])
+
+    def receive(size):
+        packet, _ = sock.sendto.call_args_list[0].args
+        return retry_for(packet), peer
+
+    sock.recvfrom.side_effect = receive
+    # Back-to-back rounds leave the first reply pending until the final wait.
+    quic_probe.run_probes([result], peer[1], 3, 0, sock)
+    assert sock.sendto.call_count == 2
+    sock.recvfrom.assert_called_once()
+    assert result.sent == result.replies == 1 and "network unreachable" in result.error
 
 
 def test_the_minimum_interval_stays_under_the_admission_limit():
@@ -281,6 +327,26 @@ def test_cli_fails_when_the_source_port_is_taken():
         held.bind(("0.0.0.0", 0))
         proc = run_cli("--source-port", str(held.getsockname()[1]), "--count", "1", "127.0.0.1")
     assert proc.returncode == 1 and "cannot bind" in proc.stderr
+
+
+def test_cli_reports_bind_failure_as_json():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as held:
+        held.bind(("127.0.0.1", 0))
+        port = held.getsockname()[1]
+        proc = run_cli("--source-port", str(port), "--max-loss", "100", "--json", "local=127.0.0.1")
+    assert proc.returncode == 1
+    report = json.loads(proc.stdout)
+    assert report["passed"] is False and report["source_port"] is None
+    assert report["source_port_requested"] == port
+    target, = report["targets"]
+    assert target["name"] == "local" and target["sent"] == 0
+    assert "cannot bind" in target["error"]
+
+
+def test_cli_refuses_aliases_for_the_same_destination():
+    proc = run_cli("--count", "1", "--interval", "0.25", stdin="a 127.0.0.1\nb 127.0.0.1\n")
+    assert proc.returncode == 2
+    assert "target IPv4 addresses must be unique" in proc.stderr
 
 
 @pytest.mark.parametrize(
