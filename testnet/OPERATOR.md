@@ -325,6 +325,13 @@ production capacity guarantee. See [profile](network/profile.json) and
    time out and other validators skip its leader slots. On the public testnet
    one validator at the default dropped about one datagram in five.
 
+   `install-node.sh prepare`, `binaries` and `activate` do this for you: they
+   write `/etc/sysctl.d/90-udp-buffer.conf` and apply it, unless both limits
+   are already at least 33554432 (they never lower a limit, and refuse rather
+   than overwrite a different `90-udp-buffer.conf`). A host prepared before
+   that needs the commands below once, or gets them at its next `binaries`
+   upgrade; either way the running node needs the restart described below.
+
    ```bash
    printf 'net.core.rmem_max = 33554432\nnet.core.wmem_max = 33554432\n' \
      | sudo tee /etc/sysctl.d/90-udp-buffer.conf
