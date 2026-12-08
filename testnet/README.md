@@ -552,7 +552,7 @@ sample) shows as a failed unit in `systemctl --user list-units --failed`.
 `signer-tally.py` answers whether a validator signed in the sampled windows.
 `consensus-participation.py` answers a different question from data already on
 the coordinator's side, one validator's own log: of the slots a validator led,
-how many ended without a block. It reads the log and the term's ConfigParam 34,
+how many ended with a Skip certificate and no block certificate. It reads the log and the term's ConfigParam 34,
 contacts no host and writes no file.
 
 ```bash
@@ -575,6 +575,12 @@ How to read it:
 - A slot's leader is position `(slot // slots_per_leader_window) % validators`
   of the session order. The window size is set per chain (4 on the masterchain
   and 16 on the basechain in epoch 9) and is read from the log.
+- A slot counts as a block when it has a Finalize certificate, and as skipped
+  when it has a Skip certificate and no Notarize or Finalize one. A notarized
+  slot without its own Finalize certificate is **unresolved**: its block may
+  have been finalized through a later slot or passed over, and certificates
+  alone cannot tell. Unresolved slots are printed apart and enter no rate
+  (about 0.6% of the slots on 2026-12-08).
 - The limit is the **median** validator's skip rate plus 5 points (`--margin`).
   Validators that skip everything pull an average up and would loosen the
   limit; they do not move the median.
@@ -582,8 +588,14 @@ How to read it:
   (`--min-windows`): one stall skips a whole window.
 - The tool checks itself against the log before it prints: the validator's own
   position in every session, and every leader window it logged as its own. A
-  failed check (exit 2) means the ConfigParam 34 is from another term. Keep
-  `--since`/`--until` inside one term.
+  failed check (exit 2) means the ConfigParam 34 does not match the log.
+- Only sessions whose "We are validator" start line is in the input are
+  counted, and only lines stamped inside the set's own term (the since/until
+  times in ConfigParam 34). What is left out is reported.
+- The check sees one validator's position. A different set of the same size
+  with this validator at the same position would pass it; the term times are
+  what separates such a set at a handover. Only a set whose members all
+  validate both chains is supported.
 - A skip is usually the leader's (down, behind, too slow), but a network stall
   skips healthy leaders' slots too: leave stalls out of the window.
 - One log is one point of view. Before acting on a verdict, compare with a

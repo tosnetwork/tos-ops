@@ -109,11 +109,12 @@ def test_recorded_window_counts(rows, capsys):
     result = json.loads(out)
     assert result["version"] == "tos-testnet.consensus-participation.v1"
     master, base = result["chains"]["masterchain"], result["chains"]["basechain"]
-    assert (master["slots"], master["skipped"], master["slots_per_leader_window"]) == (390, 28, 4)
-    assert (base["slots"], base["skipped"], base["slots_per_leader_window"]) == (404, 58, 16)
+    assert (master["slots"], master["skipped"], master["unresolved"], master["slots_per_leader_window"]) == (269, 28, 121, 4)
+    assert (base["slots"], base["skipped"], base["unresolved"], base["slots_per_leader_window"]) == (261, 58, 143, 16)
     for chain in (master, base):
         assert sum(v["led"] for v in chain["validators"]) == chain["slots"]
         assert sum(v["skipped"] for v in chain["validators"]) == chain["skipped"]
+        assert sum(v["unresolved"] for v in chain["validators"]) == chain["unresolved"]
         by_key = {v["key_id"][:12]: v for v in chain["validators"]}
         assert by_key[ALWAYS_SKIPS]["skip_percent"] == 100.0
         assert by_key[ALWAYS_SKIPS]["verdict"] == "over"
@@ -237,21 +238,119 @@ def test_too_few_windows_gives_no_verdict_and_leaves_the_median_alone(rows, caps
     assert by_key[rows[order[5]]["key_id"].lower()]["verdict"] == "over"
 
 
-def test_finalized_slot_with_a_skip_certificate_counts_as_a_block(rows, capsys, tmp_path):
+def test_slot_outcome_is_only_what_the_certificates_prove():
+    """A notarized slot without its own Finalize certificate is unresolved, with or without a
+    Skip certificate: the node may finalize its block as the parent of a later finalized
+    block, and a notarized slot may also get a Skip certificate."""
+    assert cp.slot_outcome({"Skip": "V"}) == cp.SKIPPED
+    assert cp.slot_outcome({"Notarize": "V", "Finalize": "V"}) == cp.BLOCK
+    assert cp.slot_outcome({"Finalize": "V"}) == cp.BLOCK
+    assert cp.slot_outcome({"Notarize": "V", "Finalize": "V", "Skip": "V"}) == cp.BLOCK
+    assert cp.slot_outcome({"Notarize": "V"}) == cp.UNRESOLVED
+    assert cp.slot_outcome({"Notarize": "V", "Skip": "V"}) == cp.UNRESOLVED
+
+
+def test_notarized_slots_without_finalize_enter_no_rate(rows, capsys, tmp_path):
+    """Slot 0 is notarized and skipped, slot 1 only notarized, both without a Finalize
+    certificate of their own. Neither is a skip of its leader and neither is a block."""
+    cc, full = 7, "V" * len(rows)
+    order = cp.session_order([r["weight"] for r in rows], cp.MASTERCHAIN, cc)
+    lines = [self_line(rows, order[16], cp.MASTERCHAIN, cc),
+             cert_line(cp.MASTERCHAIN, cc, "Notarize", 0, full), cert_line(cp.MASTERCHAIN, cc, "Skip", 0, full),
+             cert_line(cp.MASTERCHAIN, cc, "Notarize", 1, full),
+             cert_line(cp.MASTERCHAIN, cc, "Notarize", 2, full), cert_line(cp.MASTERCHAIN, cc, "Finalize", 2, full),
+             cert_line(cp.MASTERCHAIN, cc, "Skip", 3, full)]
+    path = tmp_path / "node.log"
+    path.write_text("\n".join(lines) + "\n")
+    chain, by_key = leader_report(capsys, rows, path, "--mc-slots-per-window", 4, "--min-windows", 1)
+    leader = by_key[rows[order[0]]["key_id"].lower()]
+    assert (leader["led"], leader["skipped"], leader["unresolved"]) == (2, 1, 2)
+    assert leader["skip_percent"] == 50.0
+    assert (chain["slots"], chain["skipped"], chain["unresolved"]) == (2, 1, 2)
+
+
+def test_session_without_its_start_line_is_not_counted(rows, capsys, tmp_path):
+    """Certificates of a session whose order was never checked against a logged position."""
     full = "V" * len(rows)
-    extra = [cert_line(cp.MASTERCHAIN, 7, "Skip", 0, full), cert_line(cp.MASTERCHAIN, 7, "Skip", 1, full)]
+    extra = [cert_line(cp.MASTERCHAIN, 999999, "Skip", slot, full) for slot in range(8)]
     path, _ = synthetic(rows, tmp_path, {}, extra=extra)
     status, out, _ = run(capsys, "leader-skip", "--config34", CONFIG34, "--json", path)
     result = json.loads(out)
-    assert result["slots_with_block_and_skip_certificate"] == 2
+    assert status == 0 and result["slots_of_unchecked_sessions"] == 8
+    assert result["chains"]["masterchain"]["skipped"] == 0
+    assert result["chains"]["masterchain"]["slots"] == 40 * 17 * 4
+    status, out, _ = run(capsys, "certificates", "--config34", CONFIG34, "--json", path)
+    assert json.loads(out)["slots_of_unchecked_sessions"] == 8
+
+
+def test_lines_outside_the_sets_term_are_left_out(rows, capsys, tmp_path):
+    """The recorded set is in force 2026-12-08 00:00 to 2026-12-09 00:00 UTC. A same-size set
+    of the next term, with this validator at the same position, is told apart by time only."""
+    vset = cp.load_validator_set(CONFIG34)
+    assert (vset.since, vset.until) == (1796688000, 1796774400)
+    assert vset.in_term("2026-12-08 00:00:00") and vset.in_term("2026-12-08 23:59:59")
+    assert not vset.in_term("2026-12-07 23:59:59") and not vset.in_term("2026-12-09 00:00:00")
+    cc, full = 8, "V" * len(rows)
+    order = cp.session_order([r["weight"] for r in rows], cp.MASTERCHAIN, cc)
+    next_term = [self_line(rows, order[16], cp.MASTERCHAIN, cc).replace("2026-12-08 10:", "2026-12-09 10:")]
+    next_term += [cert_line(cp.MASTERCHAIN, cc, "Skip", slot, full).replace("2026-12-08 10:", "2026-12-09 10:")
+                  for slot in range(8)]
+    path, _ = synthetic(rows, tmp_path, {}, extra=next_term)
+    status, out, _ = run(capsys, "leader-skip", "--config34", CONFIG34, "--json", path)
+    result = json.loads(out)
+    assert status == 0 and result["lines_outside_the_term"] == 9
     assert result["chains"]["masterchain"]["skipped"] == 0
 
 
-def test_notarized_slot_with_a_skip_certificate_and_no_finalize_is_skipped():
-    assert cp.slot_skipped({"Notarize": "V", "Skip": "V"})
-    assert cp.slot_skipped({"Skip": "V"})
-    assert not cp.slot_skipped({"Notarize": "V"})
-    assert not cp.slot_skipped({"Notarize": "V", "Finalize": "V", "Skip": "V"})
+def test_same_size_set_with_the_observer_in_place_passes_the_position_check(rows):
+    """The documented limit: swapping two other members keeps the observer's position in
+    every session, so the position check cannot see it. Only the term times separate such
+    sets; this test pins the limit so the documentation stays honest."""
+    seen = observed(rows)
+    me = cp.Sessions(rows).observer(seen)
+    a, b = [i for i in range(len(rows)) if i != me][:2]
+    swapped = list(rows)
+    swapped[a], swapped[b] = swapped[b], swapped[a]
+    assert cp.Sessions(swapped).check_order(seen) == (me, 160)
+
+
+@pytest.mark.parametrize("margin", ["nan", "inf", "-inf", "-1"])
+def test_margin_must_be_finite_and_not_negative(capsys, margin):
+    status, out, err = run(capsys, "leader-skip", "--config34", CONFIG34, f"--margin={margin}", LOG)
+    assert status == 2 and out == "" and "--margin" in err
+
+
+def test_set_with_fewer_masterchain_validators_is_refused(tmp_path, monkeypatch):
+    real = cp.shared.decode_set
+    monkeypatch.setattr(cp.shared, "decode_set", lambda cell: {**real(cell), "main": 16})
+    with pytest.raises(cp.Unusable, match="16 of 17 validators are masterchain validators"):
+        cp.load_validator_set(CONFIG34)
+
+
+def independent_weighted_order(weights, workchain, cc):
+    """The basechain draw written the other way: remove the picked member from a list."""
+    gen = cp.SetPRNG(workchain, cc)
+    left = list(enumerate(weights))
+    order = []
+    while left:
+        point = gen.next_ranged(sum(w for _, w in left))
+        for position, (index, weight) in enumerate(left):
+            if point < weight:
+                order.append(index)
+                del left[position]
+                break
+            point -= weight
+    return order
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 17, 29])
+def test_basechain_order_with_unequal_weights_matches_a_second_implementation(count):
+    """Checks the hole arithmetic only: both use the same generator. The generator and the
+    equal-weight order are anchored to the recorded log above; no recorded log with unequal
+    weights exists yet."""
+    weights = [(i * 7919) % 97 + 1 for i in range(count)]
+    for cc in range(20):
+        assert cp.session_order(weights, cp.BASECHAIN, cc) == independent_weighted_order(weights, cp.BASECHAIN, cc)
 
 
 def test_certificates_of_another_set_and_outside_the_window_are_left_out(rows, capsys, tmp_path):
@@ -351,4 +450,4 @@ def test_gzip_log_is_read(rows, capsys, tmp_path):
     with gzip.open(packed, "wt") as handle:
         handle.write(LOG.read_text())
     status, out, _ = run(capsys, "leader-skip", "--config34", CONFIG34, "--min-windows", 1, "--json", packed)
-    assert status == 0 and json.loads(out)["chains"]["masterchain"]["slots"] == 390
+    assert status == 0 and json.loads(out)["chains"]["masterchain"]["slots"] == 269

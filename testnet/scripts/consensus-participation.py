@@ -14,9 +14,19 @@ leader-skip (use this one to judge a validator)
 
         leader(slot) = (slot // slots_per_leader_window) % validators
 
-    a position in the session order. A slot ends with a block (Notarize and
-    Finalize certificates) or with a Skip certificate. The leader skip rate of
-    a validator is the share of the slots it led that were skipped. The limit
+    a position in the session order. From the certificates the observing node
+    obtained, a slot is one of:
+
+        block       it has a Finalize certificate
+        skipped     it has a Skip certificate and no Notarize or Finalize one
+        unresolved  it has a Notarize certificate and no Finalize one. Its
+                    block may have been finalized through a later slot or
+                    passed over (a notarized slot may also get a Skip
+                    certificate); certificates alone cannot tell, so these
+                    slots are counted apart and enter no rate
+
+    The leader skip rate of a validator is skipped / (block + skipped) over
+    the slots it led. The limit
     is the median validator's rate plus --margin points (5 by default). The
     median, not the average: validators that skip everything pull the average
     up and would loosen the limit for the rest. A validator gets a verdict only
@@ -40,6 +50,19 @@ How the session order is known
     logged as its own must be one the formula gives it. On any disagreement it
     prints nothing but the failure and exits 2: the ConfigParam 34 is from
     another term, or the node's rules changed.
+
+    Two more rules tie the counted lines to the given set. Lines stamped
+    outside the set's own term (its since/until times) are left out. And only
+    sessions whose "We are validator" line is in the input are counted; the
+    rest are left out and reported.
+
+    What this cannot prove: the check sees one validator's position. A
+    different set of the same size, in force at the same time and with this
+    validator at the same position in every session, would pass. The term
+    times rule that out for a real handover; nothing else does. The tool also
+    supports only a set in which every member validates both chains with the
+    masterchain order shuffled (the public testnet's configuration); other
+    configurations fail the position check.
 
 Inputs
     --config34   base64 of the ConfigParam 34 BOC, as getConfigParam returns it.
@@ -70,11 +93,14 @@ import base64
 import collections
 import gzip
 import hashlib
+import calendar
 import json
+import math
 import re
 import statistics
 import struct
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -153,12 +179,33 @@ def session_order(weights: list[int], workchain: int, cc_seqno: int) -> list[int
     return order
 
 
-def load_set(path: Path) -> list[dict]:
+@dataclass(frozen=True)
+class ValidatorSet:
+    rows: list[dict]
+    since: int  # the term this set is in force for, unix seconds: [since, until)
+    until: int
+
+    def in_term(self, stamp: str) -> bool:
+        return self.since <= calendar.timegm(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")) < self.until
+
+
+def load_validator_set(path: Path) -> ValidatorSet:
     try:
-        rows = shared.decode_set(lib.parse_boc(base64.b64decode(path.read_text().strip())))["validators"]
+        decoded = shared.decode_set(lib.parse_boc(base64.b64decode(path.read_text().strip())))
+        rows, since, until = decoded["validators"], int(decoded["since"]), int(decoded["until"])
+        main, total = int(decoded["main"]), int(decoded["total"])
     except Exception as exc:  # any decoding failure means the file is not a ConfigParam 34
         raise Unusable(f"{path}: not a base64 ConfigParam 34 BOC ({exc})") from exc
-    return rows
+    if main != total or total != len(rows):
+        raise Unusable(f"{path}: {main} of {total} validators are masterchain validators; "
+                       "only a set whose members all validate both chains is supported")
+    if since >= until:
+        raise Unusable(f"{path}: the set's term is empty")
+    return ValidatorSet(rows, since, until)
+
+
+def load_set(path: Path) -> list[dict]:
+    return load_validator_set(path).rows
 
 
 def load_names(path: Path | None, rows: list[dict]) -> list[str]:
@@ -186,6 +233,7 @@ class Observed:
     self_positions: list[tuple[int, int, int, str]] = field(default_factory=list)  # wc, cc, position, adnl
     own_windows: list[tuple[int, int, int, int]] = field(default_factory=list)  # wc, cc, start, end
     other_set: int = 0
+    outside_term: int = 0
     first: str | None = None
     last: str | None = None
 
@@ -194,11 +242,17 @@ def open_log(path: Path):
     return gzip.open(path, "rt", errors="replace") if path.suffix == ".gz" else open(path, errors="replace")
 
 
-def read_logs(paths: list[Path], count: int, total_weight: int, since: str, until: str) -> Observed:
+def read_logs(paths: list[Path], count: int, total_weight: int, since: str, until: str,
+              term: ValidatorSet | None = None) -> Observed:
     seen = Observed()
 
     def wanted(stamp: str) -> bool:
-        return not ((since and stamp < since) or (until and stamp >= until))
+        if (since and stamp < since) or (until and stamp >= until):
+            return False
+        if term is not None and not term.in_term(stamp):
+            seen.outside_term += 1
+            return False
+        return True
 
     for path in paths:
         try:
@@ -293,10 +347,18 @@ def window_sizes(seen: Observed, given: dict[int, int]) -> dict[int, int]:
     return sizes
 
 
-def slot_skipped(kinds: dict[str, str]) -> bool:
-    """A finalized slot has a block. Otherwise a Skip certificate decides; a slot with only a
-    Notarize certificate was finalized through a later slot or the log ends there."""
-    return "Finalize" not in kinds and "Skip" in kinds
+BLOCK, SKIPPED, UNRESOLVED = "block", "skipped", "unresolved"
+
+
+def slot_outcome(kinds: dict[str, str]) -> str:
+    """What the certificates of one slot prove. A notarized slot without its own Finalize
+    certificate stays unresolved even with a Skip certificate: its block can still be
+    finalized as the parent of a later finalized block."""
+    if "Finalize" in kinds:
+        return BLOCK
+    if "Notarize" in kinds:
+        return UNRESOLVED
+    return SKIPPED
 
 
 def leader_skip(rows: list[dict], names: list[str], seen: Observed, given_sizes: dict[int, int],
@@ -309,8 +371,12 @@ def leader_skip(rows: list[dict], names: list[str], seen: Observed, given_sizes:
     def leader(workchain: int, cc_seqno: int, slot: int) -> int:
         return sessions.order(workchain, cc_seqno)[(slot // sizes[workchain]) % count]
 
+    # Only sessions whose order was checked against a logged position are counted.
+    witnessed = {(wc, cc) for wc, cc, _, _ in seen.self_positions}
+    unwitnessed = sum((wc, cc) not in witnessed for wc, cc, _ in seen.slots)
+
     # Every leader window the observer logged as its own must be its own under the formula.
-    live = {(wc, cc) for wc, cc, _ in seen.slots}
+    live = {(wc, cc) for wc, cc, _ in seen.slots} & witnessed
     own = [w for w in seen.own_windows if (w[0], w[1]) in live]
     wrong = sum(start % sizes[wc] != 0 or any(leader(wc, cc, slot) != me for slot in range(start, end))
                 for wc, cc, start, end in own)
@@ -318,14 +384,19 @@ def leader_skip(rows: list[dict], names: list[str], seen: Observed, given_sizes:
         raise Unusable(f"SELF-CHECK FAILED: the leader formula is wrong in {wrong} of {len(own)} of the "
                        "observer's own leader windows; check the slots per leader window")
 
-    led = {wc: [0] * count for wc in sizes}
+    led = {wc: [0] * count for wc in sizes}  # slots with a proven outcome: block or skipped
     skipped = {wc: [0] * count for wc in sizes}
-    both = 0
+    unresolved = {wc: [0] * count for wc in sizes}
     for (workchain, cc_seqno, slot), kinds in seen.slots.items():
+        if (workchain, cc_seqno) not in witnessed:
+            continue
         index = leader(workchain, cc_seqno, slot)
+        outcome = slot_outcome(kinds)
+        if outcome == UNRESOLVED:
+            unresolved[workchain][index] += 1
+            continue
         led[workchain][index] += 1
-        skipped[workchain][index] += slot_skipped(kinds)
-        both += "Skip" in kinds and len(kinds) > 1
+        skipped[workchain][index] += outcome == SKIPPED
 
     chains = {}
     for workchain in sizes:
@@ -340,13 +411,14 @@ def leader_skip(rows: list[dict], names: list[str], seen: Observed, given_sizes:
             verdict = None if i not in rates else ("over" if rates[i] > median + margin else "ok")
             validators.append({
                 "name": names[i], "key_id": rows[i]["key_id"].lower(), "led": led[workchain][i],
-                "skipped": skipped[workchain][i],
+                "skipped": skipped[workchain][i], "unresolved": unresolved[workchain][i],
                 "skip_percent": round(100 * skipped[workchain][i] / led[workchain][i], 2) if led[workchain][i] else None,
                 "verdict": verdict,
             })
         total = sum(led[workchain])
         chains[CHAIN_NAME[workchain]] = {
             "slots_per_leader_window": sizes[workchain], "slots": total, "skipped": sum(skipped[workchain]),
+            "unresolved": sum(unresolved[workchain]),
             "skipped_percent_of_slots": round(100 * sum(skipped[workchain]) / total, 2) if total else None,
             "median_skip_percent": round(median, 2) if median is not None else None,
             "limit_percent": round(median + margin, 2) if median is not None else None,
@@ -357,7 +429,7 @@ def leader_skip(rows: list[dict], names: list[str], seen: Observed, given_sizes:
         "validators": count, "observer": names[me],
         "self_check": {"sessions": sessions_checked, "own_leader_windows": len(own)},
         "margin_points": margin, "min_leader_windows": min_windows, "certificates_of_other_sets": seen.other_set,
-        "slots_with_block_and_skip_certificate": both, "chains": chains,
+        "lines_outside_the_term": seen.outside_term, "slots_of_unchecked_sessions": unwitnessed, "chains": chains,
     }
 
 
@@ -367,7 +439,11 @@ def certificates(rows: list[dict], names: list[str], seen: Observed) -> dict:
     count = len(rows)
     carried = {wc: [0] * count for wc in (MASTERCHAIN, BASECHAIN)}
     total = {wc: 0 for wc in (MASTERCHAIN, BASECHAIN)}
+    witnessed = {(wc, cc) for wc, cc, _, _ in seen.self_positions}
+    unwitnessed = sum((wc, cc) not in witnessed for wc, cc, _ in seen.slots)
     for (workchain, cc_seqno, _slot), kinds in seen.slots.items():
+        if (workchain, cc_seqno) not in witnessed:
+            continue
         order = sessions.order(workchain, cc_seqno)
         for kind, bitmap in kinds.items():
             if kind == "Skip":
@@ -390,8 +466,18 @@ def certificates(rows: list[dict], names: list[str], seen: Observed) -> dict:
     return {
         "version": VERSION, "report": "certificates", "window_utc": [seen.first, seen.last],
         "validators": count, "observer": names[me], "self_check": {"sessions": sessions_checked},
-        "certificates_of_other_sets": seen.other_set, "chains": chains,
+        "certificates_of_other_sets": seen.other_set, "lines_outside_the_term": seen.outside_term,
+        "slots_of_unchecked_sessions": unwitnessed, "chains": chains,
     }
+
+
+def left_out(result: dict) -> None:
+    if result["certificates_of_other_sets"]:
+        print(f"left out {result['certificates_of_other_sets']} certificates of a validator set of another size")
+    if result["lines_outside_the_term"]:
+        print(f"left out {result['lines_outside_the_term']} lines stamped outside this set's term")
+    if result["slots_of_unchecked_sessions"]:
+        print(f"left out {result['slots_of_unchecked_sessions']} slots of sessions whose start line is not in the input")
 
 
 def print_leader_skip(result: dict) -> None:
@@ -400,18 +486,15 @@ def print_leader_skip(result: dict) -> None:
           f"observer {result['observer']}")
     print(f"self-check: session order in {check['sessions']} sessions, leader formula in "
           f"{check['own_leader_windows']} own leader windows: OK")
-    if result["certificates_of_other_sets"]:
-        print(f"left out {result['certificates_of_other_sets']} certificates of another validator set")
-    if result["slots_with_block_and_skip_certificate"]:
-        print(f"{result['slots_with_block_and_skip_certificate']} slots have both a block certificate and a skip "
-              "certificate (a block if finalized, else skipped)")
+    left_out(result)
     for chain, data in result["chains"].items():
-        print(f"{chain}: {data['slots']} slots ({data['slots_per_leader_window']} per leader window), "
-              f"{data['skipped']} skipped ({data['skipped_percent_of_slots']}%); median validator "
-              f"{data['median_skip_percent']}%, limit {data['limit_percent']}%")
+        print(f"{chain}: {data['slots']} slots with a block or a skip ({data['slots_per_leader_window']} per leader "
+              f"window), {data['skipped']} skipped ({data['skipped_percent_of_slots']}%), {data['unresolved']} more "
+              f"unresolved; median validator {data['median_skip_percent']}%, limit {data['limit_percent']}%")
         for row in data["validators"]:
             mark = {"over": "  OVER LIMIT", "ok": "", None: "  (led too few windows for a verdict)"}[row["verdict"]]
-            print(f"  {row['name']:12s} led {row['led']:6d}  skipped {row['skipped']:6d}  {row['skip_percent']}%{mark}")
+            print(f"  {row['name']:12s} led {row['led']:6d}  skipped {row['skipped']:6d}  "
+                  f"unresolved {row['unresolved']:4d}  {row['skip_percent']}%{mark}")
 
 
 def print_certificates(result: dict) -> None:
@@ -419,8 +502,7 @@ def print_certificates(result: dict) -> None:
           f"observer {result['observer']}; session order checked in {result['self_check']['sessions']} sessions")
     print("share of the Notarize and Finalize certificates this node accepted that carry each validator's vote;")
     print("a low share means the vote arrived late here, not that it was not cast (see --help)")
-    if result["certificates_of_other_sets"]:
-        print(f"left out {result['certificates_of_other_sets']} certificates of another validator set")
+    left_out(result)
     for chain, data in result["chains"].items():
         print(f"{chain}: {data['certificates']} certificates")
         for row in data["validators"]:
@@ -469,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        rows = load_set(args.config34)
+        vset = load_validator_set(args.config34)
+        rows = vset.rows
         names = load_names(args.names, rows)
         if args.report == "members":
             result = {"version": VERSION, "report": "members", "validators": len(rows),
@@ -483,9 +566,9 @@ def main(argv: list[str] | None = None) -> int:
                 for member in sorted(result["members"], key=lambda m: m["name"]):
                     print(f"  {member['name']:12s} key_id {member['key_id'][:16]}  weight {member['weight']}")
             return 0
-        if args.report == "leader-skip" and args.margin < 0:
-            raise Unusable("--margin must not be negative")
-        seen = read_logs(args.logs, len(rows), sum(row["weight"] for row in rows), args.since, args.until)
+        if args.report == "leader-skip" and not (math.isfinite(args.margin) and args.margin >= 0):
+            raise Unusable("--margin must be a finite number, zero or more")
+        seen = read_logs(args.logs, len(rows), sum(row["weight"] for row in rows), args.since, args.until, vset)
         if not seen.slots:
             print("no certificate of this validator set in the window", file=sys.stderr)
             return 1
