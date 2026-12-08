@@ -2487,7 +2487,7 @@ M += [
     (
         "OB5 a rerun restarts the election task",
         OPERATOR,
-        '    if unit == "active" and not repaired:',
+        '    if unit == "active" and vh.elections_enabled(host, name):',
         "    if False:",
     ),
     (
@@ -2507,8 +2507,8 @@ M += [
     (
         "MV1 onboard --moved registers the pool like a new seat's",
         OPERATOR,
-        "    repaired = vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
-        "    repaired = vh.configure_pool(host, name, pool, owner, step)\n",
+        "    vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
+        "    vh.configure_pool(host, name, pool, owner, step)\n",
     ),
     (
         "MV2 a moved seat's pool is added with its owner",
@@ -2559,10 +2559,22 @@ M += [
         "    if binding is not None:\n        if False:",
     ),
     (
-        "MV10 a task restarted during the repair is taken for a working one",
+        "MV10 a running task with its binding disabled is taken for a working one",
         OPERATOR,
-        '    if unit == "active" and not repaired:',
+        '    if unit == "active" and vh.elections_enabled(host, name):',
         '    if unit == "active":',
+    ),
+    (
+        "MV14 onboarding ends with elections disabled for the node",
+        OPERATOR,
+        "    if not vh.elections_enabled(host, name):\n        raise lib.TestnetError(",
+        "    if False:\n        raise lib.TestnetError(",
+    ),
+    (
+        "MV15 any binding counts as enabled",
+        VHOST,
+        '    return (config.get("bindings", {}).get(name) or {}).get("enable") is True',
+        "    return True",
     ),
     (
         "MV11 a refused binding removal is reported as tosctl's bare error",
@@ -2581,9 +2593,8 @@ M += [
     (
         "MV13 the repaired pool is not registered again",
         VHOST,
-        "        remove_owner_derived_pool(host, name, current, step)\n"
-        "        entry, repaired = None, True\n",
-        "        remove_owner_derived_pool(host, name, current, step)\n        repaired = True\n",
+        "        remove_owner_derived_pool(host, name, current, step)\n        entry = None\n",
+        "        remove_owner_derived_pool(host, name, current, step)\n",
     ),
     (
         "PL1 local mode reports untested ingress as passed",

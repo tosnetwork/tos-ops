@@ -768,17 +768,20 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     # A moved seat's pool is registered by address alone: its address was derived
     # from the old host's wallet, so tosctl's own derivation check cannot pass. The
     # checks above (active, the pinned code, the owner, this host's wallet as the
-    # validator role) stand in for it.
-    repaired = vh.configure_pool(host, name, pool, owner, step, moved=moved)
+    # validator role) stand in for it, before the pool or the binding changes.
+    vh.configure_pool(host, name, pool, owner, step, moved=moved)
 
     step("custody: the node signs for the pool")
     vh.check_custody(host, pool)
 
     step("election task")
     unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
-    # After a repair the task is always started anew: one that systemd restarted
-    # while the binding was away runs without this node and would read as active.
-    if unit == "active" and not repaired:
+    # Done only when the unit runs and tosctl's configuration has the binding
+    # enabled. A new binding is disabled until enable-elections.sh enables it, and
+    # the unit can run without it (a task systemd restarted while a repair had the
+    # binding away, or an onboard interrupted after `config bind add`): read from
+    # the configuration, so a rerun finishes what an earlier run left.
+    if unit == "active" and vh.elections_enabled(host, name):
         step(f"{ELECTIONS_UNIT} is already running; not restarted")
     else:
         flag = " --standby" if standby else ""
@@ -790,6 +793,12 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         raise lib.TestnetError(
             f"{ELECTIONS_UNIT} is {unit or 'unknown'} after enable-elections.sh; check "
             f"`journalctl -u {ELECTIONS_UNIT}` and rerun"
+        )
+    if not vh.elections_enabled(host, name):
+        raise lib.TestnetError(
+            f"{ELECTIONS_UNIT} runs, but tosctl's configuration has elections disabled for "
+            f"{name} after enable-elections.sh: the task would not stake. Check `tosctl config "
+            "bind ls` and rerun"
         )
     return {
         "name": name,
@@ -1214,8 +1223,8 @@ def main(argv: list[str] | None = None) -> int:
         "--moved",
         action="store_true",
         help="a seat moved to this new host: counts the Elector's credit for the pool "
-        "toward its stake, and registers the pool in tosctl by its address alone, after "
-        "checking its code, owner and validator role on chain (its address was derived "
+        "toward its stake, and registers the pool in tosctl by its address alone, having "
+        "first checked its code, owner and validator role on chain (its address was derived "
         "from the old host's wallet, which tosctl would refuse); a rerun repairs a host "
         "an earlier version left registered with the owner (OPERATOR.md, move a validator "
         "to a new host)",

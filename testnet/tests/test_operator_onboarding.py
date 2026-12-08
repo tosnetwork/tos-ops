@@ -182,7 +182,12 @@ def test_one_hand_off_onboards_an_operator_run_host(external):
     result = operator(b)
     assert result["operator_state"] == "active" and result["elections_unit"] == "active"
     assert b["host"].config["pools"]["pool-node-1"] == {"address": b["pool"], "owner": b["owner"]}
-    assert b["host"].config["bindings"]["node-1"] == {"wallet": "op-node-1", "pool": "pool-node-1"}
+    assert b["host"].config["bindings"]["node-1"] == {
+        "wallet": "op-node-1",
+        "pool": "pool-node-1",
+        "enable": True,
+        "status": "idle",
+    }
     assert sum("enable-elections.sh" in c for c in b["host"].commands) == 1
     # The operator's only message: the wallet's own deployment, no value sent.
     assert len(chain.sent) == len(ALL_STEPS) + 1
@@ -486,7 +491,10 @@ def test_elections_must_be_active_at_the_end(external, monkeypatch, already_runn
     b = external
     coordinator_until_hand_off(b)
     host = b["host"]
-    host.elections_on = already_running
+    if already_running:
+        # An earlier onboard completed: the binding enabled, the task running.
+        operator(b)
+        host.commands.clear()
     real = host.run
 
     def run(command, timeout=300):
@@ -895,7 +903,8 @@ def test_moved_and_standby_exclude_each_other(external):
 # ---------------------------------------------------------------- a moved seat's pool in tosctl
 
 POOL_ADD = "tosctl config pool add --name pool-node-1"
-BINDING = {"wallet": "op-node-1", "pool": "pool-node-1"}
+# The binding once enable-elections.sh has enabled it.
+BINDING = {"wallet": "op-node-1", "pool": "pool-node-1", "enable": True, "status": "idle"}
 UNIT = "tos-testnet-elections.service"
 
 
@@ -915,7 +924,7 @@ def left_by_the_earlier_version(b, **binding):
     moved_seat(b)
     host = b["host"]
     host.config["pools"]["pool-node-1"] = {"address": b["pool"], "owner": b["owner"]}
-    host.config["bindings"]["node-1"] = {**BINDING, "enable": True, "status": "idle", **binding}
+    host.config["bindings"]["node-1"] = {**BINDING, **binding}
     host.restarting = True
     wallet_activated(host)
     return host
@@ -1009,6 +1018,73 @@ def test_a_task_restarted_during_the_repair_is_started_anew(external, monkeypatc
     assert operator(b, moved=True)["elections_unit"] == "active"
     assert sum("enable-elections.sh" in c for c in host.commands) == 1
     assert not any(c.startswith("systemctl stop") for c in host.commands)
+
+
+@pytest.mark.parametrize("stop_after", ["config pool add", "config bind add"])
+def test_a_repair_interrupted_under_a_restarted_task_ends_with_elections_enabled(
+    external, monkeypatch, stop_after
+):
+    """systemd restarts the task while the binding is away (it then runs without
+    the node), and the repair is interrupted once the pool is registered again. The
+    rerun finds nothing left to repair and the unit active: only the configuration
+    says that the binding was never enabled."""
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def interrupted(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith("config pool rm"):
+            host.elections_on, host.restarting = True, False
+        if arguments.startswith(stop_after):
+            raise KeyboardInterrupt(stop_after)
+        return out
+
+    monkeypatch.setattr(host, "tosctl", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        operator(b, moved=True)
+    monkeypatch.setattr(host, "tosctl", real)
+    assert host.elections_on
+    assert host.config["bindings"].get("node-1", {}).get("enable") is not True
+    result = operator(b, moved=True)
+    assert result["elections_unit"] == "active"
+    assert host.config["bindings"] == {"node-1": BINDING}
+    assert sum("enable-elections.sh" in c for c in host.commands) == 1
+    done = len(host.commands)
+    operator(b, moved=True)
+    assert configuration_commands(host, done) == []
+
+
+def test_a_running_task_with_its_binding_disabled_is_enabled(external):
+    """Any onboard, not only a repair: a unit that runs proves nothing about the node."""
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    operator(b)
+    host.config["bindings"]["node-1"]["enable"] = False
+    done = len(host.commands)
+    operator(b)
+    assert configuration_commands(host, done) == [
+        "/opt/tos-testnet/scripts/enable-elections.sh --name node-1"
+    ]
+    assert host.config["bindings"]["node-1"]["enable"] is True
+
+
+def test_onboarding_fails_while_the_binding_stays_disabled(external, monkeypatch):
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    real = host.run
+
+    def run(command, timeout=300):
+        out = real(command, timeout)
+        if "enable-elections.sh" in command:
+            host.config["bindings"]["node-1"]["enable"] = False
+        return out
+
+    monkeypatch.setattr(host, "run", run)
+    with pytest.raises(lib.TestnetError, match="has elections disabled for node-1"):
+        operator(b)
 
 
 def test_a_binding_tosctl_does_not_remove_is_reported(external, monkeypatch):

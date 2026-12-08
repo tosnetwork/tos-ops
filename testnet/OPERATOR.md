@@ -1061,7 +1061,8 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    host's wallet, finds another one and refuses to open the pool (`calculated
    pool address does not match the defined address`); given the address only, it
    uses it as written. In place of that check, `onboard` itself reads the pool
-   on this node before it changes anything and refuses unless the account is
+   on this node before it changes the pool entry or the binding (only the
+   idempotent `init-operator.sh` runs earlier) and refuses unless the account is
    active, runs the pinned single-nominator code, and names `--owner` as its
    owner and this host's operator wallet as its validator role. A validator-role
    refusal means the coordinator's `change-validator` has not settled or named
@@ -1076,9 +1077,18 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    the entry the earlier version wrote, with the binding idle and the election
    task not running, and it touches no wallet or key. The failing task restarts
    every half minute; if the script reports it running, run it again, or stop
-   the task first (`sudo systemctl stop tos-testnet-elections`). Once a task has
-   opened the pool its binding is no longer idle and tosctl keeps it: the script
-   then reports that and changes nothing.
+   the task first (`sudo systemctl stop tos-testnet-elections`). The two
+   conditions are separate. tosctl refuses to delete a binding whose
+   staking-lifecycle status is not idle; it keeps that status in its
+   configuration from set membership, participation and stake to recover, so a
+   stopped task does not make it idle and a running one does not make it
+   non-idle. The script then reports the refusal and changes nothing.
+
+   A new binding is disabled until `enable-elections.sh` enables it. The script
+   therefore counts onboarding as done only when the task runs **and** tosctl's
+   configuration has elections enabled for the node; otherwise it runs
+   `enable-elections.sh`. If a run is interrupted, run the same command again:
+   it finishes from what the configuration holds.
 6. **Retire the old host** only after the coordinator confirms the recovery and
    the new host's stake. Until then keep it stopped, with its database and keys
    in place. Fee money left in the old operator wallet is yours to move to the new

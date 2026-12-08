@@ -828,6 +828,10 @@ class BoardingHost:
             )
         if "enable-elections.sh" in command:
             entry = self.config["pools"].get("pool-node-1") or {}
+            if "node-1" not in self.config["bindings"]:
+                # `tosctl config elections enable`, before the unit is touched.
+                raise lib.TestnetError("Binding for node 'node-1' not found")
+            self.config["bindings"]["node-1"]["enable"] = True
             if entry.get("owner") and self.pool_derived_from not in (None, self.operator):
                 # tosctl recomputes the address of a pool configured with its owner
                 # from the owner and this host's wallet (open_nominator_pool).
@@ -926,9 +930,12 @@ class BoardingHost:
             del self.config["bindings"][flag("--node")]
             return ""
         if arguments.startswith("config bind add"):
+            # As tosctl writes a new binding: disabled, its lifecycle idle.
             self.config["bindings"][flag("--node")] = {
                 "wallet": flag("--wallet"),
                 "pool": flag("--pool"),
+                "enable": False,
+                "status": "idle",
             }
             return ""
         raise AssertionError(arguments)
@@ -1297,7 +1304,8 @@ def test_configuration_steps_resume_one_by_one(boarding, monkeypatch):
         onboard(b)
     monkeypatch.setattr(b["host"], "tosctl", real)
     onboard(b)
-    assert b["host"].config["bindings"]["node-1"] == {"wallet": "op-node-1", "pool": "pool-node-1"}
+    binding = b["host"].config["bindings"]["node-1"]
+    assert (binding["wallet"], binding["pool"]) == ("op-node-1", "pool-node-1")
     assert sum(c.startswith("tosctl config pool add") for c in b["host"].commands) == 1
 
 
