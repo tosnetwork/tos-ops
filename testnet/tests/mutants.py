@@ -2487,7 +2487,7 @@ M += [
     (
         "OB5 a rerun restarts the election task",
         OPERATOR,
-        '    if unit == "active":',
+        '    if unit == "active" and not repaired:',
         "    if False:",
     ),
     (
@@ -2507,8 +2507,8 @@ M += [
     (
         "MV1 onboard --moved registers the pool like a new seat's",
         OPERATOR,
-        "    vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
-        "    vh.configure_pool(host, name, pool, owner, step)\n",
+        "    repaired = vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
+        "    repaired = vh.configure_pool(host, name, pool, owner, step)\n",
     ),
     (
         "MV2 a moved seat's pool is added with its owner",
@@ -2559,28 +2559,31 @@ M += [
         "    if binding is not None:\n        if False:",
     ),
     (
-        "MV10 the repair leaves the task's restart pending",
-        VHOST,
-        '    if unit not in ("inactive", "unknown", ""):',
-        "    if False:",
+        "MV10 a task restarted during the repair is taken for a working one",
+        OPERATOR,
+        '    if unit == "active" and not repaired:',
+        '    if unit == "active":',
     ),
     (
-        "MV11 the repair stops a unit that is not installed",
+        "MV11 a refused binding removal is reported as tosctl's bare error",
         VHOST,
-        '    if unit not in ("inactive", "unknown", ""):',
-        "    if True:",
+        "        except lib.TestnetError as exc:\n            raise lib.TestnetError(\n"
+        '                f"tosctl does not remove the binding',
+        "        except ValueError as exc:\n            raise lib.TestnetError(\n"
+        '                f"tosctl does not remove the binding',
     ),
     (
         "MV12 the repair removes the pool under its binding",
         VHOST,
-        '    if binding is not None:\n        host.tosctl(f"config bind rm --node {name}")',
-        "    if False:\n        pass",
+        '            host.tosctl(f"config bind rm --node {name}")\n',
+        "            pass\n",
     ),
     (
         "MV13 the repaired pool is not registered again",
         VHOST,
-        "        remove_owner_derived_pool(host, name, current, step)\n        entry = None\n",
-        "        remove_owner_derived_pool(host, name, current, step)\n",
+        "        remove_owner_derived_pool(host, name, current, step)\n"
+        "        entry, repaired = None, True\n",
+        "        remove_owner_derived_pool(host, name, current, step)\n        repaired = True\n",
     ),
     (
         "PL1 local mode reports untested ingress as passed",

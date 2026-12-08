@@ -1070,12 +1070,15 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    An earlier version of the script registered a moved pool with its owner and
    then stopped at `enable-elections: the election task did not report a pool or
    an election within 60 s`. Run the same command again with the current
-   scripts: it removes that binding and pool entry, registers the pool by
-   address, binds it again and enables the task. It does so only for exactly the
-   entry the earlier version wrote, with the binding idle and the election task
-   not running, and it touches no wallet or key. The failing task restarts every
-   half minute; if the script reports it running, run it again, or stop the task
-   first (`sudo systemctl stop tos-testnet-elections`).
+   scripts: it removes that binding and pool entry (`config bind rm`, `config
+   pool rm`), registers the pool by address, binds it again and runs
+   `enable-elections.sh`, which restarts the task. It does so only for exactly
+   the entry the earlier version wrote, with the binding idle and the election
+   task not running, and it touches no wallet or key. The failing task restarts
+   every half minute; if the script reports it running, run it again, or stop
+   the task first (`sudo systemctl stop tos-testnet-elections`). Once a task has
+   opened the pool its binding is no longer idle and tosctl keeps it: the script
+   then reports that and changes nothing.
 6. **Retire the old host** only after the coordinator confirms the recovery and
    the new host's stake. Until then keep it stopped, with its database and keys
    in place. Fee money left in the old operator wallet is yours to move to the new

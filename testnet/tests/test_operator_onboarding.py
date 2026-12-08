@@ -976,7 +976,6 @@ def test_a_moved_seat_left_registered_with_its_owner_is_repaired(external):
     host = left_by_the_earlier_version(b)
     result = operator(b, moved=True)
     assert configuration_commands(host) == [
-        f"systemctl stop {UNIT}",
         "tosctl config bind rm --node node-1",
         "tosctl config pool rm --name pool-node-1",
         f"{POOL_ADD} --address {b['pool']}",
@@ -993,13 +992,46 @@ def test_a_moved_seat_left_registered_with_its_owner_is_repaired(external):
     assert configuration_commands(host, done) == []
 
 
-def test_the_repair_stops_no_unit_that_was_never_installed(external):
+def test_a_task_restarted_during_the_repair_is_started_anew(external, monkeypatch):
+    """systemd restarts the failing task every half minute: started while the binding
+    is away it runs without this node, and must not pass for a working task."""
     b = external
     host = left_by_the_earlier_version(b)
-    host.restarting = False
-    operator(b, moved=True)
+    real = host.tosctl
+
+    def restarted_meanwhile(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith("config pool rm"):
+            host.elections_on, host.restarting = True, False
+        return out
+
+    monkeypatch.setattr(host, "tosctl", restarted_meanwhile)
+    assert operator(b, moved=True)["elections_unit"] == "active"
+    assert sum("enable-elections.sh" in c for c in host.commands) == 1
     assert not any(c.startswith("systemctl stop") for c in host.commands)
-    assert host.config["pools"] == {"pool-node-1": {"address": b["pool"]}}
+
+
+def test_a_binding_tosctl_does_not_remove_is_reported(external, monkeypatch):
+    """The binding reads idle in the file, but tosctl refuses: the election task
+    opened the pool meanwhile."""
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def refuses(arguments, timeout=240):
+        if arguments.startswith("config bind rm"):
+            host.commands.append("tosctl " + arguments)
+            raise lib.TestnetError("Cannot remove binding for node 'node-1': status is 'draining'")
+        return real(arguments, timeout)
+
+    monkeypatch.setattr(host, "tosctl", refuses)
+    config = json.loads(json.dumps(host.config))
+    with pytest.raises(
+        lib.TestnetError, match="tosctl does not remove the binding of node-1.*draining"
+    ):
+        operator(b, moved=True)
+    assert host.config == config
+    assert configuration_commands(host) == ["tosctl config bind rm --node node-1"]
 
 
 @pytest.mark.parametrize("stop_after", ["config bind rm", "config pool rm", "config pool add"])

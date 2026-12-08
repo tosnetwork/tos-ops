@@ -769,14 +769,16 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     # from the old host's wallet, so tosctl's own derivation check cannot pass. The
     # checks above (active, the pinned code, the owner, this host's wallet as the
     # validator role) stand in for it.
-    vh.configure_pool(host, name, pool, owner, step, moved=moved)
+    repaired = vh.configure_pool(host, name, pool, owner, step, moved=moved)
 
     step("custody: the node signs for the pool")
     vh.check_custody(host, pool)
 
     step("election task")
     unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
-    if unit == "active":
+    # After a repair the task is always started anew: one that systemd restarted
+    # while the binding was away runs without this node and would read as active.
+    if unit == "active" and not repaired:
         step(f"{ELECTIONS_UNIT} is already running; not restarted")
     else:
         flag = " --standby" if standby else ""
