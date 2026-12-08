@@ -54,6 +54,7 @@ testnet/
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
+│   ├── consensus-participation.py  leader-skip | certificates | members: per-validator leader skip rate from one validator's log
 │   ├── seat-selection.py         coordinator, offline: the external seats and waiting list from the complete applications
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
@@ -545,6 +546,59 @@ later run, and earlier samples are not verified again. Set `TOS_ROOT`
 in the unit's environment to the checkout whose venv has `dilithium-py`. A
 failed run (a refused collection, or `tally` exiting 1 on an unjudgeable
 sample) shows as a failed unit in `systemctl --user list-units --failed`.
+
+### Leader skip rate per validator
+
+`signer-tally.py` answers whether a validator signed in the sampled windows.
+`consensus-participation.py` answers a different question from data already on
+the coordinator's side, one validator's own log: of the slots a validator led,
+how many ended without a block. It reads the log and the term's ConfigParam 34,
+contacts no host and writes no file.
+
+```bash
+# On the validator host whose log is used (root, read-only):
+cd /var/log/tos/validator && grep -h -e "certificate for" -e "We are validator" \
+  -e "OurLeaderWindowStarted" node.log.thread*.log* | gzip -c > /tmp/consensus-lines.txt.gz
+
+# ConfigParam 34 of the same term, from any synced node's JSON-RPC:
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getConfigParam","params":{"config_id":34}}' \
+  http://127.0.0.1:8081/jsonRPC \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["config"]["bytes"])' > c34.b64
+
+testnet/scripts/consensus-participation.py leader-skip --config34 c34.b64 \
+  --since "2026-12-08 03:00" --until "2026-12-08 08:50" consensus-lines.txt.gz
+```
+
+How to read it:
+
+- A slot's leader is position `(slot // slots_per_leader_window) % validators`
+  of the session order. The window size is set per chain (4 on the masterchain
+  and 16 on the basechain in epoch 9) and is read from the log.
+- The limit is the **median** validator's skip rate plus 5 points (`--margin`).
+  Validators that skip everything pull an average up and would loosen the
+  limit; they do not move the median.
+- A validator gets a verdict only after leading 20 leader windows
+  (`--min-windows`): one stall skips a whole window.
+- The tool checks itself against the log before it prints: the validator's own
+  position in every session, and every leader window it logged as its own. A
+  failed check (exit 2) means the ConfigParam 34 is from another term. Keep
+  `--since`/`--until` inside one term.
+- A skip is usually the leader's (down, behind, too slow), but a network stall
+  skips healthy leaders' slots too: leave stalls out of the window.
+- One log is one point of view. Before acting on a verdict, compare with a
+  second observer in another region.
+
+`certificates` prints the share of Notarize and Finalize certificates that
+carry each validator's vote. Do not judge a validator by it: a certificate
+closes at 2/3 of the weight with the votes that arrived first. On 2026-12-08 a
+healthy validator in New York, observed from Germany, had its vote in about 40%
+of the certificates and skipped under 2% of its leader slots, while validators
+that were down skipped 100%. `--names` takes a JSON object `{key_id_hex: name}`
+to print names instead of key-id prefixes; keep that file outside the tree.
+
+Validator logs rotate within hours (five files per thread), so collect the
+lines of a term before they are gone.
 
 ## Alerts
 
