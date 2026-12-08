@@ -602,8 +602,20 @@ What `collect` reads and what it costs:
   nodes; a failed read is retried on the next node. Exit status 1 means some
   blocks are still missing: run the same command again. A run that was cut
   off in the middle of a line leaves a fragment at the end of the store; the
-  next run removes it before it appends (a whole last record that only lacks
-  its newline is kept). A broken line anywhere else is refused, not repaired.
+  next run cuts it off in place before it appends (a whole last record that
+  only lacks its newline gets the newline). The lines before it are never
+  written again, so a failure during that repair cannot cost what was already
+  collected. A broken line anywhere else is refused, not repaired.
+- With `--since` / `--until`, `collect` also fetches the block just before the
+  window and the block just after it. `produced` needs those two to know that
+  the store holds the whole window (see below).
+- With `--slots`, a masterchain block that the store holds without a slot
+  (the node answered that it no longer serves the block's signatures) is asked
+  for again on every run: its header and signatures only, the stored creator
+  is kept, and a line is written only if the slot is there now. Blocks that
+  have their slot are not read again. So pointing `--rpc` at a node that still
+  serves the signatures fills them in; if no node does, they stay empty and
+  each run costs two reads per such block.
 - The store is one JSON object per line and holds public chain data only. Keep
   it outside the tree. On 2026-12-08 the nodes served headers and proofs back
   to the first blocks of the chain, but signatures (`--slots`) for about the
@@ -618,6 +630,17 @@ How to read `produced`:
   The tool recomputes it from ConfigParam 34 for every session and leaves out,
   and counts, the blocks that do not match ("of another set"). A window may
   therefore span a handover. Log times and term times play no part.
+- **The window is the one you asked for, and what the store lacks of it is
+  counted.** With `--from-seqno` / `--to-seqno` the report covers exactly those
+  seqnos: every one the store does not hold is a block *not in the store*,
+  also at the start and the end of the range, and counts as a block without
+  owner (below). With `--since` / `--until` alone there are no seqnos to
+  count, so the store must show that it reaches each edge of the window by
+  holding the block on the other side of it (the block before the first one
+  in the window, stamped before `--since`; the block after the last, stamped
+  at or after `--until`). If it does not, the report says `PART OF THE WINDOW
+  ONLY`, gives the counts of what is held and **no verdict**. A window still
+  in progress has no block after it yet: bound it with `--to-seqno`.
 - **Blocks created**, per validator, with its share, its percentage of an equal
   share and of the median validator. Leaders rotate by position in the session
   order, whatever their weight, so over many sessions every member leads the
@@ -653,8 +676,11 @@ How to read `produced`:
   its own slot, and the slots around it up to the next block that has one,
   unresolved. Blocks without a slot after the last slot on record of a session
   cannot be placed at all: they are counted, and while there are any every slot
-  verdict is `inconclusive` (run `collect --slots` again). A session with no
-  slot on record at all is outside the slot figures and counted.
+  verdict is `inconclusive`. The same holds while any block of the window is
+  missing from the store. Running `collect --slots` again asks for the missing
+  slots again; it helps only if the node asked still serves those signatures.
+  A session with no slot on record at all is outside the slot figures and
+  counted.
 - Blocks and present slots differ: masterchain leaders alternate blocks with
   empty candidates, and how often differs between healthy validators. That
   spreads the block counts of healthy validators (57% to 136% of the median on 2026-12-08), which is why

@@ -19,7 +19,13 @@ collect (reads a node, writes the store)
     getShardBlockProof, with --slots getMasterchainBlockSignatures) and sends
     nothing. Blocks already in the store are not fetched again, so an
     interrupted run continues where it stopped; a fragment that a cut-off
-    write left at the end of the store is removed first. --workers bounds the reads in
+    write left at the end of the store is cut off in place first, and the
+    lines before it are never written again. With --since/--until the block
+    before the window and the block after it are fetched as well: produced
+    needs them to know that the store holds the whole window. With --slots, a
+    masterchain block held without a slot is asked for again (header and
+    signatures only; the stored creator is kept) and stored only if the slot
+    is there now. --workers bounds the reads in
     flight; with several --rpc the reads are spread over the nodes and a failed
     read is retried on the next node. Exit status 1 means some blocks could not
     be fetched: run it again.
@@ -73,6 +79,13 @@ produced (offline, from the store)
     block count separates a validator that produces from one that does not;
     the slot rate below is the measure to compare producing validators by.
 
+    The window. With --from-seqno/--to-seqno the report covers exactly those
+    seqnos, and every one the store does not hold, also at either end, is a
+    block without owner. With --since/--until alone the store must hold the
+    block before the first block of the window and the block after the last:
+    otherwise it does not show that it holds the whole window, and the report
+    gives the counts of what is held, says so, and gives no verdict.
+
     Which blocks count. A block header carries validator_list_hash_short: a
     checksum over the session number and, in session order, each member's
     identity, consensus key, weight and address. produced recomputes it from
@@ -103,7 +116,8 @@ produced (offline, from the store)
     otherwise. Every validator that led --min-windows windows is part of both
     medians; one with nothing but unresolved slots counts as 0% to 100%.
     Blocks without a slot after the last slot on record of a session cannot be
-    placed: while there are any, every slot verdict is "inconclusive". A present slot is not always a new block: masterchain leaders
+    placed: while there are any, or any block of the window is missing from
+    the store, every slot verdict is "inconclusive". A present slot is not always a new block: masterchain leaders
     alternate blocks with empty candidates that carry none, so blocks created
     and slots present are different counts. As a self-check, created_by of
     every block must be the leader of the block's slot; if not, nothing is
@@ -213,6 +227,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import re
 import statistics
 import struct
@@ -880,24 +895,45 @@ def seqno_at(rpc: Rpc, workchain: int, stamp: int, last: int) -> int:
     return low
 
 
+def repair_tail(store: Path) -> None:
+    """Make the store end with a whole line, touching nothing but its end. An interrupted run can
+    leave the last line without its newline: a whole record gets the newline appended, anything
+    else is a fragment and is cut off in place, so that it never ends up in the middle. The lines
+    before it are never rewritten: they may hold what no node serves any more."""
+    try:
+        data = store.read_bytes()
+        if not data or data.endswith(b"\n"):
+            return
+        keep = data.rfind(b"\n") + 1
+        try:
+            whole = _is_record(data[keep:].decode())
+        except UnicodeDecodeError:
+            whole = False
+        if whole:
+            with open(store, "ab") as out:
+                out.write(b"\n")
+        else:
+            os.truncate(store, keep)
+    except OSError as exc:
+        raise Unusable(f"{store}: {exc}") from exc
+
+
 def collect(rpc: Rpc, store: Path, workchain: int, first: int, last: int, slots: bool, workers: int,
             progress=None) -> dict:
-    """Fetch every block of first..last that the store does not hold yet (or holds without the
-    slot, when slots are asked for) and append it. Safe to interrupt and run again."""
+    """Fetch every block of first..last that the store does not hold yet and append it. When slots
+    are asked for, a masterchain block held without a slot is asked for again (its stored creator
+    is kept), and written only if the slot is there now. Safe to interrupt and run again."""
     import concurrent.futures
     held = load_store(store)
+    wants_slot = slots and workchain == MASTERCHAIN
     todo = [seqno for seqno in range(first, last + 1)
-            if (workchain, seqno) not in held or (slots and workchain == MASTERCHAIN and "slot" not in held[(workchain, seqno)])]
-    done, failed = 0, []
-    text = store.read_text() if store.exists() else ""
-    if text and not text.endswith("\n"):
-        # An interrupted run left the last line without its newline. A whole record only lacks the
-        # newline; anything else is a fragment and is cut off, so that it never ends up in the middle.
-        kept, _, tail = text.rpartition("\n")
-        text = (kept + "\n" if kept else "") + (tail + "\n" if _is_record(tail) else "")
-        store.write_text(text)
+            if (workchain, seqno) not in held or (wants_slot and held[(workchain, seqno)].get("slot") is None)]
+    done, failed, unchanged = 0, [], 0
+    if store.exists():
+        repair_tail(store)
+    fresh = not store.exists() or store.stat().st_size == 0
     with open(store, "a") as out:
-        if not text:
+        if fresh:
             out.write(json.dumps({"store": STORE_VERSION}) + "\n")
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             jobs = {pool.submit(fetch_block, rpc, workchain, seqno, slots, number % len(rpc.urls),
@@ -905,19 +941,24 @@ def collect(rpc: Rpc, store: Path, workchain: int, first: int, last: int, slots:
             try:
                 for job in concurrent.futures.as_completed(jobs):
                     try:
-                        out.write(json.dumps(job.result(), separators=(",", ":")) + "\n")
-                        done += 1
+                        record = job.result()
+                        if record == held.get((workchain, jobs[job])):
+                            unchanged += 1  # still no slot to be had: nothing new to store
+                        else:
+                            out.write(json.dumps(record, separators=(",", ":")) + "\n")
+                            done += 1
                     except (RpcFailed, Unusable) as exc:
                         failed.append((jobs[job], str(exc)))
-                    if (done + len(failed)) % 200 == 0:
+                    if (done + unchanged + len(failed)) % 200 == 0:
                         out.flush()
                         if progress:
-                            progress(done, len(failed), len(todo))
+                            progress(done + unchanged, len(failed), len(todo))
             except KeyboardInterrupt:
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
     return {"version": VERSION, "report": "collect", "chain": CHAIN_NAME[workchain], "first_seqno": first,
             "last_seqno": last, "already_held": last - first + 1 - len(todo), "fetched": done,
+            "asked_again_and_still_without_slot": unchanged,
             "failed": len(failed), "failures": [f"{seqno}: {why}" for seqno, why in sorted(failed)[:10]],
             "rpc_calls": rpc.calls}
 
@@ -1047,13 +1088,24 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
                         key=lambda record: record["seqno"])
         if not inside:
             continue
+        # The span the caller asked for: a seqno bound stands as given, whatever the store holds.
+        # Every seqno of the span that the store does not hold at all is a missing block.
+        low = inside[0]["seqno"] if first is None else first
+        high = inside[-1]["seqno"] if last is None else last
+        missing = sum((workchain, seqno) not in held for seqno in range(low, high + 1))
+        # A time bound without a seqno bound says nothing about seqnos. The store shows that it
+        # reaches the edge of the window only by holding the block on the other side of it: a held
+        # neighbour of the first or last block inside that is not inside itself.
+        starts = (since is None or first is not None or inside[0]["seqno"] == 1
+                  or (workchain, inside[0]["seqno"] - 1) in held)
+        ends = until is None or last is not None or (workchain, inside[-1]["seqno"] + 1) in held
         hashes: dict[int, int] = {}
         bound = [r for r in inside if hashes.setdefault(r["cc"], list_hash(rows, workchain, r["cc"])) == r["vlh"]]
         stamps += [inside[0]["utime"], inside[-1]["utime"]]
-        missing = inside[-1]["seqno"] - inside[0]["seqno"] + 1 - len(inside)
         chain = {
-            "first_seqno": inside[0]["seqno"], "last_seqno": inside[-1]["seqno"],
+            "first_seqno": low, "last_seqno": high,
             "blocks_missing_from_the_store": missing,
+            "store_reaches_the_start_of_the_window": starts, "store_reaches_the_end_of_the_window": ends,
             "blocks": len(bound), "blocks_of_another_set": len(inside) - len(bound),
             "sessions": len({r["cc"] for r in bound}),
         }
@@ -1094,7 +1146,8 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
         median = statistics.median(owned)
         median_high = highest_median(owned, ownerless)
         share = (100 - block_margin) / 100
-        judged = median >= min_blocks and median > 0
+        whole = starts and ends  # otherwise blocks of the window may be absent without a trace
+        judged = whole and median >= min_blocks and median > 0
 
         def block_verdict(i: int) -> str | None:
             if not judged:
@@ -1120,9 +1173,9 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
         uncovered = slots["blocks_without_slot_after_the_last_slot_of_a_session"] if slots else 0
 
         def slot_verdict(i: int) -> str | None:
-            if i not in ranges:
+            if i not in ranges or not whole:
                 return None
-            if uncovered:  # slots nobody can place: they could change any validator's rate
+            if uncovered or missing:  # slots nobody can place: they could change any validator's rate
                 return "inconclusive"
             return "over" if ranges[i][0] > limit_high else "ok" if ranges[i][1] <= limit_low else "inconclusive"
 
@@ -1178,6 +1231,12 @@ def print_produced(result: dict) -> None:
         print(f"{name}: blocks {chain['first_seqno']}..{chain['last_seqno']}: {chain['blocks']} of this set in "
               f"{chain['sessions']} sessions, {chain['blocks_of_another_set']} of another set left out, "
               f"{chain['blocks_missing_from_the_store']} not in the store")
+        for edge, reaches in (("start", chain["store_reaches_the_start_of_the_window"]),
+                              ("end", chain["store_reaches_the_end_of_the_window"])):
+            if not reaches:
+                print(f"  the store does not hold the block on the other side of the {edge} of the window, so it does "
+                      f"not show that it holds the whole window: PART OF THE WINDOW ONLY, no verdict; collect the "
+                      "window again, or give --from-seqno and --to-seqno")
         if chain["validators"] is None:
             print(f"  creators {chain['creators']}")
             continue
@@ -1203,13 +1262,13 @@ def print_produced(result: dict) -> None:
                       "have no slot on record: no slot verdict; run collect --slots again")
         for row in chain["validators"]:
             mark = {"under": "  UNDER LIMIT", "ok": "", "inconclusive": "  (inconclusive)",
-                    None: "  (no verdict: too few blocks in the window)"}[row["verdict"]]
+                    None: "  (no verdict)"}[row["verdict"]]
             line = (f"  {row['name']:12s} blocks {row['blocks']:6d} ({row['blocks_by_created_by']}+"
                     f"{row['blocks_by_slot_leader']})  {row['share_percent']}% of blocks  "
                     f"{row['percent_of_equal_share']}% of equal share  {row['percent_of_median']}% of median{mark}")
             if slots:
                 slot_mark = {"over": "  OVER LIMIT", "ok": "", "inconclusive": "  (inconclusive)",
-                             None: "  (led too few windows)"}[row["slot_verdict"]]
+                             None: "  (no slot verdict)"}[row["slot_verdict"]]
                 line += (f" | slots present {row['slots_present']} passed over {row['slots_passed_over']} "
                          f"unresolved {row['slots_unresolved']}: {row['passed_over_percent']}% "
                          f"{row['passed_over_percent_range']}{slot_mark}")
@@ -1312,8 +1371,10 @@ def main(argv: list[str] | None = None) -> int:
             if workchain == BASECHAIN:
                 tip = max(s["seqno"] for s in rpc.call("getShards", _selector(MASTERCHAIN, tip))["shards"]
                           if s["workchain"] == BASECHAIN)
-            first = max(args.from_seqno or 1, seqno_at(rpc, workchain, _unix(args.since), tip) if args.since else 1)
-            last = min(args.to_seqno or tip, seqno_at(rpc, workchain, _unix(args.until), tip) - 1 if args.until else tip)
+            # A time window is collected with the block before it and the block after it: only
+            # those two show, offline, that the store holds the whole window.
+            first = max(args.from_seqno or 1, seqno_at(rpc, workchain, _unix(args.since), tip) - 1 if args.since else 1, 1)
+            last = min(args.to_seqno or tip, seqno_at(rpc, workchain, _unix(args.until), tip) if args.until else tip)
             if first > last:
                 raise Unusable(f"no {args.chain} block in the window")
 
@@ -1327,6 +1388,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{result['chain']} {first}..{last}: {result['fetched']} blocks fetched in "
                       f"{result['rpc_calls']} reads, {result['already_held']} already in the store, "
                       f"{result['failed']} failed")
+                if result["asked_again_and_still_without_slot"]:
+                    print(f"  {result['asked_again_and_still_without_slot']} blocks held without a slot were asked "
+                          "for again: their signatures are still not served")
                 for failure in result["failures"]:
                     print(f"  failed {failure}")
             return 1 if result["failed"] else 0

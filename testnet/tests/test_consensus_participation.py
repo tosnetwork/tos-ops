@@ -683,6 +683,97 @@ def test_a_whole_last_record_without_its_newline_is_kept(tmp_path):
     assert sorted(cp.load_store(store)) == [(-1, 396842), (-1, 396843)]
 
 
+def torn_store(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396842, False, 1)
+    whole = store.read_bytes()
+    store.write_bytes(whole + b'{"wc":-1,"seqno":3968')
+    return store, whole
+
+
+def test_a_failure_while_the_cut_off_tail_is_removed_leaves_the_store_as_it_was(tmp_path, monkeypatch):
+    store, whole = torn_store(tmp_path)
+    torn = store.read_bytes()
+
+    def no_space(path, length):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cp.os, "truncate", no_space)
+    with pytest.raises(cp.Unusable, match="No space left"):
+        cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert store.read_bytes() == torn and sorted(cp.load_store(store)) == [(-1, 396842)]
+    monkeypatch.undo()
+    cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert sorted(cp.load_store(store)) == [(-1, 396842), (-1, 396843)] and store.read_bytes().startswith(whole)
+
+
+@pytest.mark.parametrize("tail", [b'{"wc":-1,"seqno":3968', b"", None])
+def test_the_lines_before_the_tail_are_never_written_again(tmp_path, monkeypatch, tail):
+    # tail None: the last record is whole and only lacks its newline. Any way of writing the
+    # store other than appending to it or cutting its end off would put the old lines at risk.
+    store, whole = torn_store(tmp_path)
+    store.write_bytes(whole.rstrip(b"\n") if tail is None else whole + tail)
+    opened = []
+    real_open, real_path_open = open, type(store).open
+
+    def watched(file, mode="r", *args, **kwargs):
+        if str(file) == str(store):
+            opened.append(mode)
+            if "w" in mode or "+" in mode or "x" in mode:
+                raise OSError("opened for rewriting")
+        return real_open(file, mode, *args, **kwargs)
+
+    def watched_path_open(self, mode="r", *args, **kwargs):
+        return watched(self, mode, *args, **kwargs) if self == store else real_path_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", watched)
+    monkeypatch.setattr(type(store), "open", watched_path_open)
+    monkeypatch.setattr(cp, "open", watched, raising=False)
+    result = cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    monkeypatch.undo()
+    assert (result["fetched"], result["already_held"]) == (1, 1)
+    assert opened and all(mode in ("a", "ab", "r", "rb") for mode in opened)
+    assert store.read_bytes().startswith(whole) and sorted(cp.load_store(store)) == [(-1, 396842), (-1, 396843)]
+
+
+UNAVAILABLE = {"error": {"code": -32004, "message": "BLOCK_UNAVAILABLE", "data": {"reason": "BLOCK_UNAVAILABLE"}}}
+
+
+def test_collecting_slots_again_asks_for_a_slot_that_was_not_served_and_keeps_the_creator(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    nodes = FakeNodes()
+    nodes.replies["getMasterchainBlockSignatures|-1|396842"] = UNAVAILABLE
+    first = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396843, True, 1)
+    held = cp.load_store(store)
+    assert first["fetched"] == 2 and held[(-1, 396842)]["slot"] is None and held[(-1, 396843)]["slot"] is not None
+    # The same node again: the block is asked for, nothing has changed, nothing is written.
+    before = store.read_bytes()
+    nodes.seen.clear()
+    again = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396843, True, 1)
+    assert (again["fetched"], again["asked_again_and_still_without_slot"], again["already_held"]) == (0, 1, 1)
+    assert store.read_bytes() == before and {seqno for _, _, seqno in nodes.seen} == {396842}
+    # A node that serves the signatures: header and signatures only, and the stored creator stays.
+    healthy = FakeNodes()
+    for key in list(healthy.replies):
+        if key.startswith(("getShards|", "getShardBlockProof|")):
+            del healthy.replies[key]
+    retry = cp.collect(fake_rpc(healthy), store, cp.MASTERCHAIN, 396842, 396843, True, 1)
+    assert (retry["fetched"], retry["already_held"], retry["failed"]) == (1, 1, 0)
+    assert [method for _, method, _ in healthy.seen] == ["getBlockHeader", "getMasterchainBlockSignatures"]
+    record = cp.load_store(store)[(-1, 396842)]
+    assert record["slot"] == 494 and record["creator"].startswith(CREATOR_396842)
+    # Complete now: a further run reads nothing.
+    idle = FakeNodes()
+    assert cp.collect(fake_rpc(idle), store, cp.MASTERCHAIN, 396842, 396843, True, 1)["fetched"] == 0 and not idle.seen
+    # Without --slots a record without a slot is complete as it is.
+    nodes.seen.clear()
+    plain = tmp_path / "plain.jsonl"
+    cp.collect(fake_rpc(nodes), plain, cp.MASTERCHAIN, 396842, 396842, True, 1)
+    nodes.seen.clear()
+    assert cp.collect(fake_rpc(nodes), plain, cp.MASTERCHAIN, 396842, 396842, False, 1)["already_held"] == 1
+    assert not nodes.seen
+
+
 def test_a_broken_record_in_the_middle_is_refused_and_not_repaired(tmp_path):
     store = tmp_path / "blocks.jsonl"
     cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396842, False, 1)
@@ -714,7 +805,9 @@ def test_collect_command_finds_the_seqno_range_of_a_time_window(tmp_path, capsys
     status, out, err = run(capsys, "collect", "--rpc", NODE_A, "--store", store,
                            "--since", "2026-12-08 12:00:10", "--until", "2026-12-08 12:00:20")
     assert status == 0, err
-    assert sorted(seqno for _, seqno in cp.load_store(store)) == list(range(10, 20))  # until is exclusive
+    # Blocks 10..19 are the window (until is exclusive); 9 and 20 are the blocks on either side
+    # of it, which show offline that the store holds the whole window.
+    assert sorted(seqno for _, seqno in cp.load_store(store)) == list(range(9, 21))
 
 
 def test_recorded_store_counts_blocks_per_creator_and_leaves_out_the_other_set(rows, capsys):
@@ -1028,7 +1121,7 @@ def test_blocks_without_slot_at_the_end_of_a_session_withhold_every_slot_verdict
 
 def test_session_without_any_slot_is_outside_the_slot_figures_and_counted(rows, capsys, tmp_path):
     order, records = rotation(rows, never=5, murky=None)
-    later = [chain_record(rows, 500 + n, 8, rows[0]["id"]) for n in range(3)]
+    later = [chain_record(rows, records[-1]["seqno"] + 1 + n, 8, rows[0]["id"]) for n in range(3)]
     chain = produced_json(capsys, write_store(tmp_path, records + later), "--from-seqno", 101, "--min-windows", "1")["chains"]["masterchain"]
     assert chain["slots"]["sessions_without_any_slot"] == 1
     assert by_key(chain)[rows[order[5]]["key_id"][:12]]["slot_verdict"] == "over"
@@ -1068,6 +1161,108 @@ def test_unserved_creators_concentrated_on_one_validator_do_not_make_it_under(ro
     chain = produced_json(capsys, write_store(tmp_path, held))["chains"]["masterchain"]
     assert (chain["blocks_missing_from_the_store"], chain["blocks_without_owner"]) == (198, 200)
     assert by_key(chain)[rows[0]["key_id"][:12]]["verdict"] == "inconclusive"
+
+
+def edge_case(rows, counts, absent, at_end):
+    """Blocks 1000.. in runs per validator, in the order given, or reversed when at_end. The
+    records of the validators listed in `absent` are left out of the store."""
+    runs = list(enumerate(counts))
+    if at_end:
+        runs.reverse()
+    records, seqno = [], 1000
+    for index, count in runs:
+        for _ in range(count):
+            if index not in absent:
+                records.append(chain_record(rows, seqno, 7, rows[index]["id"]))
+            seqno += 1
+    return records, seqno - 1
+
+
+@pytest.mark.parametrize("at_end", [False, True])
+def test_records_missing_at_an_edge_of_the_requested_seqnos_are_blocks_without_owner(rows, capsys, tmp_path, at_end):
+    # Asked for: 1000..4399, in which every validator created 200 blocks. The store lacks the
+    # first validator's 200, which are the first (or the last) blocks of the range.
+    records, last = edge_case(rows, [200] * 17, {0}, at_end)
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", "1000", "--to-seqno", str(last))["chains"]["masterchain"]
+    assert (chain["first_seqno"], chain["last_seqno"]) == (1000, 4399)  # the range asked for, not the range held
+    assert (chain["blocks_missing_from_the_store"], chain["blocks_without_owner"]) == (200, 200)
+    seat = by_key(chain)[rows[0]["key_id"][:12]]
+    assert (seat["blocks"], seat["verdict"]) == (0, "inconclusive")  # not "under": the 200 may be its own
+    # With the whole range in the store the same validator is within the limit.
+    records, last = edge_case(rows, [200] * 17, set(), at_end)
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", "1000", "--to-seqno", str(last))["chains"]["masterchain"]
+    assert by_key(chain)[rows[0]["key_id"][:12]]["verdict"] == "ok" and chain["blocks_missing_from_the_store"] == 0
+
+
+@pytest.mark.parametrize("at_end", [False, True])
+def test_records_missing_at_an_edge_can_also_hide_that_a_validator_is_under(rows, capsys, tmp_path, at_end):
+    # One validator created 105 blocks, the others 500 each, of which 300 each lie in a part of
+    # the requested range that the store lacks. What is held says 105 against a median of 200.
+    held = edge_case(rows, [105] + [200] * 16, set(), False)[0]
+    shift = 0 if at_end else 4800
+    for record in held:
+        record["seqno"] += shift
+    absent = [chain_record(rows, (1000 + len(held) if at_end else 1000) + n, 7, rows[1 + n // 300]["id"]) for n in range(4800)]
+    bounds = ("--from-seqno", "1000", "--to-seqno", str(1000 + len(held) + 4800 - 1))
+    chain = produced_json(capsys, write_store(tmp_path, held), *bounds)["chains"]["masterchain"]
+    assert (chain["blocks_missing_from_the_store"], chain["median_blocks"]) == (4800, 200)
+    assert by_key(chain)[rows[0]["key_id"][:12]]["verdict"] == "inconclusive"  # not "ok"
+    chain = produced_json(capsys, write_store(tmp_path, held + absent), *bounds)["chains"]["masterchain"]
+    assert (chain["blocks_missing_from_the_store"], chain["median_blocks"]) == (0, 500)
+    assert by_key(chain)[rows[0]["key_id"][:12]]["verdict"] == "under"
+
+
+def test_time_window_gets_verdicts_only_if_the_store_holds_the_blocks_on_either_side_of_it(rows, capsys, tmp_path):
+    # chain_record stamps block n with 1796700000 + n: the window below is blocks 1200..4199.
+    records, last = edge_case(rows, [200] * 17, set(), False)
+    window = ("--since", "2026-12-08 03:40:00", "--until", "2026-12-08 04:30:00")
+    inside = [r for r in records if 1200 <= r["seqno"] <= 4199]
+    cases = {(True, True): inside + [records[199], records[3200]], (False, True): inside + [records[3200]],
+             (True, False): inside + [records[199]], (False, False): inside}
+    for (starts, ends), held in cases.items():
+        chain = produced_json(capsys, write_store(tmp_path, held), *window)["chains"]["masterchain"]
+        assert (chain["first_seqno"], chain["last_seqno"], chain["blocks"]) == (1200, 4199, 3000)
+        assert (chain["store_reaches_the_start_of_the_window"], chain["store_reaches_the_end_of_the_window"]) == (starts, ends)
+        verdicts = {row["verdict"] for row in chain["validators"]}
+        # The first validator's blocks are all before the window: it is under, if the window is whole.
+        assert verdicts == ({"ok", "under"} if starts and ends else {None})
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", write_store(tmp_path, inside), *window)
+    assert out.count("PART OF THE WINDOW ONLY, no verdict") == 2 and "UNDER LIMIT" not in out
+    # The block held on the other side must be the neighbour, and on the other side.
+    far = inside + [records[150], records[3300]]
+    chain = produced_json(capsys, write_store(tmp_path, far), *window)["chains"]["masterchain"]
+    assert (chain["store_reaches_the_start_of_the_window"], chain["store_reaches_the_end_of_the_window"]) == (False, False)
+    # A seqno bound settles its edge: what is missing inside it is counted instead.
+    chain = produced_json(capsys, write_store(tmp_path, inside), *window, "--from-seqno", "1200", "--to-seqno", "4199")["chains"]["masterchain"]
+    assert {row["verdict"] for row in chain["validators"]} == {"ok", "under"}
+
+
+def test_slot_verdicts_too_need_the_whole_time_window(rows, capsys, tmp_path):
+    order, records = rotation(rows, never=5, murky=None)
+    stamp = cp._utc(records[1]["utime"])  # the window starts at the second block
+    args = ("--since", stamp, "--min-windows", "1")
+    chain = produced_json(capsys, write_store(tmp_path, records), *args)["chains"]["masterchain"]
+    assert chain["store_reaches_the_start_of_the_window"] is True
+    assert by_key(chain)[rows[order[5]]["key_id"][:12]]["slot_verdict"] == "over"
+    chain = produced_json(capsys, write_store(tmp_path, records[1:]), *args)["chains"]["masterchain"]
+    assert chain["store_reaches_the_start_of_the_window"] is False
+    assert {row["slot_verdict"] for row in chain["validators"]} == {None}
+
+
+def test_basechain_blocks_have_no_slot_to_ask_for_again(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    assert cp.collect(fake_rpc(FakeNodes()), store, cp.BASECHAIN, 545390, 545390, True, 1)["fetched"] == 1
+    idle = FakeNodes()
+    assert cp.collect(fake_rpc(idle), store, cp.BASECHAIN, 545390, 545390, True, 1)["already_held"] == 1
+    assert not idle.seen
+
+
+def test_a_missing_record_withholds_the_slot_verdicts(rows, capsys, tmp_path):
+    order, records = rotation(rows, never=5, murky=None)
+    args = ("--from-seqno", "101", "--to-seqno", str(records[-1]["seqno"] + 3), "--min-windows", "1")
+    chain = produced_json(capsys, write_store(tmp_path, records), *args)["chains"]["masterchain"]
+    assert chain["blocks_missing_from_the_store"] == 3
+    assert {row["slot_verdict"] for row in chain["validators"]} == {"inconclusive"}
 
 
 def test_too_few_ownerless_blocks_to_matter_leave_the_verdicts_alone(rows, capsys, tmp_path):
