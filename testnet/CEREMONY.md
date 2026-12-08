@@ -1455,7 +1455,10 @@ principal (`second-unit`, `promote`, a principal `resubmit`) goes out only while
 the role is the recorded operator or a wallet a recorded change moved it to, so a
 change made outside this tool stops funding until it is recorded. That is how a
 seat moved to a new host ([OPERATOR.md §9](OPERATOR.md#move-a-validator-to-a-new-host))
-keeps the new wallet. The file also lets the reconciliation explain election-task
+keeps the new wallet. On that host the operator's `onboard --moved` registers the
+pool in tosctl by its address alone: tosctl would derive another address from the
+owner and the new wallet and refuse the pool, so the script compares the pool's
+code, owner and validator role on chain itself instead. The file also lets the reconciliation explain election-task
 messages from every wallet the seat has used; an unreadable file leaves those
 unexplained instead of stopping the report. Never edit `pools.json` to follow a
 change.

@@ -800,6 +800,11 @@ class BoardingHost:
         # The validator id the node reports holding its consensus key for.
         self.bound = None
         self.elections_on = False
+        # The operator wallet the pool's address was derived from, when it is not
+        # this host's (a seat moved here from another host).
+        self.pool_derived_from = None
+        # The election task failed at start and systemd restarts it.
+        self.restarting = False
 
     def run(self, command, timeout=300):
         self.commands.append(command)
@@ -822,10 +827,25 @@ class BoardingHost:
                 f"validator_id {self.bound} key_id {'ab' * 32} valid_from 0 expire_at 0\n"
             )
         if "enable-elections.sh" in command:
-            self.elections_on = True
+            entry = self.config["pools"].get("pool-node-1") or {}
+            if entry.get("owner") and self.pool_derived_from not in (None, self.operator):
+                # tosctl recomputes the address of a pool configured with its owner
+                # from the owner and this host's wallet (open_nominator_pool).
+                self.restarting = True
+                raise lib.TestnetError(
+                    "node [node-1] open nominator pool error: calculated pool address does "
+                    "not match the defined address\nenable-elections: the election task did "
+                    "not report a pool or an election within 60 s"
+                )
+            self.elections_on, self.restarting = True, False
             return "active\n"
         if command.startswith("systemctl is-active tos-testnet-elections.service"):
-            return "active\n" if self.elections_on else "inactive\n"
+            if self.elections_on:
+                return "active\n"
+            return "activating\n" if self.restarting else "inactive\n"
+        if command.startswith("systemctl stop tos-testnet-elections.service"):
+            self.elections_on = self.restarting = False
+            return ""
         if command.startswith("systemctl "):
             return ""
         raise AssertionError(command)
@@ -882,10 +902,28 @@ class BoardingHost:
                 + "\n"
             )
         if arguments.startswith("config pool add"):
-            self.config["pools"][flag("--name")] = {
-                "address": flag("--address"),
-                "owner": flag("--owner"),
-            }
+            assert flag("--name") not in self.config["pools"], arguments
+            # As tosctl writes it: no owner key without --owner.
+            entry = {"address": flag("--address"), "owner": flag("--owner")}
+            self.config["pools"][flag("--name")] = {k: v for k, v in entry.items() if v}
+            return ""
+        if arguments.startswith("config pool rm"):
+            users = [n for n, b in self.config["bindings"].items() if b["pool"] == flag("--name")]
+            if users:
+                raise lib.TestnetError(
+                    f"Cannot remove pool '{flag('--name')}': referenced by binding for node "
+                    f"'{users[0]}'"
+                )
+            del self.config["pools"][flag("--name")]
+            return ""
+        if arguments.startswith("config bind rm"):
+            status = self.config["bindings"][flag("--node")].get("status", "idle")
+            if status != "idle":
+                raise lib.TestnetError(
+                    f"Cannot remove binding for node '{flag('--node')}': status is '{status}', "
+                    "must be 'idle'"
+                )
+            del self.config["bindings"][flag("--node")]
             return ""
         if arguments.startswith("config bind add"):
             self.config["bindings"][flag("--node")] = {

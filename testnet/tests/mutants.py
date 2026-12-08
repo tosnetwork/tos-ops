@@ -948,8 +948,8 @@ M = [
     (
         "E13 host pool configuration not compared",
         VHOST,
-        '    elif (entry.get("address"), entry.get("owner")) != (pool, owner):',
-        "    elif False:",
+        '    if entry is not None and (entry.get("address"), entry.get("owner")) != registered:',
+        "    if False:",
     ),
     (
         "E15 the node's staking account not compared",
@@ -2475,7 +2475,7 @@ M += [
     (
         "OB3 the host configures a pool without the principal",
         OPERATOR,
-        "    if not standby and pool_balance - POOL_STORAGE_NANOTOS < stake:",
+        "    if not standby and not moved and pool_balance - POOL_STORAGE_NANOTOS < stake:",
         "    if False:",
     ),
     (
@@ -2501,6 +2501,86 @@ M += [
         OPERATOR,
         '    if pool_state != "active":',
         "    if False:",
+    ),
+    # A moved seat's pool in tosctl: by address alone, and the repair of a host
+    # registered with the owner.
+    (
+        "MV1 onboard --moved registers the pool like a new seat's",
+        OPERATOR,
+        "    vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
+        "    vh.configure_pool(host, name, pool, owner, step)\n",
+    ),
+    (
+        "MV2 a moved seat's pool is added with its owner",
+        VHOST,
+        '        by_owner = "" if moved else f" --owner {owner}"',
+        '        by_owner = f" --owner {owner}"',
+    ),
+    (
+        "MV3 a new seat's pool is added without its owner",
+        VHOST,
+        '        by_owner = "" if moved else f" --owner {owner}"',
+        '        by_owner = ""',
+    ),
+    (
+        "MV4 a moved seat's address-only entry is not taken as registered",
+        VHOST,
+        "    registered = (pool, None) if moved else (pool, owner)",
+        "    registered = (pool, owner)",
+    ),
+    (
+        "MV5 a new seat's address-only entry is taken as registered",
+        VHOST,
+        "    registered = (pool, None) if moved else (pool, owner)",
+        "    registered = (pool, None)",
+    ),
+    (
+        "MV6 a moved seat replaces any pool entry",
+        VHOST,
+        '        if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):',
+        "        if not moved:",
+    ),
+    (
+        "MV7 the repair runs under a running election task",
+        VHOST,
+        '    if unit == "active":\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
+        '    if False:\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
+    ),
+    (
+        "MV8 the repair removes a binding that is not idle",
+        VHOST,
+        '        if binding.get("status", "idle") != "idle":',
+        "        if False:",
+    ),
+    (
+        "MV9 the repair removes a binding it did not write",
+        VHOST,
+        '    if binding is not None:\n        if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):',
+        "    if binding is not None:\n        if False:",
+    ),
+    (
+        "MV10 the repair leaves the task's restart pending",
+        VHOST,
+        '    if unit not in ("inactive", "unknown", ""):',
+        "    if False:",
+    ),
+    (
+        "MV11 the repair stops a unit that is not installed",
+        VHOST,
+        '    if unit not in ("inactive", "unknown", ""):',
+        "    if True:",
+    ),
+    (
+        "MV12 the repair removes the pool under its binding",
+        VHOST,
+        '    if binding is not None:\n        host.tosctl(f"config bind rm --node {name}")',
+        "    if False:\n        pass",
+    ),
+    (
+        "MV13 the repaired pool is not registered again",
+        VHOST,
+        "        remove_owner_derived_pool(host, name, current, step)\n        entry = None\n",
+        "        remove_owner_derived_pool(host, name, current, step)\n",
     ),
     (
         "PL1 local mode reports untested ingress as passed",

@@ -1053,6 +1053,29 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    (`compute_returned_stake`) toward its stake. It refuses, changing nothing,
    while a stake is still frozen. The election task recovers that credit at
    the next window, then stakes from the new host with the new key.
+
+   `--moved` also registers the pool in tosctl **by its address alone**
+   (`config pool add --address`, without `--owner`). A pool's address is derived
+   from its owner and the operator wallet it was deployed for, here the old
+   host's. Given address and owner, tosctl recomputes the address with this
+   host's wallet, finds another one and refuses to open the pool (`calculated
+   pool address does not match the defined address`); given the address only, it
+   uses it as written. In place of that check, `onboard` itself reads the pool
+   on this node before it changes anything and refuses unless the account is
+   active, runs the pinned single-nominator code, and names `--owner` as its
+   owner and this host's operator wallet as its validator role. A validator-role
+   refusal means the coordinator's `change-validator` has not settled or named
+   another wallet.
+
+   An earlier version of the script registered a moved pool with its owner and
+   then stopped at `enable-elections: the election task did not report a pool or
+   an election within 60 s`. Run the same command again with the current
+   scripts: it removes that binding and pool entry, registers the pool by
+   address, binds it again and enables the task. It does so only for exactly the
+   entry the earlier version wrote, with the binding idle and the election task
+   not running, and it touches no wallet or key. The failing task restarts every
+   half minute; if the script reports it running, run it again, or stop the task
+   first (`sudo systemctl stop tos-testnet-elections`).
 6. **Retire the old host** only after the coordinator confirms the recovery and
    the new host's stake. Until then keep it stopped, with its database and keys
    in place. Fee money left in the old operator wallet is yours to move to the new
