@@ -1,15 +1,107 @@
 #!/usr/bin/env python3
-"""Per-validator consensus participation, read from one validator's own log.
+"""Per-validator consensus participation: blocks created, read from the chain.
 
+  consensus-participation.py collect      --rpc URL [--rpc URL ...] --store FILE [--chain masterchain|basechain]
+                                          [--slots] [--since T] [--until T] [--from-seqno N] [--to-seqno N]
+  consensus-participation.py produced     --config34 FILE --store FILE [--names FILE] [--since T] [--until T]
   consensus-participation.py members      --config34 FILE [--names FILE]
   consensus-participation.py leader-skip  --config34 FILE [--names FILE] [--since T] [--until T] LOG [LOG ...]
   consensus-participation.py certificates --config34 FILE [--names FILE] [--since T] [--until T] LOG [LOG ...]
 
-It answers "which validators are doing their part" from data the coordinator
-already has: the log of one validator and ConfigParam 34 of the same term. It
-needs no access to any other host, sends nothing and writes no file.
+collect and produced answer "which validators are doing their part" from chain
+data. Use them to judge a validator. leader-skip and certificates read one
+validator's log instead; they are indicative only (see below).
 
-leader-skip (use this one to judge a validator)
+collect (reads a node, writes the store)
+    Walks a range of blocks of one chain and appends one line per block to
+    --store: seqno, gen_utime, catchain_seqno, validator_list_hash_short and,
+    on the masterchain, created_by. It only reads (getBlockHeader, getShards,
+    getShardBlockProof, with --slots getMasterchainBlockSignatures) and sends
+    nothing. Blocks already in the store are not fetched again, so an
+    interrupted run continues where it stopped. --workers bounds the reads in
+    flight; with several --rpc the reads are spread over the nodes and a failed
+    read is retried on the next node. Exit status 1 means some blocks could not
+    be fetched: run it again.
+
+    Where created_by comes from. The node's JSON-RPC has no method that returns
+    a block or its creator. One reply does carry a masterchain block's extra
+    cell, where created_by lives: getShardBlockProof, the proof that ties a
+    basechain block to the masterchain block that first referenced it. collect
+    asks it for the newest basechain block a masterchain block references,
+    hashes the returned proof and accepts the creator only if the proof hashes
+    to that masterchain block. Two limits follow, and both are reported, never
+    filled in:
+
+      - a masterchain block that references no new basechain block has no such
+        proof: its creator is unknown (about one block in eight in epoch 9);
+      - no reply carries a basechain block's extra cell, so the creator of a
+        basechain block cannot be read through the JSON-RPC at all.
+
+produced (offline, from the store)
+    Counts, per validator, the masterchain blocks it created in the window, and
+    compares each validator with an equal share and with the median validator.
+    Leaders rotate by position, whatever their weight, so every member of a
+    set leads the same number of windows over time and an equal share is what
+    a member that always produces would get. A validator is "under" when it
+    created less than (100 - --block-margin)% of the median validator's blocks
+    (half, by default). The median, not the average: validators that create
+    nothing pull the average down and would loosen the limit for the rest.
+    There is no verdict until the median validator has --min-blocks blocks
+    (200 by default) in the window.
+
+    The block limit is wide on purpose. A masterchain leader proposes an empty
+    candidate, not a block, whenever its previous block is not final yet, so
+    the number of blocks a healthy leader fits into its four slots depends on
+    how fast the others' votes reach it. Healthy validators differ by tens of
+    percent in blocks created (57% to 136% of the median on 2026-12-08). The
+    block count separates a validator that produces from one that does not;
+    the slot rate below is the measure to compare producing validators by.
+
+    Which blocks count. A block header carries validator_list_hash_short: a
+    checksum over the session number and, in session order, each member's
+    identity, consensus key, weight and address. produced recomputes it from
+    ConfigParam 34 and the reproduced session order for every session, and
+    counts only blocks whose header matches. Blocks of any other set, or of a
+    session whose order this tool would get wrong, do not match; they are
+    counted as "of another set" and left out. Log time and term times play no
+    part. (The checksum is 32 bits: it rules out a mistake, not a forgery; the
+    blocks themselves are final only because the validators signed them.)
+
+    With --slots at collection, the slot rate. The signatures of a masterchain
+    block are for a candidate in slot s, whose parent candidate sits in slot p.
+    With s0 the slot of the block before (-1 at a session start):
+
+        s, and p when p > s0   held a candidate the final chain kept: present
+        p+1 .. s-1             held nothing the final chain kept: passed over
+        s0+1 .. p-1            unresolved: the parent's own parent is not on
+                               record, so these may be either
+
+    Each slot is charged to its leader, (slot // 4) % validators in the session
+    order. A validator's passed-over rate is passed / (present + passed); the
+    range printed beside it counts the unresolved slots as all present or all
+    passed over. It is "over" only when even its lowest rate is above the
+    median of the highest rates plus --margin, "ok" only when even its highest
+    is within the median of the lowest plus --margin, and "inconclusive"
+    otherwise. A present slot is not always a new block: masterchain leaders
+    alternate blocks with empty candidates that carry none, so blocks created
+    and slots present are different counts. As a self-check, created_by of
+    every block must be the leader of the block's slot; if not, nothing is
+    printed (exit 2).
+
+    What this does not prove. A slot passed over, or a block not created, is
+    usually the leader's doing (down, behind, too slow), but a candidate that
+    the others did not notarize in time is passed over as well, and a
+    network-wide stall passes over healthy leaders. Blocks whose creator the
+    node does not serve are not attributed to anyone. Slots after the last
+    block of a session are not counted. Nothing here covers the basechain per
+    validator: for it the report gives the blocks and sessions of the set only.
+
+leader-skip (indicative only: from one validator's log, not from the chain)
+    A certificate the observing node logged is not the fate of the block: a
+    block can be final without its own Finalize certificate in the log, and a
+    session's lines can fall outside its term. Do not judge a validator by this
+    report alone; use produced.
+
     Every slot of a consensus session has one leader:
 
         leader(slot) = (slot // slots_per_leader_window) % validators
@@ -41,7 +133,7 @@ certificates (a hint, never a verdict)
     Only a share near zero, together with other evidence, means it does not
     vote.
 
-How the session order is known
+How the session order is known (leader-skip and certificates)
     The signer bitmap of a certificate and the leader formula both use the
     session order, a shuffle of ConfigParam 34 seeded by the workchain and the
     session number. This tool reproduces that shuffle. It then checks itself
@@ -67,7 +159,11 @@ How the session order is known
 Inputs
     --config34   base64 of the ConfigParam 34 BOC, as getConfigParam returns it.
                  It must be the set of the term the log lines are from; do not
-                 let --since/--until span a handover.
+                 let --since/--until span a handover. (produced needs no such
+                 care: it leaves out the blocks of any other set.)
+    --store      the file collect writes and produced reads: one JSON object
+                 per line. It holds public chain data only.
+    --rpc        JSON-RPC address of a synced node, for collect.
     LOG          validator log files (plain or .gz) holding the lines
                  "Obtained certificate for", "We are validator" and
                  "OurLeaderWindowStarted". On a validator host:
@@ -82,8 +178,9 @@ network-wide stall also skips slots of healthy leaders: leave stalls out of the
 window. One observing node is one point of view; before acting on a verdict,
 compare with a second observer in another region.
 
-Exit status: 0 with a result, 1 when the window holds no certificate of this
-validator set, 2 when the self-check fails or an input is unusable.
+Exit status: 0 with a result, 1 when the window holds no certificate or block
+of this validator set or collect could not fetch every block, 2 when a
+self-check fails, an input is unusable or no node answers.
 """
 
 from __future__ import annotations
@@ -482,6 +579,7 @@ def left_out(result: dict) -> None:
 
 def print_leader_skip(result: dict) -> None:
     check = result["self_check"]
+    print("indicative only: certificates one node logged, not the fate of the blocks; judge with 'produced'")
     print(f"window {result['window_utc'][0]} .. {result['window_utc'][1]} UTC, {result['validators']} validators, "
           f"observer {result['observer']}")
     print(f"self-check: session order in {check['sessions']} sessions, leader formula in "
@@ -509,6 +607,498 @@ def print_certificates(result: dict) -> None:
             print(f"  {row['name']:12s} {row['share_percent']}%")
 
 
+# --- chain data: who created each block ---------------------------------------------------------
+
+STORE_VERSION = "tos-testnet.consensus-participation.blocks.v1"
+SHARD_TEXT = "-9223372036854775808"
+LIST_HASH_MAGIC = 0x79AE62D2
+BLOCK_TAG, BLOCK_EXTRA_TAG = 0x11EF55AA, 0x4A33F6FD
+CANDIDATE_ORDINARY, CANDIDATE_EMPTY = 0x3F6431F8, 0x8354642D
+PARENT_SOME, PARENT_NONE, CANDIDATE_ID = 0x1A4B9AF1, 0x22CBCCA9, 0xB691CD3F
+MC_SLOTS_PER_WINDOW = 4
+
+_CRC32C_TABLE: list[int] = []
+
+
+def crc32c(data: bytes) -> int:
+    if not _CRC32C_TABLE:
+        for index in range(256):
+            value = index
+            for _ in range(8):
+                value = (value >> 1) ^ 0x82F63B78 if value & 1 else value >> 1
+            _CRC32C_TABLE.append(value)
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc = _CRC32C_TABLE[(crc ^ byte) & 0xFF] ^ (crc >> 8)
+    return crc ^ 0xFFFFFFFF
+
+
+def list_hash(rows: list[dict], workchain: int, cc_seqno: int) -> int:
+    """The validator_list_hash_short a block header of this session carries when the session is
+    one of this set: a checksum over the session number and, in session order, every member's
+    identity, consensus key, weight and network address. A basechain session gives every
+    member weight 1."""
+    order = session_order([row["weight"] for row in rows], workchain, cc_seqno)
+    out = [struct.pack("<III", LIST_HASH_MAGIC, cc_seqno, len(order))]
+    for index in order:
+        row = rows[index]
+        weight = row["weight"] if workchain == MASTERCHAIN else 1
+        out.append(bytes.fromhex(row["id"]) + bytes.fromhex(row["key_id"]) + struct.pack("<Q", weight)
+                   + bytes.fromhex(row["adnl"]))
+    return crc32c(b"".join(out))
+
+
+def _proof_hash(cell) -> tuple[bytes, int]:
+    """Hash and depth, as the block itself has them, of a cell of a Merkle proof. A pruned branch
+    gives the hash it stands for. Any other special cell makes the result differ from the block's
+    hash, which the caller refuses."""
+    if cell.exotic and not cell.refs:
+        if cell.bits != 288 or cell.data[0] != 1 or cell.data[1] != 1:
+            raise Unusable("the block proof holds a special cell that is not a pruned branch")
+        return cell.data[2:34], int.from_bytes(cell.data[34:36], "big")
+    full, rest = divmod(cell.bits, 8)
+    body = cell.data[:full]
+    if rest:
+        body += bytes([(cell.data[full] & (0xFF << (8 - rest)) & 0xFF) | (0x80 >> rest)])
+    children = [_proof_hash(ref) for ref in cell.refs]
+    digest = hashlib.sha256(bytes([len(cell.refs), full * 2 + (1 if rest else 0)]) + body)
+    for _, depth in children:
+        digest.update(depth.to_bytes(2, "big"))
+    for child, _ in children:
+        digest.update(child)
+    return digest.digest(), 1 + max(depth for _, depth in children) if children else 0
+
+
+def creator_from_proof(proof: bytes, root_hash: bytes) -> str:
+    """created_by of the block with this root hash, from a Merkle proof of that block which keeps
+    the block's extra cell. The proof is hashed here, so the creator is the one in that block."""
+    try:
+        cells, root = lib.parse_boc_cells(proof, exotic=True)
+        top = cells[root]
+        if not (top.exotic and len(top.refs) == 1 and top.bits == 280 and top.data[0] == 3):
+            raise Unusable("not a Merkle proof")
+        block = top.refs[0]
+        if len(block.refs) != 4 or int.from_bytes(block.data[:4], "big") != BLOCK_TAG:
+            raise Unusable("the proof is not of a block")
+        extra = block.refs[3]
+        if extra.exotic and not extra.refs:
+            raise Unusable("the proof leaves out the block's extra cell")
+        if extra.bits != 545 or int.from_bytes(extra.data[:4], "big") != BLOCK_EXTRA_TAG:
+            raise Unusable("the block's extra cell has an unknown layout")
+        if not (_proof_hash(block)[0] == top.data[1:33] == root_hash):
+            raise Unusable("the proof does not hash to the block")
+        return extra.data[36:68].hex()
+    except (lib.TestnetError, IndexError, RecursionError) as exc:
+        raise Unusable(f"unreadable block proof ({exc})") from exc
+
+
+def decode_candidate(data: bytes, root_hash: bytes) -> tuple[bool, int | None]:
+    """(empty, parent slot) of the candidate a masterchain block's signatures are for. An empty
+    candidate carries no new block: it finalizes the block of an earlier slot."""
+    def word(at: int) -> int:
+        if at + 4 > len(data):
+            raise Unusable("truncated candidate")
+        return int.from_bytes(data[at:at + 4], "little")
+
+    kind = word(0)
+    if kind not in (CANDIDATE_ORDINARY, CANDIDATE_EMPTY) or data[20:52] != root_hash:
+        raise Unusable("the signed candidate is not for this block")
+    if kind == CANDIDATE_EMPTY:
+        if len(data) != 84 + 36:
+            raise Unusable("unknown empty-candidate layout")
+        return True, word(84)
+    parent = word(116)
+    if parent == PARENT_NONE and len(data) == 120:
+        return False, None
+    if parent == PARENT_SOME and word(120) == CANDIDATE_ID and len(data) == 160:
+        return False, word(124)
+    raise Unusable("unknown candidate layout")
+
+
+class RpcFailed(Exception):
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason
+
+
+def http_post(url: str, payload: dict, timeout: float) -> dict:
+    import urllib.request
+    request = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as reply:
+        return json.load(reply)
+
+
+class Rpc:
+    """JSON-RPC reads against one or more nodes. A call starts at the caller's preferred node and
+    moves to the next one on every failure."""
+
+    def __init__(self, urls: list[str], attempts: int = 4, timeout: float = 30.0, post=http_post, pause: float = 0.5):
+        self.urls, self.attempts, self.timeout, self.post, self.pause = urls, max(attempts, len(urls)), timeout, post, pause
+        self.calls = 0
+
+    def call(self, method: str, params: dict, prefer: int = 0) -> dict:
+        failure = RpcFailed(f"{method}: not tried")
+        for attempt in range(self.attempts):
+            index = (prefer + attempt) % len(self.urls)
+            self.calls += 1
+            try:
+                reply = self.post(self.urls[index], {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                                  self.timeout)
+                if isinstance(reply, dict) and isinstance(reply.get("result"), dict):
+                    return reply["result"]
+                error = reply.get("error") if isinstance(reply, dict) else None
+                error = error if isinstance(error, dict) else {}
+                data = error.get("data") if isinstance(error.get("data"), dict) else {}
+                failure = RpcFailed(f"{method}: node {index + 1}: {error.get('message', 'no result')}",
+                                    str(data.get("reason", "")))
+            except (OSError, ValueError) as exc:
+                failure = RpcFailed(f"{method}: node {index + 1}: {type(exc).__name__}")
+            if attempt + 1 < self.attempts:
+                time.sleep(self.pause * (attempt + 1))
+        raise failure
+
+
+def _selector(workchain: int, seqno: int) -> dict:
+    return {"workchain": workchain, "shard": SHARD_TEXT, "seqno": seqno}
+
+
+def fetch_block(rpc: Rpc, workchain: int, seqno: int, slots: bool, prefer: int = 0, held: dict | None = None) -> dict:
+    """One store record. Every chain: seqno, gen_utime, catchain_seqno, validator_list_hash_short.
+    Masterchain also: creator (None when the node cannot serve it) and, with slots, the consensus
+    slot of the block's signatures and of that candidate's parent. A record the store already
+    holds without the slot keeps its creator, if the header still agrees with it."""
+    try:
+        header = rpc.call("getBlockHeader", _selector(workchain, seqno), prefer)
+        root_hash = base64.b64decode(header["id"]["root_hash"], validate=True)
+        if header["id"]["workchain"] != workchain or header["id"]["seqno"] != seqno or len(root_hash) != 32:
+            raise Unusable(f"block {workchain}:{seqno}: the node answered for another block")
+        record = {"wc": workchain, "seqno": seqno, "utime": int(header["gen_utime"]),
+                  "cc": int(header["catchain_seqno"]), "vlh": int(header["validator_list_hash_short"])}
+        if workchain != MASTERCHAIN:
+            return record
+        # The node serves a masterchain block's extra cell (which holds created_by) in one reply
+        # only: the proof that ties a basechain block to the masterchain block that first
+        # referenced it. A masterchain block that referenced no new basechain block has no such
+        # reply, and its creator stays unknown.
+        record["creator"] = None
+        if held is not None and all(held.get(key) == value for key, value in record.items() if key != "creator"):
+            record["creator"], tops = held.get("creator"), []
+        else:
+            tops = [s for s in rpc.call("getShards", _selector(workchain, seqno), prefer)["shards"]
+                    if s["workchain"] == BASECHAIN]
+        for top in tops:
+            proof = rpc.call("getShardBlockProof", {"workchain": BASECHAIN, "shard": top["shard"], "seqno": top["seqno"]},
+                             prefer)
+            if proof["masterchain_id"]["seqno"] == seqno and proof["links"]:
+                record["creator"] = creator_from_proof(base64.b64decode(proof["links"][0]["proof"], validate=True),
+                                                       root_hash)
+                break
+        if slots:
+            record.update({"slot": None, "pslot": None, "empty": None})
+            try:
+                signed = rpc.call("getMasterchainBlockSignatures", _selector(workchain, seqno), prefer)
+            except RpcFailed as exc:
+                if exc.reason != "BLOCK_UNAVAILABLE":  # the node no longer serves this block's signatures
+                    raise
+            else:
+                if signed.get("@type") != "blocks.blockSignatures.simplexPq" or int(signed["cc_seqno"]) != record["cc"]:
+                    raise Unusable(f"block {workchain}:{seqno}: unknown signature set")
+                empty, parent = decode_candidate(base64.b64decode(signed["candidate"], validate=True), root_hash)
+                record.update({"slot": int(signed["slot"]), "pslot": parent, "empty": empty})
+        return record
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise Unusable(f"block {workchain}:{seqno}: unexpected reply ({type(exc).__name__}: {exc})") from exc
+
+
+def load_store(path: Path) -> dict[tuple[int, int], dict]:
+    """Records by (workchain, seqno); a later line replaces an earlier one. A cut-off last line,
+    left by an interrupted run, is dropped."""
+    blocks: dict[tuple[int, int], dict] = {}
+    if not path.exists():
+        return blocks
+    try:
+        lines = path.read_text().split("\n")
+    except OSError as exc:
+        raise Unusable(f"{path}: {exc}") from exc
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+            if record.get("store") == STORE_VERSION:
+                continue
+            key = (int(record["wc"]), int(record["seqno"]))
+            int(record["utime"]), int(record["cc"]), int(record["vlh"])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            if number == len(lines):
+                continue
+            raise Unusable(f"{path}: line {number} is not a block record") from exc
+        blocks[key] = record
+    return blocks
+
+
+def seqno_at(rpc: Rpc, workchain: int, stamp: int, last: int) -> int:
+    """The first seqno in 1..last whose gen_utime is stamp or later; last + 1 if there is none."""
+    low, high = 1, last + 1
+    while low < high:
+        middle = (low + high) // 2
+        if int(rpc.call("getBlockHeader", _selector(workchain, middle))["gen_utime"]) >= stamp:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def collect(rpc: Rpc, store: Path, workchain: int, first: int, last: int, slots: bool, workers: int,
+            progress=None) -> dict:
+    """Fetch every block of first..last that the store does not hold yet (or holds without the
+    slot, when slots are asked for) and append it. Safe to interrupt and run again."""
+    import concurrent.futures
+    held = load_store(store)
+    todo = [seqno for seqno in range(first, last + 1)
+            if (workchain, seqno) not in held or (slots and workchain == MASTERCHAIN and "slot" not in held[(workchain, seqno)])]
+    done, failed = 0, []
+    text = store.read_text() if store.exists() else ""
+    with open(store, "a") as out:
+        if not text:
+            out.write(json.dumps({"store": STORE_VERSION}) + "\n")
+        elif not text.endswith("\n"):
+            out.write("\n")  # a cut-off line from an interrupted run; load_store drops it
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = {pool.submit(fetch_block, rpc, workchain, seqno, slots, number % len(rpc.urls),
+                                held.get((workchain, seqno))): seqno for number, seqno in enumerate(todo)}
+            try:
+                for job in concurrent.futures.as_completed(jobs):
+                    try:
+                        out.write(json.dumps(job.result(), separators=(",", ":")) + "\n")
+                        done += 1
+                    except (RpcFailed, Unusable) as exc:
+                        failed.append((jobs[job], str(exc)))
+                    if (done + len(failed)) % 200 == 0:
+                        out.flush()
+                        if progress:
+                            progress(done, len(failed), len(todo))
+            except KeyboardInterrupt:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+    return {"version": VERSION, "report": "collect", "chain": CHAIN_NAME[workchain], "first_seqno": first,
+            "last_seqno": last, "already_held": last - first + 1 - len(todo), "fetched": done,
+            "failed": len(failed), "failures": [f"{seqno}: {why}" for seqno, why in sorted(failed)[:10]],
+            "rpc_calls": rpc.calls}
+
+
+def _utc(stamp: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(stamp))
+
+
+def _unix(text: str) -> int:
+    return calendar.timegm(time.strptime(text, "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"))
+
+
+def slot_outcomes(rows: list[dict], blocks: list[dict], held: dict[tuple[int, int], dict], window: int) -> dict:
+    """What the masterchain's own signatures prove about the slots of its sessions.
+
+    The signatures of block B are for a candidate in slot s whose parent sits in slot p, and the
+    block before B was signed in slot s0 (-1 at a session start). Then
+
+        s, and p when p > s0   held a candidate that is part of the final chain: present
+        p+1 .. s-1             held nothing the final chain kept: passed over
+        s0+1 .. p-1            cannot be told apart (the parent's own parent is not on record)
+
+    Each slot goes to its leader. A block that is not preceded in the store by its predecessor
+    gives its own slot only."""
+    count = len(rows)
+    present, passed, unresolved = [0] * count, [0] * count, [0] * count
+    edges = checked = 0
+    orders: dict[int, list[int]] = {}
+    weights = [row["weight"] for row in rows]
+    for block in blocks:
+        slot, parent, cc = block.get("slot"), block.get("pslot"), block["cc"]
+        if slot is None:
+            continue
+        order = orders.setdefault(cc, session_order(weights, MASTERCHAIN, cc))
+
+        def leader(at: int) -> int:
+            return order[(at // window) % count]
+
+        if block.get("creator") and not block.get("empty"):
+            checked += 1
+            if rows[leader(slot)]["id"] != block["creator"]:
+                raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} was created by "
+                               f"{block['creator'][:12]}, not by the leader of its slot {slot}; check the set and "
+                               "--mc-slots-per-window")
+        present[leader(slot)] += 1
+        before = held.get((MASTERCHAIN, block["seqno"] - 1))
+        if before is None or before.get("slot") is None and before["cc"] == cc:
+            edges += 1
+            continue
+        start = before["slot"] if before["cc"] == cc else -1
+        if parent is None and start != -1:
+            raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has no parent candidate in the "
+                           "middle of a session")
+        parent = -1 if parent is None else parent
+        if not start <= parent < slot:
+            raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has slot {slot}, parent slot "
+                           f"{parent} and follows slot {start}; the slots do not form a chain")
+        if parent > start:
+            present[leader(parent)] += 1
+        for at in range(start + 1, parent):
+            unresolved[leader(at)] += 1
+        for at in range(parent + 1, slot):
+            passed[leader(at)] += 1
+    return {"present": present, "passed": passed, "unresolved": unresolved, "blocks_without_predecessor": edges,
+            "creators_checked_against_slot_leader": checked}
+
+
+def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dict], since: int | None,
+             until: int | None, first: int | None, last: int | None, margin: float, block_margin: float,
+             min_blocks: int, min_windows: int, window: int = MC_SLOTS_PER_WINDOW) -> dict:
+    count = len(rows)
+    seat = {row["id"].lower(): index for index, row in enumerate(rows)}
+    chains = {}
+    stamps: list[int] = []
+    for workchain in (MASTERCHAIN, BASECHAIN):
+        inside = sorted((record for (wc, _), record in held.items() if wc == workchain
+                         and (since is None or record["utime"] >= since) and (until is None or record["utime"] < until)
+                         and (first is None or record["seqno"] >= first) and (last is None or record["seqno"] <= last)),
+                        key=lambda record: record["seqno"])
+        if not inside:
+            continue
+        hashes: dict[int, int] = {}
+        bound = [r for r in inside if hashes.setdefault(r["cc"], list_hash(rows, workchain, r["cc"])) == r["vlh"]]
+        stamps += [inside[0]["utime"], inside[-1]["utime"]]
+        chain = {
+            "first_seqno": inside[0]["seqno"], "last_seqno": inside[-1]["seqno"],
+            "blocks_missing_from_the_store": inside[-1]["seqno"] - inside[0]["seqno"] + 1 - len(inside),
+            "blocks": len(bound), "blocks_of_another_set": len(inside) - len(bound),
+            "sessions": len({r["cc"] for r in bound}),
+        }
+        chains[CHAIN_NAME[workchain]] = chain
+        if workchain != MASTERCHAIN:
+            chain["validators"] = None
+            chain["creators"] = ("not available: the node's JSON-RPC serves the creator of masterchain blocks only, "
+                                 "and a basechain header carries neither the creator nor the slot")
+            continue
+        made = [0] * count
+        outside: collections.Counter[str] = collections.Counter()
+        unknown = 0
+        for record in bound:
+            creator = record.get("creator")
+            if not creator:
+                unknown += 1
+            elif creator.lower() in seat:
+                made[seat[creator.lower()]] += 1
+            else:
+                outside[creator.lower()] += 1
+        known = sum(made)
+        median = statistics.median(made)
+        judged = median >= min_blocks and median > 0
+        with_slots = [r for r in bound if r.get("slot") is not None]
+        slots = slot_outcomes(rows, with_slots, held, window) if with_slots else None
+        rates: dict[int, tuple[float, float, float]] = {}  # index -> (rate, lowest, highest), percent
+        if slots:
+            for i in range(count):
+                told = slots["present"][i] + slots["passed"][i]
+                total = told + slots["unresolved"][i]
+                if told and total >= min_windows * window:
+                    rates[i] = (100 * slots["passed"][i] / told, 100 * slots["passed"][i] / total,
+                                100 * (slots["passed"][i] + slots["unresolved"][i]) / total)
+        # The unresolved slots also move the median: a validator is over the limit only when its
+        # lowest possible rate is above the limit drawn from every validator's highest, and within
+        # it only when its highest is at or below the limit drawn from every validator's lowest.
+        limit_low = statistics.median(r[1] for r in rates.values()) + margin if rates else None
+        limit_high = statistics.median(r[2] for r in rates.values()) + margin if rates else None
+        validators = []
+        for i in sorted(range(count), key=lambda i: (made[i], names[i])):
+            entry = {
+                "name": names[i], "key_id": rows[i]["key_id"].lower(), "blocks": made[i],
+                "share_percent": round(100 * made[i] / known, 2) if known else None,
+                "percent_of_equal_share": round(100 * made[i] * count / known, 1) if known else None,
+                "percent_of_median": round(100 * made[i] / median, 1) if median else None,
+                "verdict": None if not judged else ("under" if 100 * made[i] / median < 100 - block_margin else "ok"),
+            }
+            if slots:
+                rate = rates.get(i)
+                entry.update({
+                    "slots_present": slots["present"][i], "slots_passed_over": slots["passed"][i],
+                    "slots_unresolved": slots["unresolved"][i],
+                    "passed_over_percent": round(rate[0], 2) if rate else None,
+                    "passed_over_percent_range": [round(rate[1], 2), round(rate[2], 2)] if rate else None,
+                    "slot_verdict": None if not rate else ("over" if rate[1] > limit_high else
+                                                           "ok" if rate[2] <= limit_low else "inconclusive"),
+                })
+            validators.append(entry)
+        chain.update({
+            "blocks_with_creator": known, "blocks_whose_creator_the_node_does_not_serve": unknown,
+            "creators_outside_the_set": [{"key": key[:12], "blocks": n} for key, n in sorted(outside.items())],
+            "equal_share_blocks": round(known / count, 1), "median_blocks": median,
+            "under_limit_blocks": round(median * (100 - block_margin) / 100, 1) if judged else None,
+            "validators": validators,
+        })
+        if slots:
+            chain["slots"] = {
+                "slots_per_leader_window": window, "blocks_with_slot": len(with_slots),
+                "present": sum(slots["present"]), "passed_over": sum(slots["passed"]),
+                "unresolved": sum(slots["unresolved"]),
+                "blocks_without_predecessor": slots["blocks_without_predecessor"],
+                "creators_checked_against_slot_leader": slots["creators_checked_against_slot_leader"],
+                "limit_percent_range": [round(limit_low, 2), round(limit_high, 2)] if rates else None,
+            }
+    return {"version": VERSION, "report": "produced",
+            "window_utc": [_utc(min(stamps)), _utc(max(stamps))] if stamps else [None, None],
+            "validators": count, "margin_points": margin, "block_margin_percent": block_margin,
+            "min_blocks": min_blocks, "min_leader_windows": min_windows,
+            "chains": chains}
+
+
+def print_produced(result: dict) -> None:
+    print(f"blocks of {result['window_utc'][0]} .. {result['window_utc'][1]} UTC, {result['validators']} validators")
+    for name, chain in result["chains"].items():
+        print(f"{name}: blocks {chain['first_seqno']}..{chain['last_seqno']}: {chain['blocks']} of this set in "
+              f"{chain['sessions']} sessions, {chain['blocks_of_another_set']} of another set left out, "
+              f"{chain['blocks_missing_from_the_store']} not in the store")
+        if chain["validators"] is None:
+            print(f"  creators {chain['creators']}")
+            continue
+        print(f"  creator known for {chain['blocks_with_creator']} blocks, not served by the node for "
+              f"{chain['blocks_whose_creator_the_node_does_not_serve']}; equal share {chain['equal_share_blocks']} "
+              f"blocks, median validator {chain['median_blocks']}, under the limit below "
+              f"{chain['under_limit_blocks']}")
+        slots = chain.get("slots")
+        if slots:
+            limit = slots["limit_percent_range"]
+            print(f"  slots ({slots['slots_per_leader_window']} per leader window): {slots['present']} present, "
+                  f"{slots['passed_over']} passed over, {slots['unresolved']} unresolved; "
+                  + (f"over the limit above {limit[1]}%, within it up to {limit[0]}%" if limit else
+                     "no limit: no validator led enough windows")
+                  + f"; created_by equals the slot leader in all {slots['creators_checked_against_slot_leader']} "
+                  "blocks checked")
+        for row in chain["validators"]:
+            mark = {"under": "  UNDER LIMIT", "ok": "", None: "  (no verdict: too few blocks in the window)"}[row["verdict"]]
+            line = (f"  {row['name']:12s} blocks {row['blocks']:6d}  {row['share_percent']}% of blocks  "
+                    f"{row['percent_of_equal_share']}% of equal share  {row['percent_of_median']}% of median{mark}")
+            if slots:
+                slot_mark = {"over": "  OVER LIMIT", "ok": "", "inconclusive": "  (inconclusive)",
+                             None: "  (led too few windows)"}[row["slot_verdict"]]
+                line += (f" | slots present {row['slots_present']} passed over {row['slots_passed_over']} "
+                         f"unresolved {row['slots_unresolved']}: {row['passed_over_percent']}% "
+                         f"{row['passed_over_percent_range']}{slot_mark}")
+            print(line)
+        for other in chain["creators_outside_the_set"]:
+            print(f"  creator {other['key']} is not in this set: {other['blocks']} blocks")
+
+
+ABOUT = {
+    "collect": "read block headers and masterchain block creators from a node into a store file (read-only)",
+    "produced": "blocks created per validator, from the store; the report to judge a validator by",
+    "members": "list the validators of a ConfigParam 34",
+    "leader-skip": "INDICATIVE ONLY: leader skip rate from the certificates one validator logged; a logged "
+                   "certificate is not the fate of a block, so judge with 'produced'",
+    "certificates": "INDICATIVE ONLY: share of logged certificates carrying each validator's vote; an "
+                    "arrival-time hint, never a verdict",
+}
+
+
 def utc_time(text: str) -> str:
     if text and not TIME.fullmatch(text):
         raise argparse.ArgumentTypeError('expected "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" (UTC)')
@@ -527,7 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="report", required=True)
 
     def common(name: str, logs: bool) -> argparse.ArgumentParser:
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, help=ABOUT[name], description=ABOUT[name])
         p.add_argument("--config34", required=True, type=Path, help="base64 ConfigParam 34 BOC of the term")
         p.add_argument("--names", type=Path, help="JSON object {key_id_hex: name}")
         p.add_argument("--json", action="store_true")
@@ -548,9 +1138,68 @@ def main(argv: list[str] | None = None) -> int:
                       help="masterchain slots per leader window, if the log has no OurLeaderWindowStarted line")
     skip.add_argument("--base-slots-per-window", type=positive, help="the same for the basechain")
     common("certificates", logs=True)
+
+    def chain_window(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--since", type=utc_time, default="", help='"YYYY-MM-DD HH:MM[:SS]" UTC, inclusive')
+        p.add_argument("--until", type=utc_time, default="", help='"YYYY-MM-DD HH:MM[:SS]" UTC, exclusive')
+        p.add_argument("--from-seqno", type=positive, help="first block, instead of or besides --since")
+        p.add_argument("--to-seqno", type=positive, help="last block, instead of or besides --until")
+
+    fetch = sub.add_parser("collect", help=ABOUT["collect"], description=ABOUT["collect"])
+    fetch.add_argument("--rpc", action="append", required=True, metavar="URL",
+                       help="JSON-RPC address of a synced node; repeat it to spread the reads over several nodes "
+                            "and to fall back from one to the next")
+    fetch.add_argument("--store", required=True, type=Path, help="file the block records are appended to")
+    fetch.add_argument("--chain", choices=("masterchain", "basechain"), default="masterchain")
+    fetch.add_argument("--slots", action="store_true",
+                       help="masterchain: also read each block's signatures for its consensus slot (one more, "
+                            "larger, reply per block)")
+    fetch.add_argument("--workers", type=positive, default=4, help="reads in flight at once, over all nodes")
+    fetch.add_argument("--json", action="store_true")
+    chain_window(fetch)
+    made = common("produced", logs=False)
+    made.add_argument("--store", required=True, type=Path, help="file written by collect")
+    made.add_argument("--margin", type=float, default=5.0,
+                      help="points above the median validator's passed-over rate that are still within the "
+                           "slot limit")
+    made.add_argument("--block-margin", type=float, default=50.0,
+                      help="percent: a validator is under the block limit when it created less than 100 minus "
+                           "this percent of the median validator's blocks")
+    made.add_argument("--min-blocks", type=positive, default=200,
+                      help="no block verdict unless the median validator created this many blocks in the window")
+    made.add_argument("--min-windows", type=positive, default=20,
+                      help="no slot verdict for a validator that led fewer slots than this many leader windows hold")
+    made.add_argument("--mc-slots-per-window", type=positive, default=MC_SLOTS_PER_WINDOW,
+                      help="masterchain slots per leader window (checked against every block's creator)")
+    chain_window(made)
     args = parser.parse_args(argv)
 
     try:
+        if args.report == "collect":
+            rpc = Rpc(args.rpc)
+            workchain = MASTERCHAIN if args.chain == "masterchain" else BASECHAIN
+            tip = rpc.call("getMasterchainInfo", {})["last"]["seqno"]
+            if workchain == BASECHAIN:
+                tip = max(s["seqno"] for s in rpc.call("getShards", _selector(MASTERCHAIN, tip))["shards"]
+                          if s["workchain"] == BASECHAIN)
+            first = max(args.from_seqno or 1, seqno_at(rpc, workchain, _unix(args.since), tip) if args.since else 1)
+            last = min(args.to_seqno or tip, seqno_at(rpc, workchain, _unix(args.until), tip) - 1 if args.until else tip)
+            if first > last:
+                raise Unusable(f"no {args.chain} block in the window")
+
+            def progress(done: int, failed: int, total: int) -> None:
+                print(f"{args.chain} {first}..{last}: {done} of {total} fetched, {failed} failed", file=sys.stderr)
+
+            result = collect(rpc, args.store, workchain, first, last, args.slots, args.workers, progress)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"{result['chain']} {first}..{last}: {result['fetched']} blocks fetched in "
+                      f"{result['rpc_calls']} reads, {result['already_held']} already in the store, "
+                      f"{result['failed']} failed")
+                for failure in result["failures"]:
+                    print(f"  failed {failure}")
+            return 1 if result["failed"] else 0
         vset = load_validator_set(args.config34)
         rows = vset.rows
         names = load_names(args.names, rows)
@@ -566,8 +1215,24 @@ def main(argv: list[str] | None = None) -> int:
                 for member in sorted(result["members"], key=lambda m: m["name"]):
                     print(f"  {member['name']:12s} key_id {member['key_id'][:16]}  weight {member['weight']}")
             return 0
-        if args.report == "leader-skip" and not (math.isfinite(args.margin) and args.margin >= 0):
+        if args.report in ("leader-skip", "produced") and not (math.isfinite(args.margin) and args.margin >= 0):
             raise Unusable("--margin must be a finite number, zero or more")
+        if args.report == "produced":
+            if not (math.isfinite(args.block_margin) and 0 <= args.block_margin < 100):
+                raise Unusable("--block-margin must be a finite number from 0 to below 100")
+            held = load_store(args.store)
+            result = produced(rows, names, held, _unix(args.since) if args.since else None,
+                              _unix(args.until) if args.until else None, args.from_seqno, args.to_seqno,
+                              args.margin, args.block_margin, args.min_blocks, args.min_windows,
+                              args.mc_slots_per_window)
+            if not any(chain["blocks"] for chain in result["chains"].values()):
+                print("no block of this validator set in the window", file=sys.stderr)
+                return 1
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print_produced(result)
+            return 0
         seen = read_logs(args.logs, len(rows), sum(row["weight"] for row in rows), args.since, args.until, vset)
         if not seen.slots:
             print("no certificate of this validator set in the window", file=sys.stderr)
@@ -577,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
             result = leader_skip(rows, names, seen, sizes, args.margin, args.min_windows)
         else:
             result = certificates(rows, names, seen)
-    except Unusable as exc:
+    except (Unusable, RpcFailed) as exc:
         print(exc, file=sys.stderr)
         return 2
     if args.json:

@@ -451,3 +451,505 @@ def test_gzip_log_is_read(rows, capsys, tmp_path):
         handle.write(LOG.read_text())
     status, out, _ = run(capsys, "leader-skip", "--config34", CONFIG34, "--min-windows", 1, "--json", packed)
     assert status == 0 and json.loads(out)["chains"]["masterchain"]["slots"] == 269
+
+
+# --- chain data: collect and produced ---
+#
+# chain-rpc-replies.json holds the node's real JSON-RPC replies of 2026-12-08 for four
+# masterchain blocks and one basechain block, keyed "method|workchain|seqno": 396842 (its creator
+# is served), 396843 and 396023 (they reference no new basechain block, so the proof names an
+# earlier masterchain block; 396023 also opens a session), 397053 (signed through an empty
+# candidate). The signature lists are emptied (40 kB each, never read); nothing else is edited.
+#
+# chain-blocks-term3.jsonl is a store written by `collect --slots` for the handover into term 3:
+# masterchain 330400..330760 and basechain 438600..438720. The first 86 masterchain and 59
+# basechain blocks belong to the term-2 set.
+
+REPLIES = FIXTURES / "chain-rpc-replies.json"
+STORE = FIXTURES / "chain-blocks-term3.jsonl"
+NODE_A, NODE_B = "http://node-a.invalid/jsonRPC", "http://node-b.invalid/jsonRPC"
+CREATOR_396842 = "f1d12e96a11c00cf"  # validator-id prefix of the creator the proof of 396842 holds
+NEVER_CREATED = ("2fa24244e254", "383d4941b2db", "3c6c0f335c5b")  # no masterchain block in the excerpt
+
+
+class FakeNodes:
+    """Serves the recorded replies; nodes listed in `down` refuse every read."""
+
+    def __init__(self, down=()):
+        self.replies = json.loads(REPLIES.read_text())
+        self.down, self.seen = set(down), []
+
+    def __call__(self, url, payload, timeout):
+        params = payload["params"]
+        self.seen.append((url, payload["method"], params.get("seqno")))
+        if url in self.down:
+            raise OSError("connection refused")
+        key = f"{payload['method']}|{params.get('workchain')}|{params.get('seqno')}"
+        return json.loads(json.dumps(self.replies.get(key, {"error": {"message": "no such block", "data": {}}})))
+
+
+def fake_rpc(nodes, urls=(NODE_A,)):
+    return cp.Rpc(list(urls), post=nodes, pause=0)
+
+
+def reply(key):
+    return json.loads(REPLIES.read_text())[key]["result"]
+
+
+def root_hash(seqno):
+    import base64
+    return base64.b64decode(reply(f"getBlockHeader|-1|{seqno}")["id"]["root_hash"])
+
+
+def chain_record(rows, seqno, cc, creator=None, wc=None, **more):
+    wc = cp.MASTERCHAIN if wc is None else wc
+    return {"wc": wc, "seqno": seqno, "utime": 1796700000 + seqno, "cc": cc, "vlh": cp.list_hash(rows, wc, cc),
+            "creator": creator, **more}
+
+
+def write_store(tmp_path, records, name="store.jsonl"):
+    path = tmp_path / name
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+def produced_json(capsys, store, *argv):
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", store, "--json", *argv)
+    assert status == 0, err
+    return json.loads(out)
+
+
+def by_key(chain):
+    return {row["key_id"][:12]: row for row in chain["validators"]}
+
+
+def test_crc32c_check_value():
+    assert cp.crc32c(b"123456789") == 0xE3069283
+
+
+def test_list_hash_reproduces_the_header_field_of_real_blocks(rows):
+    for key in ("getBlockHeader|-1|396842", "getBlockHeader|-1|397053", "getBlockHeader|0|545390"):
+        header = reply(key)
+        assert cp.list_hash(rows, header["id"]["workchain"], header["catchain_seqno"]) \
+            == header["validator_list_hash_short"]
+
+
+def test_list_hash_separates_a_same_size_set_with_two_members_swapped(rows):
+    # The case one member's own position cannot detect: same size, same weights, the rest in place.
+    swapped = [rows[0], rows[2], rows[1], *rows[3:]]
+    header = reply("getBlockHeader|-1|396842")
+    assert cp.list_hash(swapped, -1, header["catchain_seqno"]) != header["validator_list_hash_short"]
+    assert cp.list_hash(rows, -1, header["catchain_seqno"] + 1) != header["validator_list_hash_short"]
+
+
+def test_creator_is_read_from_the_proof_of_that_very_block(rows):
+    import base64
+    proof = base64.b64decode(reply("getShardBlockProof|0|545390")["links"][0]["proof"])
+    creator = cp.creator_from_proof(proof, root_hash(396842))
+    assert creator.startswith(CREATOR_396842)
+    # Evidence the tool did not produce: the block's signatures are for slot 494 of session 1227,
+    # and the creator is the leader of that slot.
+    signed = reply("getMasterchainBlockSignatures|-1|396842")
+    order = cp.session_order([row["weight"] for row in rows], cp.MASTERCHAIN, signed["cc_seqno"])
+    assert (signed["cc_seqno"], signed["slot"]) == (1227, 494)
+    assert creator == rows[order[(494 // 4) % len(rows)]]["id"]
+    with pytest.raises(cp.Unusable, match="does not hash to the block"):
+        cp.creator_from_proof(proof, root_hash(396843))
+    at = proof.index(bytes.fromhex(creator))
+    forged = proof[:at] + bytes([proof[at] ^ 1]) + proof[at + 1:]
+    with pytest.raises(cp.Unusable, match="does not hash to the block"):
+        cp.creator_from_proof(forged, root_hash(396842))
+    with pytest.raises(cp.Unusable):
+        cp.creator_from_proof(proof[:200], root_hash(396842))
+
+
+def test_candidate_gives_the_parent_slot_and_whether_it_is_empty():
+    import base64
+
+    def candidate(seqno):
+        return base64.b64decode(reply(f"getMasterchainBlockSignatures|-1|{seqno}")["candidate"])
+
+    assert cp.decode_candidate(candidate(396842), root_hash(396842)) == (False, 493)
+    assert cp.decode_candidate(candidate(396023), root_hash(396023)) == (False, None)  # opens a session
+    assert cp.decode_candidate(candidate(397053), root_hash(397053)) == (True, 288)
+    with pytest.raises(cp.Unusable, match="not for this block"):
+        cp.decode_candidate(candidate(396842), root_hash(396843))
+    with pytest.raises(cp.Unusable):
+        cp.decode_candidate(candidate(396842)[:-1], root_hash(396842))
+
+
+def test_fetch_block_records_the_header_the_creator_and_the_slot():
+    record = cp.fetch_block(fake_rpc(FakeNodes()), cp.MASTERCHAIN, 396842, slots=True)
+    assert record["creator"].startswith(CREATOR_396842)
+    del record["creator"]
+    assert record == {"wc": -1, "seqno": 396842, "utime": 1796734690, "cc": 1227, "vlh": 276000769,
+                      "slot": 494, "pslot": 493, "empty": False}
+    assert cp.fetch_block(fake_rpc(FakeNodes()), cp.BASECHAIN, 545390, slots=True) == {
+        "wc": 0, "seqno": 545390, "utime": 1796734689, "cc": 1227, "vlh": 1922619661}
+
+
+def test_creator_stays_unknown_when_the_proof_is_of_an_earlier_masterchain_block():
+    # 396843 references the same basechain block as 396842, so the only proof is of 396842.
+    record = cp.fetch_block(fake_rpc(FakeNodes()), cp.MASTERCHAIN, 396843, slots=False)
+    assert record == {"wc": -1, "seqno": 396843, "utime": 1796734691, "cc": 1227, "vlh": 276000769, "creator": None}
+
+
+def test_collect_resumes_and_does_not_fetch_a_held_block_again(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    nodes = FakeNodes()
+    first = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396843, False, 2)
+    assert (first["fetched"], first["already_held"], first["failed"]) == (2, 0, 0)
+    reads = len(nodes.seen)
+    again = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396843, False, 2)
+    assert (again["fetched"], again["already_held"], again["failed"]) == (0, 2, 0)
+    assert len(nodes.seen) == reads
+    assert sorted(cp.load_store(store)) == [(-1, 396842), (-1, 396843)]
+
+
+def test_collect_reports_blocks_it_could_not_fetch_and_fetches_them_on_the_next_run(tmp_path, capsys):
+    store = tmp_path / "blocks.jsonl"
+    nodes = FakeNodes()
+    del nodes.replies["getBlockHeader|-1|396843"]
+    result = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert (result["fetched"], result["failed"]) == (1, 1)
+    assert result["failures"][0].startswith("396843: getBlockHeader")
+    result = cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert (result["fetched"], result["already_held"], result["failed"]) == (1, 1, 0)
+
+
+def test_a_failed_read_is_retried_on_the_next_node(tmp_path):
+    nodes = FakeNodes(down={NODE_A})
+    result = cp.collect(fake_rpc(nodes, (NODE_A, NODE_B)), tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396842, False, 1)
+    assert (result["fetched"], result["failed"]) == (1, 0)
+    assert {url for url, _, _ in nodes.seen} == {NODE_A, NODE_B}
+    nodes = FakeNodes(down={NODE_A, NODE_B})
+    result = cp.collect(fake_rpc(nodes, (NODE_A, NODE_B)), tmp_path / "t.jsonl", cp.MASTERCHAIN, 396842, 396842, False, 1)
+    assert (result["fetched"], result["failed"]) == (0, 1)
+
+
+def test_reads_are_spread_over_the_nodes(tmp_path):
+    nodes = FakeNodes()
+    cp.collect(fake_rpc(nodes, (NODE_A, NODE_B)), tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert {url for url, _, _ in nodes.seen} == {NODE_A, NODE_B}
+
+
+def test_slots_are_added_to_a_held_block_without_reading_its_creator_again(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396842, False, 1)
+    assert "slot" not in cp.load_store(store)[(-1, 396842)]
+    nodes = FakeNodes()
+    result = cp.collect(fake_rpc(nodes), store, cp.MASTERCHAIN, 396842, 396842, True, 1)
+    assert result["fetched"] == 1
+    assert [method for _, method, _ in nodes.seen] == ["getBlockHeader", "getMasterchainBlockSignatures"]
+    record = cp.load_store(store)[(-1, 396842)]
+    assert record["slot"] == 494 and record["creator"].startswith(CREATOR_396842)
+
+
+def test_signatures_the_node_no_longer_serves_leave_the_slot_empty(tmp_path):
+    nodes = FakeNodes()
+    nodes.replies["getMasterchainBlockSignatures|-1|396842"] = {
+        "error": {"code": -32004, "message": "BLOCK_UNAVAILABLE", "data": {"reason": "BLOCK_UNAVAILABLE"}}}
+    record = cp.fetch_block(fake_rpc(nodes), cp.MASTERCHAIN, 396842, slots=True)
+    assert record["slot"] is None and record["creator"].startswith(CREATOR_396842)
+    nodes.replies["getMasterchainBlockSignatures|-1|396842"] = {"error": {"message": "timeout", "data": {}}}
+    with pytest.raises(cp.RpcFailed):
+        cp.fetch_block(fake_rpc(nodes), cp.MASTERCHAIN, 396842, slots=True)
+
+
+def test_a_cut_off_last_line_is_dropped_and_a_broken_middle_line_is_refused(tmp_path):
+    store = tmp_path / "blocks.jsonl"
+    cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396842, False, 1)
+    whole = store.read_text()
+    store.write_text(whole + '{"wc":-1,"seqno":3968')
+    assert sorted(cp.load_store(store)) == [(-1, 396842)]
+    result = cp.collect(fake_rpc(FakeNodes()), store, cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert result["fetched"] == 1
+    with pytest.raises(cp.Unusable, match="line 3"):
+        cp.load_store(store)  # the cut-off line is no longer the last one
+    store.write_text(whole)
+    assert sorted(cp.load_store(store)) == [(-1, 396842)]
+
+
+def test_collect_command_finds_the_seqno_range_of_a_time_window(tmp_path, capsys, monkeypatch):
+    # A node whose masterchain is blocks 1..40, one block a second from 12:00:00.
+    def post(url, payload, timeout):
+        method, params = payload["method"], payload["params"]
+        if method == "getMasterchainInfo":
+            return {"result": {"last": {"seqno": 40}}}
+        if method == "getShards":
+            return {"result": {"shards": []}}
+        seqno = params["seqno"]
+        return {"result": {"id": {"workchain": -1, "seqno": seqno, "root_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+                           "gen_utime": 1796731200 + seqno, "catchain_seqno": 5, "validator_list_hash_short": 9}}
+
+    monkeypatch.setattr(cp, "http_post", post)
+    monkeypatch.setattr(cp.Rpc.__init__, "__defaults__", (4, 30.0, post, 0))
+    store = tmp_path / "blocks.jsonl"
+    status, out, err = run(capsys, "collect", "--rpc", NODE_A, "--store", store,
+                           "--since", "2026-12-08 12:00:10", "--until", "2026-12-08 12:00:20")
+    assert status == 0, err
+    assert sorted(seqno for _, seqno in cp.load_store(store)) == list(range(10, 20))  # until is exclusive
+
+
+def test_recorded_store_counts_blocks_per_creator_and_leaves_out_the_other_set(rows, capsys):
+    result = produced_json(capsys, STORE, "--min-blocks", "5", "--min-windows", "2")
+    chain = result["chains"]["masterchain"]
+    assert (chain["blocks"], chain["blocks_of_another_set"], chain["sessions"]) == (275, 86, 1)
+    assert (chain["blocks_with_creator"], chain["blocks_whose_creator_the_node_does_not_serve"]) == (246, 29)
+    assert chain["creators_outside_the_set"] == [] and chain["blocks_missing_from_the_store"] == 0
+    seats = by_key(chain)
+    assert sum(row["blocks"] for row in seats.values()) == 246
+    assert [seats[key]["blocks"] for key in NEVER_CREATED] == [0, 0, 0]
+    assert [seats[key]["verdict"] for key in NEVER_CREATED] == ["under"] * 3
+    assert seats["1385ce3e5bd5"]["verdict"] == "under" and seats["2c722ab72a8d"]["verdict"] == "ok"  # 47% and 82%
+    assert seats["835fc81e0ff9"]["blocks"] == 22 and seats["1385ce3e5bd5"]["blocks"] == 8
+    # Counted without the tool: lines of the term-3 session that name this creator.
+    lines = [json.loads(line) for line in STORE.read_text().splitlines()[1:]]
+    creator = next(row["id"] for row in rows if row["key_id"].startswith("835fc81e0ff9"))
+    assert sum(r["wc"] == -1 and r["cc"] == 1041 and r["creator"] == creator for r in lines) == 22
+
+
+def test_recorded_store_slots(capsys):
+    chain = produced_json(capsys, STORE, "--min-blocks", "5", "--min-windows", "2")["chains"]["masterchain"]
+    slots = chain["slots"]
+    assert (slots["present"], slots["passed_over"], slots["unresolved"]) == (326, 80, 7)
+    assert slots["creators_checked_against_slot_leader"] == 246 and slots["blocks_without_predecessor"] == 0
+    seats = by_key(chain)
+    for key in NEVER_CREATED:  # six leader windows each, none with a candidate the chain kept
+        assert (seats[key]["slots_present"], seats[key]["slots_passed_over"], seats[key]["slot_verdict"]) == (0, 24, "over")
+    assert seats["1385ce3e5bd5"]["passed_over_percent_range"] == [33.33, 45.83]
+    assert seats["87529f272423"]["slot_verdict"] == "inconclusive"  # 0 passed over, 3 of 24 unresolved
+    assert seats["835fc81e0ff9"]["slot_verdict"] == "ok"
+
+
+def test_recorded_store_basechain_gives_no_per_validator_figure(capsys):
+    chain = produced_json(capsys, STORE)["chains"]["basechain"]
+    assert (chain["blocks"], chain["blocks_of_another_set"], chain["sessions"]) == (62, 59, 1)
+    assert chain["validators"] is None and "not available" in chain["creators"]
+
+
+def test_wrong_slots_per_window_fails_the_creator_check(capsys):
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", STORE, "--mc-slots-per-window", 3)
+    assert status == 2 and out == "" and "SELF-CHECK FAILED" in err and "not by the leader of its slot" in err
+
+
+def test_time_and_seqno_windows_select_blocks(capsys):
+    # 330485 is the last block of the term-2 set; term 3 starts at 2026-12-08 00:00:13.
+    chain = produced_json(capsys, STORE, "--until", "2026-12-08 00:00:13")["chains"]
+    assert set(chain) == {"masterchain", "basechain"} and chain["masterchain"]["blocks"] == 0
+    assert chain["masterchain"]["blocks_of_another_set"] == 86
+    chain = produced_json(capsys, STORE, "--since", "2026-12-08 00:00:13")["chains"]["masterchain"]
+    assert (chain["blocks"], chain["blocks_of_another_set"], chain["first_seqno"]) == (275, 0, 330486)
+    chain = produced_json(capsys, STORE, "--since", "2026-12-08 00:00:13", "--from-seqno", 330486,
+                          "--to-seqno", 330500)["chains"]["masterchain"]
+    assert (chain["blocks"], chain["blocks_of_another_set"], chain["first_seqno"], chain["last_seqno"]) \
+        == (15, 0, 330486, 330500)
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", STORE, "--to-seqno", 330485)
+    assert status == 1 and "no block of this validator set" in err
+
+
+def test_blocks_missing_from_the_store_are_counted(rows, capsys, tmp_path):
+    store = write_store(tmp_path, [chain_record(rows, n, 7, rows[0]["id"]) for n in (10, 11, 14)])
+    assert produced_json(capsys, store)["chains"]["masterchain"]["blocks_missing_from_the_store"] == 2
+
+
+def creators_store(rows, tmp_path, counts):
+    records, seqno = [], 1000
+    for index, count in enumerate(counts):
+        for _ in range(count):
+            records.append(chain_record(rows, seqno, 7, rows[index]["id"]))
+            seqno += 1
+    return write_store(tmp_path, records)
+
+
+def test_block_limit_is_the_median_not_the_average(rows, capsys, tmp_path):
+    # Five validators create nothing: the average is 70, the median 100. 90 is under the median's limit.
+    store = creators_store(rows, tmp_path, [0] * 5 + [100] * 11 + [90])
+    chain = produced_json(capsys, store, "--min-blocks", "100", "--block-margin", "5")["chains"]["masterchain"]
+    assert (chain["median_blocks"], chain["under_limit_blocks"], chain["equal_share_blocks"]) == (100, 95.0, 70.0)
+    verdicts = [row["verdict"] for row in sorted(chain["validators"], key=lambda r: r["blocks"])]
+    assert verdicts == ["under"] * 5 + ["under"] + ["ok"] * 11
+    assert rows[16]["key_id"][:12] in {k for k, row in by_key(chain).items() if row["blocks"] == 90}
+
+
+def test_block_limit_boundary_is_inclusive(rows, capsys, tmp_path):
+    store = creators_store(rows, tmp_path, [100] * 15 + [95, 94])
+    seats = by_key(produced_json(capsys, store, "--min-blocks", "100", "--block-margin", "5")["chains"]["masterchain"])
+    assert seats[rows[15]["key_id"][:12]]["verdict"] == "ok"      # exactly 95% of the median
+    assert seats[rows[16]["key_id"][:12]]["verdict"] == "under"
+    seats = by_key(produced_json(capsys, store, "--min-blocks", "100", "--block-margin", "6")["chains"]["masterchain"])
+    assert seats[rows[16]["key_id"][:12]]["verdict"] == "ok"
+    seats = by_key(produced_json(capsys, store, "--min-blocks", "100")["chains"]["masterchain"])
+    assert seats[rows[16]["key_id"][:12]]["verdict"] == "ok"      # the default block limit is half the median
+
+
+def test_no_block_verdict_until_the_median_has_enough_blocks(rows, capsys, tmp_path):
+    store = creators_store(rows, tmp_path, [0] + [100] * 16)
+    chain = produced_json(capsys, store)["chains"]["masterchain"]  # --min-blocks is 200 by default
+    assert {row["verdict"] for row in chain["validators"]} == {None} and chain["under_limit_blocks"] is None
+    chain = produced_json(capsys, store, "--min-blocks", "100")["chains"]["masterchain"]
+    assert by_key(chain)[rows[0]["key_id"][:12]]["verdict"] == "under"  # creating nothing is no excuse
+
+
+def test_creator_outside_the_set_and_unserved_creator_are_reported_not_dropped(rows, capsys, tmp_path):
+    stranger = "ab" * 32
+    records = [chain_record(rows, 1, 7, rows[0]["id"]), chain_record(rows, 2, 7, stranger),
+               chain_record(rows, 3, 7, stranger), chain_record(rows, 4, 7, None)]
+    store = write_store(tmp_path, records)
+    chain = produced_json(capsys, store)["chains"]["masterchain"]
+    assert chain["creators_outside_the_set"] == [{"key": "abababababab", "blocks": 2}]
+    assert (chain["blocks"], chain["blocks_with_creator"], chain["blocks_whose_creator_the_node_does_not_serve"]) == (4, 1, 1)
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", store)
+    assert "creator abababababab is not in this set: 2 blocks" in out
+
+
+def test_block_of_a_session_with_another_list_hash_is_left_out(rows, capsys, tmp_path):
+    records = [chain_record(rows, 1, 7, rows[0]["id"]), chain_record(rows, 2, 7, rows[0]["id"])]
+    records[1]["vlh"] ^= 1
+    chain = produced_json(capsys, write_store(tmp_path, records))["chains"]["masterchain"]
+    assert (chain["blocks"], chain["blocks_of_another_set"]) == (1, 1)
+    assert by_key(chain)[rows[0]["key_id"][:12]]["blocks"] == 1
+
+
+def test_names_label_the_produced_report(rows, capsys, tmp_path):
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({rows[0]["key_id"]: "alpha"}))
+    store = write_store(tmp_path, [chain_record(rows, 1, 7, rows[0]["id"])])
+    chain = produced_json(capsys, store, "--names", names)["chains"]["masterchain"]
+    assert {row["name"] for row in chain["validators"] if row["blocks"]} == {"alpha"}
+    assert rows[1]["key_id"][:12] in {row["name"] for row in chain["validators"]}
+
+
+def slot_session(rows, cc, plan, first_seqno=101):
+    """Records of one masterchain session from (slot, parent slot, empty) triples, each created by
+    the leader of its slot, after one block of the session before."""
+    order = cp.session_order([row["weight"] for row in rows], cp.MASTERCHAIN, cc)
+    records = [chain_record(rows, first_seqno - 1, cc - 1, None, slot=50, pslot=49, empty=False)]
+    for offset, (slot, parent, empty) in enumerate(plan):
+        creator = rows[order[(slot // 4) % len(rows)]]["id"]
+        records.append(chain_record(rows, first_seqno + offset, cc, creator, slot=slot, pslot=parent, empty=empty))
+    return order, records
+
+
+def test_slots_are_present_passed_over_or_unresolved_by_the_parent_rule(rows, capsys, tmp_path):
+    #  slot 0 opens the session; 2's parent is 1; 9's parent is 4, so 3 is unresolved and 5..8 are
+    #  passed over; 14's parent is 9 itself, so 10..13 are passed over.
+    order, records = slot_session(rows, 7, [(0, None, False), (2, 1, False), (9, 4, False), (14, 9, False)])
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", 101, "--min-windows", "1")["chains"]["masterchain"]
+    seats = by_key(chain)
+
+    def seat(position):
+        row = seats[rows[order[position]]["key_id"][:12]]
+        return row["slots_present"], row["slots_passed_over"], row["slots_unresolved"]
+
+    assert [seat(p) for p in range(4)] == [(3, 0, 1), (1, 3, 0), (1, 3, 0), (1, 2, 0)]
+    assert (chain["slots"]["present"], chain["slots"]["passed_over"], chain["slots"]["unresolved"]) == (6, 8, 1)
+    first = seats[rows[order[0]]["key_id"][:12]]
+    assert first["passed_over_percent"] == 0.0 and first["passed_over_percent_range"] == [0.0, 25.0]
+    assert seats[rows[order[1]]["key_id"][:12]]["passed_over_percent_range"] == [75.0, 75.0]
+    assert seats[rows[order[3]]["key_id"][:12]]["slot_verdict"] is None  # led 3 slots, fewer than one window
+
+
+def test_slots_before_the_first_block_of_a_session_are_passed_over(rows, capsys, tmp_path):
+    order, records = slot_session(rows, 7, [(5, None, False)])
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", 101)["chains"]["masterchain"]
+    seats = by_key(chain)
+    assert seats[rows[order[0]]["key_id"][:12]]["slots_passed_over"] == 4
+    assert (seats[rows[order[1]]["key_id"][:12]]["slots_passed_over"], seats[rows[order[1]]["key_id"][:12]]["slots_present"]) == (1, 1)
+
+
+def test_block_without_its_predecessor_in_the_store_gives_its_own_slot_only(rows, capsys, tmp_path):
+    order, records = slot_session(rows, 7, [(0, None, False), (9, 0, False)])
+    chain = produced_json(capsys, write_store(tmp_path, [records[2]]))["chains"]["masterchain"]
+    assert (chain["slots"]["present"], chain["slots"]["passed_over"], chain["slots"]["blocks_without_predecessor"]) == (1, 0, 1)
+
+
+def rotation(rows, never, murky):
+    """One full rotation of 17 leader windows: every leader fills its four slots, except `never`
+    (no candidate at all) and `murky` (only its last slot is the parent of the next block)."""
+    order = cp.session_order([row["weight"] for row in rows], cp.MASTERCHAIN, 7)
+    plan, last = [], None
+    for window in range(len(rows)):
+        if window in (never, murky):
+            continue
+        for slot in range(4 * window, 4 * window + 4):
+            parent = last
+            if slot % 4 == 0 and window - 1 == murky:
+                parent = slot - 1
+            plan.append((slot, parent, False))
+            last = slot
+    return order, slot_session(rows, 7, plan)[1]
+
+
+def test_slot_verdict_is_over_ok_or_inconclusive(rows, capsys, tmp_path):
+    order, records = rotation(rows, never=5, murky=9)
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", 101, "--min-windows", "1",
+                          "--min-blocks", "1")["chains"]["masterchain"]
+    seats = by_key(chain)
+    never, murky, fine = (seats[rows[order[p]]["key_id"][:12]] for p in (5, 9, 0))
+    assert (never["slots_passed_over"], never["passed_over_percent_range"], never["slot_verdict"]) == (4, [100.0, 100.0], "over")
+    assert (murky["slots_present"], murky["slots_unresolved"]) == (1, 3)
+    assert (murky["passed_over_percent_range"], murky["slot_verdict"]) == ([0.0, 75.0], "inconclusive")
+    assert (fine["slots_present"], fine["slot_verdict"]) == (4, "ok")
+    assert chain["slots"]["limit_percent_range"] == [5.0, 5.0]
+    assert (never["verdict"], fine["verdict"]) == ("under", "ok")
+
+
+def test_unresolved_slots_widen_the_limit_they_are_judged_against(rows, capsys, tmp_path):
+    # Every leader has two slots present and two unresolved (0%..50%), except position 5: two
+    # present, two passed over, exactly 50%. That is far above the lowest limit (5%) but not
+    # above the highest (55%), so it is not provably over.
+    order = cp.session_order([row["weight"] for row in rows], cp.MASTERCHAIN, 7)
+    plan = [(0, None, False)]
+    for window in range(2, len(rows) + 1):
+        plan.append((4 * window, 21 if window == 6 else 4 * window - 1, False))
+        if window == 5:
+            plan.append((21, 20, False))
+    records = slot_session(rows, 7, plan)[1]
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", 101, "--min-windows", "1")["chains"]["masterchain"]
+    assert chain["slots"]["limit_percent_range"] == [5.0, 55.0]
+    half = by_key(chain)[rows[order[5]]["key_id"][:12]]
+    assert (half["slots_present"], half["slots_passed_over"], half["slots_unresolved"]) == (2, 2, 0)
+    assert (half["passed_over_percent_range"], half["slot_verdict"]) == ([50.0, 50.0], "inconclusive")
+
+
+def test_slots_that_do_not_form_a_chain_are_refused(rows, capsys, tmp_path):
+    for plan, message in (([(0, None, False), (5, 7, False)], "do not form a chain"),
+                          ([(4, None, False), (9, 2, False)], "do not form a chain"),
+                          ([(0, None, False), (5, None, False)], "no parent candidate")):
+        order, records = slot_session(rows, 7, plan)
+        status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", write_store(tmp_path, records),
+                               "--from-seqno", 101)
+        assert status == 2 and out == "" and message in err
+
+
+def test_block_created_by_another_than_its_slot_leader_is_refused(rows, capsys, tmp_path):
+    order, records = slot_session(rows, 7, [(0, None, False), (1, 0, False)])
+    records[2]["creator"] = rows[order[1]]["id"]
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", write_store(tmp_path, records))
+    assert status == 2 and out == "" and "not by the leader of its slot" in err
+    records[2]["empty"] = True  # an empty candidate finalizes an earlier slot's block: no such check
+    chain = produced_json(capsys, write_store(tmp_path, records), "--from-seqno", 101)["chains"]["masterchain"]
+    assert chain["slots"]["present"] == 2
+
+
+@pytest.mark.parametrize("option,value", [("--margin", "nan"), ("--margin", "inf"), ("--margin", "-1"),
+                                          ("--block-margin", "nan"), ("--block-margin", "-1"),
+                                          ("--block-margin", "100")])
+def test_produced_margins_must_be_finite_and_in_range(capsys, option, value):
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", STORE, option, value)
+    assert status == 2 and out == "" and option in err
+
+
+def test_produced_text_report_names_what_was_left_out(capsys):
+    status, out, err = run(capsys, "produced", "--config34", CONFIG34, "--store", STORE, "--min-blocks", 5,
+                           "--min-windows", 2)
+    assert status == 0
+    assert "275 of this set in 1 sessions, 86 of another set left out" in out
+    assert "not served by the node for 29" in out and "UNDER LIMIT" in out and "OVER LIMIT" in out
+    assert "basechain: blocks 438600..438720: 62 of this set" in out and "creators not available" in out
+
+
+def test_logged_reports_say_they_are_indicative(rows, capsys):
+    status, out, err = run(capsys, "leader-skip", "--config34", CONFIG34, LOG)
+    assert status == 0 and out.startswith("indicative only")
