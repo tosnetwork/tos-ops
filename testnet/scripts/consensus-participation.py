@@ -18,7 +18,8 @@ collect (reads a node, writes the store)
     on the masterchain, created_by. It only reads (getBlockHeader, getShards,
     getShardBlockProof, with --slots getMasterchainBlockSignatures) and sends
     nothing. Blocks already in the store are not fetched again, so an
-    interrupted run continues where it stopped. --workers bounds the reads in
+    interrupted run continues where it stopped; a fragment that a cut-off
+    write left at the end of the store is removed first. --workers bounds the reads in
     flight; with several --rpc the reads are spread over the nodes and a failed
     read is retried on the next node. Exit status 1 means some blocks could not
     be fetched: run it again.
@@ -37,6 +38,12 @@ collect (reads a node, writes the store)
       - no reply carries a basechain block's extra cell, so the creator of a
         basechain block cannot be read through the JSON-RPC at all.
 
+    The node finds the proof through the masterchain block it has on record
+    for the basechain block. A node whose state was downloaded or imported can
+    have that record set from the block it started at, so for some blocks the
+    proof is unavailable; no creator is stored then. A proof is used only if
+    it hashes to the block, so this limits what is available, not what is true.
+
 produced (offline, from the store)
     Counts, per validator, the masterchain blocks it created in the window, and
     compares each validator with an equal share and with the median validator.
@@ -48,6 +55,15 @@ produced (offline, from the store)
     nothing pull the average down and would loosen the limit for the rest.
     There is no verdict until the median validator has --min-blocks blocks
     (200 by default) in the window.
+
+    A block whose creator the node does not serve is never read as "not
+    created". It goes to the leader of its slot when its signatures are on
+    record and are for the block's own candidate, and is printed apart from
+    the blocks counted by created_by. The rest, and the blocks missing from
+    the store, are without owner: a validator is "under" only if it would be
+    even with all of them added to it, "ok" only if it is above the limit even
+    with them handed out to raise the median as far as they can, and
+    "inconclusive" otherwise.
 
     The block limit is wide on purpose. A masterchain leader proposes an empty
     candidate, not a block, whenever its previous block is not final yet, so
@@ -69,12 +85,14 @@ produced (offline, from the store)
 
     With --slots at collection, the slot rate. The signatures of a masterchain
     block are for a candidate in slot s, whose parent candidate sits in slot p.
-    With s0 the slot of the block before (-1 at a session start):
+    With s0 the slot of the nearest earlier block of the session whose slot is
+    on record (-1 at a session start):
 
         s, and p when p > s0   held a candidate the final chain kept: present
         p+1 .. s-1             held nothing the final chain kept: passed over
         s0+1 .. p-1            unresolved: the parent's own parent is not on
-                               record, so these may be either
+                               record, so these may be either; blocks stored
+                               without a slot sit here too
 
     Each slot is charged to its leader, (slot // 4) % validators in the session
     order. A validator's passed-over rate is passed / (present + passed); the
@@ -82,7 +100,10 @@ produced (offline, from the store)
     passed over. It is "over" only when even its lowest rate is above the
     median of the highest rates plus --margin, "ok" only when even its highest
     is within the median of the lowest plus --margin, and "inconclusive"
-    otherwise. A present slot is not always a new block: masterchain leaders
+    otherwise. Every validator that led --min-windows windows is part of both
+    medians; one with nothing but unresolved slots counts as 0% to 100%.
+    Blocks without a slot after the last slot on record of a session cannot be
+    placed: while there are any, every slot verdict is "inconclusive". A present slot is not always a new block: masterchain leaders
     alternate blocks with empty candidates that carry none, so blocks created
     and slots present are different counts. As a self-check, created_by of
     every block must be the leader of the block's slot; if not, nothing is
@@ -91,8 +112,7 @@ produced (offline, from the store)
     What this does not prove. A slot passed over, or a block not created, is
     usually the leader's doing (down, behind, too slow), but a candidate that
     the others did not notarize in time is passed over as well, and a
-    network-wide stall passes over healthy leaders. Blocks whose creator the
-    node does not serve are not attributed to anyone. Slots after the last
+    network-wide stall passes over healthy leaders. Slots after the last
     block of a session are not counted. Nothing here covers the basechain per
     validator: for it the report gives the blocks and sessions of the set only.
 
@@ -187,10 +207,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import collections
 import gzip
 import hashlib
-import calendar
 import json
 import math
 import re
@@ -810,6 +830,17 @@ def fetch_block(rpc: Rpc, workchain: int, seqno: int, slots: bool, prefer: int =
         raise Unusable(f"block {workchain}:{seqno}: unexpected reply ({type(exc).__name__}: {exc})") from exc
 
 
+def _is_record(line: str) -> bool:
+    try:
+        record = json.loads(line)
+        if record.get("store") == STORE_VERSION:
+            return True
+        int(record["wc"]), int(record["seqno"]), int(record["utime"]), int(record["cc"]), int(record["vlh"])
+        return True
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def load_store(path: Path) -> dict[tuple[int, int], dict]:
     """Records by (workchain, seqno); a later line replaces an earlier one. A cut-off last line,
     left by an interrupted run, is dropped."""
@@ -859,11 +890,15 @@ def collect(rpc: Rpc, store: Path, workchain: int, first: int, last: int, slots:
             if (workchain, seqno) not in held or (slots and workchain == MASTERCHAIN and "slot" not in held[(workchain, seqno)])]
     done, failed = 0, []
     text = store.read_text() if store.exists() else ""
+    if text and not text.endswith("\n"):
+        # An interrupted run left the last line without its newline. A whole record only lacks the
+        # newline; anything else is a fragment and is cut off, so that it never ends up in the middle.
+        kept, _, tail = text.rpartition("\n")
+        text = (kept + "\n" if kept else "") + (tail + "\n" if _is_record(tail) else "")
+        store.write_text(text)
     with open(store, "a") as out:
         if not text:
             out.write(json.dumps({"store": STORE_VERSION}) + "\n")
-        elif not text.endswith("\n"):
-            out.write("\n")  # a cut-off line from an interrupted run; load_store drops it
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             jobs = {pool.submit(fetch_block, rpc, workchain, seqno, slots, number % len(rpc.urls),
                                 held.get((workchain, seqno))): seqno for number, seqno in enumerate(todo)}
@@ -895,59 +930,106 @@ def _unix(text: str) -> int:
     return calendar.timegm(time.strptime(text, "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"))
 
 
-def slot_outcomes(rows: list[dict], blocks: list[dict], held: dict[tuple[int, int], dict], window: int) -> dict:
+def slot_outcomes(rows: list[dict], inside: list[dict], held: dict[tuple[int, int], dict], window: int) -> dict:
     """What the masterchain's own signatures prove about the slots of its sessions.
 
-    The signatures of block B are for a candidate in slot s whose parent sits in slot p, and the
-    block before B was signed in slot s0 (-1 at a session start). Then
+    `inside` is every block of the set in the window, by seqno. The signatures of block B are for
+    a candidate in slot s whose parent sits in slot p. The anchor is the nearest earlier block of
+    the same session whose slot is on record, in slot s0; a session starts before slot 0. Then
 
         s, and p when p > s0   held a candidate that is part of the final chain: present
         p+1 .. s-1             held nothing the final chain kept: passed over
-        s0+1 .. p-1            cannot be told apart (the parent's own parent is not on record)
+        s0+1 .. p-1            unresolved: the parent's own parent is not on record, and blocks
+                               between the anchor and B whose slot is missing sit here too
 
-    Each slot goes to its leader. A block that is not preceded in the store by its predecessor
-    gives its own slot only."""
+    Each slot goes to its leader. Evidence that is missing is never read as a passed-over slot:
+    it becomes unresolved slots, or, where even the slots are unknown (blocks without a slot
+    after the last anchor of a session), a count that withholds every verdict. A session none of
+    whose blocks has a slot is outside the analysis and counted."""
     count = len(rows)
     present, passed, unresolved = [0] * count, [0] * count, [0] * count
-    edges = checked = 0
-    orders: dict[int, list[int]] = {}
     weights = [row["weight"] for row in rows]
-    for block in blocks:
-        slot, parent, cc = block.get("slot"), block.get("pslot"), block["cc"]
-        if slot is None:
+    sessions: dict[int, list[dict]] = {}
+    for block in inside:
+        sessions.setdefault(block["cc"], []).append(block)
+    edges = checked = with_slot = tail = bare_sessions = 0
+    first_seqno = inside[0]["seqno"] if inside else 0
+    for cc, blocks in sessions.items():
+        if all(block.get("slot") is None for block in blocks):
+            bare_sessions += 1
             continue
-        order = orders.setdefault(cc, session_order(weights, MASTERCHAIN, cc))
+        order = session_order(weights, MASTERCHAIN, cc)
 
         def leader(at: int) -> int:
             return order[(at // window) % count]
 
-        if block.get("creator") and not block.get("empty"):
-            checked += 1
-            if rows[leader(slot)]["id"] != block["creator"]:
-                raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} was created by "
-                               f"{block['creator'][:12]}, not by the leader of its slot {slot}; check the set and "
-                               "--mc-slots-per-window")
-        present[leader(slot)] += 1
-        before = held.get((MASTERCHAIN, block["seqno"] - 1))
-        if before is None or before.get("slot") is None and before["cc"] == cc:
-            edges += 1
-            continue
-        start = before["slot"] if before["cc"] == cc else -1
-        if parent is None and start != -1:
-            raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has no parent candidate in the "
-                           "middle of a session")
-        parent = -1 if parent is None else parent
-        if not start <= parent < slot:
-            raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has slot {slot}, parent slot "
-                           f"{parent} and follows slot {start}; the slots do not form a chain")
-        if parent > start:
-            present[leader(parent)] += 1
-        for at in range(start + 1, parent):
-            unresolved[leader(at)] += 1
-        for at in range(parent + 1, slot):
-            passed[leader(at)] += 1
-    return {"present": present, "passed": passed, "unresolved": unresolved, "blocks_without_predecessor": edges,
-            "creators_checked_against_slot_leader": checked}
+        anchor: dict | None = None  # the nearest earlier block of this session with a slot
+        before = held.get((MASTERCHAIN, blocks[0]["seqno"] - 1))
+        seqno = blocks[0]["seqno"] - 1
+        while (MASTERCHAIN, seqno) in held and held[(MASTERCHAIN, seqno)]["cc"] == cc:
+            if held[(MASTERCHAIN, seqno)].get("slot") is not None:
+                anchor = held[(MASTERCHAIN, seqno)]  # a block of this session just before the window
+                break
+            seqno -= 1
+        opens = before is not None and before["cc"] != cc  # the session's first block is in the window
+        waiting = 0  # blocks without a slot since the anchor
+        for block in blocks:
+            slot, parent = block.get("slot"), block.get("pslot")
+            if slot is None:
+                waiting += 1
+                continue
+            with_slot += 1
+            if block.get("creator") and not block.get("empty"):
+                checked += 1
+                if rows[leader(slot)]["id"] != block["creator"]:
+                    raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} was created by "
+                                   f"{block['creator'][:12]}, not by the leader of its slot {slot}; check the set "
+                                   "and --mc-slots-per-window")
+            between = block["seqno"] - anchor["seqno"] - 1 if anchor else 0  # blocks after the anchor, before B
+            if anchor is None and parent is not None and not opens and not waiting and block["seqno"] == first_seqno:
+                # The window starts inside this session: what came before B is outside the window.
+                start, edges = parent - 1, edges + 1
+            elif anchor is None:
+                start = -1
+            else:
+                start = anchor["slot"]
+                if parent is None:
+                    raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has no parent candidate "
+                                   "in the middle of a session")
+            floor = start + (between if anchor else 0)  # each block in between needs a slot of its own
+            if parent is None:
+                parent = -1
+            if not (start <= parent < slot and floor <= max(parent, start)):
+                raise Unusable(f"SELF-CHECK FAILED: masterchain block {block['seqno']} has slot {slot}, parent slot "
+                               f"{parent} and follows slot {start} after {between} blocks; the slots do not form "
+                               "a chain")
+            present[leader(slot)] += 1
+            if parent > start:
+                present[leader(parent)] += 1
+            for at in range(start + 1, parent):
+                unresolved[leader(at)] += 1
+            for at in range(parent + 1, slot):
+                passed[leader(at)] += 1
+            anchor, waiting = block, 0
+        tail += waiting
+    return {"present": present, "passed": passed, "unresolved": unresolved, "blocks_with_slot": with_slot,
+            "blocks_before_which_the_window_starts": edges, "creators_checked_against_slot_leader": checked,
+            "blocks_without_slot_after_the_last_slot_of_a_session": tail, "sessions_without_any_slot": bare_sessions}
+
+
+def highest_median(values: list[int], extra: int) -> float:
+    """The largest median the values can have after `extra` more units are handed out among them
+    (an upper bound when the number of values is even)."""
+    need = (len(values) + 1) // 2 if len(values) % 2 else len(values) // 2
+    top = sorted(values, reverse=True)[:need]
+    low, high = min(top), max(top) + extra
+    while low < high:
+        middle = (low + high + 1) // 2
+        if sum(max(0, middle - value) for value in top) <= extra:
+            low = middle
+        else:
+            high = middle - 1
+    return float(low)
 
 
 def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dict], since: int | None,
@@ -955,6 +1037,7 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
              min_blocks: int, min_windows: int, window: int = MC_SLOTS_PER_WINDOW) -> dict:
     count = len(rows)
     seat = {row["id"].lower(): index for index, row in enumerate(rows)}
+    weights = [row["weight"] for row in rows]
     chains = {}
     stamps: list[int] = []
     for workchain in (MASTERCHAIN, BASECHAIN):
@@ -967,9 +1050,10 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
         hashes: dict[int, int] = {}
         bound = [r for r in inside if hashes.setdefault(r["cc"], list_hash(rows, workchain, r["cc"])) == r["vlh"]]
         stamps += [inside[0]["utime"], inside[-1]["utime"]]
+        missing = inside[-1]["seqno"] - inside[0]["seqno"] + 1 - len(inside)
         chain = {
             "first_seqno": inside[0]["seqno"], "last_seqno": inside[-1]["seqno"],
-            "blocks_missing_from_the_store": inside[-1]["seqno"] - inside[0]["seqno"] + 1 - len(inside),
+            "blocks_missing_from_the_store": missing,
             "blocks": len(bound), "blocks_of_another_set": len(inside) - len(bound),
             "sessions": len({r["cc"] for r in bound}),
         }
@@ -979,76 +1063,113 @@ def produced(rows: list[dict], names: list[str], held: dict[tuple[int, int], dic
             chain["creators"] = ("not available: the node's JSON-RPC serves the creator of masterchain blocks only, "
                                  "and a basechain header carries neither the creator nor the slot")
             continue
-        made = [0] * count
+        slots = slot_outcomes(rows, bound, held, window) if any(r.get("slot") is not None for r in bound) else None
+        # A block is attributed by its created_by. Where the node does not serve that, the block
+        # goes to the leader of its slot if its signatures are for the block's own candidate: the
+        # self-check above holds every served creator to exactly that rule. What is left has no
+        # owner, and neither have the blocks missing from the store.
+        made, by_slot = [0] * count, [0] * count
         outside: collections.Counter[str] = collections.Counter()
-        unknown = 0
+        orders: dict[int, list[int]] = {}
+        unserved = ownerless = 0
         for record in bound:
             creator = record.get("creator")
-            if not creator:
-                unknown += 1
-            elif creator.lower() in seat:
+            if creator and creator.lower() in seat:
                 made[seat[creator.lower()]] += 1
-            else:
+            elif creator:
                 outside[creator.lower()] += 1
-        known = sum(made)
-        median = statistics.median(made)
+            else:
+                unserved += 1
+                if record.get("slot") is not None and record.get("empty") is False:
+                    order = orders.setdefault(record["cc"], session_order(weights, MASTERCHAIN, record["cc"]))
+                    by_slot[order[(record["slot"] // window) % count]] += 1
+                else:
+                    ownerless += 1
+        ownerless += missing
+        owned = [made[i] + by_slot[i] for i in range(count)]
+        known = sum(owned)
+        # Any ownerless block may be any validator's. A validator is under the limit only if it
+        # would be even with every ownerless block added to it, and within it only if it would be
+        # even with those blocks handed out to raise the median as far as they can.
+        median = statistics.median(owned)
+        median_high = highest_median(owned, ownerless)
+        share = (100 - block_margin) / 100
         judged = median >= min_blocks and median > 0
-        with_slots = [r for r in bound if r.get("slot") is not None]
-        slots = slot_outcomes(rows, with_slots, held, window) if with_slots else None
-        rates: dict[int, tuple[float, float, float]] = {}  # index -> (rate, lowest, highest), percent
+
+        def block_verdict(i: int) -> str | None:
+            if not judged:
+                return None
+            if owned[i] + ownerless < share * median:
+                return "under"
+            return "ok" if owned[i] >= share * median_high else "inconclusive"
+
+        # Every validator that led enough slots is part of the median, with the range its
+        # unresolved slots leave open: one with nothing but unresolved slots counts as 0%..100%.
+        ranges: dict[int, tuple[float, float]] = {}
         if slots:
             for i in range(count):
-                told = slots["present"][i] + slots["passed"][i]
-                total = told + slots["unresolved"][i]
-                if told and total >= min_windows * window:
-                    rates[i] = (100 * slots["passed"][i] / told, 100 * slots["passed"][i] / total,
-                                100 * (slots["passed"][i] + slots["unresolved"][i]) / total)
-        # The unresolved slots also move the median: a validator is over the limit only when its
-        # lowest possible rate is above the limit drawn from every validator's highest, and within
-        # it only when its highest is at or below the limit drawn from every validator's lowest.
-        limit_low = statistics.median(r[1] for r in rates.values()) + margin if rates else None
-        limit_high = statistics.median(r[2] for r in rates.values()) + margin if rates else None
+                total = slots["present"][i] + slots["passed"][i] + slots["unresolved"][i]
+                if total >= min_windows * window:
+                    ranges[i] = (100 * slots["passed"][i] / total,
+                                 100 * (slots["passed"][i] + slots["unresolved"][i]) / total)
+        # A validator is over the limit only when its lowest possible rate is above the limit
+        # drawn from every validator's highest, and within it only when its highest is at or
+        # below the limit drawn from every validator's lowest.
+        limit_low = statistics.median(r[0] for r in ranges.values()) + margin if ranges else None
+        limit_high = statistics.median(r[1] for r in ranges.values()) + margin if ranges else None
+        uncovered = slots["blocks_without_slot_after_the_last_slot_of_a_session"] if slots else 0
+
+        def slot_verdict(i: int) -> str | None:
+            if i not in ranges:
+                return None
+            if uncovered:  # slots nobody can place: they could change any validator's rate
+                return "inconclusive"
+            return "over" if ranges[i][0] > limit_high else "ok" if ranges[i][1] <= limit_low else "inconclusive"
+
         validators = []
-        for i in sorted(range(count), key=lambda i: (made[i], names[i])):
+        for i in sorted(range(count), key=lambda i: (owned[i], names[i])):
             entry = {
-                "name": names[i], "key_id": rows[i]["key_id"].lower(), "blocks": made[i],
-                "share_percent": round(100 * made[i] / known, 2) if known else None,
-                "percent_of_equal_share": round(100 * made[i] * count / known, 1) if known else None,
-                "percent_of_median": round(100 * made[i] / median, 1) if median else None,
-                "verdict": None if not judged else ("under" if 100 * made[i] / median < 100 - block_margin else "ok"),
+                "name": names[i], "key_id": rows[i]["key_id"].lower(), "blocks": owned[i],
+                "blocks_by_created_by": made[i], "blocks_by_slot_leader": by_slot[i],
+                "share_percent": round(100 * owned[i] / known, 2) if known else None,
+                "percent_of_equal_share": round(100 * owned[i] * count / known, 1) if known else None,
+                "percent_of_median": round(100 * owned[i] / median, 1) if median else None,
+                "verdict": block_verdict(i),
             }
             if slots:
-                rate = rates.get(i)
+                told = slots["present"][i] + slots["passed"][i]
                 entry.update({
                     "slots_present": slots["present"][i], "slots_passed_over": slots["passed"][i],
                     "slots_unresolved": slots["unresolved"][i],
-                    "passed_over_percent": round(rate[0], 2) if rate else None,
-                    "passed_over_percent_range": [round(rate[1], 2), round(rate[2], 2)] if rate else None,
-                    "slot_verdict": None if not rate else ("over" if rate[1] > limit_high else
-                                                           "ok" if rate[2] <= limit_low else "inconclusive"),
+                    "passed_over_percent": round(100 * slots["passed"][i] / told, 2) if told and i in ranges else None,
+                    "passed_over_percent_range": [round(ranges[i][0], 2), round(ranges[i][1], 2)] if i in ranges else None,
+                    "slot_verdict": slot_verdict(i),
                 })
             validators.append(entry)
         chain.update({
-            "blocks_with_creator": known, "blocks_whose_creator_the_node_does_not_serve": unknown,
+            "blocks_with_creator": sum(made), "blocks_whose_creator_the_node_does_not_serve": unserved,
+            "blocks_attributed_to_the_slot_leader": sum(by_slot), "blocks_without_owner": ownerless,
             "creators_outside_the_set": [{"key": key[:12], "blocks": n} for key, n in sorted(outside.items())],
             "equal_share_blocks": round(known / count, 1), "median_blocks": median,
-            "under_limit_blocks": round(median * (100 - block_margin) / 100, 1) if judged else None,
+            "median_blocks_at_most": median_high,
+            "under_limit_blocks": round(share * median, 1) if judged else None,
             "validators": validators,
         })
         if slots:
             chain["slots"] = {
-                "slots_per_leader_window": window, "blocks_with_slot": len(with_slots),
+                "slots_per_leader_window": window, "blocks_with_slot": slots["blocks_with_slot"],
                 "present": sum(slots["present"]), "passed_over": sum(slots["passed"]),
                 "unresolved": sum(slots["unresolved"]),
-                "blocks_without_predecessor": slots["blocks_without_predecessor"],
+                "blocks_before_which_the_window_starts": slots["blocks_before_which_the_window_starts"],
+                "blocks_without_slot_after_the_last_slot_of_a_session": uncovered,
+                "sessions_without_any_slot": slots["sessions_without_any_slot"],
                 "creators_checked_against_slot_leader": slots["creators_checked_against_slot_leader"],
-                "limit_percent_range": [round(limit_low, 2), round(limit_high, 2)] if rates else None,
+                "limit_percent_range": [round(limit_low, 2), round(limit_high, 2)] if ranges else None,
             }
     return {"version": VERSION, "report": "produced",
             "window_utc": [_utc(min(stamps)), _utc(max(stamps))] if stamps else [None, None],
             "validators": count, "margin_points": margin, "block_margin_percent": block_margin,
-            "min_blocks": min_blocks, "min_leader_windows": min_windows,
-            "chains": chains}
+            "min_blocks": min_blocks, "min_leader_windows": min_windows, "chains": chains}
 
 
 def print_produced(result: dict) -> None:
@@ -1061,21 +1182,30 @@ def print_produced(result: dict) -> None:
             print(f"  creators {chain['creators']}")
             continue
         print(f"  creator known for {chain['blocks_with_creator']} blocks, not served by the node for "
-              f"{chain['blocks_whose_creator_the_node_does_not_serve']}; equal share {chain['equal_share_blocks']} "
-              f"blocks, median validator {chain['median_blocks']}, under the limit below "
-              f"{chain['under_limit_blocks']}")
+              f"{chain['blocks_whose_creator_the_node_does_not_serve']} ({chain['blocks_attributed_to_the_slot_leader']} "
+              f"of them attributed to the leader of their slot); {chain['blocks_without_owner']} blocks without owner")
+        print(f"  equal share {chain['equal_share_blocks']} blocks, median validator {chain['median_blocks']} (at most "
+              f"{chain['median_blocks_at_most']}), under the limit below {chain['under_limit_blocks']}")
         slots = chain.get("slots")
         if slots:
             limit = slots["limit_percent_range"]
-            print(f"  slots ({slots['slots_per_leader_window']} per leader window): {slots['present']} present, "
-                  f"{slots['passed_over']} passed over, {slots['unresolved']} unresolved; "
+            print(f"  slots ({slots['slots_per_leader_window']} per leader window) of {slots['blocks_with_slot']} blocks: "
+                  f"{slots['present']} present, {slots['passed_over']} passed over, {slots['unresolved']} unresolved; "
                   + (f"over the limit above {limit[1]}%, within it up to {limit[0]}%" if limit else
                      "no limit: no validator led enough windows")
                   + f"; created_by equals the slot leader in all {slots['creators_checked_against_slot_leader']} "
                   "blocks checked")
+            if slots["sessions_without_any_slot"]:
+                print(f"  {slots['sessions_without_any_slot']} sessions have no slot on record and are outside the "
+                      "slot figures")
+            if slots["blocks_without_slot_after_the_last_slot_of_a_session"]:
+                print(f"  {slots['blocks_without_slot_after_the_last_slot_of_a_session']} blocks at the end of a session "
+                      "have no slot on record: no slot verdict; run collect --slots again")
         for row in chain["validators"]:
-            mark = {"under": "  UNDER LIMIT", "ok": "", None: "  (no verdict: too few blocks in the window)"}[row["verdict"]]
-            line = (f"  {row['name']:12s} blocks {row['blocks']:6d}  {row['share_percent']}% of blocks  "
+            mark = {"under": "  UNDER LIMIT", "ok": "", "inconclusive": "  (inconclusive)",
+                    None: "  (no verdict: too few blocks in the window)"}[row["verdict"]]
+            line = (f"  {row['name']:12s} blocks {row['blocks']:6d} ({row['blocks_by_created_by']}+"
+                    f"{row['blocks_by_slot_leader']})  {row['share_percent']}% of blocks  "
                     f"{row['percent_of_equal_share']}% of equal share  {row['percent_of_median']}% of median{mark}")
             if slots:
                 slot_mark = {"over": "  OVER LIMIT", "ok": "", "inconclusive": "  (inconclusive)",

@@ -591,11 +591,19 @@ What `collect` reads and what it costs:
   block cannot be read through the JSON-RPC**, so `produced` prints the
   basechain's blocks and sessions of the set and no per-validator figure.
   Closing either gap needs a node change (a header reply that includes
-  `created_by`).
+  `created_by`). A third, smaller one: the node finds the proof through the
+  masterchain block it has on record for the basechain block, and a node that
+  got its state by download or import can have that record set from the block
+  it started at. For such blocks the proof is unavailable or is for another
+  masterchain block; the tool then stores no creator. That is a matter of
+  availability, not of trust: a proof is used only if it hashes to the block.
 - Blocks already in the store are not fetched again. `--workers` (4) bounds
   the reads in flight. Give `--rpc` more than once to spread the reads over
   nodes; a failed read is retried on the next node. Exit status 1 means some
-  blocks are still missing: run the same command again.
+  blocks are still missing: run the same command again. A run that was cut
+  off in the middle of a line leaves a fragment at the end of the store; the
+  next run removes it before it appends (a whole last record that only lacks
+  its newline is kept). A broken line anywhere else is refused, not repaired.
 - The store is one JSON object per line and holds public chain data only. Keep
   it outside the tree. On 2026-12-08 the nodes served headers and proofs back
   to the first blocks of the chain, but signatures (`--slots`) for about the
@@ -617,17 +625,36 @@ How to read `produced`:
   of the median validator's blocks (`--block-margin` 50), once the median validator
   has 200 blocks in the window (`--min-blocks`). The median, not the average:
   validators that create nothing would pull an average down.
+- **Blocks without a served creator are never read as "not created".** Such a
+  block goes to the leader of its slot when its signatures are on record and
+  are for the block's own candidate (the self-check below holds every served
+  creator to that rule); the two counts are printed apart (`created_by` +
+  slot leader). What is left, and every block missing from the store, is
+  *without owner* and could be anyone's: a validator is `under` only if it
+  would be even with all of them added to it, `ok` only if it is above the
+  limit even with them handed out to raise the median as far as they can, and
+  `inconclusive` otherwise.
 - **Slots** (needs `collect --slots`), the fairer measure. The signatures of a
   masterchain block name its consensus slot and the slot of its parent
   candidate. Slots that hold a candidate the final chain kept are *present*;
   slots between a block's parent and the block are *passed over*; slots between
-  the previous block and that parent are *unresolved* (the chain does not say
-  which they were). Each slot is charged to its leader. The passed-over rate is
-  passed / (present + passed); the range beside it counts the unresolved slots
-  both ways. A validator is `over` only if even its lowest rate is above the
-  median plus 5 points, `ok` only if even its highest is within it, otherwise
-  `inconclusive`. A validator needs 20 leader windows (`--min-windows`) for a
-  slot verdict.
+  the previous block whose slot is on record and that parent are *unresolved*
+  (the chain does not say which they were). Each slot is charged to its leader.
+  The passed-over rate is passed / (present + passed); the range beside it
+  counts the unresolved slots both ways. A validator is `over` only if even its
+  lowest rate is above the median of all highest rates plus 5 points, `ok` only
+  if even its highest is within the median of all lowest rates plus 5 points,
+  otherwise `inconclusive`. A validator needs 20 leader windows
+  (`--min-windows`) for a slot verdict, and every validator that has them is
+  part of both medians: one with nothing but unresolved slots counts as 0% to
+  100% and shows no rate.
+- **Missing slot evidence widens the range; it never becomes a passed-over
+  slot.** A block stored without a slot (signatures no longer served) leaves
+  its own slot, and the slots around it up to the next block that has one,
+  unresolved. Blocks without a slot after the last slot on record of a session
+  cannot be placed at all: they are counted, and while there are any every slot
+  verdict is `inconclusive` (run `collect --slots` again). A session with no
+  slot on record at all is outside the slot figures and counted.
 - Blocks and present slots differ: masterchain leaders alternate blocks with
   empty candidates, and how often differs between healthy validators. That
   spreads the block counts of healthy validators (57% to 136% of the median on 2026-12-08), which is why
@@ -635,7 +662,7 @@ How to read `produced`:
   the measure to compare producing validators by.
 - Self-checks (exit 2, nothing printed): every block's `created_by` must be the
   leader of the block's slot under the reproduced session order, and the slots
-  of consecutive blocks must form a chain.
+  of consecutive blocks must form a chain with room for every block between.
 - What it does not prove: a passed-over slot is usually the leader's (down,
   behind, too slow), but a candidate the others did not notarize in time is
   passed over too, and a network stall passes over healthy leaders. Slots after
