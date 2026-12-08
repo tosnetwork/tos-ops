@@ -370,3 +370,12 @@ def test_cli_refuses_bad_input(args):
 
 def test_cli_refuses_no_targets():
     assert run_cli(stdin="\n").returncode == 2
+
+
+def test_reply_kind_refuses_server_0rtt():
+    scid = b"clientid"
+    ids = bytes([len(scid)]) + scid + b"\x00"
+    packet = bytes([0xD0]) + (1).to_bytes(4, "big") + ids + bytes([20]) + bytes(20)
+    assert quic_probe.reply_kind(packet) is None
+    handshake = bytes([0xE0]) + packet[1:]
+    assert quic_probe.reply_kind(handshake) == (scid, "Handshake")

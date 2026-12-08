@@ -107,7 +107,8 @@ def reply_kind(data: bytes) -> tuple[bytes, str] | None:
 
     Checked per RFC 9000 §17.2: Version Negotiation has whole 4-byte versions
     after the ids; a Retry has a non-empty token and a 16-byte integrity tag; an
-    Initial or Handshake has its length field and that many bytes. The Retry tag
+    Initial or Handshake has its length field and that many bytes; 0-RTT is
+    client-only and never a reply. The Retry tag
     itself is not verified (that needs AES-GCM, outside the standard library)."""
     if len(data) < 7 or not data[0] & 0x80:
         return None
@@ -128,6 +129,9 @@ def reply_kind(data: bytes) -> tuple[bytes, str] | None:
     if version != struct.pack(">I", QUIC_V1) or not data[0] & 0x40:
         return None
     kind = TYPE_NAMES[(data[0] >> 4) & 3]
+    if kind == "0-RTT":
+        # Only a client sends 0-RTT, so it is never a server's reply.
+        return None
     if kind == "Retry":
         if len(data) - rest < 1 + RETRY_TAG_LEN:
             return None
