@@ -58,9 +58,13 @@ ceremony has set elections.external_validators.
       Fee money for NAME's operator wallet from its pool owner (the owner holds
       the reserve and the rewards it withdraws), as operation ID of kind
       owner-fund: a non-bounce transfer signed here with the owner's offline key,
-      settled like fund (the operator's credit equals the value). Refused unless
-      the operator wallet is active and the owner keeps the value, a withdrawal
-      message and its fee. --dry-run checks and signs nothing.
+      settled like fund (the operator's credit equals the value). The operator
+      wallet is the one holding the pool's validator role on chain. It may be
+      active, or not deployed yet (uninitialized, no code): a seat moved to a new
+      host is topped up before its wallet activates itself from that balance. The
+      dry run and the result name the state. Refused for a frozen wallet or any
+      other state, and unless the owner keeps the value, a withdrawal message and
+      its fee. --dry-run checks and signs nothing.
 
   owner-fund --name NAME --id ID [--new] --to ADDRESS --amount TOS --purpose LABEL
           --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL [--dry-run]
@@ -1312,6 +1316,42 @@ def owner_keeps(operations: ops.Operations, owner: str, value: int) -> None:
         )
 
 
+def operator_wallet_state(operations: ops.Operations, operator: str) -> str:
+    """The state of a top-up's destination, as both validators report it: "active"
+    (a wallet v3) or "uninitialized" (not deployed yet: no code and no data, so a
+    non-bounceable credit stays there until the wallet activates itself from it).
+    A frozen account cannot use the money and any other answer is not understood:
+    both are refused, with the state found."""
+
+    def read(node):
+        info = node.account(operator)
+        return info["state"], bool(info.get("code") or info.get("data"))
+
+    state, has_code = operations.both(read)
+    if state == "active":
+        if operations.identity(operator) is None:
+            raise lib.TestnetError(
+                f"the operator wallet {operator} is active but holds no wallet code and data"
+            )
+        return state
+    if state == "uninitialized":
+        if has_code:
+            raise lib.TestnetError(
+                f"the operator wallet {operator} is reported uninitialized with code or data"
+            )
+        return state
+    raise lib.TestnetError(
+        f"the operator wallet {operator} is {state}, neither active nor uninitialized "
+        "(not deployed yet); no top-up"
+    )
+
+
+NOT_DEPLOYED_NOTE = (
+    "the operator wallet is not deployed yet (uninitialized): it keeps this credit "
+    "and activates itself from it (onboard --moved on its host)"
+)
+
+
 def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
     """Fee money for NAME's operator wallet from its pool owner, as operation --id."""
     name = args.name
@@ -1338,10 +1378,11 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
     if not args.new and existing is None:
         raise lib.TestnetError(f"no operation {args.id}; create a top-up with --new")
 
+    checked = {}
+
     def prerequisites() -> None:
         operations.check_network()
-        if operations.identity(operator) is None:
-            raise lib.TestnetError(f"the operator wallet {operator} is not active")
+        checked["state"] = operator_wallet_state(operations, operator)
         owner_keeps(operations, owner, value)
 
     if args.dry_run:
@@ -1349,7 +1390,10 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
         print(
             f"dry run: {args.id}: {value / NANO:.9f} TOS from {owner} to {operator}; nothing signed"
         )
-        return {"dry_run": True}
+        if checked["state"] == "active":
+            return {"dry_run": True}
+        print(f"dry run: {args.id}: {NOT_DEPLOYED_NOTE}")
+        return {"dry_run": True, "operator_state": checked["state"], "note": NOT_DEPLOYED_NOTE}
     record = owner_transfer(
         args,
         operations,
@@ -1373,6 +1417,13 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
         "owner_tx": record["evidence"]["wallet_tx"],
         "operator_tx": record["evidence"]["destination_tx"],
     }
+    # As checked before signing; a rerun of a settled id checks and signs nothing
+    # and reports the state the wallet has now. An active wallet adds nothing.
+    state = checked.get("state") or operations.state(operator)
+    if state != "active":
+        result["operator_state"] = state
+    if state == "uninitialized":
+        result["note"] = NOT_DEPLOYED_NOTE
     print(json.dumps(result, indent=2))
     return result
 

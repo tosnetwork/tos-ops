@@ -1555,11 +1555,21 @@ python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-2 --new --amount 
 python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-2 --new --amount 5
 ```
 
-It refuses unless the operator wallet is the pool's recorded one and active, and
-the owner keeps a withdrawal message (1 TOS) and its fee after the transfer. Both
-kinds settle by message and transaction hashes on both validators (the operator's
-credit equals the value), and repeating the same id reports it and does not fund
-twice. `--dry-run` of `top-up` signs nothing. These commands move value; do not
+`top-up` pays the wallet that holds the pool's validator role on chain
+(`get_roles` on both validators), and refuses while the owner holds the role (a
+vacancy). That wallet may be active, or not deployed yet (uninitialized, no
+code). So after `change-validator` for a seat moved to a new host
+([OPERATOR.md §9](OPERATOR.md#move-a-validator-to-a-new-host)) the new wallet
+can be topped up at once, before it is activated: it keeps the non-bounce credit
+and the operator's `onboard --moved` activates it from that balance. The dry run
+and the result say when the wallet is not deployed yet. A frozen wallet, or any
+other state, is refused, and the message names the state found.
+
+The amount is limited by what the owner wallet must keep: after the transfer and
+its fee it still holds a withdrawal message (1 TOS) and its fee, or `top-up`
+refuses; withdraw rewards from the pool first. Both kinds settle by message and
+transaction hashes on both validators (the operator's credit equals the value),
+and repeating the same id reports it and does not fund twice. `--dry-run` of `top-up` signs nothing. These commands move value; do not
 run them as part of deployment verification.
 
 #### Sweeping the bootstrap wallet

@@ -1025,8 +1025,15 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
 3. **After the term that still lists you has ended**, the coordinator, outside an
    election window, points the pool's validator role at the new wallet
    (CEREMONY.md, `change-validator`, dry run first; its coordinator tools then
-   use the new wallet), and tops the new wallet up with fee money. From then on only the new host can stake or recover for the
-   pool. Stop the old node now; it has no duty left:
+   use the new wallet), and tops the new wallet up with fee money
+   ([top-up](CEREMONY.md#topping-up-an-operator-wallet)). The top-up can follow
+   `change-validator` at once: the new wallet does not have to be activated
+   first. It keeps the money as an undeployed address and activates itself from
+   it in step 5, so you do not send fee money from the old wallet. The amount is
+   limited by what the pool's owner wallet must keep (a withdrawal message and
+   its fee); if the owner holds too little, the coordinator first withdraws
+   rewards from the pool. From then on only the new host can stake or recover
+   for the pool. Stop the old node now; it has no duty left:
 
    ```bash
    sudo systemctl stop tos-testnet-validator
@@ -1048,6 +1055,10 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --moved --name <NODE_NAME> \
      --pool=<POOL_ADDRESS> --owner=<POOL_OWNER_ADDRESS> --out /tmp/onboard-<NODE_NAME>.json
    ```
+
+   If the new wallet is not active yet, `onboard` activates it from its own
+   balance (the top-up of step 3) and refuses while it holds less than the
+   activation fee.
 
    `--moved` counts what the Elector holds ready for the pool
    (`compute_returned_stake`) toward its stake. It refuses, changing nothing,
