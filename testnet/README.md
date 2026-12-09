@@ -54,6 +54,7 @@ testnet/
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
+│   ├── consensus-participation.py  collect | produced: blocks created per validator from chain data; leader-skip | certificates: indicative, from one log
 │   ├── seat-selection.py         coordinator, offline: the external seats and waiting list from the complete applications
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
@@ -545,6 +546,199 @@ later run, and earlier samples are not verified again. Set `TOS_ROOT`
 in the unit's environment to the checkout whose venv has `dilithium-py`. A
 failed run (a refused collection, or `tally` exiting 1 on an unjudgeable
 sample) shows as a failed unit in `systemctl --user list-units --failed`.
+
+### Blocks created per validator
+
+`signer-tally.py` answers whether a validator signed in the sampled windows.
+`consensus-participation.py` answers whether it creates blocks when it is the
+leader, from chain data: every masterchain block names its creator. Judge a
+validator by `collect` + `produced`. The older `leader-skip` and `certificates`
+reports read one validator's log and are indicative only (see the end of this
+section).
+
+```bash
+# ConfigParam 34 of the term, from any synced node's JSON-RPC:
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getConfigParam","params":{"config_id":34}}' \
+  http://127.0.0.1:8081/jsonRPC \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["config"]["bytes"])' > c34.b64
+
+# Read the blocks of a window into a store file (read-only; safe to interrupt and repeat):
+testnet/scripts/consensus-participation.py collect --rpc http://127.0.0.1:8081/jsonRPC \
+  --store blocks.jsonl --slots --since "2026-12-08 10:00" --until "2026-12-08 13:00"
+
+# Report, offline:
+testnet/scripts/consensus-participation.py produced --config34 c34.b64 --store blocks.jsonl \
+  --since "2026-12-08 10:00" --until "2026-12-08 13:00"
+```
+
+What `collect` reads and what it costs:
+
+- Per masterchain block: `getBlockHeader` (time, `catchain_seqno`,
+  `validator_list_hash_short`), `getShards` and `getShardBlockProof`; with
+  `--slots` also `getMasterchainBlockSignatures` (about 40 kB a reply). Per
+  basechain block (`--chain basechain`): `getBlockHeader` only. It sends no
+  transaction.
+- The JSON-RPC has no method that returns a block or its creator. The creator
+  is read from the one reply that carries a masterchain block's extra cell: the
+  proof `getShardBlockProof` returns for the newest basechain block that
+  masterchain block references. The tool hashes the proof and takes the creator
+  only if it hashes to that block.
+- **Two gaps, reported and never filled in.** A masterchain block that
+  references no new basechain block has no such proof, so its creator is
+  unknown (12% of the blocks of a three-hour window on 2026-12-08). And no
+  reply carries a basechain block's extra cell: **the creator of a basechain
+  block cannot be read through the JSON-RPC**, so `produced` prints the
+  basechain's blocks and sessions of the set and no per-validator figure.
+  Closing either gap needs a node change (a header reply that includes
+  `created_by`). A third, smaller one: the node finds the proof through the
+  masterchain block it has on record for the basechain block, and a node that
+  got its state by download or import can have that record set from the block
+  it started at. For such blocks the proof is unavailable or is for another
+  masterchain block; the tool then stores no creator. That is a matter of
+  availability, not of trust: a proof is used only if it hashes to the block.
+- Blocks already in the store are not fetched again. `--workers` (4) bounds
+  the reads in flight. Give `--rpc` more than once to spread the reads over
+  nodes; a failed read is retried on the next node. Exit status 1 means some
+  blocks are still missing: run the same command again. A run that was cut
+  off in the middle of a line leaves a fragment at the end of the store; the
+  next run cuts it off in place before it appends (a whole last record that
+  only lacks its newline gets the newline). The lines before it are never
+  written again, so a failure during that repair cannot cost what was already
+  collected. A broken line anywhere else is refused, not repaired.
+- With `--since` / `--until`, `collect` also fetches the block just before the
+  window and the block just after it. `produced` needs those two to know that
+  the store holds the whole window (see below).
+- With `--slots`, a masterchain block that the store holds without a slot
+  (the node answered that it no longer serves the block's signatures) is asked
+  for again on every run: its header and signatures only, the stored creator
+  is kept, and a line is written only if the slot is there now. Blocks that
+  have their slot are not read again. So pointing `--rpc` at a node that still
+  serves the signatures fills them in; if no node does, they stay empty and
+  each run costs two reads per such block.
+- The store is one JSON object per line and holds public chain data only. Keep
+  it outside the tree. On 2026-12-08 the nodes served headers and proofs back
+  to the first blocks of the chain, but signatures (`--slots`) for about the
+  last 24 hours only; older blocks are stored with an empty slot. Collect a
+  term's slots before they are gone.
+
+How to read `produced`:
+
+- **Only blocks of the given set count.** A block header carries
+  `validator_list_hash_short`, a checksum over the session number and, in
+  session order, every member's identity, consensus key, weight and address.
+  The tool recomputes it from ConfigParam 34 for every session and leaves out,
+  and counts, the blocks that do not match ("of another set"). A window may
+  therefore span a handover. Log times and term times play no part.
+- **The window is the one you asked for, and what the store lacks of it is
+  counted.** With `--from-seqno` / `--to-seqno` the report covers exactly those
+  seqnos: every one the store does not hold is a block *not in the store*,
+  also at the start and the end of the range, and counts as a block without
+  owner (below). With `--since` / `--until` alone there are no seqnos to
+  count, so the store must show that it reaches each edge of the window by
+  holding the block on the other side of it (the block before the first one
+  in the window, stamped before `--since`; the block after the last, stamped
+  at or after `--until`). If it does not, the report says `PART OF THE WINDOW
+  ONLY`, gives the counts of what is held and **no verdict**. A window still
+  in progress has no block after it yet: bound it with `--to-seqno`.
+- **Blocks created**, per validator, with its share, its percentage of an equal
+  share and of the median validator. Leaders rotate by position in the session
+  order, whatever their weight, so over many sessions every member leads the
+  same number of windows. A validator is `under` when it created less than half
+  of the median validator's blocks (`--block-margin` 50), once the median validator
+  has 200 blocks in the window (`--min-blocks`). The median, not the average:
+  validators that create nothing would pull an average down.
+- **Blocks without a served creator are never read as "not created".** Such a
+  block goes to the leader of its slot when its signatures are on record and
+  are for the block's own candidate (the self-check below holds every served
+  creator to that rule); the two counts are printed apart (`created_by` +
+  slot leader). What is left, and every block missing from the store, is
+  *without owner* and could be anyone's: a validator is `under` only if it
+  would be even with all of them added to it, `ok` only if it is above the
+  limit even with them handed out to raise the median as far as they can, and
+  `inconclusive` otherwise.
+- **Slots** (needs `collect --slots`), the fairer measure. The signatures of a
+  masterchain block name its consensus slot and the slot of its parent
+  candidate. Slots that hold a candidate the final chain kept are *present*;
+  slots between a block's parent and the block are *passed over*; slots between
+  the previous block whose slot is on record and that parent are *unresolved*
+  (the chain does not say which they were). Each slot is charged to its leader.
+  The passed-over rate is passed / (present + passed); the range beside it
+  counts the unresolved slots both ways. A validator is `over` only if even its
+  lowest rate is above the median of all highest rates plus 5 points, `ok` only
+  if even its highest is within the median of all lowest rates plus 5 points,
+  otherwise `inconclusive`. A validator needs 20 leader windows
+  (`--min-windows`) for a slot verdict, and every validator that has them is
+  part of both medians: one with nothing but unresolved slots counts as 0% to
+  100% and shows no rate.
+- **Missing slot evidence widens the range; it never becomes a passed-over
+  slot.** A block stored without a slot (signatures no longer served) leaves
+  its own slot, and the slots around it up to the next block that has one,
+  unresolved. Blocks without a slot after the last slot on record of a session
+  cannot be placed at all: they are counted, and while there are any every slot
+  verdict is `inconclusive`. The same holds while any block of the window is
+  missing from the store. Running `collect --slots` again asks for the missing
+  slots again; it helps only if the node asked still serves those signatures.
+  A session with no slot on record at all is outside the slot figures and
+  counted.
+- Blocks and present slots differ: masterchain leaders alternate blocks with
+  empty candidates, and how often differs between healthy validators. That
+  spreads the block counts of healthy validators (57% to 136% of the median on 2026-12-08), which is why
+  the block limit is half the median (`--block-margin` 50) and the slot rate is
+  the measure to compare producing validators by.
+- Self-checks (exit 2, nothing printed): every block's `created_by` must be the
+  leader of the block's slot under the reproduced session order, and the slots
+  of consecutive blocks must form a chain with room for every block between.
+- What it does not prove: a passed-over slot is usually the leader's (down,
+  behind, too slow), but a candidate the others did not notarize in time is
+  passed over too, and a network stall passes over healthy leaders. Slots after
+  a session's last block are not counted. Only a set whose members all validate
+  both chains is supported.
+- `--names` takes a JSON object `{key_id_hex: name}` to print names instead of
+  key-id prefixes; keep that file outside the tree. A creator that is not in
+  the set is listed by key prefix.
+
+#### Indicative only: leader skip rate from one validator's log
+
+`leader-skip` and `certificates` were written first and read the certificates
+one validator logged. They are kept as a quick look and must not decide
+anything on their own: a block can be final without its own Finalize
+certificate ever being logged, a Notarize certificate can be fetched without a
+log line, a group of the next term is created before its term starts, and
+slots whose fate the log does not show are left out of the rate, which can
+move a validator across the limit. `leader-skip` prints "indicative only" as
+its first line.
+
+```bash
+# On the validator host whose log is used (root, read-only):
+cd /var/log/tos/validator && grep -h -e "certificate for" -e "We are validator" \
+  -e "OurLeaderWindowStarted" node.log.thread*.log* | gzip -c > /tmp/consensus-lines.txt.gz
+
+testnet/scripts/consensus-participation.py leader-skip --config34 c34.b64 \
+  --since "2026-12-08 03:00" --until "2026-12-08 08:50" consensus-lines.txt.gz
+```
+
+- A slot's leader is position `(slot // slots_per_leader_window) % validators`
+  of the session order (4 slots on the masterchain and 16 on the basechain in
+  epoch 9, read from the log).
+- A slot counts as a block when it has a Finalize certificate, as skipped when
+  it has a Skip certificate and no Notarize or Finalize one, and as unresolved
+  otherwise; unresolved slots enter no rate.
+- The limit is the median validator's skip rate plus 5 points (`--margin`),
+  after 20 leader windows (`--min-windows`).
+- The tool checks the reproduced session order against the validator's own
+  logged positions and leader windows (exit 2 on a mismatch). That check sees
+  one validator's position; it does not tie the other members or every
+  session to the given set. `produced` does, through the header checksum.
+- It is the only report with a basechain figure, and that figure rests on the
+  logged certificates alone.
+
+`certificates` prints the share of Notarize and Finalize certificates that
+carry each validator's vote. A certificate closes at 2/3 of the weight with the
+votes that arrived first, so a healthy distant validator can sit at 40%.
+
+Validator logs rotate within hours (five files per thread), so collect the
+lines of a term before they are gone.
 
 ## Alerts
 
