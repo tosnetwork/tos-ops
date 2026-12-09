@@ -18,7 +18,7 @@ Proposed starting profile, subject to representative-load measurements:
 | CPU | At least 8 physical cores with hardware SHA-256 visible to the OS (x86-64: SHA-NI, e.g. AMD Zen 2 or later, Intel Ice Lake or later); prefer high single-core performance, because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O; record model, instruction baseline and frequency policy |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
 | RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
-| Storage | NVMe, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical |
+| Storage | NVMe, required, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical. SATA SSDs are not accepted: on a testnet host with two of them in software RAID 1 a synchronous write took 25 to 35 ms and the validator created a block in only about half of its leader slots (testnet/README.md, "Why NVMe is required") |
 | Endurance | Measure sustained writes and rated TBW/DWPD; keep replacement headroom |
 | Public address | Static public IPv4 configured on the host's own interface; no NAT or port forwarding |
 | Network | At least 1 Gbit/s symmetric and unmetered, with at least 200 Mbit/s of sustained upload available to the node |

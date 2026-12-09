@@ -149,13 +149,28 @@ QUIC always uses the ADNL port plus 1000; open both.
 
 The validator preflight floors are 6 CPUs (the December 2026 recruitment requirement), 11 GiB MemTotal and 160 GiB free,
 the free space measured after the build with `/var/lib/tos-build` kept
-(a 250 GB SSD or NVMe recommended, 200 GB at least; the estimate for N = 20 validators is in
-`network/profile.json` `retention` and `host_requirements`); use NVMe with adequate endurance and a static IPv4. These are minimum admission
+(a 250 GB NVMe recommended, 200 GB at least; the estimate for N = 20 validators is in
+`network/profile.json` `retention` and `host_requirements`); the disk must be NVMe with adequate endurance, and the address a static IPv4. These are minimum admission
 checks, not a capacity guarantee. The proposed production profile is separate. Virtual machines are fine. The public testnet's
 capacity and timing numbers are not release evidence (decision D13); reports
 label them `NON-RELEASE` and record the virtualization. Measured on the local
 network, one validator writes about 190 GB a day to disk, so choose NVMe by
 endurance, not only size.
+
+<a id="why-nvme"></a>
+**Why NVMe is required.** A masterchain leader creates a new block in a slot
+only when its previous block is final on its own disk; otherwise the slot
+carries an empty candidate. Accepting a block is about eight synchronous
+writes, one after another, and a slot lasts 400 ms. Measured in term 4 of the
+December 2026 testnet on a host with two SATA SSDs in software RAID 1: one
+synchronous write took 25 to 35 ms, accepting a block took 426 ms at the
+median, and the validator created a block in about half of its slots (65% of
+an equal share of blocks) while passing over under 1% of them. The validators
+with the highest block counts created one in about 95% of their slots. The
+invitation of that campaign accepted any SSD; the seats admitted under it keep
+their hosts, and every host prepared from 2026-12-10 on must use NVMe. The
+preflight does not check the disk type yet: check it with
+`lsblk -d -o NAME,ROTA,TRAN,MODEL` (`TRAN` must read `nvme`).
 
 ## Decisions this directory needs before the ceremony
 

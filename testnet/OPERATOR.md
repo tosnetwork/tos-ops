@@ -144,8 +144,11 @@ NVMe endurance. For the December 2026 public testnet the
 requirement governs: **6 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
 validator preflight checks the same CPU count: **6 CPUs, 11 GiB MemTotal, 160
-GiB free** on Ubuntu 24.04 or 26.04 LTS. Use a recommended **250 GB SSD or
-NVMe** (200 GB at least): a 20-validator set is estimated to hold up to
+GiB free** on Ubuntu 24.04 or 26.04 LTS. **The disk must be NVMe** for any
+host prepared from 2026-12-10 on, a replacement host included; the invitation
+accepted any SSD, and the seats admitted under it keep their hosts (the reason
+is in [README.md](README.md#why-nvme)). Use a recommended **250 GB NVMe**
+(200 GB at least): a 20-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
 about 30 h, the archive about 54 h; CEREMONY.md section 8 has the
 arithmetic), and the load guard and the stall rules stop at 20 GiB free. The
