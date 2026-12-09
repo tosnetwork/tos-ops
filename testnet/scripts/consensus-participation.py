@@ -27,8 +27,14 @@ collect (reads a node, writes the store)
     signatures only; the stored creator is kept) and stored only if the slot
     is there now. --workers bounds the reads in
     flight; with several --rpc the reads are spread over the nodes and a failed
-    read is retried on the next node. Exit status 1 means some blocks could not
-    be fetched: run it again.
+    read is retried on the next node. --rate bounds the calls a second to each
+    node, over all workers. A node allows one source address a fixed number of
+    requests per window, and on a validator the node's elections service reads
+    from the same address: when the node refuses a read for its rate limit,
+    no worker reads from that node until the hold is over, and the refusals are
+    reported. What counts is the address the node sees: a read through an SSH
+    forward to a validator's loopback port is a read from 127.0.0.1 there.
+    Exit status 1 means some blocks could not be fetched: run it again.
 
     Where created_by comes from. The node's JSON-RPC has no method that returns
     a block or its creator. One reply does carry a masterchain block's extra
@@ -232,6 +238,7 @@ import re
 import statistics
 import struct
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -756,29 +763,126 @@ class RpcFailed(Exception):
         self.reason = reason
 
 
+class RateLimited(Exception):
+    """The node refused the call because its source used up its request budget (HTTP 429)."""
+
+    def __init__(self, retry_after: float | None = None):
+        super().__init__("rate limited")
+        self.retry_after = retry_after
+
+
 def http_post(url: str, payload: dict, timeout: float) -> dict:
+    import urllib.error
     import urllib.request
     request = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as reply:
-        return json.load(reply)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return json.load(reply)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 429:
+            raise
+        try:
+            retry_after = float(exc.headers.get("Retry-After", ""))
+        except (TypeError, ValueError):
+            retry_after = None
+        raise RateLimited(retry_after if retry_after is not None and retry_after > 0 else None) from exc
+
+
+# A node counts the requests of one source address over a sliding window (600 in 10 s on the
+# public testnet). On a validator this tool reads the node's own JSON-RPC from 127.0.0.1, the
+# same source as the node's elections service, so the two share one budget. The default pace
+# leaves two thirds of it to the elections service.
+DEFAULT_RATE = 20.0
+# The reason the node gives for a rate-limit refusal, at HTTP 429 and at HTTP 200 alike.
+RATE_LIMITED = "RATE_LIMITED"
+# After a refusal every worker waits, not only the one that was refused: the budget is shared.
+BACKOFF_FIRST, BACKOFF_CAP = 1.0, 15.0
+# Refusals one call sits out before it gives up on its block. The waits add up to 45 s and the
+# last two are each longer than the node's window, so a call fails only when something else
+# keeps the budget used up.
+RATE_LIMIT_TRIES = 7
 
 
 class Rpc:
     """JSON-RPC reads against one or more nodes. A call starts at the caller's preferred node and
-    moves to the next one on every failure."""
+    moves to the next one on every failure.
 
-    def __init__(self, urls: list[str], attempts: int = 4, timeout: float = 30.0, post=http_post, pause: float = 0.5):
+    Calls are paced per node, over all threads: at most `rate` a second. When a node refuses a
+    call for its rate limit (HTTP 429 before the method runs, or a RATE_LIMITED error at HTTP 200
+    from the method's own budget), no call to that node starts until the hold is over, including
+    the calls of threads that were already waiting for their turn. The hold is the node's
+    Retry-After when it sends one (the node of this release sends none), or else a delay that
+    doubles with each refusal in a row (BACKOFF_FIRST up to BACKOFF_CAP). A refusal does not use
+    up one of the call's attempts."""
+
+    def __init__(self, urls: list[str], attempts: int = 4, timeout: float = 30.0, post=http_post, pause: float = 0.5,
+                 rate: float = DEFAULT_RATE, clock=time.monotonic, sleep=time.sleep):
+        if not rate > 0:
+            raise ValueError("rate must be positive")
         self.urls, self.attempts, self.timeout, self.post, self.pause = urls, max(attempts, len(urls)), timeout, post, pause
+        self.interval, self.clock, self.sleep = 1.0 / rate, clock, sleep
+        self.lock = threading.Lock()
+        self.next_at = [0.0] * len(urls)  # pace: earliest start of the next call to each node
+        self.hold_until = [0.0] * len(urls)  # rate limit: no call to the node starts before this
+        self.streak = [0] * len(urls)  # refusals in a row from each node
         self.calls = 0
+        self.rate_limited = 0
+
+    def _turn(self, index: int) -> None:
+        """Wait until a call to the node may start, and take that start. A thread sleeps outside
+        the lock and looks again when it wakes: a hold that began while it slept applies to it,
+        and of several threads that wake together one takes the start and the others wait on."""
+        while True:
+            with self.lock:
+                now = self.clock()
+                start = max(self.next_at[index], self.hold_until[index])
+                if start <= now:
+                    self.next_at[index] = now + self.interval
+                    self.calls += 1
+                    return
+            self.sleep(start - now)
+
+    def _refused(self, index: int, retry_after: float | None) -> None:
+        with self.lock:
+            self.rate_limited += 1
+            self.streak[index] += 1
+            delay = retry_after if retry_after is not None else min(
+                BACKOFF_CAP, BACKOFF_FIRST * 2 ** (self.streak[index] - 1))
+            self.hold_until[index] = max(self.hold_until[index], self.clock() + delay)
+
+    def _answered(self, index: int) -> None:
+        with self.lock:
+            self.streak[index] = 0
+
+    def _read(self, index: int, method: str, params: dict) -> dict:
+        """The node's reply, or RateLimited for either form of its rate-limit refusal."""
+        reply = self.post(self.urls[index], {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                          self.timeout)
+        error = reply.get("error") if isinstance(reply, dict) else None
+        data = error.get("data") if isinstance(error, dict) else None
+        if isinstance(data, dict) and data.get("reason") == RATE_LIMITED:
+            raise RateLimited()
+        return reply
 
     def call(self, method: str, params: dict, prefer: int = 0) -> dict:
         failure = RpcFailed(f"{method}: not tried")
-        for attempt in range(self.attempts):
-            index = (prefer + attempt) % len(self.urls)
-            self.calls += 1
+        attempt = refusals = 0
+        while attempt < self.attempts:
+            index = (prefer + attempt + refusals) % len(self.urls)
+            self._turn(index)
             try:
-                reply = self.post(self.urls[index], {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                                  self.timeout)
+                reply = self._read(index, method, params)
+            except RateLimited as exc:
+                self._refused(index, exc.retry_after)
+                refusals += 1
+                failure = RpcFailed(f"{method}: node {index + 1}: rate limited", RATE_LIMITED)
+                if refusals >= RATE_LIMIT_TRIES:
+                    break
+                continue
+            except (OSError, ValueError) as exc:
+                failure = RpcFailed(f"{method}: node {index + 1}: {type(exc).__name__}")
+            else:
+                self._answered(index)
                 if isinstance(reply, dict) and isinstance(reply.get("result"), dict):
                     return reply["result"]
                 error = reply.get("error") if isinstance(reply, dict) else None
@@ -786,10 +890,9 @@ class Rpc:
                 data = error.get("data") if isinstance(error.get("data"), dict) else {}
                 failure = RpcFailed(f"{method}: node {index + 1}: {error.get('message', 'no result')}",
                                     str(data.get("reason", "")))
-            except (OSError, ValueError) as exc:
-                failure = RpcFailed(f"{method}: node {index + 1}: {type(exc).__name__}")
-            if attempt + 1 < self.attempts:
-                time.sleep(self.pause * (attempt + 1))
+            attempt += 1
+            if attempt < self.attempts:
+                self.sleep(self.pause * attempt)
         raise failure
 
 
@@ -960,7 +1063,7 @@ def collect(rpc: Rpc, store: Path, workchain: int, first: int, last: int, slots:
             "last_seqno": last, "already_held": last - first + 1 - len(todo), "fetched": done,
             "asked_again_and_still_without_slot": unchanged,
             "failed": len(failed), "failures": [f"{seqno}: {why}" for seqno, why in sorted(failed)[:10]],
-            "rpc_calls": rpc.calls}
+            "rpc_calls": rpc.calls, "rate_limited": rpc.rate_limited}
 
 
 def _utc(stamp: int) -> str:
@@ -1301,6 +1404,16 @@ def positive(text: str) -> int:
     return value
 
 
+def positive_rate(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="report", required=True)
@@ -1344,6 +1457,9 @@ def main(argv: list[str] | None = None) -> int:
                        help="masterchain: also read each block's signatures for its consensus slot (one more, "
                             "larger, reply per block)")
     fetch.add_argument("--workers", type=positive, default=4, help="reads in flight at once, over all nodes")
+    fetch.add_argument("--rate", type=positive_rate, default=DEFAULT_RATE, metavar="CALLS",
+                       help="most JSON-RPC calls a second to each node, over all workers (default %(default)g). "
+                            "On a validator the node's elections service draws on the same budget: keep it low")
     fetch.add_argument("--json", action="store_true")
     chain_window(fetch)
     made = common("produced", logs=False)
@@ -1365,7 +1481,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.report == "collect":
-            rpc = Rpc(args.rpc)
+            rpc = Rpc(args.rpc, rate=args.rate)
             workchain = MASTERCHAIN if args.chain == "masterchain" else BASECHAIN
             tip = rpc.call("getMasterchainInfo", {})["last"]["seqno"]
             if workchain == BASECHAIN:
@@ -1388,6 +1504,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{result['chain']} {first}..{last}: {result['fetched']} blocks fetched in "
                       f"{result['rpc_calls']} reads, {result['already_held']} already in the store, "
                       f"{result['failed']} failed")
+                if result["rate_limited"]:
+                    print(f"  the node refused {result['rate_limited']} reads for its rate limit; every worker "
+                          "waited after each. Something else uses this node's budget: lower --rate")
                 if result["asked_again_and_still_without_slot"]:
                     print(f"  {result['asked_again_and_still_without_slot']} blocks held without a slot were asked "
                           "for again: their signatures are still not served")

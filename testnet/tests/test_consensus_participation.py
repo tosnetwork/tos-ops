@@ -14,6 +14,7 @@ leader windows, and neither was produced by this tool. The synthetic logs below
 cover the counting rules, with the session order taken from the tool.
 """
 
+import argparse
 import importlib.util
 import json
 import sys
@@ -492,7 +493,41 @@ class FakeNodes:
 
 
 def fake_rpc(nodes, urls=(NODE_A,)):
-    return cp.Rpc(list(urls), post=nodes, pause=0)
+    return cp.Rpc(list(urls), post=nodes, pause=0, sleep=lambda _seconds: None)
+
+
+class Clock:
+    """A clock that only moves when the code under test sleeps."""
+
+    def __init__(self):
+        self.now, self.slept = 1000.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(round(seconds, 6))
+        self.now += seconds
+
+
+class Refusing:
+    """Refuses the first reads with HTTP 429, as the node does past its per-source budget, then
+    serves the recorded replies. `starts` holds the clock time of every read."""
+
+    def __init__(self, clock, refusals, retry_after=None, urls=(NODE_A,)):
+        self.clock, self.left, self.retry_after, self.urls = clock, refusals, retry_after, set(urls)
+        self.nodes, self.starts = FakeNodes(), []
+
+    def __call__(self, url, payload, timeout):
+        self.starts.append((url, self.clock()))
+        if url in self.urls and self.left:
+            self.left -= 1
+            raise cp.RateLimited(self.retry_after)
+        return self.nodes(url, payload, timeout)
+
+
+def paced_rpc(post, clock, urls=(NODE_A,), rate=10.0):
+    return cp.Rpc(list(urls), post=post, pause=0, rate=rate, clock=clock, sleep=clock.sleep)
 
 
 def reply(key):
@@ -800,7 +835,9 @@ def test_collect_command_finds_the_seqno_range_of_a_time_window(tmp_path, capsys
                            "gen_utime": 1796731200 + seqno, "catchain_seqno": 5, "validator_list_hash_short": 9}}
 
     monkeypatch.setattr(cp, "http_post", post)
-    monkeypatch.setattr(cp.Rpc.__init__, "__defaults__", (4, 30.0, post, 0))
+    # No retry pause and no pacing: the node is a function.
+    monkeypatch.setattr(cp.Rpc.__init__, "__defaults__",
+                        (4, 30.0, post, 0, cp.DEFAULT_RATE, cp.time.monotonic, lambda _seconds: None))
     store = tmp_path / "blocks.jsonl"
     status, out, err = run(capsys, "collect", "--rpc", NODE_A, "--store", store,
                            "--since", "2026-12-08 12:00:10", "--until", "2026-12-08 12:00:20")
@@ -1343,3 +1380,192 @@ def test_produced_text_report_names_what_was_left_out(capsys):
 def test_logged_reports_say_they_are_indicative(rows, capsys):
     status, out, err = run(capsys, "leader-skip", "--config34", CONFIG34, LOG)
     assert status == 0 and out.startswith("indicative only")
+
+
+def test_reads_to_one_node_are_spaced_by_the_rate(tmp_path):
+    clock = Clock()
+    nodes = Refusing(clock, 0)
+    rpc = paced_rpc(nodes, clock, rate=10.0)
+    cp.collect(rpc, tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396843, True, 1)
+    starts = [at for _url, at in nodes.starts]
+    assert len(starts) >= 6
+    assert all(later - earlier >= 0.1 - 1e-9 for earlier, later in zip(starts, starts[1:]))
+    assert rpc.rate_limited == 0
+
+
+def test_threads_share_one_pace():
+    import threading
+    lock, now, starts = threading.Lock(), [0.0], []
+
+    def clock():
+        with lock:
+            return now[0]
+
+    def sleep(seconds):
+        with lock:
+            now[0] += seconds
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        return {"result": {}}
+
+    rpc = cp.Rpc([NODE_A], post=post, pause=0, rate=4.0, clock=clock, sleep=sleep)
+    threads = [threading.Thread(target=rpc.call, args=("getBlockHeader", {})) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    starts.sort()
+    # Whatever the interleaving, no two reads start less than the interval apart.
+    assert len(starts) == 8 and all(later - earlier >= 0.25 - 1e-9 for earlier, later in zip(starts, starts[1:]))
+
+
+def test_a_worker_already_waiting_for_its_turn_obeys_a_hold_that_starts_meanwhile():
+    clock, starts, fired = Clock(), [], []
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        return {"result": {}}
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if not fired:  # while this worker slept for its turn, another worker was refused
+            fired.append(clock())
+            rpc._refused(0, None)
+
+    rpc = cp.Rpc([NODE_A], post=post, pause=0, rate=10.0, clock=clock, sleep=sleep)
+    rpc.call("getBlockHeader", {})
+    rpc.call("getBlockHeader", {})  # sleeps 0.1 s for its turn; the hold begins during that sleep
+    assert round(fired[0] - starts[0], 6) == 0.1
+    assert round(starts[1] - fired[0], 6) == cp.BACKOFF_FIRST
+
+
+def test_a_rate_limit_error_at_http_200_is_a_refusal_too(tmp_path):
+    # The node refuses at HTTP 200 when the method's own budget is used up (the ingress budget,
+    # counted per request, refuses at HTTP 429).
+    clock = Clock()
+    refusal = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32005, "message": "Rate limit exceeded (per-IP)",
+                                                     "data": {"schema_version": 1, "reason": "RATE_LIMITED",
+                                                              "retryable": True}}}
+    nodes, starts, left = FakeNodes(), [], [2]
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        if left[0]:
+            left[0] -= 1
+            return json.loads(json.dumps(refusal))
+        return nodes(url, payload, timeout)
+
+    rpc = paced_rpc(post, clock)
+    result = cp.collect(rpc, tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396842, False, 1)
+    assert (result["fetched"], result["failed"], result["rate_limited"]) == (1, 0, 2)
+    assert [round(later - earlier, 6) for earlier, later in zip(starts, starts[1:3])] == [1.0, 2.0]
+
+
+def test_refusals_of_both_forms_count_as_one_streak():
+    clock = Clock()
+    refusal = {"error": {"code": -32005, "message": "Rate limit exceeded", "data": {"reason": "RATE_LIMITED"}}}
+    starts, forms = [], ["429", "200", "429"]
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        if forms:
+            if forms.pop(0) == "429":
+                raise cp.RateLimited()
+            return json.loads(json.dumps(refusal))
+        return {"result": {}}
+
+    rpc = paced_rpc(post, clock)
+    rpc.call("getBlockHeader", {})
+    assert [round(later - earlier, 6) for earlier, later in zip(starts, starts[1:])] == [1.0, 2.0, 4.0]
+    assert rpc.rate_limited == 3
+
+
+def test_a_refusal_holds_back_every_later_read_and_loses_no_block(tmp_path):
+    clock = Clock()
+    nodes = Refusing(clock, 3)
+    rpc = paced_rpc(nodes, clock)
+    result = cp.collect(rpc, tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396843, False, 1)
+    assert (result["fetched"], result["failed"], result["rate_limited"]) == (2, 0, 3)
+    starts = [at for _url, at in nodes.starts]
+    # 1 s, 2 s and 4 s after the first, second and third refusal in a row; then the normal pace.
+    assert [round(later - earlier, 6) for earlier, later in zip(starts, starts[1:4])] == [1.0, 2.0, 4.0]
+    assert round(starts[5] - starts[4], 6) == 0.1
+
+
+def test_the_back_off_starts_again_after_an_answer():
+    clock = Clock()
+    nodes = Refusing(clock, 1)
+    rpc = paced_rpc(nodes, clock)
+    rpc.call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    nodes.left = 1
+    before = clock.now
+    rpc.call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    assert round(nodes.starts[-1][1] - nodes.starts[-2][1], 6) == 1.0 and clock.now > before
+
+
+def test_the_wait_the_node_announces_is_used():
+    clock = Clock()
+    nodes = Refusing(clock, 1, retry_after=7.0)
+    paced_rpc(nodes, clock).call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    assert round(nodes.starts[1][1] - nodes.starts[0][1], 6) == 7.0
+
+
+def test_a_call_gives_up_after_enough_refusals_and_says_why():
+    clock = Clock()
+    nodes = Refusing(clock, 100)
+    rpc = paced_rpc(nodes, clock)
+    with pytest.raises(cp.RpcFailed) as caught:
+        rpc.call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    assert caught.value.reason == "RATE_LIMITED" and "rate limited" in str(caught.value)
+    assert len(nodes.starts) == cp.RATE_LIMIT_TRIES == rpc.rate_limited
+    # 1 + 2 + 4 + 8 + 15 + 15 s: the last waits are each longer than the node's 10 s window.
+    assert round(nodes.starts[-1][1] - nodes.starts[0][1], 6) == 45.0
+
+
+def test_a_refusal_at_one_node_moves_the_read_to_the_next_and_holds_only_that_node():
+    clock = Clock()
+    nodes = Refusing(clock, 1, urls=(NODE_A,))
+    rpc = paced_rpc(nodes, clock, urls=(NODE_A, NODE_B))
+    rpc.call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    assert [url for url, _at in nodes.starts] == [NODE_A, NODE_B]
+    assert nodes.starts[1][1] == nodes.starts[0][1]  # the other node is not held back
+    rpc.call("getBlockHeader", {"workchain": -1, "seqno": 396842})
+    assert nodes.starts[2][0] == NODE_A and round(nodes.starts[2][1] - nodes.starts[0][1], 6) == 1.0
+
+
+def test_http_429_is_a_rate_limit_and_other_statuses_are_not(monkeypatch):
+    import email.message
+    import urllib.error
+    import urllib.request
+
+    def refuse(status, retry_after=None):
+        headers = email.message.Message()
+        if retry_after is not None:
+            headers["Retry-After"] = retry_after
+
+        def urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, status, "refused", headers, None)
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    refuse(429, "3")
+    with pytest.raises(cp.RateLimited) as caught:
+        cp.http_post(NODE_A, {}, 1.0)
+    assert caught.value.retry_after == 3.0
+    for unusable in ("soon", "0", "-2"):
+        refuse(429, unusable)
+        with pytest.raises(cp.RateLimited) as caught:
+            cp.http_post(NODE_A, {}, 1.0)
+        assert caught.value.retry_after is None
+    refuse(503)
+    with pytest.raises(urllib.error.HTTPError):
+        cp.http_post(NODE_A, {}, 1.0)
+
+
+def test_the_rate_must_be_positive():
+    for bad in ("0", "-1", "nan", "inf", "fast"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cp.positive_rate(bad)
+    assert cp.positive_rate("2.5") == 2.5
+    with pytest.raises(ValueError):
+        cp.Rpc([NODE_A], rate=0)
