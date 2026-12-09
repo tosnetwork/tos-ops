@@ -1140,7 +1140,8 @@ key blocks at each close and each term start and the GC point following them.
 ### Disk: measure in the first 48 h
 
 The validator floor is 160 GiB free (`host_requirements`), on a recommended
-250 GB SSD or NVMe (200 GB at least). It is an estimate for a 20-validator
+250 GB NVMe (200 GB at least; NVMe is required for hosts prepared from
+2026-12-10 on, see README.md "Why NVMe is required"). It is an estimate for a 20-validator
 set at its worst point (`network/profile.json` `retention` and
 `host_requirements`):
 
