@@ -1395,22 +1395,90 @@ def test_reads_to_one_node_are_spaced_by_the_rate(tmp_path):
 
 def test_threads_share_one_pace():
     import threading
-    lock, taken = threading.Lock(), []
-    now = [0.0]
+    lock, now, starts = threading.Lock(), [0.0], []
+
+    def clock():
+        with lock:
+            return now[0]
 
     def sleep(seconds):
         with lock:
-            taken.append(seconds)
+            now[0] += seconds
 
-    rpc = cp.Rpc([NODE_A], post=FakeNodes(), pause=0, rate=4.0, clock=lambda: now[0], sleep=sleep)
-    threads = [threading.Thread(target=rpc.call, args=("getBlockHeader", {"workchain": -1, "seqno": 396842}))
-               for _ in range(5)]
+    def post(url, payload, timeout):
+        starts.append(clock())
+        return {"result": {}}
+
+    rpc = cp.Rpc([NODE_A], post=post, pause=0, rate=4.0, clock=clock, sleep=sleep)
+    threads = [threading.Thread(target=rpc.call, args=("getBlockHeader", {})) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    # The clock never moved: five turns were handed out a quarter of a second apart.
-    assert sorted(taken) == [0.25, 0.5, 0.75, 1.0]
+    starts.sort()
+    # Whatever the interleaving, no two reads start less than the interval apart.
+    assert len(starts) == 8 and all(later - earlier >= 0.25 - 1e-9 for earlier, later in zip(starts, starts[1:]))
+
+
+def test_a_worker_already_waiting_for_its_turn_obeys_a_hold_that_starts_meanwhile():
+    clock, starts, fired = Clock(), [], []
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        return {"result": {}}
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if not fired:  # while this worker slept for its turn, another worker was refused
+            fired.append(clock())
+            rpc._refused(0, None)
+
+    rpc = cp.Rpc([NODE_A], post=post, pause=0, rate=10.0, clock=clock, sleep=sleep)
+    rpc.call("getBlockHeader", {})
+    rpc.call("getBlockHeader", {})  # sleeps 0.1 s for its turn; the hold begins during that sleep
+    assert round(fired[0] - starts[0], 6) == 0.1
+    assert round(starts[1] - fired[0], 6) == cp.BACKOFF_FIRST
+
+
+def test_a_rate_limit_error_at_http_200_is_a_refusal_too(tmp_path):
+    # The node refuses at HTTP 200 when the method's own budget is used up (the ingress budget,
+    # counted per request, refuses at HTTP 429).
+    clock = Clock()
+    refusal = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32005, "message": "Rate limit exceeded (per-IP)",
+                                                     "data": {"schema_version": 1, "reason": "RATE_LIMITED",
+                                                              "retryable": True}}}
+    nodes, starts, left = FakeNodes(), [], [2]
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        if left[0]:
+            left[0] -= 1
+            return json.loads(json.dumps(refusal))
+        return nodes(url, payload, timeout)
+
+    rpc = paced_rpc(post, clock)
+    result = cp.collect(rpc, tmp_path / "s.jsonl", cp.MASTERCHAIN, 396842, 396842, False, 1)
+    assert (result["fetched"], result["failed"], result["rate_limited"]) == (1, 0, 2)
+    assert [round(later - earlier, 6) for earlier, later in zip(starts, starts[1:3])] == [1.0, 2.0]
+
+
+def test_refusals_of_both_forms_count_as_one_streak():
+    clock = Clock()
+    refusal = {"error": {"code": -32005, "message": "Rate limit exceeded", "data": {"reason": "RATE_LIMITED"}}}
+    starts, forms = [], ["429", "200", "429"]
+
+    def post(url, payload, timeout):
+        starts.append(clock())
+        if forms:
+            if forms.pop(0) == "429":
+                raise cp.RateLimited()
+            return json.loads(json.dumps(refusal))
+        return {"result": {}}
+
+    rpc = paced_rpc(post, clock)
+    rpc.call("getBlockHeader", {})
+    assert [round(later - earlier, 6) for earlier, later in zip(starts, starts[1:])] == [1.0, 2.0, 4.0]
+    assert rpc.rate_limited == 3
 
 
 def test_a_refusal_holds_back_every_later_read_and_loses_no_block(tmp_path):

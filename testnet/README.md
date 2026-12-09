@@ -603,14 +603,19 @@ What `collect` reads and what it costs:
   service: they draw on one budget, and a per-source override cannot separate
   them. `--rate` (20) is the most calls a second `collect` makes to each node,
   over all workers, which leaves two thirds of the budget to the elections
-  service. When the node still refuses a read (HTTP 429), every worker waits
-  (the node's `Retry-After`, or 1 s doubling to 15 s) and the run reports how
-  many reads were refused; lower `--rate` if it does. At 20 calls a second and
+  service. When the node still refuses a read (HTTP 429, or a `RATE_LIMITED`
+  error), no worker reads from that node until a hold is over (the node's
+  `Retry-After` if it sends one, otherwise 1 s doubling to 15 s) and the run
+  reports how many reads were refused; lower `--rate` if it does. At 20 calls a second and
   four calls a masterchain block with `--slots`, one hour of chain (about
   7,000 masterchain blocks) takes about 23 minutes. **On a validator, do not run `collect` between 12:00 and 22:00
   UTC**: an elections service that cannot read during the election window can
-  miss its stake. Run it after 22:00 UTC, or from a host that is not a
-  validator, where a higher `--rate` is safe.
+  miss its stake. Run it after 22:00 UTC, or read from a node that is not a
+  validator and has budget to spare; only there is a higher `--rate` safe.
+  What counts is the node that answers and the source address it sees, not the
+  machine `collect` runs on: a read through an SSH forward to a validator's
+  loopback port arrives from 127.0.0.1 and shares the elections service's
+  budget like a local one.
 - Blocks already in the store are not fetched again. `--workers` (4) bounds
   the reads in flight. Give `--rpc` more than once to spread the reads over
   nodes; a failed read is retried on the next node. Exit status 1 means some

@@ -31,7 +31,9 @@ collect (reads a node, writes the store)
     node, over all workers. A node allows one source address a fixed number of
     requests per window, and on a validator the node's elections service reads
     from the same address: when the node refuses a read for its rate limit,
-    every worker waits before the next read, and the refusals are reported.
+    no worker reads from that node until the hold is over, and the refusals are
+    reported. What counts is the address the node sees: a read through an SSH
+    forward to a validator's loopback port is a read from 127.0.0.1 there.
     Exit status 1 means some blocks could not be fetched: run it again.
 
     Where created_by comes from. The node's JSON-RPC has no method that returns
@@ -791,6 +793,8 @@ def http_post(url: str, payload: dict, timeout: float) -> dict:
 # same source as the node's elections service, so the two share one budget. The default pace
 # leaves two thirds of it to the elections service.
 DEFAULT_RATE = 20.0
+# The reason the node gives for a rate-limit refusal, at HTTP 429 and at HTTP 200 alike.
+RATE_LIMITED = "RATE_LIMITED"
 # After a refusal every worker waits, not only the one that was refused: the budget is shared.
 BACKOFF_FIRST, BACKOFF_CAP = 1.0, 15.0
 # Refusals one call sits out before it gives up on its block. The waits add up to 45 s and the
@@ -804,9 +808,12 @@ class Rpc:
     moves to the next one on every failure.
 
     Calls are paced per node, over all threads: at most `rate` a second. When a node refuses a
-    call for its rate limit, every call to that node waits for the announced Retry-After, or else
-    for a delay that doubles with each refusal in a row (BACKOFF_FIRST up to BACKOFF_CAP). A
-    refusal does not use up one of the call's attempts."""
+    call for its rate limit (HTTP 429 before the method runs, or a RATE_LIMITED error at HTTP 200
+    from the method's own budget), no call to that node starts until the hold is over, including
+    the calls of threads that were already waiting for their turn. The hold is the node's
+    Retry-After when it sends one (the node of this release sends none), or else a delay that
+    doubles with each refusal in a row (BACKOFF_FIRST up to BACKOFF_CAP). A refusal does not use
+    up one of the call's attempts."""
 
     def __init__(self, urls: list[str], attempts: int = 4, timeout: float = 30.0, post=http_post, pause: float = 0.5,
                  rate: float = DEFAULT_RATE, clock=time.monotonic, sleep=time.sleep):
@@ -815,20 +822,24 @@ class Rpc:
         self.urls, self.attempts, self.timeout, self.post, self.pause = urls, max(attempts, len(urls)), timeout, post, pause
         self.interval, self.clock, self.sleep = 1.0 / rate, clock, sleep
         self.lock = threading.Lock()
-        self.next_at = [0.0] * len(urls)  # earliest start of the next call to each node
+        self.next_at = [0.0] * len(urls)  # pace: earliest start of the next call to each node
+        self.hold_until = [0.0] * len(urls)  # rate limit: no call to the node starts before this
         self.streak = [0] * len(urls)  # refusals in a row from each node
         self.calls = 0
         self.rate_limited = 0
 
     def _turn(self, index: int) -> None:
-        """Wait for this thread's turn at the node. The turn is taken under the lock and slept
-        for outside it, so the threads queue up one interval apart."""
-        with self.lock:
-            now = self.clock()
-            start = max(now, self.next_at[index])
-            self.next_at[index] = start + self.interval
-            self.calls += 1
-        if start > now:
+        """Wait until a call to the node may start, and take that start. A thread sleeps outside
+        the lock and looks again when it wakes: a hold that began while it slept applies to it,
+        and of several threads that wake together one takes the start and the others wait on."""
+        while True:
+            with self.lock:
+                now = self.clock()
+                start = max(self.next_at[index], self.hold_until[index])
+                if start <= now:
+                    self.next_at[index] = now + self.interval
+                    self.calls += 1
+                    return
             self.sleep(start - now)
 
     def _refused(self, index: int, retry_after: float | None) -> None:
@@ -837,11 +848,21 @@ class Rpc:
             self.streak[index] += 1
             delay = retry_after if retry_after is not None else min(
                 BACKOFF_CAP, BACKOFF_FIRST * 2 ** (self.streak[index] - 1))
-            self.next_at[index] = max(self.next_at[index], self.clock() + delay)
+            self.hold_until[index] = max(self.hold_until[index], self.clock() + delay)
 
     def _answered(self, index: int) -> None:
         with self.lock:
             self.streak[index] = 0
+
+    def _read(self, index: int, method: str, params: dict) -> dict:
+        """The node's reply, or RateLimited for either form of its rate-limit refusal."""
+        reply = self.post(self.urls[index], {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                          self.timeout)
+        error = reply.get("error") if isinstance(reply, dict) else None
+        data = error.get("data") if isinstance(error, dict) else None
+        if isinstance(data, dict) and data.get("reason") == RATE_LIMITED:
+            raise RateLimited()
+        return reply
 
     def call(self, method: str, params: dict, prefer: int = 0) -> dict:
         failure = RpcFailed(f"{method}: not tried")
@@ -850,12 +871,11 @@ class Rpc:
             index = (prefer + attempt + refusals) % len(self.urls)
             self._turn(index)
             try:
-                reply = self.post(self.urls[index], {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                                  self.timeout)
+                reply = self._read(index, method, params)
             except RateLimited as exc:
                 self._refused(index, exc.retry_after)
                 refusals += 1
-                failure = RpcFailed(f"{method}: node {index + 1}: rate limited", "RATE_LIMITED")
+                failure = RpcFailed(f"{method}: node {index + 1}: rate limited", RATE_LIMITED)
                 if refusals >= RATE_LIMIT_TRIES:
                     break
                 continue
