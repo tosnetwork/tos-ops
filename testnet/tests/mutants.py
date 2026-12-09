@@ -172,6 +172,36 @@ M = [
         "if balance < value + transfer_fee + OWNER_MESSAGE_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10:",
         "if False:",
     ),
+    (
+        "S25 top-up to a frozen operator wallet accepted",
+        EL,
+        '    if state == "uninitialized":\n        if has_code:',
+        "    if True:\n        if has_code:",
+    ),
+    (
+        "S26 top-up to an undeployed account reported with code accepted",
+        EL,
+        '        if has_code:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is reported uninitialized',
+        '        if False:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is reported uninitialized',
+    ),
+    (
+        "S27 top-up reads the operator wallet's state on one validator",
+        EL,
+        "    state, has_code = operations.both(read)",
+        "    state, has_code = read(operations.nodes[0])",
+    ),
+    (
+        "S28 top-up to an active account that is no wallet accepted",
+        EL,
+        '        if operations.identity(operator) is None:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is active but',
+        '        if False:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is active but',
+    ),
+    (
+        "S29 top-up does not check the operator wallet's state",
+        EL,
+        '        checked["state"] = operator_wallet_state(operations, operator)',
+        '        checked["state"] = "uninitialized"',
+    ),
     # owner-fund to a named destination.
     (
         "OF1 owner-fund destination refusals ignored",

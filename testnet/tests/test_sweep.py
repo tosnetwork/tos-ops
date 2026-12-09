@@ -638,14 +638,21 @@ def top_up_args(world, **changes):
     return argparse.Namespace(**base)
 
 
-def test_a_top_up_after_the_sweep_comes_from_the_pool_owner(world, tmp_path):
+def test_a_top_up_after_the_sweep_comes_from_the_pool_owner(world, tmp_path, capsys):
     swept(world, tmp_path)
     before = world.chain.account(operator_of("node-1"))["balance"]
+    capsys.readouterr()
     assert elections.top_up(top_up_args(world, dry_run=True), world.operations, 2) == {
         "dry_run": True
     }
+    # An active wallet: the one line, and no word about deployment.
+    assert capsys.readouterr().out == (
+        f"dry run: top-up-node-1-1: 2.000000000 TOS from {owner_of('node-1')} to "
+        f"{operator_of('node-1')}; nothing signed\n"
+    )
     assert not world.operations.journal.path("top-up-node-1-1").exists()
     result = elections.top_up(top_up_args(world), world.operations, 2)
+    assert set(result) == {"id", "name", "owner", "operator", "nanotos", "owner_tx", "operator_tx"}
     record = world.operations.journal.record("top-up-node-1-1")
     assert record["kind"] == "owner-fund" and record["wallet"] == owner_of("node-1")
     assert record["bounce"] is False and record["state"] == "settled"
@@ -680,11 +687,21 @@ def test_a_top_up_is_refused_before_signing(world, change, message):
     assert world.signed == []
 
 
-def test_a_top_up_needs_an_active_operator_wallet(world):
-    world.chain.account(operator_of("node-1"))["state"] = "uninit"
-    with pytest.raises(lib.TestnetError, match="not active"):
-        elections.top_up(top_up_args(world), world.operations, 2)
-    assert world.signed == []
+def test_a_top_up_is_refused_for_a_frozen_operator_wallet(world):
+    # Frozen: the node reports the state and a state hash, no code and no data.
+    world.chain.account(operator_of("node-1")).update(state="frozen", code=None, data=None)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match="is frozen, neither active nor uninitialized"):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert world.signed == [] and world.chain.sent == []
+
+
+def test_a_top_up_is_refused_for_an_active_account_that_is_no_wallet(world):
+    world.chain.account(operator_of("node-1")).update(code=None, data=None)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match="active but holds no wallet code"):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert world.signed == [] and world.chain.sent == []
 
 
 def test_load_is_funded_by_the_owner_never_the_bootstrap_wallet(world, monkeypatch):
@@ -1048,6 +1065,140 @@ def test_no_top_up_while_the_owner_holds_the_role(roles, tmp_path):
         with pytest.raises(lib.TestnetError, match="held by its owner"):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert len(world.signed) == signed
+
+
+def answering(world, nodes, address, **changes):
+    """The given validators answer getAddressInformation of `address` with `changes`."""
+    for index in nodes:
+        node = world.operations.nodes[index]
+
+        def changed(url, method, /, _real=node.rpc, **params):
+            answer = _real(url, method, **params)
+            if method == "getAddressInformation" and params["address"] == address:
+                answer = dict(answer, **changes)
+            return answer
+
+        node.rpc = changed
+
+
+def test_a_top_up_reaches_an_undeployed_wallet_holding_the_role(roles, capsys):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    # The new host's wallet is only an address: nothing was ever sent to it.
+    assert MOVED not in world.chain.accounts
+    assert world.operations.state(MOVED) == "uninitialized"
+    assert world.operations.identity(MOVED) is None
+    note = elections.NOT_DEPLOYED_NOTE
+    capsys.readouterr()
+    assert elections.top_up(top_up_args(world, dry_run=True), world.operations, 2) == {
+        "dry_run": True,
+        "operator_state": "uninitialized",
+        "note": note,
+    }
+    out = capsys.readouterr().out
+    assert f"to {MOVED}; nothing signed" in out and "not deployed yet (uninitialized)" in out
+    assert world.signed == [] and world.chain.sent == []
+    assert not world.operations.journal.path("top-up-node-1-1").exists()
+
+    owner_before = world.chain.account(owner_of("node-1"))["balance"]
+    old = world.chain.account(operator_of("node-1"))["balance"]
+    result = elections.top_up(top_up_args(world), world.operations, 2)
+    record = world.operations.journal.record("top-up-node-1-1")
+    assert record["kind"] == "owner-fund" and record["wallet"] == owner_of("node-1")
+    assert record["destination"] == MOVED and record["value"] == 2 * NANO
+    assert record["bounce"] is False and record["state"] == "settled"
+    assert world.signed == [{"to": MOVED, "amount": "2.000000000", "bounce": False, "mode": 3}]
+    assert result["operator"] == MOVED and result["operator_state"] == "uninitialized"
+    assert result["note"] == note
+    assert result["operator_tx"] == record["evidence"]["destination_tx"]
+    # The credit is a transaction of the undeployed account: compute skipped,
+    # aborted, nothing sent back, the whole value kept. It stays undeployed.
+    (credit,) = world.operations.history(MOVED, None)
+    assert credit["hash"] == result["operator_tx"]
+    assert credit["in_source"] == owner_of("node-1") and credit["credit"] == 2 * NANO
+    assert credit["compute_success"] is False and credit["aborted"] is True
+    assert credit["out"] == [] and credit["end_status"] == "uninit"
+    assert world.chain.account(MOVED)["balance"] == 2 * NANO
+    assert world.operations.state(MOVED) == "uninitialized"
+    assert world.chain.account(operator_of("node-1"))["balance"] == old
+    assert world.chain.account(owner_of("node-1"))["balance"] < owner_before - 2 * NANO
+
+    # The same id reports and never funds twice; --new on it is refused.
+    again = elections.top_up(top_up_args(world, new=False), world.operations, 2)
+    assert again == result and len(world.signed) == 1
+    assert world.chain.account(MOVED)["balance"] == 2 * NANO
+    with pytest.raises(lib.TestnetError, match="exists"):
+        elections.top_up(top_up_args(world), world.operations, 2)
+    # Once the wallet has activated itself, the report is the one of an active wallet.
+    world.chain.wallet(MOVED, 2 * NANO)
+    later = elections.top_up(top_up_args(world, new=False), world.operations, 2)
+    assert later == {k: v for k, v in result.items() if k not in ("operator_state", "note")}
+    assert len(world.signed) == 1
+
+
+def test_a_top_up_adds_to_an_undeployed_wallet_that_already_holds_money(roles):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    world.chain.account(MOVED)["balance"] = NANO // 2
+    result = elections.top_up(top_up_args(world), world.operations, 2)
+    assert result["operator_state"] == "uninitialized"
+    assert world.chain.account(MOVED)["balance"] == NANO // 2 + 2 * NANO
+
+
+@pytest.mark.parametrize("amount", ["4", "3.9"])
+def test_the_owner_keeps_its_reserve_when_the_wallet_is_undeployed(roles, amount):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match="cannot pay"):
+            elections.top_up(
+                top_up_args(world, dry_run=dry_run, amount=amount), world.operations, 2
+            )
+    assert world.signed == [] and world.chain.sent == []
+    assert world.chain.account(MOVED)["balance"] == 0
+
+
+def test_a_frozen_wallet_holding_the_role_is_refused(roles):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    world.chain.account(MOVED).update(state="frozen", balance=NANO)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match=f"{MOVED} is frozen"):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert world.signed == [] and world.chain.sent == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"state": "frozen"}, {"state": "active"}, {"code": "te6cckEBAQEAAgAAAEysuc0="}],
+    ids=["frozen", "active", "code"],
+)
+def test_the_validators_must_agree_on_the_state_of_the_operator_wallet(roles, changes):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    answering(world, [1], MOVED, **changes)
+    for dry_run in (True, False):
+        with pytest.raises(ops.Unknown, match="disagree"):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert world.signed == [] and world.chain.sent == []
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"code": "te6cckEBAQEAAgAAAEysuc0="}, "uninitialized with code or data"),
+        ({"data": "te6cckEBAQEAAgAAAEysuc0="}, "uninitialized with code or data"),
+        ({"state": "nonexist"}, "is nonexist, neither active nor uninitialized"),
+    ],
+)
+def test_an_answer_that_is_not_an_undeployed_account_is_refused(roles, changes, message):
+    world = roles
+    hold_role(world, "node-1", MOVED)
+    answering(world, [0, 1], MOVED, **changes)
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match=message):
+            elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
+    assert world.signed == [] and world.chain.sent == []
 
 
 def test_the_sweep_checks_the_recovery_fee_of_the_wallet_holding_the_role(roles):

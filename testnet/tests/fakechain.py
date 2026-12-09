@@ -648,7 +648,13 @@ class NodeRpc:
             last = txs[-1]["transaction_id"] if txs else {"lt": "0", "hash": ""}
             code, data = account["code"], account["data"]
             return {
-                "state": "active" if account["state"] == "active" else "uninitialized",
+                # A node names three states; an address never used or only funded
+                # is uninitialized.
+                "state": (
+                    account["state"]
+                    if account["state"] in ("active", "frozen")
+                    else "uninitialized"
+                ),
                 "balance": str(account["balance"]),
                 "code": base64.b64encode(lib.serialize_boc(code)).decode() if code else "",
                 "data": base64.b64encode(lib.serialize_boc(data)).decode() if data else "",
