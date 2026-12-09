@@ -182,7 +182,12 @@ def test_one_hand_off_onboards_an_operator_run_host(external):
     result = operator(b)
     assert result["operator_state"] == "active" and result["elections_unit"] == "active"
     assert b["host"].config["pools"]["pool-node-1"] == {"address": b["pool"], "owner": b["owner"]}
-    assert b["host"].config["bindings"]["node-1"] == {"wallet": "op-node-1", "pool": "pool-node-1"}
+    assert b["host"].config["bindings"]["node-1"] == {
+        "wallet": "op-node-1",
+        "pool": "pool-node-1",
+        "enable": True,
+        "status": "idle",
+    }
     assert sum("enable-elections.sh" in c for c in b["host"].commands) == 1
     # The operator's only message: the wallet's own deployment, no value sent.
     assert len(chain.sent) == len(ALL_STEPS) + 1
@@ -486,7 +491,10 @@ def test_elections_must_be_active_at_the_end(external, monkeypatch, already_runn
     b = external
     coordinator_until_hand_off(b)
     host = b["host"]
-    host.elections_on = already_running
+    if already_running:
+        # An earlier onboard completed: the binding enabled, the task running.
+        operator(b)
+        host.commands.clear()
     real = host.run
 
     def run(command, timeout=300):
@@ -855,6 +863,7 @@ def principal_at_the_elector(b):
 def test_a_moved_seat_counts_the_elector_credit_toward_its_stake(external):
     b = external
     principal_at_the_elector(b)
+    b["host"].pool_derived_from = HOST_WALLET
     stake = E["stake_tos"] * NANO
     calls = []
     elector_credit(b, stake, calls)
@@ -889,6 +898,349 @@ def test_moved_and_standby_exclude_each_other(external):
     with pytest.raises(lib.TestnetError, match="exclude each other"):
         operator(b, moved=True, standby=True)
     assert b["host"].commands == []
+
+
+# ---------------------------------------------------------------- a moved seat's pool in tosctl
+
+POOL_ADD = "tosctl config pool add --name pool-node-1"
+# The binding once enable-elections.sh has enabled it.
+BINDING = {"wallet": "op-node-1", "pool": "pool-node-1", "enable": True, "status": "idle"}
+UNIT = "tos-testnet-elections.service"
+
+
+def moved_seat(b):
+    """A seat moved to this host: the pool, its principal back at the Elector, was
+    deployed for the old host's wallet (which its address still derives from) and
+    now names this host's wallet as its validator."""
+    principal_at_the_elector(b)
+    elector_credit(b, E["stake_tos"] * NANO)
+    b["host"].pool_derived_from = HOST_WALLET
+
+
+def left_by_the_earlier_version(b, **binding):
+    """What onboard --moved left before it registered a moved seat by address: the
+    pool with its owner, the node bound, and an election task that cannot open the
+    pool and is restarted by systemd."""
+    moved_seat(b)
+    host = b["host"]
+    host.config["pools"]["pool-node-1"] = {"address": b["pool"], "owner": b["owner"]}
+    host.config["bindings"]["node-1"] = {**BINDING, **binding}
+    host.restarting = True
+    wallet_activated(host)
+    return host
+
+
+def wallet_activated(host):
+    """An earlier run activated the operator wallet; the commands start afresh."""
+    host.tosctl("wallet activate --name op-node-1")
+    host.commands.clear()
+
+
+def configuration_commands(host, since=0):
+    return [
+        c
+        for c in host.commands[since:]
+        if c.startswith(("tosctl config", "systemctl stop")) or "enable-elections.sh" in c
+    ]
+
+
+def test_a_moved_seat_registers_its_pool_by_address_alone(external):
+    b = external
+    moved_seat(b)
+    host = b["host"]
+    result = operator(b, moved=True)
+    # No owner: tosctl would derive another address from it and this host's wallet.
+    assert host.config["pools"]["pool-node-1"] == {"address": b["pool"]}
+    assert host.config["bindings"]["node-1"] == BINDING
+    assert [c for c in host.commands if c.startswith(POOL_ADD)] == [
+        f"{POOL_ADD} --address {b['pool']}"
+    ]
+    assert result["elections_unit"] == "active" and result["owner"] == b["owner"]
+
+
+def test_a_new_seat_still_registers_its_pool_with_the_owner(external):
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    operator(b)
+    assert host.config["pools"]["pool-node-1"] == {"address": b["pool"], "owner": b["owner"]}
+    assert [c for c in host.commands if c.startswith(POOL_ADD)] == [
+        f"{POOL_ADD} --address {b['pool']} --owner {b['owner']}"
+    ]
+
+
+def test_a_moved_seat_rerun_changes_nothing(external):
+    b = external
+    moved_seat(b)
+    host = b["host"]
+    operator(b, moved=True)
+    config, done = json.loads(json.dumps(host.config)), len(host.commands)
+    assert operator(b, moved=True)["elections_unit"] == "active"
+    assert host.config == config
+    assert configuration_commands(host, done) == []
+
+
+def test_a_moved_seat_left_registered_with_its_owner_is_repaired(external):
+    b = external
+    host = left_by_the_earlier_version(b)
+    result = operator(b, moved=True)
+    assert configuration_commands(host) == [
+        "tosctl config bind rm --node node-1",
+        "tosctl config pool rm --name pool-node-1",
+        f"{POOL_ADD} --address {b['pool']}",
+        "tosctl config bind add --node node-1 --wallet op-node-1 --pool pool-node-1",
+        "/opt/tos-testnet/scripts/enable-elections.sh --name node-1",
+    ]
+    assert host.config["pools"] == {"pool-node-1": {"address": b["pool"]}}
+    assert host.config["bindings"] == {"node-1": BINDING}
+    assert result["elections_unit"] == "active"
+    # No wallet or key command: only the configuration and the task changed.
+    assert not any(c.startswith(("tosctl wallet", "tosctl key")) for c in host.commands)
+    done = len(host.commands)
+    operator(b, moved=True)
+    assert configuration_commands(host, done) == []
+
+
+def test_a_task_restarted_during_the_repair_is_started_anew(external, monkeypatch):
+    """systemd restarts the failing task every half minute: started while the binding
+    is away it runs without this node, and must not pass for a working task."""
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def restarted_meanwhile(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith("config pool rm"):
+            host.elections_on, host.restarting = True, False
+        return out
+
+    monkeypatch.setattr(host, "tosctl", restarted_meanwhile)
+    assert operator(b, moved=True)["elections_unit"] == "active"
+    assert sum("enable-elections.sh" in c for c in host.commands) == 1
+    assert not any(c.startswith("systemctl stop") for c in host.commands)
+
+
+@pytest.mark.parametrize("stop_after", ["config pool add", "config bind add"])
+def test_a_repair_interrupted_under_a_restarted_task_ends_with_elections_enabled(
+    external, monkeypatch, stop_after
+):
+    """systemd restarts the task while the binding is away (it then runs without
+    the node), and the repair is interrupted once the pool is registered again. The
+    rerun finds nothing left to repair and the unit active: only the configuration
+    says that the binding was never enabled."""
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def interrupted(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith("config pool rm"):
+            host.elections_on, host.restarting = True, False
+        if arguments.startswith(stop_after):
+            raise KeyboardInterrupt(stop_after)
+        return out
+
+    monkeypatch.setattr(host, "tosctl", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        operator(b, moved=True)
+    monkeypatch.setattr(host, "tosctl", real)
+    assert host.elections_on
+    assert host.config["bindings"].get("node-1", {}).get("enable") is not True
+    result = operator(b, moved=True)
+    assert result["elections_unit"] == "active"
+    assert host.config["bindings"] == {"node-1": BINDING}
+    assert sum("enable-elections.sh" in c for c in host.commands) == 1
+    done = len(host.commands)
+    operator(b, moved=True)
+    assert configuration_commands(host, done) == []
+
+
+def test_a_running_task_with_its_binding_disabled_is_enabled(external):
+    """Any onboard, not only a repair: a unit that runs proves nothing about the node."""
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    operator(b)
+    host.config["bindings"]["node-1"]["enable"] = False
+    done = len(host.commands)
+    operator(b)
+    assert configuration_commands(host, done) == [
+        "/opt/tos-testnet/scripts/enable-elections.sh --name node-1"
+    ]
+    assert host.config["bindings"]["node-1"]["enable"] is True
+
+
+def test_onboarding_fails_while_the_binding_stays_disabled(external, monkeypatch):
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    real = host.run
+
+    def run(command, timeout=300):
+        out = real(command, timeout)
+        if "enable-elections.sh" in command:
+            host.config["bindings"]["node-1"]["enable"] = False
+        return out
+
+    monkeypatch.setattr(host, "run", run)
+    with pytest.raises(lib.TestnetError, match="has elections disabled for node-1"):
+        operator(b)
+
+
+def test_a_binding_tosctl_does_not_remove_is_reported(external, monkeypatch):
+    """The binding reads idle in the file, but tosctl refuses: the election task
+    opened the pool meanwhile."""
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def refuses(arguments, timeout=240):
+        if arguments.startswith("config bind rm"):
+            host.commands.append("tosctl " + arguments)
+            raise lib.TestnetError("Cannot remove binding for node 'node-1': status is 'draining'")
+        return real(arguments, timeout)
+
+    monkeypatch.setattr(host, "tosctl", refuses)
+    config = json.loads(json.dumps(host.config))
+    with pytest.raises(
+        lib.TestnetError, match="tosctl does not remove the binding of node-1.*draining"
+    ):
+        operator(b, moved=True)
+    assert host.config == config
+    assert configuration_commands(host) == ["tosctl config bind rm --node node-1"]
+
+
+@pytest.mark.parametrize("stop_after", ["config bind rm", "config pool rm", "config pool add"])
+def test_an_interrupted_repair_resumes(external, monkeypatch, stop_after):
+    b = external
+    host = left_by_the_earlier_version(b)
+    real = host.tosctl
+
+    def interrupted(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith(stop_after):
+            raise KeyboardInterrupt(stop_after)
+        return out
+
+    monkeypatch.setattr(host, "tosctl", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        operator(b, moved=True)
+    monkeypatch.setattr(host, "tosctl", real)
+    assert operator(b, moved=True)["elections_unit"] == "active"
+    assert host.config["pools"] == {"pool-node-1": {"address": b["pool"]}}
+    assert host.config["bindings"] == {"node-1": BINDING}
+    for command in ("config bind rm", "config pool rm", "config pool add", "config bind add"):
+        assert sum(c.startswith("tosctl " + command) for c in host.commands) == 1, command
+
+
+def refused_unchanged(b, message, **extra):
+    host = b["host"]
+    config = json.loads(json.dumps(host.config))
+    state = (host.elections_on, host.restarting)
+    sent = list(b["chain"].sent)
+    with pytest.raises(lib.TestnetError, match=message):
+        operator(b, **extra)
+    assert host.config == config
+    assert (host.elections_on, host.restarting) == state
+    assert configuration_commands(host) == []
+    assert b["chain"].sent == sent
+
+
+def test_the_repair_is_refused_under_a_running_election_task(external):
+    b = external
+    host = left_by_the_earlier_version(b)
+    host.elections_on, host.restarting = True, False
+    refused_unchanged(b, f"{UNIT} is running", moved=True)
+
+
+def test_the_repair_is_refused_while_the_binding_is_not_idle(external):
+    b = external
+    left_by_the_earlier_version(b, status="participating")
+    refused_unchanged(b, "the binding of node-1 is participating, not idle", moved=True)
+
+
+def test_the_repair_is_refused_for_a_binding_it_did_not_write(external):
+    b = external
+    host = left_by_the_earlier_version(b)
+    host.config["bindings"]["node-1"]["wallet"] = "op-other"
+    refused_unchanged(b, "node node-1 is bound on the host as", moved=True)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"address": HOST_WALLET, "owner": "OWNER"},
+        {"address": "POOL", "owner": HOST_WALLET},
+        {"address": HOST_WALLET},
+        {"owner": "OWNER"},
+    ],
+)
+def test_a_moved_seat_repairs_only_the_entry_the_earlier_version_wrote(external, entry):
+    b = external
+    host = left_by_the_earlier_version(b)
+    named = {"POOL": b["pool"], "OWNER": b["owner"]}
+    host.config["pools"]["pool-node-1"] = {k: named.get(v, v) for k, v in entry.items()}
+    refused_unchanged(b, "pool-node-1 is configured on the host as", moved=True)
+
+
+def test_a_new_seat_registered_by_address_alone_is_refused(external):
+    b = external
+    coordinator_until_hand_off(b)
+    b["host"].config["pools"]["pool-node-1"] = {"address": b["pool"]}
+    wallet_activated(b["host"])
+    refused_unchanged(b, "pool-node-1 is configured on the host as")
+
+
+def test_a_new_seat_registered_with_its_owner_is_never_removed(external):
+    """Without --moved the address and owner entry is the right one: left in place."""
+    b = external
+    coordinator_until_hand_off(b)
+    host = b["host"]
+    host.config["pools"]["pool-node-1"] = {"address": b["pool"], "owner": b["owner"]}
+    operator(b)
+    assert host.config["pools"]["pool-node-1"] == {"address": b["pool"], "owner": b["owner"]}
+    assert not any(c.startswith(("tosctl config pool", "systemctl stop")) for c in host.commands)
+
+
+# With tosctl's derivation check out of the way, the chain read is what ties a moved
+# seat's pool to this host: each mismatch refuses before the configuration changes,
+# also on a host the earlier version left behind.
+
+
+def test_a_moved_pool_of_another_validator_wallet_is_refused(external):
+    b = external
+    host = left_by_the_earlier_version(b)
+    expected, host.operator = host.operator, HOST_WALLET
+    refused_unchanged(
+        b,
+        f"validator role is {expected}, not this host's op-node-1 {HOST_WALLET}.*change-validator",
+        moved=True,
+    )
+
+
+def test_a_moved_pool_with_another_owner_is_refused(external):
+    b = external
+    left_by_the_earlier_version(b)
+    refused_unchanged(
+        b, f"the pool's owner is {b['owner']}, not {HOST_WALLET}", moved=True, owner=HOST_WALLET
+    )
+
+
+def test_a_moved_pool_that_is_not_active_is_refused(external):
+    b = external
+    left_by_the_earlier_version(b)
+    b["chain"].account(b["pool"])["state"] = "uninit"
+    refused_unchanged(b, "the pool is uninitialized on this node", moved=True)
+
+
+def test_a_moved_pool_with_other_code_is_refused(external, tmp_path):
+    b = external
+    left_by_the_earlier_version(b)
+    other = tmp_path / "tos"
+    code = other / operator_tool.SINGLE_NOMINATOR_CODE
+    code.parent.mkdir(parents=True)
+    code.write_text(lib.serialize_boc(lib.Cell(b"\x01", 8, [])).hex())
+    refused_unchanged(b, "not the pinned single-nominator code", moved=True, tos_root=other)
 
 
 class AnswerRpc:

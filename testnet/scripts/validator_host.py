@@ -205,18 +205,38 @@ def check_custody(host, pool: str) -> None:
         )
 
 
-def configure_pool(host, name, pool, owner, step) -> None:
-    """The host's tosctl configuration: each step decided by what is there, never nested."""
+# The election task's unit (enable-elections.sh installs and starts it).
+ELECTIONS_UNIT = "tos-testnet-elections.service"
+
+
+def configure_pool(host, name, pool, owner, step, moved=False) -> None:
+    """The host's tosctl configuration: each step decided by what is there, never nested.
+
+    tosctl, given a pool's address and owner, recomputes the address from the owner
+    and the host's operator wallet and refuses to open the pool when they differ.
+    For a new seat that is a check worth having. The pool of a seat moved to a new
+    host keeps the address derived from the old host's wallet, so the check can
+    never pass there: such a pool is registered by its address alone, which tosctl
+    uses as given. The caller has then compared the pool's code, owner and
+    validator role on chain itself (testnet-operator.py onboard --moved)."""
 
     def config() -> dict:
         return json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
 
-    entry = config().get("pools", {}).get(f"pool-{name}")
+    # What `config pool add` leaves in the entry: no owner key without --owner.
+    registered = (pool, None) if moved else (pool, owner)
+    current = config()
+    entry = current.get("pools", {}).get(f"pool-{name}")
+    if entry is not None and (entry.get("address"), entry.get("owner")) != registered:
+        if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):
+            raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
+        # Exactly what an onboard without the address-only rule wrote for this seat.
+        remove_owner_derived_pool(host, name, current, step)
+        entry = None
     if entry is None:
-        step(f"config pool add pool-{name}")
-        host.tosctl(f"config pool add --name pool-{name} --address {pool} --owner {owner}")
-    elif (entry.get("address"), entry.get("owner")) != (pool, owner):
-        raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
+        step(f"config pool add pool-{name}" + (" (by address: a moved seat)" if moved else ""))
+        by_owner = "" if moved else f" --owner {owner}"
+        host.tosctl(f"config pool add --name pool-{name} --address {pool}{by_owner}")
     binding = config().get("bindings", {}).get(name)
     if binding is None or not binding.get("pool"):
         step(f"config bind add {name}")
@@ -224,3 +244,60 @@ def configure_pool(host, name, pool, owner, step) -> None:
         binding = config().get("bindings", {}).get(name) or {}
     if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
         raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+
+
+def elections_enabled(host, name) -> bool:
+    """Whether tosctl's configuration has elections enabled for the node's binding.
+
+    `config bind add` writes a binding disabled; `config elections enable`
+    (enable-elections.sh) enables it. The election task's unit can be running while
+    the binding is disabled: the task then recovers but never stakes for the node."""
+    config = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
+    return (config.get("bindings", {}).get(name) or {}).get("enable") is True
+
+
+def remove_owner_derived_pool(host, name, current: dict, step) -> None:
+    """Undo a moved seat's registration by address and owner, which its election task
+    cannot open: the binding, then the pool entry (tosctl removes no pool a binding
+    names). Only with the binding idle and the election task not running, two
+    separate conditions: tosctl refuses to delete a binding whose staking lifecycle
+    is not idle, a status it keeps in its configuration from set membership,
+    participation and stake to recover, whether or not the task runs; and a
+    registration is never replaced under a running task. No wallet and no key is
+    touched. The caller registers the pool by address and binds it again; the new
+    binding is disabled until enable-elections.sh enables it and restarts the task,
+    which the caller decides from the configuration, so an interrupted repair is
+    finished by a rerun."""
+    binding = current.get("bindings", {}).get(name)
+    if binding is not None:
+        if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
+            raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+        if binding.get("status", "idle") != "idle":
+            raise lib.TestnetError(
+                f"pool-{name} is registered with its owner, which a moved seat's election task "
+                f"cannot open, but the binding of {name} is {binding.get('status')}, not idle: "
+                "tosctl does not delete a binding in a staking lifecycle (in the set, in an "
+                "election, or with a stake to recover); tell the coordinator (nothing was "
+                "changed)"
+            )
+    unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+    if unit == "active":
+        raise lib.TestnetError(
+            f"pool-{name} is registered with its owner, which a moved seat's election task "
+            f"cannot open, and {ELECTIONS_UNIT} is running: the registration is not replaced "
+            "under a running task. A task that fails on 'calculated pool address does not "
+            f"match' restarts every half minute; rerun, or stop it (systemctl stop "
+            f"{ELECTIONS_UNIT}) and rerun (nothing was changed)"
+        )
+    step(f"pool-{name} was registered with its owner; registering it again by address")
+    if binding is not None:
+        try:
+            host.tosctl(f"config bind rm --node {name}")
+        except lib.TestnetError as exc:
+            raise lib.TestnetError(
+                f"tosctl does not remove the binding of {name}, so pool-{name} stays registered "
+                "with its owner: tosctl deletes only a binding whose staking-lifecycle status "
+                "is idle. Check `tosctl config bind ls` and tell the coordinator (nothing was "
+                f"changed): {exc}"
+            ) from exc
+    host.tosctl(f"config pool rm --name pool-{name}")
