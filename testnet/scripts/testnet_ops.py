@@ -122,8 +122,6 @@ STATES = ("planned", "signed", "broadcast", "settled", "failed")
 # point, as a crash would, so the rehearsal can kill a run at each boundary.
 CRASH_ENV = "TESTNET_OPS_CRASH_AT"
 CRASH_POINTS = ("planned", "signed", "broadcast", "delivered")
-# The stake authorization algorithm a pool order carries (ML-DSA-44).
-MLDSA44_ALGORITHM_ID = 1
 
 
 def burn_expect(block_boc: bytes):
@@ -1180,10 +1178,10 @@ class Operations:
             kind, ceiling = kinds[opcode]
             if kind == "new-stake":
                 # The pool order layout (tosctl nominator::new_stake): the stake the
-                # pool forwards, then the ML-DSA-44 authorization fields the Elector
+                # pool forwards, then the PQ authorization fields the Elector
                 # reads, and nothing after them.
                 stake = read_coins(b)
-                if stake <= 0 or b.bits(16) != MLDSA44_ALGORITHM_ID:
+                if stake <= 0 or b.bits(16) not in lib.PQ_CONSENSUS_LENGTHS:
                     return None
                 b.take_ref()  # public key
                 stake_at = b.bits(32)
