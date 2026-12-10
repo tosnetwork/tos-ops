@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import testnet_lib as lib
+from chainbuild import bits, hashmap, pq_key_root
 from testnet_support import SCRIPTS
 
 spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "testnet-operator.py")
@@ -83,6 +84,124 @@ def test_record_names_the_staking_account_as_the_validator_id(tmp_path, monkeypa
     record = json.loads((tmp_path / "record.json").read_text())
     assert record["validator_id"] == pool and record["adnl_id"] == "05" * 32
     assert lib.check_operator_record(record) == record
+
+
+@pytest.mark.parametrize(
+    ("suite", "committee", "param"), [(1, "current", 34), (6, "next", 36), (5, "next", 36)]
+)
+def test_rotation_record_matches_the_selected_key_to_the_proved_committee(
+    tmp_path, monkeypatch, capsys, suite, committee, param
+):
+    name = lib.PQ_CONSENSUS_NAMES[suite]
+    pool = "ab" * 32
+    adnl = "05" * 32
+    public = b"p" * lib.PQ_CONSENSUS_LENGTHS[suite][0]
+    key = lib.pq_key_id(public, suite).hex()
+    weight = 1000
+    descriptor = (
+        bits(0xB3, 8)
+        + bits(int(pool, 16), 256)
+        + bits(suite, 16)
+        + bits(int(key, 16), 256)
+        + bits(weight, 64)
+        + bits(int(adnl, 16), 256)
+    )
+    members = bits(0x12, 8) + bits(100, 32) + bits(200, 32) + bits(1, 16) + bits(1, 16)
+    vset = lib.cell_from_bits(
+        members + bits(weight, 64) + "1", [hashmap({0: (descriptor, [pq_key_root(public)])}, 16)]
+    )
+    version = lib.cell_from_bits(bits(0xC4, 8) + bits(17, 32) + bits(0, 64))
+    target = {
+        "workchain": -1,
+        "shard": "8000000000000000",
+        "seqno": 55,
+        "root_hash": "cd" * 32,
+        "file_hash": "ef" * 32,
+    }
+    proof = {
+        "status": "verified",
+        "mode": "historical",
+        "target": target,
+        "anchor": dict(target, kind="zerostate", seqno=0),
+        "config_params": [
+            {"index": index, "boc": lib.b64(lib.serialize_boc(cell))}
+            for index, cell in ((8, version), (param, vset))
+        ],
+    }
+    args = record_args(tmp_path, monkeypatch, pool)
+    selected = tmp_path / "successor.seed"
+    calls = []
+    controls = {"wrong_key": False, "bad_evidence": False, "v16": False}
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "verify":
+            result = dict(proof, status="refused" if controls["bad_evidence"] else "verified")
+            if controls["v16"]:
+                v16 = lib.cell_from_bits(bits(0xC4, 8) + bits(16, 32) + bits(0, 64))
+                result["config_params"] = [
+                    {"index": 8, "boc": lib.b64(lib.serialize_boc(v16))},
+                    proof["config_params"][1],
+                ]
+            output = json.dumps(result)
+        else:
+            assert argv == ["tos-pq-consensus-key", "show", str(selected), "--algorithm", name]
+            shown = b"q" * len(public) if controls["wrong_key"] else public
+            output = f"algorithm {name}\nkey_id {lib.pq_key_id(shown, suite).hex()}\npublic {shown.hex()}"
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(operator.lib, "run", run)
+    command = [
+        "rotation-record",
+        "--db",
+        str(args.db),
+        "--seed",
+        str(selected),
+        "--validator-id",
+        pool,
+        "--algorithm",
+        name,
+        "--committee",
+        committee,
+        "--anchor",
+        str(tmp_path / "anchor"),
+        "--request",
+        str(tmp_path / "request"),
+        "--material",
+        str(tmp_path),
+        "--out",
+        str(args.out),
+    ]
+    assert operator.main(command) == 0
+    output = json.loads(args.out.read_text())
+    assert output["committee_param"] == param and output["block"] == target
+    assert output["anchor"] == proof["anchor"]
+    assert output["key_id"] == key and output["algorithm_id"] == suite
+    assert output["validator_id"] == pool and output["adnl_id"] == adnl
+    args.out.unlink()
+    for case, message, expected in (
+        ("wrong_key", "does not match", ["verify", "show"]),
+        ("bad_evidence", "requires a verified historical block proof", ["verify"]),
+        ("v16", "requires v17 or later", ["verify"]),
+    ):
+        controls[case] = True
+        calls.clear()
+        assert operator.main(command) == 1
+        assert message in capsys.readouterr().err
+        assert [argv[1] for argv in calls] == expected
+        assert not args.out.exists()
+        controls[case] = False
+    (args.db / "config.json").write_text(
+        json.dumps({"adnl": [{"id": lib.b64(b"n" * 32), "category": 0}]})
+    )
+    assert operator.main(command) == 1
+    assert "does not match" in capsys.readouterr().err
+    assert not args.out.exists()
+    calls.clear()
+    unknown = [value if value != name else "unknown" for value in command]
+    with pytest.raises(SystemExit, match="2"):
+        operator.main(unknown)
+    assert not calls
 
 
 class Owned:

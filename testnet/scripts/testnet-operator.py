@@ -131,6 +131,11 @@ Subcommands, in ceremony order:
       genesis records and the node is bound to. The output holds public
       values only and is what the operator sends to the coordinator.
 
+  rotation-record --db DIR --seed FILE --validator-id ID --algorithm SUITE
+                  --committee current|next --anchor FILE --request FILE --material DIR
+      Verify a selected v17 consensus key against the proved CP34 or CP36
+      at the coordinator's named block, then print a public rotation record.
+
   configure --db DIR --role validator|fullnode --client-dir DIR
       Phase 2 of the first start, with the node stopped: add a loopback-only
       console (and, on a full node, a lite server) to config.json. The console
@@ -310,6 +315,89 @@ def build_record(db: Path, seed: Path, validator_id: str, operator: str, address
 
 def cmd_record(args: argparse.Namespace) -> None:
     record = build_record(args.db, args.seed, args.validator_id, args.operator, args.address)
+    if args.out:
+        lib.write_new_json(args.out, record)
+    print(json.dumps(record, indent=2))
+
+
+def cmd_rotation_record(args: argparse.Namespace) -> None:
+    production = Path(__file__).resolve().parents[2] / "production"
+    if not (production / "network_check.py").is_file():
+        raise lib.TestnetError("run rotation-record from a complete tos-ops checkout")
+    sys.path.insert(0, str(production))
+    from network_check import decode_set
+
+    algorithm = next(
+        value for value, name in lib.PQ_CONSENSUS_NAMES.items() if name == args.algorithm
+    )
+    param = 34 if args.committee == "current" else 36
+    validator = lib.parse_hex(args.validator_id.removeprefix("-1:"), 32, "validator id").hex()
+    executable = (
+        str(args.proof_verifier.resolve()) if args.proof_verifier else tool("tos-proof-verify")
+    )
+    if args.proof_verifier and not os.access(executable, os.X_OK):
+        raise lib.TestnetError(f"{executable} is not an executable proof verifier")
+    verified = lib.run(
+        [
+            executable,
+            "verify",
+            "--anchor",
+            str(args.anchor),
+            "--request",
+            str(args.request),
+            "--material",
+            str(args.material),
+        ]
+    )
+    try:
+        proof = json.loads(verified.stdout)
+        if proof["status"] != "verified" or proof["mode"] != "historical":
+            raise lib.TestnetError("rotation requires a verified historical block proof")
+        config = {
+            item["index"]: lib.parse_boc(base64.b64decode(item["boc"], validate=True))
+            for item in proof["config_params"]
+            if item["index"] in (8, param)
+        }
+        block, anchor = proof["target"], proof["anchor"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise lib.TestnetError("invalid rotation proof output") from exc
+    if 8 not in config or param not in config:
+        raise lib.TestnetError(f"rotation proof must include ConfigParams 8 and {param}")
+    version, _ = lib.config_version(config[8])
+    if version < 17:
+        raise lib.TestnetError(f"rotation record requires v17 or later, proved v{version}")
+    members = decode_set(config[param])["validators"]
+    found = next((row for row in members if row["id"] == validator), None)
+    if found is None:
+        raise lib.TestnetError(f"validator id is absent from proved ConfigParam {param}")
+
+    try:
+        local_config = json.loads((args.db / "config.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise lib.TestnetError(f"cannot read validator config: {exc}") from exc
+    adnl = lib.validator_adnl_id(local_config).hex()
+    seed = Path(os.path.abspath(args.seed))
+    argv = [tool("tos-pq-consensus-key"), "show", str(seed), "--algorithm", args.algorithm]
+    public_report = lib.run(as_key_owner(seed, argv), cwd="/")
+    key_id, public = lib.parse_consensus_key_report(public_report.stdout, algorithm)
+    if (algorithm, key_id.hex(), public.hex(), adnl) != (
+        found["algorithm"],
+        found["key_id"],
+        found["public_key"],
+        found["adnl"],
+    ):
+        raise lib.TestnetError(f"selected key or ADNL does not match proved ConfigParam {param}")
+    record = {
+        "schema": "tos-validator-rotation-record/1",
+        "anchor": anchor,
+        "block": block,
+        "committee_param": param,
+        "validator_id": validator,
+        "adnl_id": adnl,
+        "algorithm_id": algorithm,
+        "key_id": key_id.hex(),
+        "public_key": public.hex(),
+    }
     if args.out:
         lib.write_new_json(args.out, record)
     print(json.dumps(record, indent=2))
@@ -1170,6 +1258,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--address", required=True, help="<public-ipv4>:<adnl-udp-port>")
     p.add_argument("--out", type=Path)
     p.set_defaults(func=cmd_record)
+
+    p = sub.add_parser("rotation-record")
+    p.add_argument("--db", type=Path, required=True)
+    p.add_argument("--seed", type=Path, required=True)
+    p.add_argument("--validator-id", required=True, help="the staking account (pool) id")
+    p.add_argument("--algorithm", choices=tuple(lib.PQ_CONSENSUS_NAMES.values()), required=True)
+    p.add_argument("--committee", choices=("current", "next"), required=True)
+    p.add_argument("--anchor", type=Path, required=True)
+    p.add_argument("--request", type=Path, required=True)
+    p.add_argument("--material", type=Path, required=True)
+    p.add_argument(
+        "--proof-verifier", type=Path, help="path to the verified tos-proof-verify binary"
+    )
+    p.add_argument("--out", type=Path)
+    p.set_defaults(func=cmd_rotation_record)
 
     p = sub.add_parser("configure")
     p.add_argument("--db", type=Path, required=True)
