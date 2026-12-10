@@ -978,8 +978,9 @@ tos-pq-consensus-key show KEYFILE --algorithm "$SUITE"
 Once the election publishes the next validator set, ask the coordinator for
 the trusted anchor, the historical request pinned to the full masterchain
 block ID, and the raw proof material for ConfigParams 8 and 36. Use the
-`tos-proof-verify` binary from the same verified build. Run this from a
-complete tos-ops checkout as the validator key owner:
+`tos-proof-verify` binary from the same verified build. Confirm the anchor
+and full checkpoint ID with the coordinator, then run this from a complete
+tos-ops checkout as the validator key owner:
 
 ```bash
 python3 testnet/scripts/testnet-operator.py rotation-record \
@@ -995,6 +996,7 @@ with a fresh named proof for ConfigParams 8 and 34. Both commands emit
 public data only. Send the record privately to the coordinator. If either
 proof or identity check fails, resolve the mismatch before submitting the
 record. Keep the current key available until its signing duties end.
+Confirm the running node's loaded key through the rotation procedure.
 Initial enrollment and genesis continue to use the ML-DSA-44 default.
 
 ### External-message pool option migration

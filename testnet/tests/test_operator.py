@@ -121,6 +121,7 @@ def test_rotation_record_matches_the_selected_key_to_the_proved_committee(
     proof = {
         "status": "verified",
         "mode": "historical",
+        "interface": "tos-proof-verify/1",
         "target": target,
         "anchor": dict(target, kind="zerostate", seqno=0),
         "config_params": [
@@ -131,12 +132,22 @@ def test_rotation_record_matches_the_selected_key_to_the_proved_committee(
     args = record_args(tmp_path, monkeypatch, pool)
     selected = tmp_path / "successor.seed"
     calls = []
-    controls = {"wrong_key": False, "bad_evidence": False, "v16": False}
+    controls = {
+        "wrong_key": False,
+        "bad_evidence": False,
+        "missing_interface": False,
+        "foreign_interface": False,
+        "v16": False,
+    }
 
     def run(argv, **kwargs):
         calls.append(argv)
         if argv[1] == "verify":
             result = dict(proof, status="refused" if controls["bad_evidence"] else "verified")
+            if controls["missing_interface"]:
+                del result["interface"]
+            if controls["foreign_interface"]:
+                result["interface"] = "tos-proof-verify/2"
             if controls["v16"]:
                 v16 = lib.cell_from_bits(bits(0xC4, 8) + bits(16, 32) + bits(0, 64))
                 result["config_params"] = [
@@ -182,6 +193,8 @@ def test_rotation_record_matches_the_selected_key_to_the_proved_committee(
     for case, message, expected in (
         ("wrong_key", "does not match", ["verify", "show"]),
         ("bad_evidence", "requires a verified historical block proof", ["verify"]),
+        ("missing_interface", "requires proof interface tos-proof-verify/1", ["verify"]),
+        ("foreign_interface", "requires proof interface tos-proof-verify/1", ["verify"]),
         ("v16", "requires v17 or later", ["verify"]),
     ):
         controls[case] = True

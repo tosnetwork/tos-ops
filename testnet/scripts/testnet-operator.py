@@ -353,6 +353,8 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         proof = json.loads(verified.stdout)
         if proof["status"] != "verified" or proof["mode"] != "historical":
             raise lib.TestnetError("rotation requires a verified historical block proof")
+        if proof.get("interface") != "tos-proof-verify/1":
+            raise lib.TestnetError("rotation requires proof interface tos-proof-verify/1")
         config = {
             item["index"]: lib.parse_boc(base64.b64decode(item["boc"], validate=True))
             for item in proof["config_params"]
