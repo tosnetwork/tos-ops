@@ -243,6 +243,40 @@ def decode_internal(cell: lib.Cell) -> dict:
     }
 
 
+def check_consensus_bytes(cell: lib.Cell, length: int) -> None:
+    root = lib.Slice(cell)
+    if root.bits(32) != length or root.remaining():
+        raise lib.TestnetError("consensus byte count differs from the suite")
+    chunk = lib.Slice(root.take_ref())
+    if not root.end():
+        raise lib.TestnetError("extra consensus byte-chain references")
+    while length:
+        size = min(127, length)
+        if chunk.remaining() != size * 8:
+            raise lib.TestnetError("invalid consensus byte-chain chunk")
+        chunk.bits(size * 8)
+        length -= size
+        following = chunk.take_ref() if length else None
+        if not chunk.end():
+            raise lib.TestnetError("trailing data in the consensus byte chain")
+        if following is not None:
+            chunk = lib.Slice(following)
+
+
+def outgoing_message(tx: dict, message_hash: str) -> lib.Cell:
+    root = lib.parse_boc(base64.b64decode(tx["data"], validate=True))
+    messages = lib.Slice(root.refs[0])
+    if messages.bits(1):
+        messages.take_ref()
+    if messages.bits(1):
+        entries = lib.hashmap_items(messages.take_ref(), 15)
+        for entry in entries.values():
+            cell = entry.take_ref()
+            if cell.hash().hex() == message_hash:
+                return cell
+    raise lib.TestnetError("verified outgoing message is missing from the transaction BOC")
+
+
 def decode_signed_header(root: lib.Cell) -> dict:
     """The wallet v3 signed header of an external message (global id, subwallet,
     valid_until, seqno), whatever follows it. A wallet v3 accepts up to four
@@ -1142,14 +1176,7 @@ class Operations:
             return None
         # Decode the outgoing message, not the external's template or JSON summary.
         try:
-            root = lib.parse_boc(base64.b64decode(tx["data"], validate=True))
-            messages = lib.Slice(root.refs[0])
-            if messages.bits(1):
-                messages.take_ref()
-            if not messages.bits(1):
-                return None
-            entries = lib.hashmap_items(messages.take_ref(), 15)
-            outgoing = next(iter(entries.values())).take_ref()
+            outgoing = outgoing_message(tx, message["hash"])
             m = lib.Slice(outgoing)
             m.bits(4)
             read_address(m)
@@ -1181,12 +1208,18 @@ class Operations:
                 # pool forwards, then the PQ authorization fields the Elector
                 # reads, and nothing after them.
                 stake = read_coins(b)
-                if stake <= 0 or b.bits(16) not in lib.PQ_CONSENSUS_LENGTHS:
+                authorization_start = b.pos
+                algorithm = b.bits(16)
+                if stake <= 0 or algorithm not in lib.PQ_CONSENSUS_LENGTHS:
                     return None
-                b.take_ref()  # public key
+                public_key = b.take_ref()
                 stake_at = b.bits(32)
                 b.bits(32 + 256)  # max factor, ADNL address
-                b.take_ref()  # signature
+                signature = b.take_ref()
+                if algorithm != lib.PQ_ALGORITHM_MLDSA44:
+                    public_size, signature_size = lib.PQ_CONSENSUS_LENGTHS[algorithm]
+                    check_consensus_bytes(public_key, public_size)
+                    check_consensus_bytes(signature, signature_size)
                 if not b.end():
                     return None
             else:
@@ -1246,12 +1279,97 @@ class Operations:
             or not active - start_before <= tx["utime"] < active - end_before
         ):
             return None
-        return dict(
-            explanation,
+        explanation.update(
             election_id=active,
             stake_nanotos=stake,
             election_params=list(expected),
         )
+        if algorithm != lib.PQ_ALGORITHM_MLDSA44:
+            # The Elector checks the suite, signature and admission at execution.
+            # Bind its positive reply to the exact authorization forwarded by the pool.
+            authorization = span_cell(body, authorization_start, body.bits, 0, len(body.refs))
+            evidence = self.confirm_election_order(message, query_id, authorization)
+            if evidence is None:
+                return None
+            explanation["elector_receipt"] = evidence
+        return explanation
+
+    def confirm_election_order(
+        self, order: dict, query_id: int, authorization: lib.Cell
+    ) -> dict | None:
+        if not query_id:
+            return None
+        pool = order["destination"]
+        accepted = self.find_delivery(pool, order["hash"], order["created_lt"])
+        if accepted is None or accepted["in_bounced"] or not took_effect(accepted):
+            return None
+
+        def internal_outputs(tx, source):
+            return [
+                row
+                for row in tx["out"]
+                if row["kind"] == "internal" and row["source"] == source and not row["bounced"]
+            ]
+
+        bits = lib.Slice(authorization)
+        width = bits.remaining()
+        forwarded = lib.cell_from_bits(
+            f"{0x4E73744B:032b}{query_id:064b}{bits.bits(width):0{width}b}", authorization.refs
+        )
+        request = [
+            row
+            for row in internal_outputs(accepted, pool)
+            if decode_internal(outgoing_message(accepted, row["hash"]))["body_hash"]
+            == forwarded.hash().hex()
+        ]
+        if len(request) != 1:
+            return None
+        message = request[0]
+        elector = message["destination"]
+        if not elector or not elector.startswith("-1:"):
+            return None
+        receipt = self.find_delivery(elector, message["hash"], message["created_lt"])
+        if receipt is None or receipt["in_bounced"] or not took_effect(receipt):
+            return None
+
+        block = receipt["block"]
+
+        def electorate(node):
+            answer = node.call(
+                "getConfigParam", param=1, block_id=block, include_decoded=True, with_proof=False
+            )
+            try:
+                returned = answer["block_id"]
+                identity = ("workchain", "shard", "seqno", "root_hash", "file_hash")
+                if any(str(returned[k]) != str(block[k]) for k in identity):
+                    raise Unknown("Elector address proof refers to another block")
+                cell = lib.Slice(
+                    lib.parse_boc(base64.b64decode(answer["config"]["bytes"], validate=True))
+                )
+                address = "-1:" + cell.bytes(32).hex()
+                if not cell.end():
+                    raise Unknown("invalid Elector address in ConfigParam 1")
+                return address
+            except (KeyError, TypeError, ValueError) as exc:
+                raise Unknown("missing Elector address evidence") from exc
+
+        if self.both(electorate) != elector:
+            return None
+        confirmation = lib.cell_from_bits(f"{0xF374484C:032b}{query_id:064b}{0:032b}")
+        reply = [
+            row
+            for row in internal_outputs(receipt, elector)
+            if row["destination"] == pool
+            and decode_internal(outgoing_message(receipt, row["hash"]))["body_hash"]
+            == confirmation.hash().hex()
+        ]
+        if len(reply) != 1:
+            return None
+        return {
+            "pool_transaction": accepted["hash"],
+            "elector_transaction": receipt["hash"],
+            "confirmation": reply[0]["hash"],
+        }
 
     def bootstrap_identity(self, wallet: str) -> list | None:
         genesis = json.loads((self.ceremony / "genesis.json").read_text())
