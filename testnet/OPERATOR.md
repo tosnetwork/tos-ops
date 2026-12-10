@@ -928,14 +928,21 @@ account does not change. Use the exact tos checkout's
 `tos-pq-consensus-key` usage, with an independently reviewed command plan; never
 rerun `activate` over a multi-key node.
 
-For a network that has committed v17 and admitted ML-DSA-87 in ConfigParam
-49, generate the successor key at a separate path with
-`tos-pq-consensus-key generate KEYFILE --algorithm mldsa87`. Run the tool as
-the account that owns the validator database. Confirm its public identity
-with `tos-pq-consensus-key show KEYFILE --algorithm mldsa87` and compare the
-reported key ID with the one in the next validator set. Keep the current
-key available until its signing duties end. The genesis manifest and initial
-ML-DSA-44 enrollment commands continue to use the default algorithm.
+For a network that has committed v17, check ConfigParam 49 before
+preparing a successor key. Mask bit `0x02` admits ML-DSA-87. Mask bit
+`0x04` admits ML-DSA-65 on a build that supports it. Generate and show
+the key at a separate path as the account that owns the validator database.
+Set `SUITE` to the admitted algorithm, `mldsa65` or `mldsa87`:
+
+```bash
+tos-pq-consensus-key generate KEYFILE --algorithm "$SUITE"
+tos-pq-consensus-key show KEYFILE --algorithm "$SUITE"
+```
+
+Compare the reported key ID with the one in the next validator set. Keep
+the current key available until its signing duties end. The genesis manifest
+and initial ML-DSA-44 enrollment commands continue to use the default
+algorithm.
 
 ### External-message pool option migration
 

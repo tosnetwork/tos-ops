@@ -720,7 +720,7 @@ def verify_certificate(cert: Any, vset: dict[str, Any], seqno: int, verify_fn: V
         if len(member["pk"]) != lengths[0] or len(sig) != lengths[1]:
             raise Reject(f"signature length {len(sig)}")
         if not verify_fn(member["pk"], payload, sig):
-            suite = "ML-DSA-44" if algorithm == lib.PQ_ALGORITHM_MLDSA44 else "ML-DSA-87"
+            suite = "ML-DSA-" + lib.PQ_CONSENSUS_NAMES[algorithm].removeprefix("mldsa")
             raise Reject(
                 f"{suite} signature of validator index {member['index']} does not verify"
             )
@@ -737,7 +737,7 @@ def verify_certificate(cert: Any, vset: dict[str, Any], seqno: int, verify_fn: V
 def consensus_verifier() -> VerifyFn:
     """Resolve verified public-key lengths to the consensus signature backends."""
     try:
-        from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_87  # type: ignore[import-not-found]
+        from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87  # type: ignore[import-not-found]
     except ImportError as exc:
         raise HandoverError(
             "verify needs the ML-DSA consensus verifiers from the dilithium-py package "
@@ -749,6 +749,7 @@ def consensus_verifier() -> VerifyFn:
         for algorithm, backend in (
             (lib.PQ_ALGORITHM_MLDSA44, ML_DSA_44),
             (lib.PQ_ALGORITHM_MLDSA87, ML_DSA_87),
+            (lib.PQ_ALGORITHM_MLDSA65, ML_DSA_65),
         )
     }
 

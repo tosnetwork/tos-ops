@@ -180,8 +180,8 @@ def test_key_id_is_derived_not_trusted():
 
 
 def test_production_decoder_accepts_mixed_validator_suites():
-    leaves = []
-    for index, (algorithm, length) in enumerate(((1, 1312), (5, 2592))):
+    leaves = {}
+    for index, (algorithm, length) in enumerate(((1, 1312), (5, 2592), (6, 1952))):
         key = bytes([algorithm]) * length
         key_id = hashlib.sha256(wire.PQ_KEY_DOMAIN + algorithm.to_bytes(2, "little") + key).digest()
         chain = None
@@ -192,14 +192,12 @@ def test_production_decoder_accepts_mixed_validator_suites():
         fields = f"{0xB3:08b}{index + 1:0256b}{algorithm:016b}"
         fields += "".join(f"{byte:08b}" for byte in key_id)
         fields += f"{10:064b}{index + 3:0256b}"
-        leaves.append(wire.cell_from_bits("00" + fields, [stored]))
-    prefix = f"{0x12:08b}{100:032b}{200:032b}{2:016b}{2:016b}{20:064b}1"
-    # Indices 0 and 1 share fifteen zero bits and fork at the last bit.
-    entries = wire.cell_from_bits("10" + f"{15:05b}" + "0" * 15, leaves)
-    cell = wire.cell_from_bits(prefix, [entries])
+        leaves[index] = wire.cell_from_bits(fields, [stored])
+    prefix = f"{0x12:08b}{100:032b}{200:032b}{3:016b}{3:016b}{30:064b}1"
+    cell = wire.cell_from_bits(prefix, [dictionary(leaves, 16)])
     parsed = n.decode_set(cell)
-    assert [row["algorithm"] for row in parsed["validators"]] == [1, 5]
-    assert [len(bytes.fromhex(row["public_key"])) for row in parsed["validators"]] == [1312, 2592]
+    assert [row["algorithm"] for row in parsed["validators"]] == [1, 5, 6]
+    assert [len(bytes.fromhex(row["public_key"])) for row in parsed["validators"]] == [1312, 2592, 1952]
 
 
 def test_snapshot_parser_refuses_truncation():
@@ -306,7 +304,7 @@ def dictionary(entries, size):
         prefix = 0
         while prefix < bits and len({k[prefix] for k in keys}) == 1:
             prefix += 1
-        label = "10" + format(prefix, f"0{bits.bit_length()}b") + keys[0][:prefix]
+        label = "00" if bits == 0 else "10" + format(prefix, f"0{bits.bit_length()}b") + keys[0][:prefix]
         if prefix == bits:
             value = next(iter(items.values()))
             payload = "".join(f"{byte:08b}" for byte in value.data)[: value.bits]
