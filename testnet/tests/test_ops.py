@@ -1812,7 +1812,7 @@ STAKE_ORDER = NANO + NANO // 5
 
 def stake_order(election, *, algorithm=1, suffix="", refs=None):
     """A pool NEW_STAKE order in tosctl's nominator::new_stake layout: op, query id, stake,
-    ML-DSA-44 algorithm, public key ref, election id, max factor, ADNL, signature ref."""
+    consensus algorithm, public key ref, election id, max factor, ADNL, signature ref."""
     key, signature = lib.cell_from_bits("1" * 8), lib.cell_from_bits("0" * 8)
     return lib.cell_from_bits(
         format(0x4E73744B, "032b")
@@ -1836,9 +1836,127 @@ def send_election_message(chain, body, destination=DEST, value=STAKE_ORDER):
     chain.settle_all()
 
 
+def test_nonlegacy_election_order_without_elector_receipt_remains_unexplained(election_world):
+    chain, operations, _, _, _ = election_world
+    send_election_message(chain, stake_order(chain.now + 3600, algorithm=5))
+    report = operations.reconcile([BOOT])
+    assert len(report["unexplained"]) == 1
+    assert report["explained"] == []
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "rejected", "other_authorization"])
+def test_successor_stake_requires_matching_elector_confirmation(
+    election_world, monkeypatch, outcome
+):
+    chain, operations, _, _, _ = election_world
+    backend = pytest.importorskip("dilithium_py.ml_dsa").ML_DSA_87
+    election = chain.now + 3600
+    elector = "-1:" + "33" * 32
+    public, secret = backend.key_derive(bytes([5]) * 32)
+    preimage = (
+        bytes.fromhex("654c5074")
+        + election.to_bytes(4, "big")
+        + (1 << 16).to_bytes(4, "big")
+        + bytes.fromhex(DEST.split(":")[1])
+        + bytes([255]) * 32
+        + (2).to_bytes(4, "big")
+    )
+    signature = backend.sign(secret, preimage, ctx=b"TOS-VALIDATOR-ELECTION-v1")
+
+    def stored(data):
+        child = None
+        chunks = [data[i : i + 127] for i in range(0, len(data), 127)]
+        for chunk in reversed(chunks):
+            child = lib.cell_from_bits(
+                "".join(f"{value:08b}" for value in chunk), [child] if child else []
+            )
+        return lib.cell_from_bits(f"{len(data):032b}", [child])
+
+    query = chain.now
+    stake = 10002 * NANO
+    prefix = f"{0x4E73744B:032b}{query:064b}"
+    auth = f"{5:016b}{election:032b}{1 << 16:032b}" + "1" * 256
+    refs = [stored(public), stored(signature)]
+    order_body = lib.cell_from_bits(prefix + fakechain.coins_bits(stake) + auth, refs)
+    order = fakechain.message_cell(
+        BOOT, DEST, STAKE_ORDER, False, body=order_body, created_lt=10000
+    )
+    different = auth[:-1] + "0" if outcome == "other_authorization" else auth
+    forwarded = fakechain.message_cell(
+        DEST,
+        elector,
+        stake,
+        True,
+        body=lib.cell_from_bits(prefix + different, refs),
+        created_lt=10002,
+    )
+    opcode = 0xEE6F454C if outcome == "rejected" else 0xF374484C
+    confirmation = fakechain.message_cell(
+        elector,
+        DEST,
+        NANO,
+        True,
+        body=lib.cell_from_bits(f"{opcode:032b}{query:064b}{0:032b}"),
+        created_lt=10004,
+    )
+    block = {
+        "workchain": -1,
+        "shard": str(lib.MASTERCHAIN_SHARD),
+        "seqno": 21,
+        "root_hash": lib.b64(bytes(32)),
+        "file_hash": lib.b64(bytes(32)),
+    }
+
+    def transaction(address, lt, inbound, outbound):
+        cell = fakechain.transaction_cell(
+            address, lt, inbound, [outbound], True, False, None, utime=chain.now
+        )
+        tx = ops.verify_transaction(
+            lib.b64(lib.serialize_boc(cell)), cell.hash().hex(), address, lt
+        )
+        return dict(tx, block=block)
+
+    receipts = {
+        (DEST, order.hash().hex(), 10000): transaction(DEST, 10001, order, forwarded),
+        (elector, forwarded.hash().hex(), 10002): transaction(
+            elector, 10003, forwarded, confirmation
+        ),
+    }
+    monkeypatch.setattr(operations, "find_delivery", lambda *key: receipts.get(key))
+    for node in operations.nodes:
+        original = node.rpc
+
+        def rpc(url, method, /, _original=original, **kw):
+            if method == "getConfigParam" and kw["param"] == 1:
+                assert kw["block_id"] == block
+                value = lib.cell_from_bits(f"{int(elector.split(':')[1], 16):0256b}")
+                return {"block_id": block, "config": {"bytes": lib.b64(lib.serialize_boc(value))}}
+            return _original(url, method, **kw)
+
+        node.rpc = rpc
+
+    root = fakechain.transaction_cell(
+        BOOT,
+        10000,
+        lib.parse_boc(build_external(BOOT, 2, 1, chain.now + 300)),
+        [order],
+        True,
+        False,
+        None,
+        utime=chain.now,
+    )
+    tx = ops.verify_transaction(lib.b64(lib.serialize_boc(root)), root.hash().hex(), BOOT, 10000)
+    explained = operations.election_message(BOOT, tx)
+    if outcome == "accepted":
+        assert explained["elector_receipt"]["confirmation"] == confirmation.hash().hex()
+    else:
+        assert explained is None
+
+
 def test_election_message_explains_history_and_is_visible_in_reconcile(election_world):
-    chain, operations, _, body, calls = election_world
-    send_election_message(chain, body)
+    algorithm = 1
+    chain, operations, _, _, calls = election_world
+    send_election_message(chain, stake_order(chain.now + 3600, algorithm=algorithm))
     chain.now += 18000  # long after: the message's historical window is what matters
     report = operations.reconcile([BOOT])
     assert report["unexplained"] == []

@@ -246,7 +246,9 @@ def decode_set(cell):
             weight, adnl = v.bits(64), v.bytes(32)
             root = lib.Slice(v.take_ref())
             length = root.bits(32)
-            require(length == 1312 and root.remaining() == 0, "invalid PQ public-key length")
+            lengths = lib.PQ_CONSENSUS_LENGTHS.get(algorithm)
+            require(lengths is not None, "unsupported PQ algorithm")
+            require(length == lengths[0] and root.remaining() == 0, "invalid PQ public-key length")
             current, raw = lib.Slice(root.take_ref()), bytearray()
             require(root.end(), "invalid PQ bytes root")
             while len(raw) < length:
@@ -257,8 +259,7 @@ def decode_set(cell):
                 require(current.end(), "trailing PQ key data")
                 if nxt is not None:
                     current = lib.Slice(nxt)
-            require(algorithm == 1, "unsupported PQ algorithm")
-            derived = hashlib.sha256(b"TOS-PQ-CONSENSUS-KEY-v1" + b"\x01\x00" + raw).digest()
+            derived = lib.pq_key_id(bytes(raw), algorithm)
             require(key_id == derived, "validator key id differs from public key")
             public_key = bytes(raw)
         elif kind in (0x53, 0x73):

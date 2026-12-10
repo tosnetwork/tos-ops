@@ -40,7 +40,7 @@ already collected is skipped, and a partial directory is refused.
 tally is offline. It reads a sample's collection.json, written by collect (a
 `check-handover.py collect` collection is refused: its window is centred on the
 boundary, not anchored at the term start), and judges it with check-handover's
-own certificate verification (`verify_certificate`, `agreed_sets`, ML-DSA-44
+own certificate verification (`verify_certificate`, `agreed_sets`, consensus ML-DSA
 through the `dilithium-py` package, tested with 1.1.0). The sample is judged
 only when every node reports the zero state of the global config, the same block
 at the start time (looked up at exactly the sample start), and the same header
@@ -1112,7 +1112,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
                 dirs,
                 args.ledger,
                 genesis,
-                verify_fn or ch.mldsa44_verifier(),
+                verify_fn or ch.consensus_verifier(),
                 default_global_id(args),
             )
             print(json.dumps(results, indent=1))
