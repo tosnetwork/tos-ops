@@ -1836,23 +1836,28 @@ def send_election_message(chain, body, destination=DEST, value=STAKE_ORDER):
     chain.settle_all()
 
 
-def test_nonlegacy_election_order_without_elector_receipt_remains_unexplained(election_world):
+@pytest.mark.parametrize("algorithm", [5, 6])
+def test_nonlegacy_election_order_without_elector_receipt_remains_unexplained(
+    election_world, algorithm
+):
     chain, operations, _, _, _ = election_world
-    send_election_message(chain, stake_order(chain.now + 3600, algorithm=5))
+    send_election_message(chain, stake_order(chain.now + 3600, algorithm=algorithm))
     report = operations.reconcile([BOOT])
     assert len(report["unexplained"]) == 1
     assert report["explained"] == []
 
 
+@pytest.mark.parametrize("algorithm", [5, 6])
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "other_authorization"])
 def test_successor_stake_requires_matching_elector_confirmation(
-    election_world, monkeypatch, outcome
+    election_world, monkeypatch, outcome, algorithm
 ):
     chain, operations, _, _, _ = election_world
-    backend = pytest.importorskip("dilithium_py.ml_dsa").ML_DSA_87
+    backends = pytest.importorskip("dilithium_py.ml_dsa")
+    backend = {5: backends.ML_DSA_87, 6: backends.ML_DSA_65}[algorithm]
     election = chain.now + 3600
     elector = "-1:" + "33" * 32
-    public, secret = backend.key_derive(bytes([5]) * 32)
+    public, secret = backend.key_derive(bytes([algorithm]) * 32)
     preimage = (
         bytes.fromhex("654c5074")
         + election.to_bytes(4, "big")
@@ -1875,7 +1880,7 @@ def test_successor_stake_requires_matching_elector_confirmation(
     query = chain.now
     stake = 10002 * NANO
     prefix = f"{0x4E73744B:032b}{query:064b}"
-    auth = f"{5:016b}{election:032b}{1 << 16:032b}" + "1" * 256
+    auth = f"{algorithm:016b}{election:032b}{1 << 16:032b}" + "1" * 256
     refs = [stored(public), stored(signature)]
     order_body = lib.cell_from_bits(prefix + fakechain.coins_bits(stake) + auth, refs)
     order = fakechain.message_cell(

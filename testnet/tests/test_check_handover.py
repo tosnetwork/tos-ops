@@ -142,13 +142,13 @@ def test_real_mldsa_verifier_passes_both_and_agrees_with_the_verdicts():
 
 @mldsa
 def test_mixed_certificate_uses_each_members_registered_suite():
-    from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_87
+    from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87
 
     cert = result(collection("normal")["blocks"]["node-1"]["230381"]["signatures"])
     payload = ch.build_payload(ch.b64(cert["session_id"]), cert["slot"], ch.b64(cert["candidate"]))
     validators = {}
     cert["signatures"] = []
-    for algorithm, backend in ((1, ML_DSA_44), (5, ML_DSA_87)):
+    for algorithm, backend in ((1, ML_DSA_44), (5, ML_DSA_87), (6, ML_DSA_65)):
         identity = bytes([algorithm]) * 32
         public_key, secret_key = backend.key_derive(identity)
         signature = backend.sign(secret_key, payload, ctx=ch.CONTEXT)
@@ -160,14 +160,12 @@ def test_mixed_certificate_uses_each_members_registered_suite():
             "signature": ch.lib.b64(signature),
         })
 
-    def verify(pk, msg, sig):
-        backend = ML_DSA_44 if len(pk) == 1312 else ML_DSA_87
-        return backend.verify(pk, msg, sig, ctx=ch.CONTEXT)
-
-    vset = {"validators": validators, "total_weight": 2}
-    assert ch.verify_certificate(cert, vset, 230381, verify)["signers"] == [0, 1]
-    assert ch.verify_certificate(cert, vset, 230381, ch.consensus_verifier())["weight"] == 2
-    cert["signatures"][1]["algorithm_id"] = 1
+    vset = {"validators": validators, "total_weight": 3}
+    verify = ch.consensus_verifier()
+    proof = ch.verify_certificate(cert, vset, 230381, verify)
+    assert proof["signers"] == [0, 1, 2]
+    assert proof["weight"] == 3
+    cert["signatures"][2]["algorithm_id"] = 5
     with pytest.raises(ch.Reject, match="algorithm"):
         ch.verify_certificate(cert, vset, 230381, verify)
 
