@@ -28,31 +28,39 @@ whose connections are up keeps working on a path that drops Initial packets,
 and is judged by the blocks it creates, not by this probe.
 
 All probes to a target leave one socket, so they are one UDP flow carrying many
-Initial packets with different connection ids. A real client never does that,
-and a filter on the path can answer the first few and drop the rest. To tell
-that from a path that drops QUIC, a target that fails is probed a second time
-with --fresh-ports packets, each from its own new source port (skipped with
---source-port, which fixes the port). The verdict per target is then:
+Initial packets with different connection ids. To see whether the loss follows
+that one flow, a target that fails is probed a second time, after the first
+pass, with --fresh-ports packets, each from its own new source port (skipped
+with --source-port, which fixes the port). The verdict per target is then:
 
   PASS     at most --max-loss percent lost on the one flow.
-  LIMITED  the one flow lost more, but packets from new source ports were
-           answered: something on the path limits repeated Initial packets on
-           one flow. A node sends only a few per connection, so new
-           connections can start. Report it to the coordinator.
+  LIMITED  the one flow lost more, and the later packets from new source
+           ports were answered. This is an observation, not a cause: it fits a
+           limit on repeated Initial packets on one flow, and it also fits an
+           outage or a limit that ended between the two passes. Report it to
+           the coordinator.
   FAIL     both lost more than --max-loss percent, or the second pass could
            not run: new QUIC connections to this target do not start reliably
            from here.
 
+LIMITED does not show that a validator can reconnect. A node dials every peer
+from its one QUIC port, so its new connections to a peer reuse one flow, as
+the first pass does. Before the node starts on this host, run the probe with
+--source-port 31001 as well, and ask the coordinator to look at the target's
+side (whether the probes arrive).
+
 For a target that is not PASS the output also names the shape of the loss:
 the first N answered and none after, none at all, or scattered.
 
-A node checks its per-address admission limit before it answers: 10 new
-connections at once, then one every 0.2 s. The probe therefore sends at most
-one packet per target every 0.25 s. A node running on this host shares that
-quota, but a healthy node opens few new connections: probing from a host with
-a validator in the active set was measured at no loss. Before concluding that
-a network drops QUIC, compare with a host on another network and ask the
-coordinator to look at the target's side (whether the probes arrive).
+The node revision this testnet runs checks its per-address admission limit
+before it answers: 10 new connections at once, then one every 0.2 s, counted
+per address whatever the source port. Both passes therefore send at most one
+packet per target every 0.25 s. A node running on this host, and other users
+behind the same NAT address, share that quota; a probe from a host with a
+validator in the active set was measured at no loss. A missing reply is not
+proof of path loss either: a node can fail to send a Retry without logging a
+warning. Before concluding that a network drops QUIC, compare with a host on
+another network and ask the coordinator to capture on the target's side.
 
 The validator dials from its own QUIC port (normally 31001). The probe uses an
 ephemeral source port unless --source-port is given; use --source-port 31001
@@ -332,55 +340,87 @@ def run_probes(results: list[Result], port: int, count: int, interval: float, so
     receive_until(time.monotonic() + TAIL_WAIT, final=True)
 
 
-def run_fresh_probes(result: Result, port: int, count: int, interval: float) -> None:
+def wait_readable(socks: list[socket.socket], timeout: float) -> list[socket.socket]:
+    """The sockets with a datagram to read, after waiting at most timeout
+    seconds; with no sockets it just waits."""
+    if not socks:
+        time.sleep(timeout)
+        return []
+    try:
+        return select.select(socks, [], [], timeout)[0]
+    except OSError:
+        time.sleep(timeout)
+        return []
+
+
+def run_fresh_probes(
+    result: Result,
+    port: int,
+    count: int,
+    interval: float,
+    *,
+    avoid_ports: frozenset[int] = frozenset(),
+    clock=time.monotonic,
+    wait=wait_readable,
+) -> None:
     """Send count probes to one target, each from its own new source port, one
     every interval seconds, and record how many were answered. Each probe is
-    then its own UDP flow, as a new connection is."""
+    then its own UDP flow.
+
+    Every socket stays open until the pass ends, so the system cannot hand a
+    port that was already used to a later probe; a port in avoid_ports (the
+    shared socket's) is refused as well. The next probe is not sent before its
+    interval has passed, answered or not: the target charges every probe to
+    this address's admission limit, whatever port it left."""
     result.fresh_sent, result.fresh_replies, result.fresh_error = 0, 0, ""
     waiting: dict[socket.socket, bytes] = {}
+    opened: list[socket.socket] = []
+    used = set(avoid_ports)
 
-    def collect(deadline: float) -> None:
-        while waiting:
-            remaining = deadline - time.monotonic()
+    def collect(deadline: float, *, stop_when_done: bool = False) -> None:
+        while True:
+            if stop_when_done and not waiting:
+                return
+            remaining = deadline - clock()
             if remaining <= 0:
                 return
-            try:
-                readable, _, _ = select.select(list(waiting), [], [], min(remaining, 0.05))
-            except OSError:
-                return
-            for sock in readable:
+            for sock in wait(list(waiting), min(remaining, 0.05)):
                 try:
                     data, _ = sock.recvfrom(4096)
                 except OSError:
                     continue
                 parsed = reply_kind(data)
-                if parsed is None or parsed[0] != waiting[sock]:
+                if parsed is None or parsed[0] != waiting.get(sock):
                     continue
                 result.fresh_replies += 1
                 del waiting[sock]
-                sock.close()
 
     try:
         for number in range(count):
-            round_end = time.monotonic() + interval
+            round_end = clock() + interval
             scid = os.urandom(CID_LEN)
             try:
                 sock = open_socket(0)
             except OSError as e:
                 result.fresh_error = f"socket: {e}"
                 break
+            opened.append(sock)
+            local = sock.getsockname()[1]
+            if local in used:
+                result.fresh_error = f"socket: source port {local} was given out twice"
+                break
+            used.add(local)
             try:
                 sock.sendto(initial_packet(os.urandom(CID_LEN), scid, number), (result.address, port))
             except OSError as e:
-                sock.close()
                 result.fresh_error = f"send: {e}"
                 break
             waiting[sock] = scid
             result.fresh_sent += 1
             collect(round_end)
-        collect(time.monotonic() + TAIL_WAIT)
+        collect(clock() + TAIL_WAIT, stop_when_done=True)
     finally:
-        for sock in waiting:
+        for sock in opened:
             sock.close()
 
 
@@ -438,8 +478,9 @@ def format_detail(result: Result) -> list[str]:
 
 
 LIMITED_NOTE = (
-    "LIMITED: repeated Initial packets on one flow are dropped on the path, new flows are answered. "
-    "New connections can start; tell the coordinator."
+    "LIMITED: the shared-socket pass lost too many, the later pass from new source ports was answered. "
+    "This fits a limit on one flow but does not prove it, and does not show that a node can reconnect "
+    "from its fixed port; tell the coordinator."
 )
 FAIL_NOTE = (
     "FAIL concerns new QUIC connections only. A validator whose connections are already up "
@@ -510,12 +551,19 @@ def main(argv: list[str] | None = None) -> int:
         with sock:
             local_port = sock.getsockname()[1]
             run_probes(results, args.port, args.count, args.interval, sock)
-        # A fixed source port is the point of --source-port, so the second pass
-        # runs only without it.
-        if args.fresh_ports and not args.source_port:
-            for result in results:
-                if not result.error and result.loss_percent > args.max_loss:
-                    run_fresh_probes(result, args.port, args.fresh_ports, args.interval)
+            # A fixed source port is the point of --source-port, so the second
+            # pass runs only without it. The shared socket stays open through
+            # it, which keeps its port away from the new sockets.
+            if args.fresh_ports and not args.source_port:
+                for result in results:
+                    if not result.error and result.loss_percent > args.max_loss:
+                        run_fresh_probes(
+                            result,
+                            args.port,
+                            args.fresh_ports,
+                            args.interval,
+                            avoid_ports=frozenset({local_port}),
+                        )
 
     verdicts = {r.name: r.verdict(args.max_loss) for r in results}
     failed = [r for r in results if verdicts[r.name] == "fail"]

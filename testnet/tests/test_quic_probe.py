@@ -536,6 +536,147 @@ def test_cli_runs_no_second_pass_with_a_fixed_source_port():
     assert proc.stdout.strip().splitlines()[-1] == "FAIL: a"
 
 
+class LogicalClock:
+    """A clock that only moves when something waits on it."""
+
+    def __init__(self, start=100.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+
+class FakeSocket:
+    """A socket whose reply, when it has one, is readable as soon as it has sent."""
+
+    def __init__(self, port, clock, log, answers=True):
+        self.port, self.clock, self.log, self.answers = port, clock, log, answers
+        self.pending = None
+
+    def getsockname(self):
+        return ("0.0.0.0", self.port)
+
+    def sendto(self, data, peer):
+        self.log.append(("send", self.port, self.clock()))
+        if self.answers:
+            self.pending = retry_for(data)
+
+    def recvfrom(self, size):
+        data, self.pending = self.pending, None
+        return data, ("127.0.0.1", 31001)
+
+    def close(self):
+        self.log.append(("close", self.port, self.clock()))
+
+
+def fake_fresh_run(monkeypatch, ports, count, interval, answers=True, avoid=frozenset()):
+    clock, log = LogicalClock(), []
+    sockets = iter(FakeSocket(port, clock, log, answers) for port in ports)
+    monkeypatch.setattr(quic_probe, "open_socket", lambda port: next(sockets))
+
+    def wait(socks, timeout):
+        ready = [sock for sock in socks if sock.pending is not None]
+        if not ready:
+            clock.now += timeout
+        return ready
+
+    result = quic_probe.Result("local", "127.0.0.1")
+    quic_probe.run_fresh_probes(result, 31001, count, interval, avoid_ports=avoid, clock=clock, wait=wait)
+    return result, log
+
+
+def test_fresh_probes_keep_their_interval_when_answered_at_once(monkeypatch):
+    result, log = fake_fresh_run(monkeypatch, range(40000, 40005), 5, 0.25)
+    sends = [round(at, 6) for kind, _, at in log if kind == "send"]
+    assert sends == [100.0, 100.25, 100.5, 100.75, 101.0]
+    assert (result.fresh_sent, result.fresh_replies, result.fresh_error) == (5, 5, "")
+
+
+def test_fresh_probes_end_without_the_tail_wait_once_all_are_answered(monkeypatch):
+    _, log = fake_fresh_run(monkeypatch, range(40000, 40003), 3, 0.25)
+    closes = [at for kind, _, at in log if kind == "close"]
+    assert closes and max(closes) == pytest.approx(100.75)
+
+
+def test_fresh_probes_hold_every_socket_until_the_pass_ends(monkeypatch):
+    _, log = fake_fresh_run(monkeypatch, range(40000, 40004), 4, 0.25)
+    kinds = [kind for kind, _, _ in log]
+    assert kinds == ["send"] * 4 + ["close"] * 4
+    assert sorted(port for kind, port, _ in log if kind == "close") == [40000, 40001, 40002, 40003]
+
+
+def test_fresh_probes_stop_when_a_source_port_is_given_out_twice(monkeypatch):
+    result, log = fake_fresh_run(monkeypatch, [40000, 40001, 40000, 40002], 4, 0.25)
+    assert result.fresh_sent == 2 and "40000 was given out twice" in result.fresh_error
+    assert [kind for kind, _, _ in log].count("close") == 3
+    assert result.verdict(10.0) == "fail"
+
+
+def test_fresh_probes_refuse_the_shared_sockets_port(monkeypatch):
+    result, log = fake_fresh_run(monkeypatch, [40000, 40001], 2, 0.25, avoid=frozenset({40001}))
+    assert result.fresh_sent == 1 and "40001 was given out twice" in result.fresh_error
+    assert [kind for kind, _, _ in log].count("send") == 1
+
+
+def test_unanswered_fresh_probes_wait_out_the_tail(monkeypatch):
+    result, log = fake_fresh_run(monkeypatch, range(40000, 40002), 2, 0.25, answers=False)
+    closes = [at for kind, _, at in log if kind == "close"]
+    assert (result.fresh_sent, result.fresh_replies) == (2, 0)
+    assert min(closes) == pytest.approx(100.5 + quic_probe.TAIL_WAIT)
+
+
+def test_the_fresh_pass_stays_under_the_admission_limit():
+    # The pinned node counts every probe against the address, whatever its port.
+    with Responder(limit=(10, 0.2)) as server:
+        result = quic_probe.Result("local", "127.0.0.1")
+        quic_probe.run_fresh_probes(result, server.port, 20, quic_probe.MIN_INTERVAL)
+        gaps = [b - a for a, b in zip(server.arrivals, server.arrivals[1:])]
+    assert (result.fresh_sent, result.fresh_replies) == (20, 20)
+    assert min(gaps) >= quic_probe.MIN_INTERVAL - 0.02
+
+
+def test_cli_keeps_the_shared_sockets_port_out_of_the_second_pass():
+    with Responder(flow_limit=1) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "3", "--interval", "0.25", "--fresh-ports", "5", "--json", "a=127.0.0.1"
+        )
+        ports = [peer[1] for peer in server.peers]
+    report = json.loads(proc.stdout)
+    assert ports[:3] == [report["source_port"]] * 3
+    assert len(set(ports[3:])) == 5 and report["source_port"] not in ports[3:]
+    assert report["targets"][0]["verdict"] == "limited"
+
+
+def test_main_tells_the_second_pass_which_port_the_shared_socket_holds(monkeypatch, capsys):
+    calls = []
+
+    def record(result, port, count, interval, **kwargs):
+        calls.append((result.name, count, kwargs))
+
+    monkeypatch.setattr(quic_probe, "run_fresh_probes", record)
+    with Responder(drop=lambda n: True) as server:
+        status = quic_probe.main(
+            ["--port", str(server.port), "--count", "2", "--interval", "0.25", "--fresh-ports", "7", "--json", "a=127.0.0.1"]
+        )
+    report = json.loads(capsys.readouterr().out)
+    assert status == 1
+    assert calls == [("a", 7, {"avoid_ports": frozenset({report["source_port"]})})]
+
+
+def test_limited_is_worded_as_an_observation():
+    # An outage that ends between the passes gives the same result as a limit
+    # on one flow, so the text must not name a cause.
+    with Responder(drop=lambda n: n < 4) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "4", "--interval", "0.25", "--fresh-ports", "3", "a=127.0.0.1"
+        )
+    lines = proc.stdout.strip().splitlines()
+    assert proc.returncode == 3 and lines[-1] == "LIMITED: a"
+    note = lines[-2]
+    assert "does not prove" in note and "reconnect" in note
+    assert "  a: none of the 4 probes was answered" in lines
+
+
 def test_cli_refuses_a_bad_fresh_port_count():
     proc = run_cli("--fresh-ports", "101", "127.0.0.1")
     assert proc.returncode == 2 and "--fresh-ports must be 0-100" in proc.stderr

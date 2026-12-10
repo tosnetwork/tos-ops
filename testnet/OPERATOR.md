@@ -387,15 +387,16 @@ production capacity guarantee. See [profile](network/profile.json) and
    creates, and a path that drops Initial packets can still carry its
    established connections.
 
-   All probes to one target leave one socket, which a real client never does,
-   and a filter on the path can answer the first few and drop the rest. So a
-   target that loses too many is probed a second time, each packet from its
-   own new source port (not with `--source-port`), and the last line is one of:
+   All probes to one target leave one socket, so they are one UDP flow with
+   many Initial packets. To see whether the loss follows that one flow, a
+   target that loses too many is probed a second time, afterwards, each packet
+   from its own new source port (not with `--source-port`), and the last line
+   is one of:
 
    | Last line | Meaning | What to do |
    | --- | --- | --- |
    | `PASS` | New connections start. | Nothing. |
-   | `LIMITED: <names>` (exit status 3) | Repeated Initial packets on one flow are dropped; packets from new source ports are answered. New connections can start. | Send the output to the coordinator; do not change networks for this alone. |
+   | `LIMITED: <names>` (exit status 3) | The one flow lost too many; the later packets from new source ports were answered. This fits a limit on repeated Initial packets on one flow, and it also fits an outage that ended between the two passes. It does not show that a node can reconnect: a node dials every peer from its one QUIC port. | Send the output to the coordinator, who can capture on the target's side. Before the node starts on this host, also run the probe with `--source-port 31001`. |
    | `FAIL: <names>` (exit status 1) | Packets from new source ports are lost too, or the second pass did not run. New connections to these targets do not start reliably from here. | Send the output to the coordinator, who checks the target's side (whether your probes arrive), and repeat from a host on another network. |
 
    For a target that is not `PASS` the output also says how the loss is
@@ -405,10 +406,12 @@ production capacity guarantee. See [profile](network/profile.json) and
    choose another one before staking from this host.
 
    A node checks its admission limit for your address before it answers (10
-   new connections at once, then one every 0.2 s), and the probe sends no
-   faster than one packet per target every 0.25 s. A node running on your host
-   shares that quota, but a healthy node opens few new connections: a probe
-   from a host with a validator in the active set was measured at no loss.
+   new connections at once, then one every 0.2 s, whatever the source port),
+   and both passes send no faster than one packet per target every 0.25 s. A
+   node running on your host, and other users behind the same NAT address,
+   share that quota; a probe from a host with a validator in the active set
+   was measured at no loss. A missing reply alone does not prove that the path
+   lost the packet, which is why the coordinator looks at the target's side.
 
 ## 3. Build the pinned binaries and prepare
 
