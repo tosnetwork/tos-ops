@@ -160,7 +160,7 @@ install_needrestart_override() {
 # guessed. Other Perl in the files is not evaluated; the success line says so.
 # Prints one line per problem and exits 1.
 needrestart_policy() {
-  python3 - "$NEEDRESTART_CONF" "$NEEDRESTART_DIR" <<'PY'
+  python3 - "$NEEDRESTART_CONF" "$NEEDRESTART_DIR" <<'NEEDRESTART_POLICY'
 import os
 import re
 import sys
@@ -242,7 +242,7 @@ for pattern, (value, where) in sorted(rules.items()):
 for problem in problems:
     print(problem)
 sys.exit(1 if problems else 0)
-PY
+NEEDRESTART_POLICY
 }
 
 # The step for a running host: no role, no service check, one file.
