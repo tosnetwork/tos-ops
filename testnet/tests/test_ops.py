@@ -1812,7 +1812,7 @@ STAKE_ORDER = NANO + NANO // 5
 
 def stake_order(election, *, algorithm=1, suffix="", refs=None):
     """A pool NEW_STAKE order in tosctl's nominator::new_stake layout: op, query id, stake,
-    ML-DSA-44 algorithm, public key ref, election id, max factor, ADNL, signature ref."""
+    consensus algorithm, public key ref, election id, max factor, ADNL, signature ref."""
     key, signature = lib.cell_from_bits("1" * 8), lib.cell_from_bits("0" * 8)
     return lib.cell_from_bits(
         format(0x4E73744B, "032b")
@@ -1836,9 +1836,10 @@ def send_election_message(chain, body, destination=DEST, value=STAKE_ORDER):
     chain.settle_all()
 
 
-def test_election_message_explains_history_and_is_visible_in_reconcile(election_world):
-    chain, operations, _, body, calls = election_world
-    send_election_message(chain, body)
+@pytest.mark.parametrize("algorithm", [1, 5])
+def test_election_message_explains_history_and_is_visible_in_reconcile(election_world, algorithm):
+    chain, operations, _, _, calls = election_world
+    send_election_message(chain, stake_order(chain.now + 3600, algorithm=algorithm))
     chain.now += 18000  # long after: the message's historical window is what matters
     report = operations.reconcile([BOOT])
     assert report["unexplained"] == []
