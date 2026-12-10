@@ -8,6 +8,16 @@
 #                            [--cache-bytes N --memory-max SIZE [--memory-high SIZE]]   (validator only)
 #                            [--standby [--replace-standby-drop-in OLD_SHA256]]   (validator only)
 #   install-node.sh binaries --role validator|fullnode|rpc|dht --release DIR --rev COMMIT
+#   install-node.sh needrestart [--check]
+#
+# needrestart is the one step for a host whose node is running. It installs
+# /etc/needrestart/conf.d/50-tos-jobs.conf, which keeps Ubuntu's needrestart
+# from restarting tos- services after a package update; prepare and binaries
+# install the same file, so only a host prepared before that needs it. It
+# writes that one file, restarts nothing and takes no --role. --check writes
+# nothing and needs no root: exit status 0 when the file on the host is the
+# shipped file, 1 when it is missing or differs. It checks that file only and
+# names the other needrestart files it does not examine.
 #
 # --standby (activate --role validator): a standby host (network/profile.json
 # elections.standby_note). It also serves a public lite server on 30003/tcp
@@ -110,6 +120,7 @@ DB_ROOT=$PREFIX/var/lib/tos
 LOG_ROOT=$PREFIX/var/log/tos
 UNIT_DIR=$PREFIX/etc/systemd/system
 NEEDRESTART_DIR=$PREFIX/etc/needrestart/conf.d
+NEEDRESTART_CONF=$PREFIX/etc/needrestart/needrestart.conf
 SYSCTL_DIR=$PREFIX/etc/sysctl.d
 UDP_BUFFER_CONF=$SYSCTL_DIR/90-udp-buffer.conf
 # The kernel ceiling on a socket's buffers (net.core.rmem_max and wmem_max).
@@ -123,8 +134,73 @@ die() { echo "install-node: $*" >&2; exit 1; }
 if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
 profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k] for k in sys.argv[2:]]; print(d)' "$PROFILE" "$@"; }
 
+# Keep needrestart from restarting tos- units after a package update (Ubuntu
+# 24.04 restarts services automatically, also from unattended-upgrades): a node
+# restart is announced maintenance. needrestart then lists them as deferred.
+install_needrestart_override() {
+  install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
+  # install would copy INTO a directory (or a link to one) at the file's path,
+  # writing a file somewhere else. Refuse before any write to it.
+  [ ! -d "$NEEDRESTART_DIR/50-tos-jobs.conf" ] \
+    || die "$NEEDRESTART_DIR/50-tos-jobs.conf is a directory or a link to one, not a file; remove it and run this step again"
+  install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+}
+
+# Whether the override file on this host is the shipped one, byte for byte.
+# This is a check of that one file and claims nothing more: needrestart's
+# configuration is Perl, read from needrestart.conf and every conf.d/*.conf,
+# and what another file does to the restart rules is not something a check
+# can tell without running it. Those files are named, not judged.
+needrestart_override_installed() {
+  [ -f "$NEEDRESTART_DIR/50-tos-jobs.conf" ] \
+    && cmp -s "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+}
+
+needrestart_not_examined() {
+  local path others=()
+  for path in "$NEEDRESTART_DIR"/*.conf; do
+    [ -e "$path" ] || continue
+    [ "$path" = "$NEEDRESTART_DIR/50-tos-jobs.conf" ] || others+=("$path")
+  done
+  echo "  this checks the TOS file only; $NEEDRESTART_CONF is not examined"
+  if [ ${#others[@]} -gt 0 ]; then
+    echo "  not examined either, and able to change the rule: ${others[*]}"
+  fi
+}
+
+# The step for a running host: no role, no service check, one file.
+needrestart_step() {
+  local check=""
+  case "${1-}" in
+    "") ;;
+    --check) check=1; shift ;;
+    *) die "unknown option $1 (needrestart takes only --check)" ;;
+  esac
+  [ $# -eq 0 ] || die "unknown option $1 (needrestart takes only --check)"
+  if needrestart_override_installed; then
+    echo "needrestart override: installed ($NEEDRESTART_DIR/50-tos-jobs.conf is the shipped file)"
+    needrestart_not_examined
+    return 0
+  fi
+  if [ -n "$check" ]; then
+    if [ -e "$NEEDRESTART_DIR/50-tos-jobs.conf" ]; then
+      echo "needrestart override: DIFFERS from the shipped file ($NEEDRESTART_DIR/50-tos-jobs.conf)" >&2
+    else
+      echo "needrestart override: MISSING ($NEEDRESTART_DIR/50-tos-jobs.conf); a package update can restart tos- services" >&2
+    fi
+    echo "Install it: sudo $0 needrestart" >&2
+    return 1
+  fi
+  [ "$(id -u)" = 0 ] || die "run as root"
+  install_needrestart_override
+  needrestart_override_installed || die "$NEEDRESTART_DIR/50-tos-jobs.conf is not the shipped file after installing it"
+  echo "needrestart override: installed now ($NEEDRESTART_DIR/50-tos-jobs.conf); nothing was restarted"
+  needrestart_not_examined
+}
+
+[ $# -ge 1 ] || die "usage: install-node.sh prepare|activate|binaries --role ROLE ... | needrestart [--check]"
+if [ "$1" = needrestart ]; then shift; needrestart_step "$@"; exit $?; fi
 [ "$(id -u)" = 0 ] || die "run as root"
-[ $# -ge 1 ] || die "usage: install-node.sh prepare|activate|binaries --role ROLE ..."
 STEP=$1; shift
 ROLE="" PUBLIC_IP="" RELEASE="" REV="" GLOBAL_CONFIG="" SHA256="" GENESIS="" VALIDATOR_ID="" NO_START="" CEREMONY=""
 CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY="" REPLACE_STANDBY=""
@@ -251,14 +327,6 @@ preflight() {
   else
     require_role_binaries
   fi
-}
-
-# Keep needrestart from restarting tos- units after a package update (Ubuntu
-# 24.04 restarts services automatically, also from unattended-upgrades): a node
-# restart is announced maintenance. needrestart then lists them as deferred.
-install_needrestart_override() {
-  install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
-  install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
 # Raise the UDP buffer ceilings to UDP_BUFFER_BYTES, persistently, never

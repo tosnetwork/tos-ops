@@ -888,12 +888,28 @@ does not cover user services (`systemctl --user`): needrestart groups those
 under the user's session and reports them as `NEEDRESTART-SESS`, not by unit
 name.
 
-A host prepared before this file existed installs it once:
+A host prepared before this file existed installs it once, with the node
+running. The step writes that one file and restarts nothing:
 
 ```bash
-printf '%s\n' '$nrconf{override_rc}{qr(^tos-)} = 0;' \
-  | sudo tee /etc/needrestart/conf.d/50-tos-jobs.conf
+sudo /opt/tos-testnet/scripts/install-node.sh needrestart
 ```
+
+To see whether a host has it, without root and without writing anything:
+
+```bash
+/opt/tos-testnet/scripts/install-node.sh needrestart --check
+```
+
+It prints `needrestart override: installed` and exits 0 when the file on the
+host is the shipped file, and `MISSING` or `DIFFERS` with exit status 1
+otherwise. The check covers that one file. needrestart also reads
+`/etc/needrestart/needrestart.conf` and any other file in
+`/etc/needrestart/conf.d`, and a rule there can undo this one; the check
+names those files and does not judge them. If you have added needrestart
+rules of your own, make sure none of them matches a `tos-` service. An operations bundle older than this step does not know it: run it
+from a newer checkout as the coordinator's message says, without replacing
+the installed bundle.
 
 In the daily check, list the TOS system services still running an old library
 (user services do not appear here):

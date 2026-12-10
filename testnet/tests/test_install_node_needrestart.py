@@ -69,15 +69,12 @@ def test_other_services_keep_the_distribution_default(other):
     assert not deferred_pattern().search(other)
 
 
-def test_the_documented_one_off_install_writes_the_same_directive():
+def test_the_documented_one_off_install_is_the_needrestart_step():
     text = OPERATOR_MD.read_text()
     section = text[text.index("### Operating-system updates") : text.index("## 8. Upgrade")]
-    block = section[section.index("```bash\n") + 8 :]
-    block = block[: block.index("```")]
-    printed = re.search(r"printf '%s\\n' '([^']*)'", block)
-    assert printed, block
-    assert [printed[1]] == directives()
-    assert "/etc/needrestart/conf.d/50-tos-jobs.conf" in block
+    assert f"{INSTALL} needrestart\n" in section
+    assert "/opt/tos-testnet/scripts/install-node.sh needrestart --check\n" in section
+    assert "| sudo tee" not in section, "the guide gives the step, not a hand-written file"
     assert "needrestart -r l -b" in section, "the daily check lists pending restarts"
 
 
@@ -198,3 +195,151 @@ def test_the_build_installs_the_override_before_its_first_apt_call(tmp_path):
     installed_conf = prefix / INSTALLED
     assert installed_conf.read_bytes() == CONF.read_bytes()
     assert stat.S_IMODE(installed_conf.stat().st_mode) == 0o644
+
+
+NEEDRESTART = f"{INSTALL} needrestart"
+
+
+def run_needrestart(fake_host, *options):  # noqa: F811
+    """(result or None, host log) of the needrestart step with the options."""
+    before = fake_host.log.read_text()
+    failed = fake_host([" ".join([NEEDRESTART, *options])])
+    return failed, fake_host.log.read_text()[len(before) :]
+
+
+def test_the_needrestart_step_installs_the_override_while_the_node_runs(fake_host):  # noqa: F811
+    (fake_host.state / "tos-testnet-validator").touch()
+    (fake_host.state / "tos-testnet-elections").touch()
+    failed, log = run_needrestart(fake_host)
+    assert failed is None, (failed.args, failed.stderr) if failed else ""
+    installed(fake_host)
+    # One directory and one file; no service was asked about, stopped or started.
+    assert "systemctl" not in log, log
+    assert [line.split()[0] for line in log.splitlines()] == ["install", "install"], log
+    assert (fake_host.state / "tos-testnet-validator").exists()
+
+
+def test_the_needrestart_step_needs_no_role_and_takes_none(fake_host):  # noqa: F811
+    failed, log = run_needrestart(fake_host, "--role", "validator")
+    assert failed is not None and "needrestart takes only --check" in failed.stderr
+    assert log == "" and not (fake_host.prefix / INSTALLED).exists()
+
+
+def test_the_needrestart_step_is_idempotent(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    failed, log = run_needrestart(fake_host)
+    assert failed is None and log == "", "a second run writes nothing"
+
+
+def test_the_check_reports_a_missing_override_and_writes_nothing(fake_host):  # noqa: F811
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    assert "needrestart override: MISSING" in failed.stderr
+    assert log == "" and not (fake_host.prefix / INSTALLED).exists()
+
+
+def test_the_check_passes_once_the_override_is_installed(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is None and log == ""
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "$nrconf{override_rc}{qr(^tos-)} = 0;\n",  # the line the guide used to give, without the header
+        "$nrconf{override_rc}{qr(^tos-)} = 1;\n",
+        "PLACEHOLDER\n$nrconf{override_rc}{qr(^tos-)} = 1;\n",  # the shipped file with a line added
+    ],
+    ids=["empty", "directive-only", "restart", "appended"],
+)
+def test_a_file_that_is_not_the_shipped_one_is_reported_and_replaced(fake_host, content):  # noqa: F811
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    path.write_text(content.replace("PLACEHOLDER\n", CONF.read_text()))
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1 and log == ""
+    assert "needrestart override: DIFFERS from the shipped file" in failed.stderr
+    assert run_needrestart(fake_host)[0] is None
+    installed(fake_host)
+    assert run_needrestart(fake_host, "--check")[0] is None
+
+
+def check_output(fake_host):  # noqa: F811
+    return subprocess.run(
+        ["bash", str(fake_host.prefix.parent / "bundle/scripts/install-node.sh"), "needrestart", "--check"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(fake_host.prefix)},
+    )
+
+
+def test_the_result_claims_the_one_file_and_names_what_it_did_not_examine(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    result = check_output(fake_host)
+    assert result.returncode == 0, result.stderr
+    assert "is the shipped file" in result.stdout
+    assert "this checks the TOS file only" in result.stdout and "needrestart.conf is not examined" in result.stdout
+    assert "not examined either" not in result.stdout
+    for claim in ("in effect", "protected", "cannot"):
+        assert claim not in result.stdout, "the check judges one file, not the policy"
+
+
+def test_another_configuration_file_is_named_not_judged_and_never_run(fake_host, tmp_path):  # noqa: F811
+    # needrestart's files are Perl. Another file can undo the rule; the check
+    # says that the file exists and leaves it at that. It neither reads a
+    # verdict out of it nor runs it.
+    marker = tmp_path / "ran"
+    other = fake_host.prefix / "etc/needrestart/conf.d/99-local.conf"
+    other.parent.mkdir(parents=True)
+    text = f"$nrconf{{override_rc}}{{qr(^tos-)}} = 1;\nsystem('touch', '{marker}');\n"
+    other.write_text(text)
+    assert run_needrestart(fake_host)[0] is None
+    result = check_output(fake_host)
+    assert result.returncode == 0, result.stderr
+    assert f"not examined either, and able to change the rule: {other}" in result.stdout
+    assert other.read_text() == text and not marker.exists()
+
+
+@pytest.mark.parametrize("kind", ["directory", "link-to-directory"])
+def test_a_directory_at_the_file_path_is_refused_before_any_write(fake_host, tmp_path, kind):  # noqa: F811
+    # install copies INTO a directory given as destination: without the refusal
+    # the step would write a file below it, or through a link somewhere else.
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / path.name).write_text("unrelated original\n")
+    if kind == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(elsewhere)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    failed, log = run_needrestart(fake_host)
+    assert failed is not None and "is a directory or a link to one" in failed.stderr
+    # Only the conf.d directory itself was (re)asserted; no file was copied.
+    assert [line.split()[:2] for line in log.splitlines()] == [["install", "-d"]], log
+    assert (elsewhere / path.name).read_text() == "unrelated original\n"
+    assert not (path / path.name).exists() if kind == "directory" else path.is_symlink()
+
+
+def test_the_check_needs_no_root(tmp_path):
+    # The check only reads: it runs for an ordinary user on a real host.
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    (fakebin / "id").write_text("#!/bin/sh\necho 1000\n")
+    (fakebin / "id").chmod(0o755)
+    prefix = tmp_path / "root"
+    conf = prefix / INSTALLED
+    conf.parent.mkdir(parents=True)
+    env = {"PATH": f"{fakebin}:/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(prefix)}
+    script = str(TESTNET / "scripts" / "install-node.sh")
+    missing = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
+    assert missing.returncode == 1 and "MISSING" in missing.stderr
+    refused = subprocess.run(["bash", script, "needrestart"], capture_output=True, text=True, env=env)
+    assert refused.returncode == 1 and "run as root" in refused.stderr and not conf.exists()
+    conf.write_bytes(CONF.read_bytes())
+    present = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
+    assert present.returncode == 0 and "is the shipped file" in present.stdout
