@@ -69,15 +69,12 @@ def test_other_services_keep_the_distribution_default(other):
     assert not deferred_pattern().search(other)
 
 
-def test_the_documented_one_off_install_writes_the_same_directive():
+def test_the_documented_one_off_install_is_the_needrestart_step():
     text = OPERATOR_MD.read_text()
     section = text[text.index("### Operating-system updates") : text.index("## 8. Upgrade")]
-    block = section[section.index("```bash\n") + 8 :]
-    block = block[: block.index("```")]
-    printed = re.search(r"printf '%s\\n' '([^']*)'", block)
-    assert printed, block
-    assert [printed[1]] == directives()
-    assert "/etc/needrestart/conf.d/50-tos-jobs.conf" in block
+    assert f"{INSTALL} needrestart\n" in section
+    assert "/opt/tos-testnet/scripts/install-node.sh needrestart --check\n" in section
+    assert "| sudo tee" not in section, "the guide gives the step, not a hand-written file"
     assert "needrestart -r l -b" in section, "the daily check lists pending restarts"
 
 
@@ -198,3 +195,100 @@ def test_the_build_installs_the_override_before_its_first_apt_call(tmp_path):
     installed_conf = prefix / INSTALLED
     assert installed_conf.read_bytes() == CONF.read_bytes()
     assert stat.S_IMODE(installed_conf.stat().st_mode) == 0o644
+
+
+NEEDRESTART = f"{INSTALL} needrestart"
+
+
+def run_needrestart(fake_host, *options):  # noqa: F811
+    """(result or None, host log) of the needrestart step with the options."""
+    before = fake_host.log.read_text()
+    failed = fake_host([" ".join([NEEDRESTART, *options])])
+    return failed, fake_host.log.read_text()[len(before) :]
+
+
+def test_the_needrestart_step_installs_the_override_while_the_node_runs(fake_host):  # noqa: F811
+    (fake_host.state / "tos-testnet-validator").touch()
+    (fake_host.state / "tos-testnet-elections").touch()
+    failed, log = run_needrestart(fake_host)
+    assert failed is None, (failed.args, failed.stderr) if failed else ""
+    installed(fake_host)
+    # One directory and one file; no service was asked about, stopped or started.
+    assert "systemctl" not in log, log
+    assert [line.split()[0] for line in log.splitlines()] == ["install", "install"], log
+    assert (fake_host.state / "tos-testnet-validator").exists()
+
+
+def test_the_needrestart_step_needs_no_role_and_takes_none(fake_host):  # noqa: F811
+    failed, log = run_needrestart(fake_host, "--role", "validator")
+    assert failed is not None and "needrestart takes only --check" in failed.stderr
+    assert log == "" and not (fake_host.prefix / INSTALLED).exists()
+
+
+def test_the_needrestart_step_is_idempotent(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    failed, log = run_needrestart(fake_host)
+    assert failed is None and log == "", "a second run writes nothing"
+
+
+def test_the_check_reports_a_missing_override_and_writes_nothing(fake_host):  # noqa: F811
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    assert "needrestart override: MISSING" in failed.stderr
+    assert log == "" and not (fake_host.prefix / INSTALLED).exists()
+
+
+def test_the_check_passes_once_the_override_is_installed(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is None and log == ""
+
+
+def test_a_hand_written_file_with_the_directive_counts_and_is_left_alone(fake_host):  # noqa: F811
+    # The one-off line the guide used to give wrote only the directive.
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    path.write_text(directives()[0] + "\n")
+    assert run_needrestart(fake_host, "--check")[0] is None
+    failed, log = run_needrestart(fake_host)
+    assert failed is None and log == ""
+    assert path.read_text() == directives()[0] + "\n"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "# $nrconf{override_rc}{qr(^tos-)} = 0;\n",  # commented out
+        "$nrconf{override_rc}{qr(^tos-)} = 1;\n",  # 1 restarts
+        "$nrconf{override_rc}{qr(^tos-testnet-)} = 0;\n",  # misses transient tos- jobs
+    ],
+)
+def test_a_file_without_the_directive_is_missing_and_gets_replaced(fake_host, content):  # noqa: F811
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    path.write_text(content)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    assert run_needrestart(fake_host)[0] is None
+    installed(fake_host)
+
+
+def test_the_check_needs_no_root(tmp_path):
+    # The check only reads: it runs for an ordinary user on a real host.
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    (fakebin / "id").write_text("#!/bin/sh\necho 1000\n")
+    (fakebin / "id").chmod(0o755)
+    prefix = tmp_path / "root"
+    conf = prefix / INSTALLED
+    conf.parent.mkdir(parents=True)
+    env = {"PATH": f"{fakebin}:/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(prefix)}
+    script = str(TESTNET / "scripts" / "install-node.sh")
+    missing = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
+    assert missing.returncode == 1 and "MISSING" in missing.stderr
+    refused = subprocess.run(["bash", script, "needrestart"], capture_output=True, text=True, env=env)
+    assert refused.returncode == 1 and "run as root" in refused.stderr and not conf.exists()
+    conf.write_bytes(CONF.read_bytes())
+    present = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
+    assert present.returncode == 0 and "in place" in present.stdout
