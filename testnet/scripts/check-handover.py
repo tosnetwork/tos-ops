@@ -29,8 +29,8 @@ first collected non-key block whose header (agreed by every node) names that
 source instead: ConfigParam 34 changes only at key blocks. The substitution and
 the original answers are recorded. Everything lands in DIR/collection.json.
 
-verify is offline and reads only DIR/collection.json. It needs the ML-DSA-44
-verifier from the `dilithium-py` package (pure Python, tested with 1.1.0) and
+verify is offline and reads only DIR/collection.json. It needs the supported consensus ML-DSA
+verifiers from the `dilithium-py` package (pure Python, tested with 1.1.0) and
 refuses without it. It writes DIR/report.json and exits 0 only on PASS:
 
   * every node's zero state is the global config's, every header carries the
@@ -41,7 +41,7 @@ refuses without it. It writes DIR/report.json and exits 0 only on PASS:
   * each block's set is bound by its header: prev_key_block_seqno names the key
     block whose ConfigParam 34 is that block's set. Every node's certificate is
     verified against that set (not against the set the node says it used):
-    every ML-DSA-44 signature over the rebuilt signing preimage, unique signers
+    each validator's ML-DSA signature over the rebuilt signing preimage, unique signers
     of the set, signed weight at least ceil(2/3) of the total. The node's own
     set source must name the same bytes and the certificate's session
     commitment (cc_seqno, validator_set_hash) must equal the header's;
