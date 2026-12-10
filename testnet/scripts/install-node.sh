@@ -139,6 +139,10 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 # restart is announced maintenance. needrestart then lists them as deferred.
 install_needrestart_override() {
   install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
+  # install would copy INTO a directory (or a link to one) at the file's path,
+  # writing a file somewhere else. Refuse before any write to it.
+  [ ! -d "$NEEDRESTART_DIR/50-tos-jobs.conf" ] \
+    || die "$NEEDRESTART_DIR/50-tos-jobs.conf is a directory or a link to one, not a file; remove it and run this step again"
   install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 

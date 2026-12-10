@@ -302,6 +302,29 @@ def test_another_configuration_file_is_named_not_judged_and_never_run(fake_host,
     assert other.read_text() == text and not marker.exists()
 
 
+@pytest.mark.parametrize("kind", ["directory", "link-to-directory"])
+def test_a_directory_at_the_file_path_is_refused_before_any_write(fake_host, tmp_path, kind):  # noqa: F811
+    # install copies INTO a directory given as destination: without the refusal
+    # the step would write a file below it, or through a link somewhere else.
+    path = fake_host.prefix / INSTALLED
+    path.parent.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / path.name).write_text("unrelated original\n")
+    if kind == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(elsewhere)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    failed, log = run_needrestart(fake_host)
+    assert failed is not None and "is a directory or a link to one" in failed.stderr
+    # Only the conf.d directory itself was (re)asserted; no file was copied.
+    assert [line.split()[:2] for line in log.splitlines()] == [["install", "-d"]], log
+    assert (elsewhere / path.name).read_text() == "unrelated original\n"
+    assert not (path / path.name).exists() if kind == "directory" else path.is_symlink()
+
+
 def test_the_check_needs_no_root(tmp_path):
     # The check only reads: it runs for an ordinary user on a real host.
     fakebin = tmp_path / "fakebin"
