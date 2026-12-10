@@ -16,9 +16,10 @@
 # install the same file, so only a host prepared before that needs it. It
 # writes that one file, restarts nothing and takes no --role. --check writes
 # nothing and needs no root: exit status 0 when the policy protects every tos-
-# service, 1 when it does not. Both read the policy as needrestart does (every
-# conf.d/*.conf, in order), so a rule in another file that restarts a tos-
-# service is reported, and the step fails rather than claim protection.
+# service, 1 when it does not or when that cannot be told. Both read the
+# literal restart rules in needrestart.conf and conf.d/*.conf as text and run
+# none of it, so a rule elsewhere that restarts a tos- service is reported,
+# and the step fails rather than claim protection.
 #
 # --standby (activate --role validator): a standby host (network/profile.json
 # elections.standby_note). It also serves a public lite server on 30003/tcp
@@ -121,6 +122,7 @@ DB_ROOT=$PREFIX/var/lib/tos
 LOG_ROOT=$PREFIX/var/log/tos
 UNIT_DIR=$PREFIX/etc/systemd/system
 NEEDRESTART_DIR=$PREFIX/etc/needrestart/conf.d
+NEEDRESTART_CONF=$PREFIX/etc/needrestart/needrestart.conf
 SYSCTL_DIR=$PREFIX/etc/sysctl.d
 UDP_BUFFER_CONF=$SYSCTL_DIR/90-udp-buffer.conf
 # The kernel ceiling on a socket's buffers (net.core.rmem_max and wmem_max).
@@ -142,54 +144,105 @@ install_needrestart_override() {
   install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
-# What needrestart would do with the tos- services, read the way it reads its
-# policy: every /etc/needrestart/conf.d/*.conf in sorted order, each one Perl
-# that assigns $nrconf{override_rc}{PATTERN} = 0 (defer) or 1 (restart).
-# needrestart takes the first pattern that matches a unit, in no fixed order,
-# so a unit is protected only when at least one pattern matches it and every
-# pattern that matches it is 0. Prints one line per problem and exits 1; exits
-# 2 when a file cannot be read as Perl. The main needrestart.conf is not read:
-# the distribution's copy has no rule for a tos- unit.
+# Whether needrestart's restart rules protect the tos- services, decided from
+# the text of its configuration without running any of it (the files are Perl,
+# and a check must have no effect). Read: needrestart.conf, then every
+# conf.d/*.conf in sorted order, as needrestart loads them. Understood: the
+# two literal ways of writing a rule,
+#   $nrconf{override_rc}{qr(PATTERN)} = 0;       (1 restarts, 0 defers)
+#   $nrconf{override_rc} = { qr(PATTERN) => 0, ... };   (replaces the table)
+# needrestart takes the first rule whose pattern matches a unit, in no fixed
+# order, so the services are protected only when
+#   - a rule that matches every name starting with tos- defers, and
+#   - every rule that restarts provably cannot match such a name (it is
+#     anchored to a literal prefix that differs from tos-).
+# Anything else that touches the rules is reported as unverified, never
+# guessed. Other Perl in the files is not evaluated; the success line says so.
+# Prints one line per problem and exits 1.
 needrestart_policy() {
-  local names=() path name
-  for path in "$TESTNET"/systemd/*.service* "$TESTNET"/systemd/*/*.service*; do
-    [ -e "$path" ] || continue
-    name=${path##*/}; names+=("${name%.in}")
-  done
-  # A transient job, as the build and the load tools start them.
-  names+=("tos-job-1.service")
-  command -v perl >/dev/null 2>&1 || die "perl is needed to read the needrestart policy"
-  perl - "$NEEDRESTART_DIR" "${names[@]}" <<'PERL'
-use strict; use warnings;
-our %nrconf = (override_rc => {});
-my ($dir, @names) = @ARGV;
-my %origin;
-for my $file (sort glob("$dir/*.conf")) {
-  my %before = %{ $nrconf{override_rc} };
-  unless (-r $file) { print "error $file: cannot be read\n"; exit 2; }
-  $@ = '';
-  do $file;
-  if ($@) { (my $why = $@) =~ s/\s+$//; print "error $file: $why\n"; exit 2; }
-  my $rc = $nrconf{override_rc};
-  unless (ref $rc eq 'HASH') { print "error $file: override_rc is no longer a table\n"; exit 2; }
-  for my $key (keys %$rc) {
-    $origin{$key} = $file
-      if !exists $before{$key} || ($before{$key} // '') ne ($rc->{$key} // '');
-  }
-}
-my $bad = 0;
-for my $name (@names) {
-  my @hits = grep { $name =~ /$_/ } keys %{ $nrconf{override_rc} };
-  unless (@hits) { print "unprotected $name: no rule matches it\n"; $bad = 1; next; }
-  for my $key (sort @hits) {
-    my $value = $nrconf{override_rc}{$key};
-    next if defined $value && $value eq '0';
-    print "conflict $name: $origin{$key} sets $key to " . ($value // 'undef') . "\n";
-    $bad = 1;
-  }
-}
-exit $bad;
-PERL
+  python3 - "$NEEDRESTART_CONF" "$NEEDRESTART_DIR" <<'PY'
+import os
+import re
+import sys
+
+main, conf_d = sys.argv[1], sys.argv[2]
+PREFIX = "tos-"
+ONE = re.compile(r"^\$nrconf\{override_rc\}(?:->)?\{qr\((.*)\)\}\s*=\s*([01])\s*;$")
+OPEN = re.compile(r"^\$nrconf\{override_rc\}\s*=\s*\{$")
+ENTRY = re.compile(r"^qr\((.*)\)\s*=>\s*([01])\s*,?$")
+WHOLE = re.compile(r"(%nrconf\b|\$nrconf\s*=[^=~])")
+LITERAL = re.compile(r"^\^([A-Za-z0-9_-]+)(.?)")
+
+
+def anchored_literal(pattern):
+    """The literal text every match must start with, or None when unknown."""
+    if "|" in pattern:
+        return None
+    match = LITERAL.match(pattern)
+    if not match:
+        return None
+    text, after = match.groups()
+    if after in ("*", "?", "{"):  # the last character is optional
+        text = text[:-1]
+    return text or None
+
+
+def covers_all(pattern):
+    text = anchored_literal(pattern)
+    return text is not None and pattern == "^" + text and PREFIX.startswith(text)
+
+
+def cannot_match(pattern):
+    text = anchored_literal(pattern)
+    if text is None:
+        return False
+    return any(a != b for a, b in zip(text, PREFIX))
+
+
+problems = []
+rules = {}  # pattern -> (value, where)
+files = [main] if os.path.lexists(main) else []
+if os.path.isdir(conf_d):
+    files += sorted(os.path.join(conf_d, n) for n in os.listdir(conf_d) if n.endswith(".conf"))
+for path in files:
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+            lines = handle.read().splitlines()
+    except OSError as exc:
+        problems.append(f"unverified {path}: cannot be read ({exc.strerror})")
+        continue
+    block = False
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        where = f"{path}:{number}"
+        if block:
+            if line == "};":
+                block = False
+            elif m := ENTRY.match(line):
+                rules[m[1]] = (m[2], where)
+            else:
+                problems.append(f"unverified {where}: not a literal rule: {line[:80]}")
+            continue
+        if m := ONE.match(line):
+            rules[m[1]] = (m[2], where)
+        elif OPEN.match(line):
+            rules, block = {}, True
+        elif "override_rc" in line or WHOLE.search(line):
+            problems.append(f"unverified {where}: changes the restart rules in a way this check does not read: {line[:80]}")
+    if block:
+        problems.append(f"unverified {path}: the rule table is not closed")
+
+if not any(value == "0" and covers_all(pattern) for pattern, (value, _) in rules.items()):
+    problems.append(f"unprotected: no rule defers every service whose name starts with {PREFIX}")
+for pattern, (value, where) in sorted(rules.items()):
+    if value != "0" and not cannot_match(pattern):
+        problems.append(f"conflict {where}: the rule {pattern} restarts and can match a {PREFIX} service")
+for problem in problems:
+    print(problem)
+sys.exit(1 if problems else 0)
+PY
 }
 
 # The step for a running host: no role, no service check, one file.
@@ -203,7 +256,8 @@ needrestart_step() {
   [ $# -eq 0 ] || die "unknown option $1 (needrestart takes only --check)"
   status=0; report=$(needrestart_policy) || status=$?
   if [ "$status" = 0 ]; then
-    echo "needrestart override: in effect ($NEEDRESTART_DIR): every rule that matches a tos- service defers its restart"
+    echo "needrestart override: in effect: a rule defers every tos- service and no restart rule can match one"
+    echo "  read as text, not run: $NEEDRESTART_CONF and $NEEDRESTART_DIR/*.conf (literal restart rules only)"
     return 0
   fi
   if [ -n "$check" ]; then
@@ -219,7 +273,7 @@ needrestart_step() {
   if [ "$status" != 0 ]; then
     echo "install-node: $NEEDRESTART_DIR/50-tos-jobs.conf is installed, but tos- services are still not protected:" >&2
     printf '%s\n' "$report" | head -20 | while IFS= read -r line; do echo "  $line" >&2; done
-    die "another file in $NEEDRESTART_DIR changes the rule; remove that rule and run this step again"
+    die "another file changes the rules; correct the lines named above and run this step again"
   fi
   echo "needrestart override: installed ($NEEDRESTART_DIR/50-tos-jobs.conf) and in effect; nothing was restarted"
 }

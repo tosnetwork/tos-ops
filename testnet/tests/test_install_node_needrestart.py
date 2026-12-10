@@ -235,7 +235,7 @@ def test_the_check_reports_a_missing_override_and_writes_nothing(fake_host):  # 
     failed, log = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1
     assert "needrestart override: NOT in effect" in failed.stderr
-    assert "unprotected tos-testnet-validator.service: no rule matches it" in failed.stderr
+    assert "unprotected: no rule defers every service whose name starts with tos-" in failed.stderr
     assert log == "" and not (fake_host.prefix / INSTALLED).exists()
 
 
@@ -246,7 +246,9 @@ def test_the_check_passes_once_the_override_is_installed(fake_host):  # noqa: F8
 
 
 def write_conf(fake_host, name, text):  # noqa: F811
-    path = fake_host.prefix / "etc/needrestart/conf.d" / name
+    """A file under etc/needrestart: conf.d/NAME, or the main needrestart.conf."""
+    base = fake_host.prefix / "etc/needrestart"
+    path = base / name if name == "needrestart.conf" else base / "conf.d" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode())
     return path
@@ -254,6 +256,33 @@ def write_conf(fake_host, name, text):  # noqa: F811
 
 DEFER = "$nrconf{override_rc}{qr(^tos-)} = 0;"
 RESTART = "$nrconf{override_rc}{qr(^tos-)} = 1;"
+# The rule table of Ubuntu 24.04's own needrestart.conf (needrestart 3.6), abridged.
+DISTRIBUTION_CONF = """# needrestart - Restart daemons after library updates.
+#$nrconf{blacklist_rc} = [
+#];
+
+# Override service default selection (hash of regex).
+$nrconf{override_rc} = {
+    # DBus
+    qr(^dbus) => 0,
+
+    # networking stuff
+    qr(^network) => 0,
+    qr(^(open|free|libre|strong)swan) => 0,
+
+    # gettys
+    qr(^getty@.+\\.service) => 0,
+    qr(^user@\\d+\\.service) => 0,
+};
+
+# Read additional config snippets.
+if(-d q(/etc/needrestart/conf.d)) {
+      foreach my $fn (sort </etc/needrestart/conf.d/*.conf>) {
+          eval do { local(@ARGV, $/) = $fn; <>};
+          die "Error parsing $fn: $@" if($@);
+      }
+}
+"""
 
 
 @pytest.mark.parametrize(
@@ -262,7 +291,6 @@ RESTART = "$nrconf{override_rc}{qr(^tos-)} = 1;"
     ids=["as-documented", "trailing-space", "crlf", "other-spelling"],
 )
 def test_a_hand_written_file_that_defers_counts_and_is_left_alone(fake_host, content):  # noqa: F811
-    # What counts is the policy the file sets, not its bytes.
     path = write_conf(fake_host, "50-tos-jobs.conf", content)
     assert run_needrestart(fake_host, "--check")[0] is None
     failed, log = run_needrestart(fake_host)
@@ -270,22 +298,31 @@ def test_a_hand_written_file_that_defers_counts_and_is_left_alone(fake_host, con
     assert path.read_bytes() == content.encode()
 
 
+def test_the_distribution_configuration_is_read_and_is_no_conflict(fake_host):  # noqa: F811
+    write_conf(fake_host, "needrestart.conf", DISTRIBUTION_CONF)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and "unprotected" in failed.stderr and "unverified" not in failed.stderr
+    assert run_needrestart(fake_host)[0] is None
+    assert run_needrestart(fake_host, "--check")[0] is None
+
+
 @pytest.mark.parametrize(
-    "content,reason",
+    "content",
     [
-        ("", "unprotected tos-testnet-validator.service: no rule matches it"),
-        ("# " + DEFER + "\n", "unprotected tos-testnet-validator.service"),
-        (RESTART + "\n", "sets (?^:^tos-) to 1"),
-        (DEFER + "\n" + RESTART + "\n", "sets (?^:^tos-) to 1"),  # the later assignment wins
-        ("$nrconf{override_rc}{qr(^tos-testnet-)} = 0;\n", "unprotected tos-job-1.service"),
+        "",
+        "# " + DEFER + "\n",
+        RESTART + "\n",
+        DEFER + "\n" + RESTART + "\n",  # the later assignment wins
+        "$nrconf{override_rc}{qr(^tos-testnet-)} = 0;\n",  # misses transient tos- jobs
+        "$nrconf{override_rc}{qr(tos-)} = 0;\n",  # unanchored: not shown to match every name
     ],
-    ids=["empty", "commented-out", "restart", "defer-then-restart", "misses-transient-jobs"],
+    ids=["empty", "commented-out", "restart", "defer-then-restart", "misses-transient-jobs", "unanchored"],
 )
-def test_a_managed_file_that_does_not_protect_is_reported_and_replaced(fake_host, content, reason):  # noqa: F811
+def test_a_managed_file_that_does_not_protect_is_reported_and_replaced(fake_host, content):  # noqa: F811
     write_conf(fake_host, "50-tos-jobs.conf", content)
     failed, log = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1 and log == ""
-    assert reason in failed.stderr, failed.stderr
+    assert "unprotected: no rule defers every service" in failed.stderr, failed.stderr
     assert run_needrestart(fake_host)[0] is None
     installed(fake_host)
     assert run_needrestart(fake_host, "--check")[0] is None
@@ -295,37 +332,88 @@ def test_a_managed_file_that_does_not_protect_is_reported_and_replaced(fake_host
     "name,rule",
     [
         ("99-local.conf", RESTART),  # the same pattern, assigned again by a later file
-        ("99-local.conf", "$nrconf{override_rc}{qr(^tos-testnet-validator\\.service$)} = 1;"),  # an overlapping one
-        ("10-early.conf", "$nrconf{override_rc}{qr(validator)} = 1;"),  # overlapping, from an earlier file
+        ("99-local.conf", "$nrconf{override_rc}{qr(^tos-testnet-validator\\.service$)} = 1;"),
+        ("99-local.conf", "$nrconf{override_rc}{qr(^tos-job-2\\.service$)} = 1;"),  # a transient job no list names
+        ("10-early.conf", "$nrconf{override_rc}{qr(validator)} = 1;"),  # unanchored, from an earlier file
+        ("99-local.conf", "$nrconf{override_rc}{qr(^t)} = 1;"),
+        ("99-local.conf", "$nrconf{override_rc}{qr(^nginx|tos)} = 1;"),  # the anchor binds one alternative only
+        ("99-local.conf", "$nrconf{override_rc}{qr(^x?tos-)} = 1;"),  # an optional first character
+        ("needrestart.conf", "$nrconf{override_rc}{qr(^tos-testnet-validator)} = 1;"),  # the main file
     ],
-    ids=["later-same-pattern", "later-overlap", "earlier-overlap"],
+    ids=["same-pattern", "one-unit", "transient-job", "unanchored", "short-prefix", "alternation", "optional", "main-file"],
 )
-def test_a_rule_in_another_file_that_restarts_a_tos_service_is_refused(fake_host, name, rule):  # noqa: F811
+def test_a_restart_rule_elsewhere_that_can_match_a_tos_service_is_refused(fake_host, name, rule):  # noqa: F811
     write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
     other = write_conf(fake_host, name, rule + "\n")
     failed, log = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1 and log == ""
-    assert f"conflict tos-testnet-validator.service: {other} sets" in failed.stderr, failed.stderr
+    assert f"conflict {other}:1: the rule" in failed.stderr, failed.stderr
     # The step repairs its own file only, and does not claim protection.
     failed, _ = run_needrestart(fake_host)
     assert failed is not None and "still not protected" in failed.stderr
-    assert str(other) in failed.stderr and "in effect" not in failed.stdout
+    assert f"{other}:1" in failed.stderr and "in effect" not in failed.stdout
     assert other.read_text() == rule + "\n", "another file is never changed"
     installed(fake_host)
 
 
-def test_a_rule_for_other_services_in_another_file_is_no_conflict(fake_host):  # noqa: F811
+def test_a_restart_rule_for_other_services_is_no_conflict(fake_host):  # noqa: F811
     write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
     write_conf(fake_host, "60-site.conf", "$nrconf{override_rc}{qr(^nginx)} = 1;\n$nrconf{restart} = 'a';\n")
     assert run_needrestart(fake_host, "--check")[0] is None
 
 
-def test_a_file_that_is_not_perl_is_an_error_not_protection(fake_host):  # noqa: F811
+@pytest.mark.parametrize(
+    "line",
+    [
+        "$nrconf{override_rc}{ = ;",  # not Perl
+        "$nrconf{override_rc}{qr(^tos-)} = ($> == 0 ? 1 : 0);",  # differs between root and a user
+        "$nrconf{override_rc}{qr(^TOS-)i} = 1;",
+        "delete $nrconf{override_rc}{qr(^tos-)};",
+        "%nrconf = ();",
+        "$nrconf{override_rc} = {",  # a table that is never closed
+    ],
+    ids=["broken", "computed", "flags", "delete", "whole-table", "unclosed"],
+)
+def test_a_rule_change_that_is_not_a_literal_rule_is_unverified(fake_host, line):  # noqa: F811
     write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
-    broken = write_conf(fake_host, "70-broken.conf", "$nrconf{override_rc}{ = ;\n")
+    other = write_conf(fake_host, "70-local.conf", line + "\n")
     failed, _ = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1
-    assert f"error {broken}:" in failed.stderr
+    assert f"unverified {other}" in failed.stderr, failed.stderr
+
+
+def test_a_configuration_file_is_read_and_never_run(fake_host, tmp_path):  # noqa: F811
+    # The files are Perl. The check reads them as text: code in one has no effect.
+    marker = tmp_path / "ran"
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    write_conf(
+        fake_host,
+        "60-local.conf",
+        f"open(my $fh, '>', '{marker}') or die; print $fh 'ran'; close($fh);\nsystem('touch', '{marker}');\n",
+    )
+    assert run_needrestart(fake_host, "--check")[0] is None
+    assert run_needrestart(fake_host)[0] is None
+    assert not marker.exists()
+
+
+def test_a_directory_named_like_a_configuration_file_is_unverified(fake_host):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    directory = fake_host.prefix / "etc/needrestart/conf.d/70-directory.conf"
+    directory.mkdir()
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and f"unverified {directory}: cannot be read" in failed.stderr
+
+
+def test_the_success_line_says_what_was_read(fake_host):  # noqa: F811
+    assert run_needrestart(fake_host)[0] is None
+    result = subprocess.run(
+        ["bash", str(fake_host.prefix.parent / "bundle/scripts/install-node.sh"), "needrestart", "--check"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(fake_host.prefix)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "read as text, not run" in result.stdout and "literal restart rules only" in result.stdout
 
 
 def test_the_check_needs_no_root(tmp_path):

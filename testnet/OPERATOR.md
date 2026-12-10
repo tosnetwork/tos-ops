@@ -902,12 +902,16 @@ To see whether a host has it, without root and without writing anything:
 ```
 
 It prints `needrestart override: in effect` and exits 0, or `NOT in effect`
-with the reason and exits 1. Both commands read the policy as needrestart
-does, from every file in `/etc/needrestart/conf.d`: a rule there that
-restarts a `tos-` service is named, and the step then fails instead of
-claiming protection. It puts back only its own file; remove a conflicting
-rule in another file yourself. The main `/etc/needrestart/needrestart.conf` is
-not read. An operations bundle older than this step does not know it: run it
+with the reason and exits 1. Both commands read the restart rules in
+`/etc/needrestart/needrestart.conf` and every file in
+`/etc/needrestart/conf.d` as text and run none of it. They understand rules
+written literally, as the shipped file and the distribution write them; any
+other line that changes the rules is reported as `unverified`. A rule that
+restarts and could match a `tos-` service is reported as `conflict` with its
+file and line, and the step then fails instead of claiming protection. It
+puts back only its own file; correct a line in another file yourself. Other
+Perl in those files is not evaluated, so the result covers the literal rules
+only. An operations bundle older than this step does not know it: run it
 from a newer checkout as the coordinator's message says, without replacing
 the installed bundle.
 
