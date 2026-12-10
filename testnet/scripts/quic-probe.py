@@ -397,7 +397,6 @@ def run_fresh_probes(
 
     try:
         for number in range(count):
-            round_end = clock() + interval
             scid = os.urandom(CID_LEN)
             try:
                 sock = open_socket(0)
@@ -417,7 +416,9 @@ def run_fresh_probes(
                 break
             waiting[sock] = scid
             result.fresh_sent += 1
-            collect(round_end)
+            # Counted from the send, so the time it took to open the socket
+            # does not shorten the gap to the next probe.
+            collect(clock() + interval)
         collect(clock() + TAIL_WAIT, stop_when_done=True)
     finally:
         for sock in opened:

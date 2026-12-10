@@ -569,10 +569,16 @@ class FakeSocket:
         self.log.append(("close", self.port, self.clock()))
 
 
-def fake_fresh_run(monkeypatch, ports, count, interval, answers=True, avoid=frozenset()):
+def fake_fresh_run(monkeypatch, ports, count, interval, answers=True, avoid=frozenset(), open_costs=()):
     clock, log = LogicalClock(), []
     sockets = iter(FakeSocket(port, clock, log, answers) for port in ports)
-    monkeypatch.setattr(quic_probe, "open_socket", lambda port: next(sockets))
+    costs = iter(open_costs)
+
+    def open_socket(port):
+        clock.now += next(costs, 0.0)  # how long opening this socket took
+        return next(sockets)
+
+    monkeypatch.setattr(quic_probe, "open_socket", open_socket)
 
     def wait(socks, timeout):
         ready = [sock for sock in socks if sock.pending is not None]
@@ -590,6 +596,14 @@ def test_fresh_probes_keep_their_interval_when_answered_at_once(monkeypatch):
     sends = [round(at, 6) for kind, _, at in log if kind == "send"]
     assert sends == [100.0, 100.25, 100.5, 100.75, 101.0]
     assert (result.fresh_sent, result.fresh_replies, result.fresh_error) == (5, 5, "")
+
+
+def test_a_slow_socket_open_does_not_shorten_the_gap_to_the_next_probe(monkeypatch):
+    # Opening the first socket takes longer than the interval, the third a part of it.
+    _, log = fake_fresh_run(monkeypatch, range(40000, 40005), 5, 0.25, open_costs=(0.3, 0.0, 0.1))
+    sends = [round(at, 6) for kind, _, at in log if kind == "send"]
+    assert sends == [100.3, 100.55, 100.9, 101.15, 101.4]
+    assert min(b - a for a, b in zip(sends, sends[1:])) >= 0.25
 
 
 def test_fresh_probes_end_without_the_tail_wait_once_all_are_answered(monkeypatch):
@@ -630,9 +644,9 @@ def test_the_fresh_pass_stays_under_the_admission_limit():
     with Responder(limit=(10, 0.2)) as server:
         result = quic_probe.Result("local", "127.0.0.1")
         quic_probe.run_fresh_probes(result, server.port, 20, quic_probe.MIN_INTERVAL)
-        gaps = [b - a for a, b in zip(server.arrivals, server.arrivals[1:])]
+    # The spacing itself is pinned on the sender's clock by the logical-clock
+    # tests; when the responder reads a datagram says nothing about it.
     assert (result.fresh_sent, result.fresh_replies) == (20, 20)
-    assert min(gaps) >= quic_probe.MIN_INTERVAL - 0.02
 
 
 def test_cli_keeps_the_shared_sockets_port_out_of_the_second_pass():
