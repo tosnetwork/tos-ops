@@ -1112,7 +1112,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
                 dirs,
                 args.ledger,
                 genesis,
-                verify_fn or ch.mldsa44_verifier(),
+                verify_fn or ch.consensus_verifier(),
                 default_global_id(args),
             )
             print(json.dumps(results, indent=1))

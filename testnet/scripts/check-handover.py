@@ -98,8 +98,6 @@ SHARD = str(lib.MASTERCHAIN_SHARD)
 SCHEMA = "tos-handover-collection/1"
 REPORT_SCHEMA = "tos-handover-report/1"
 CONTEXT = b"TOS-CONSENSUS-SIMPLEX-v1"
-ALG_MLDSA44 = 1
-MLDSA44_SIG_LEN = 2420
 MIN_INTERVAL = 0.6
 HEAD_MARGIN = 5
 MAX_SPAN = 1000
@@ -654,12 +652,13 @@ def decode_set(boc_b64: str) -> dict[str, Any]:
         raise Reject(f"validator set does not decode: {exc}") from exc
     validators = {}
     for row in value["validators"]:
-        if row["algorithm"] != ALG_MLDSA44:
-            raise Reject(f"validator {row['index']} is not an ML-DSA-44 member")
+        if row["algorithm"] not in lib.PQ_CONSENSUS_LENGTHS:
+            raise Reject(f"validator {row['index']} has an unsupported PQ algorithm")
         validators[bytes.fromhex(row["id"])] = {
             "index": row["index"],
             "pk": bytes.fromhex(row["public_key"]),
             "weight": row["weight"],
+            "algorithm": row["algorithm"],
         }
     total = sum(v["weight"] for v in validators.values())
     return {
@@ -712,14 +711,18 @@ def verify_certificate(cert: Any, vset: dict[str, Any], seqno: int, verify_fn: V
         member = vset["validators"].get(vid)
         if member is None:
             raise Reject("signer not in the validator set")
-        if s.get("algorithm_id") != ALG_MLDSA44:
-            raise Reject("unsupported algorithm")
+        algorithm = member["algorithm"]
+        lengths = lib.PQ_CONSENSUS_LENGTHS.get(algorithm)
+        label = s.get("algorithm_id")
+        if lengths is None or type(label) is not int or label != algorithm:
+            raise Reject("unsupported algorithm or algorithm mismatch")
         sig = b64(s.get("signature"))
-        if len(sig) != MLDSA44_SIG_LEN:
+        if len(member["pk"]) != lengths[0] or len(sig) != lengths[1]:
             raise Reject(f"signature length {len(sig)}")
         if not verify_fn(member["pk"], payload, sig):
+            suite = "ML-DSA-44" if algorithm == lib.PQ_ALGORITHM_MLDSA44 else "ML-DSA-87"
             raise Reject(
-                f"ML-DSA-44 signature of validator index {member['index']} does not verify"
+                f"{suite} signature of validator index {member['index']} does not verify"
             )
         weight += member["weight"]
         signers.append(member["index"])
@@ -731,23 +734,40 @@ def verify_certificate(cert: Any, vset: dict[str, Any], seqno: int, verify_fn: V
     return {"signers": sorted(signers), "weight": weight, "slot": slot}
 
 
-def mldsa44_verifier() -> VerifyFn:
-    """ML-DSA-44 verification with the signature context the consensus uses."""
+def consensus_verifier() -> VerifyFn:
+    """Resolve verified public-key lengths to the consensus signature backends."""
     try:
-        from dilithium_py.ml_dsa import ML_DSA_44  # type: ignore[import-not-found]
+        from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_87  # type: ignore[import-not-found]
     except ImportError as exc:
         raise HandoverError(
-            "verify needs the ML-DSA-44 verifier from the dilithium-py package "
+            "verify needs the ML-DSA consensus verifiers from the dilithium-py package "
             "(pip install dilithium-py==1.1.0); the tos build has no standalone verifier"
         ) from exc
 
+    backends = {
+        lib.PQ_CONSENSUS_LENGTHS[algorithm][0]: backend
+        for algorithm, backend in (
+            (lib.PQ_ALGORITHM_MLDSA44, ML_DSA_44),
+            (lib.PQ_ALGORITHM_MLDSA87, ML_DSA_87),
+        )
+    }
+
     def verify(pk: bytes, msg: bytes, sig: bytes) -> bool:
+        backend = backends.get(len(pk))
+        if backend is None:
+            return False
         try:
-            return bool(ML_DSA_44.verify(pk, msg, sig, ctx=CONTEXT))
+            return bool(backend.verify(pk, msg, sig, ctx=CONTEXT))
         except ValueError:
             return False
 
     return verify
+
+
+def mldsa44_verifier() -> VerifyFn:
+    """Fixed-suite verifier for the pinned legacy four-validator check."""
+    verify = consensus_verifier()
+    return lambda pk, msg, sig: len(pk) == lib.PQ_PUBLIC_KEY_BYTES and verify(pk, msg, sig)
 
 
 # ---------------------------------------------------------------- verification
@@ -1331,7 +1351,7 @@ def run_verify(args: argparse.Namespace, verify_fn: VerifyFn | None = None) -> d
     collection = json.loads((out / "collection.json").read_text())
     genesis = json.loads(Path(args.genesis_config).read_text())
     global_id = lib.confirmed_global_id(lib.load_profile())
-    report = verify(collection, genesis, verify_fn or mldsa44_verifier(), global_id)
+    report = verify(collection, genesis, verify_fn or consensus_verifier(), global_id)
     (out / "report.json").write_text(json.dumps(report, indent=1) + "\n")
     return report
 

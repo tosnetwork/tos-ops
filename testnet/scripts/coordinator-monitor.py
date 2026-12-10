@@ -872,7 +872,7 @@ def main(argv=None):
         else:
             if args.notify_test and not args.live:
                 raise ValueError("--notify-test requires --live")
-            tool("check-handover.py").mldsa44_verifier()
+            tool("check-handover.py").consensus_verifier()
             print(
                 json.dumps(
                     {

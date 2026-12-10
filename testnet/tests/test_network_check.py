@@ -3,6 +3,7 @@
 import argparse
 import base64
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -176,6 +177,29 @@ def test_key_id_is_derived_not_trusted():
 
     with pytest.raises(n.NetworkError, match="key id"):
         n.decode_set(replace(root))
+
+
+def test_production_decoder_accepts_mixed_validator_suites():
+    leaves = []
+    for index, (algorithm, length) in enumerate(((1, 1312), (5, 2592))):
+        key = bytes([algorithm]) * length
+        key_id = hashlib.sha256(wire.PQ_KEY_DOMAIN + algorithm.to_bytes(2, "little") + key).digest()
+        chain = None
+        chunks = [key[start : start + 127] for start in range(0, length, 127)]
+        for chunk in reversed(chunks):
+            chain = wire.Cell(chunk, len(chunk) * 8, [chain] if chain is not None else [])
+        stored = wire.cell_from_bits(f"{length:032b}", [chain])
+        fields = f"{0xB3:08b}{index + 1:0256b}{algorithm:016b}"
+        fields += "".join(f"{byte:08b}" for byte in key_id)
+        fields += f"{10:064b}{index + 3:0256b}"
+        leaves.append(wire.cell_from_bits("00" + fields, [stored]))
+    prefix = f"{0x12:08b}{100:032b}{200:032b}{2:016b}{2:016b}{20:064b}1"
+    # Indices 0 and 1 share fifteen zero bits and fork at the last bit.
+    entries = wire.cell_from_bits("10" + f"{15:05b}" + "0" * 15, leaves)
+    cell = wire.cell_from_bits(prefix, [entries])
+    parsed = n.decode_set(cell)
+    assert [row["algorithm"] for row in parsed["validators"]] == [1, 5]
+    assert [len(bytes.fromhex(row["public_key"])) for row in parsed["validators"]] == [1312, 2592]
 
 
 def test_snapshot_parser_refuses_truncation():

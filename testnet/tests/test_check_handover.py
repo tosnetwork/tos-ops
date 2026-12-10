@@ -140,6 +140,38 @@ def test_real_mldsa_verifier_passes_both_and_agrees_with_the_verdicts():
     assert True in seen and False in seen
 
 
+@mldsa
+def test_mixed_certificate_uses_each_members_registered_suite():
+    from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_87
+
+    cert = result(collection("normal")["blocks"]["node-1"]["230381"]["signatures"])
+    payload = ch.build_payload(ch.b64(cert["session_id"]), cert["slot"], ch.b64(cert["candidate"]))
+    validators = {}
+    cert["signatures"] = []
+    for algorithm, backend in ((1, ML_DSA_44), (5, ML_DSA_87)):
+        identity = bytes([algorithm]) * 32
+        public_key, secret_key = backend.key_derive(identity)
+        signature = backend.sign(secret_key, payload, ctx=ch.CONTEXT)
+        validators[identity] = {
+            "index": len(validators), "pk": public_key, "weight": 1, "algorithm": algorithm,
+        }
+        cert["signatures"].append({
+            "validator_id": ch.lib.b64(identity), "algorithm_id": algorithm,
+            "signature": ch.lib.b64(signature),
+        })
+
+    def verify(pk, msg, sig):
+        backend = ML_DSA_44 if len(pk) == 1312 else ML_DSA_87
+        return backend.verify(pk, msg, sig, ctx=ch.CONTEXT)
+
+    vset = {"validators": validators, "total_weight": 2}
+    assert ch.verify_certificate(cert, vset, 230381, verify)["signers"] == [0, 1]
+    assert ch.verify_certificate(cert, vset, 230381, ch.consensus_verifier())["weight"] == 2
+    cert["signatures"][1]["algorithm_id"] = 1
+    with pytest.raises(ch.Reject, match="algorithm"):
+        ch.verify_certificate(cert, vset, 230381, verify)
+
+
 # ---------------------------------------------------------------- the term rule
 
 
@@ -360,7 +392,7 @@ def test_verify_cli_writes_report(tmp_path, monkeypatch):
     (tmp_path / "collection.json").write_text(json.dumps(collection("extended_term")))
     config = tmp_path / "global.config.json"
     config.write_text(json.dumps(FIXTURE["global_config"]))
-    monkeypatch.setattr(ch, "mldsa44_verifier", lambda: recorded)
+    monkeypatch.setattr(ch, "consensus_verifier", lambda: recorded)
     code = ch.main(["verify", "--genesis-config", str(config), "--out", str(tmp_path)])
     assert code == 0
     report = json.loads((tmp_path / "report.json").read_text())

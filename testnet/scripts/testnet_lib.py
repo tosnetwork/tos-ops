@@ -39,6 +39,15 @@ MASTERCHAIN = -1
 MASTERCHAIN_SHARD = -(2**63)
 PQ_KEY_DOMAIN = b"TOS-PQ-CONSENSUS-KEY-v1"
 PQ_ALGORITHM_MLDSA44 = 1
+PQ_ALGORITHM_MLDSA87 = 5
+PQ_CONSENSUS_LENGTHS = {
+    PQ_ALGORITHM_MLDSA44: (PQ_PUBLIC_KEY_BYTES, 2420),
+    PQ_ALGORITHM_MLDSA87: (2592, 4627),
+}
+PQ_CONSENSUS_NAMES = {
+    PQ_ALGORITHM_MLDSA44: "mldsa44",
+    PQ_ALGORITHM_MLDSA87: "mldsa87",
+}
 ED25519_PUBLIC_TL_PREFIX = bytes.fromhex("c6b41348")
 ED25519_PRIVATE_TL_PREFIX = bytes.fromhex("17236849")
 
@@ -1200,11 +1209,14 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-def pq_key_id(public_key: bytes) -> bytes:
+def pq_key_id(public_key: bytes, algorithm_id: int = PQ_ALGORITHM_MLDSA44) -> bytes:
     """The consensus key id the genesis generator and the node derive from a public key."""
-    if len(public_key) != PQ_PUBLIC_KEY_BYTES:
-        raise TestnetError("an ML-DSA-44 public key is 1312 bytes")
-    algorithm = PQ_ALGORITHM_MLDSA44.to_bytes(2, "little")
+    lengths = PQ_CONSENSUS_LENGTHS.get(algorithm_id) if type(algorithm_id) is int else None
+    if lengths is None:
+        raise TestnetError("unsupported PQ algorithm")
+    if len(public_key) != lengths[0]:
+        raise TestnetError(f"PQ algorithm {algorithm_id} public key must be {lengths[0]} bytes")
+    algorithm = algorithm_id.to_bytes(2, "little")
     return hashlib.sha256(PQ_KEY_DOMAIN + algorithm + public_key).digest()
 
 
@@ -1311,23 +1323,28 @@ def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
 # ---------------------------------------------------------------- consensus key
 
 
-def parse_consensus_key_report(text: str) -> tuple[bytes, bytes]:
+def parse_consensus_key_report(
+    text: str, algorithm_id: int = PQ_ALGORITHM_MLDSA44
+) -> tuple[bytes, bytes]:
     """Parse `tos-pq-consensus-key show|generate` output into (key_id, public_key).
 
-    The tool prints `algorithm mldsa44`, `key_id <hex>` and `public <hex>`. The
+    The tool prints the algorithm name, `key_id <hex>` and `public <hex>`. The
     key id is recomputed from the public key, so a report that does not match
-    its own key is refused rather than trusted.
+    the requested algorithm or its own key is refused.
     """
     fields: dict[str, str] = {}
     for line in text.splitlines():
         parts = line.split()
         if len(parts) == 2:
             fields[parts[0]] = parts[1]
-    if fields.get("algorithm") != "mldsa44":
-        raise TestnetError("consensus key report does not name algorithm mldsa44")
+    name = PQ_CONSENSUS_NAMES.get(algorithm_id) if type(algorithm_id) is int else None
+    if name is None:
+        raise TestnetError("unsupported PQ algorithm")
+    if fields.get("algorithm") != name:
+        raise TestnetError(f"consensus key report does not name algorithm {name}")
     key_id = parse_hex(fields.get("key_id"), HASH_BYTES, "key_id")
-    public = parse_hex(fields.get("public"), PQ_PUBLIC_KEY_BYTES, "public key")
-    if pq_key_id(public) != key_id:
+    public = parse_hex(fields.get("public"), PQ_CONSENSUS_LENGTHS[algorithm_id][0], "public key")
+    if pq_key_id(public, algorithm_id) != key_id:
         raise TestnetError("consensus key report: key_id does not match the public key")
     return key_id, public
 
