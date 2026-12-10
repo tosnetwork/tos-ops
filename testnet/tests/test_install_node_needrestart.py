@@ -258,6 +258,15 @@ DEFER = "$nrconf{override_rc}{qr(^tos-)} = 0;"
 RESTART = "$nrconf{override_rc}{qr(^tos-)} = 1;"
 # The rule table of Ubuntu 24.04's own needrestart.conf (needrestart 3.6), abridged.
 DISTRIBUTION_CONF = """# needrestart - Restart daemons after library updates.
+#$nrconf{verbosity} = 2;
+
+# Blacklist binaries (list of regex).
+$nrconf{blacklist} = [
+    # ignore sudo (not a daemon)
+    qr(^/usr/bin/sudo(\\.dpkg-new)?$),
+    qr(^/sbin/(dhclient|dhcpcd5|pump|udhcpc)(\\.dpkg-new)?$),
+];
+
 #$nrconf{blacklist_rc} = [
 #];
 
@@ -273,13 +282,30 @@ $nrconf{override_rc} = {
     # gettys
     qr(^getty@.+\\.service) => 0,
     qr(^user@\\d+\\.service) => 0,
+    qr(^google-(shutdown|startup)-scripts\\.service$) => 0,
+    qr(^cron-.*\\.service$) => 0,
+    qr(^systemd-logind) => 0,
 };
+
+$nrconf{override_cont} = {
+};
+
+$nrconf{blacklist_mappings} = [
+    qr(^/(SYSV00000000( \\(deleted\\))?|drm(\\s|$)|dev/)),
+    qr(^/\\[aio\\]),
+    qr#/orcexec\\.[\\w\\d]+( \\(deleted\\))?$#,
+    qr(/#\\d+( \\(deleted\\))?$),
+    qr#^(/var)?/tmp/#,
+];
+
+$nrconf{skip_mapfiles} = -1;
 
 # Read additional config snippets.
 if(-d q(/etc/needrestart/conf.d)) {
       foreach my $fn (sort </etc/needrestart/conf.d/*.conf>) {
-          eval do { local(@ARGV, $/) = $fn; <>};
-          die "Error parsing $fn: $@" if($@);
+\t      print STDERR "$LOGPREF eval $fn\\n" if($nrconf{verbosity} > 1);
+\t      eval do { local(@ARGV, $/) = $fn; <>};
+\t      die "Error parsing $fn: $@" if($@);
       }
 }
 """
@@ -363,7 +389,7 @@ def test_a_restart_rule_for_other_services_is_no_conflict(fake_host):  # noqa: F
 
 
 @pytest.mark.parametrize(
-    "line",
+    "text",
     [
         "$nrconf{override_rc}{ = ;",  # not Perl
         "$nrconf{override_rc}{qr(^tos-)} = ($> == 0 ? 1 : 0);",  # differs between root and a user
@@ -371,29 +397,82 @@ def test_a_restart_rule_for_other_services_is_no_conflict(fake_host):  # noqa: F
         "delete $nrconf{override_rc}{qr(^tos-)};",
         "%nrconf = ();",
         "$nrconf{override_rc} = {",  # a table that is never closed
+        # Two statements on a line: the second one restarts.
+        "$nrconf{override_rc}{qr(^nginx)} = 1; $nrconf{override_rc}{qr(^tos-)} = 1;",
+        "$nrconf{override_rc} = {\n    qr(^tos-) => 0,\n    qr(^nginx) => 1, qr(^tos-) => 1,\n};",
+        # A pattern built from a variable.
+        "my $suffix = '|^tos-';\n$nrconf{override_rc}{qr(^nginx$suffix)} = 1;",
+        "$nrconf{override_rc}{qr(^nginx$suffix)} = 1;",
+        "$nrconf{override_rc}{qr(^nginx(?{ 1 }))} = 1;",
+        # The table reached through a computed key.
+        "my $key = 'override' . '_rc';\n$nrconf{$key}{qr(^tos-)} = 1;",
+        "$nrconf{$key}{qr(^tos-)} = 1;",
+        "$nrconf{restart} = `id`;",
     ],
-    ids=["broken", "computed", "flags", "delete", "whole-table", "unclosed"],
-)
-def test_a_rule_change_that_is_not_a_literal_rule_is_unverified(fake_host, line):  # noqa: F811
+    ids=[
+        "broken", "computed", "flags", "delete", "whole-table", "unclosed", "two-statements", "two-entries",
+        "interpolated", "interpolated-alone", "code-group", "indirect-key", "indirect-key-alone", "backticks",
+    ],
+)  # fmt: skip
+def test_a_line_that_is_not_a_plain_setting_is_unverified(fake_host, text):  # noqa: F811
     write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
-    other = write_conf(fake_host, "70-local.conf", line + "\n")
+    other = write_conf(fake_host, "70-local.conf", text + "\n")
     failed, _ = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1
     assert f"unverified {other}" in failed.stderr, failed.stderr
+    # The step cannot make it verifiable either, and does not claim protection.
+    failed, _ = run_needrestart(fake_host)
+    assert failed is not None and "in effect" not in failed.stdout
+    assert other.read_text() == text + "\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "if (0) {\n    " + DEFER + "\n}\n",  # never executed
+        "=pod\n" + DEFER + "\n=cut\n",  # documentation
+        "my $text = <<'RULE';\n" + DEFER + "\nRULE\n",  # a string
+        "__END__\n" + DEFER + "\n",
+    ],
+    ids=["dead-branch", "pod", "here-document", "after-end"],
+)
+def test_a_defer_line_that_perl_would_not_run_is_no_protection(fake_host, text):  # noqa: F811
+    # As the only file: the line looks like the rule, but it is not one.
+    own = write_conf(fake_host, "50-tos-jobs.conf", text)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    assert f"unverified {own}" in failed.stderr, failed.stderr
+    # The file is the step's own: it is put back as shipped, and then protects.
+    assert run_needrestart(fake_host)[0] is None
+    installed(fake_host)
+    # In another file the same text stays unverified: the step fails.
+    other = write_conf(fake_host, "40-other.conf", text)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and f"unverified {other}" in failed.stderr
 
 
 def test_a_configuration_file_is_read_and_never_run(fake_host, tmp_path):  # noqa: F811
-    # The files are Perl. The check reads them as text: code in one has no effect.
+    # The files are Perl. The check reads them as text: code in one has no
+    # effect, and makes the result unverified.
     marker = tmp_path / "ran"
     write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
-    write_conf(
+    other = write_conf(
         fake_host,
         "60-local.conf",
         f"open(my $fh, '>', '{marker}') or die; print $fh 'ran'; close($fh);\nsystem('touch', '{marker}');\n",
     )
-    assert run_needrestart(fake_host, "--check")[0] is None
-    assert run_needrestart(fake_host)[0] is None
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and f"unverified {other}:1" in failed.stderr
+    assert run_needrestart(fake_host)[0] is not None
     assert not marker.exists()
+
+
+def test_the_loader_loop_is_accepted_only_in_the_main_file(fake_host):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    loop = DISTRIBUTION_CONF[DISTRIBUTION_CONF.index("if(-d q(") :]
+    other = write_conf(fake_host, "60-loop.conf", loop)
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and f"unverified {other}:1" in failed.stderr
 
 
 def test_a_directory_named_like_a_configuration_file_is_unverified(fake_host):  # noqa: F811
@@ -413,7 +492,7 @@ def test_the_success_line_says_what_was_read(fake_host):  # noqa: F811
         env={"PATH": "/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(fake_host.prefix)},
     )
     assert result.returncode == 0, result.stderr
-    assert "read as text, not run" in result.stdout and "literal restart rules only" in result.stdout
+    assert "read as text, not run" in result.stdout and "every line in them is a plain setting" in result.stdout
 
 
 def test_the_check_needs_no_root(tmp_path):

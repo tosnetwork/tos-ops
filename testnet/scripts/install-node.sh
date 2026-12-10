@@ -147,17 +147,25 @@ install_needrestart_override() {
 # Whether needrestart's restart rules protect the tos- services, decided from
 # the text of its configuration without running any of it (the files are Perl,
 # and a check must have no effect). Read: needrestart.conf, then every
-# conf.d/*.conf in sorted order, as needrestart loads them. Understood: the
-# two literal ways of writing a rule,
-#   $nrconf{override_rc}{qr(PATTERN)} = 0;       (1 restarts, 0 defers)
-#   $nrconf{override_rc} = { qr(PATTERN) => 0, ... };   (replaces the table)
+# conf.d/*.conf in sorted order, as needrestart loads them.
+#
+# The reader accepts a small declarative subset and nothing else: every line
+# that is not blank or a # comment must be, alone on its line, one of
+#   $nrconf{override_rc}{qr(PATTERN)} = 0;          a rule (1 restarts, 0 defers)
+#   $nrconf{override_rc} = { qr(PATTERN) => 0, ... };   the rule table, replaced
+#   $nrconf{OTHER} = NUMBER or 'STRING';             another setting
+#   $nrconf{OTHER} = [ qr(...), ... ];  or { ... };  another table
+#   the distribution's loop that loads conf.d (needrestart.conf only)
+# A PATTERN has balanced parentheses and no variable or code in it. Any other
+# line (a condition, a variable, POD, a here-document, two statements on one
+# line) makes the result "unverified": the reader cannot tell whether a rule
+# written near it applies, so it never counts one as protection.
+#
 # needrestart takes the first rule whose pattern matches a unit, in no fixed
 # order, so the services are protected only when
 #   - a rule that matches every name starting with tos- defers, and
 #   - every rule that restarts provably cannot match such a name (it is
 #     anchored to a literal prefix that differs from tos-).
-# Anything else that touches the rules is reported as unverified, never
-# guessed. Other Perl in the files is not evaluated; the success line says so.
 # Prints one line per problem and exits 1.
 needrestart_policy() {
   python3 - "$NEEDRESTART_CONF" "$NEEDRESTART_DIR" <<'NEEDRESTART_POLICY'
@@ -167,11 +175,25 @@ import sys
 
 main, conf_d = sys.argv[1], sys.argv[2]
 PREFIX = "tos-"
-ONE = re.compile(r"^\$nrconf\{override_rc\}(?:->)?\{qr\((.*)\)\}\s*=\s*([01])\s*;$")
-OPEN = re.compile(r"^\$nrconf\{override_rc\}\s*=\s*\{$")
-ENTRY = re.compile(r"^qr\((.*)\)\s*=>\s*([01])\s*,?$")
-WHOLE = re.compile(r"(%nrconf\b|\$nrconf\s*=[^=~])")
-LITERAL = re.compile(r"^\^([A-Za-z0-9_-]+)(.?)")
+# One qr(...) body: no bare parenthesis, groups one level deep.
+PAT = r"((?:[^()]|\([^()]*\))*)"
+ONE = re.compile(r"\$nrconf\{override_rc\}(?:->)?\{qr\(" + PAT + r"\)\}\s*=\s*([01])\s*;")
+OPEN = re.compile(r"\$nrconf\{override_rc\}\s*=\s*\{")
+ENTRY = re.compile(r"qr\(" + PAT + r"\)\s*=>\s*([01])\s*,?")
+SCALAR = re.compile(r"\$nrconf\{(\w+)\}\s*=\s*(?:-?\d+|'[^'\\]*'|\"[\w ,./:-]*\")\s*;")
+TABLE = re.compile(r"\$nrconf\{(\w+)\}\s*=\s*([\[{])")
+ITEM = re.compile(r"qr(\(.*\)|#[^#]*#)(\s*=>\s*-?\d+)?\s*,?")
+CODE = re.compile(r"[$@][\w{]|\(\?")  # interpolation, or an extended group
+LITERAL = re.compile(r"\^([A-Za-z0-9_-]+)(.?)")
+LOADER = [
+    "if(-dq(/etc/needrestart/conf.d)){",
+    "foreachmy$fn(sort</etc/needrestart/conf.d/*.conf>){",
+    'printSTDERR"$LOGPREFeval$fn\\n"if($nrconf{verbosity}>1);',
+    "evaldo{local(@ARGV,$/)=$fn;<>};",
+    'die"Errorparsing$fn:$@"if($@);',
+    "}",
+    "}",
+]
 
 
 def anchored_literal(pattern):
@@ -194,13 +216,20 @@ def covers_all(pattern):
 
 def cannot_match(pattern):
     text = anchored_literal(pattern)
-    if text is None:
-        return False
-    return any(a != b for a, b in zip(text, PREFIX))
+    return text is not None and any(a != b for a, b in zip(text, PREFIX))
 
 
 problems = []
 rules = {}  # pattern -> (value, where)
+
+
+def rule(match, where, line):
+    if CODE.search(match[1]):
+        problems.append(f"unverified {where}: the pattern is not plain text: {line[:80]}")
+    else:
+        rules[match[1]] = (match[2], where)
+
+
 files = [main] if os.path.lexists(main) else []
 if os.path.isdir(conf_d):
     files += sorted(os.path.join(conf_d, n) for n in os.listdir(conf_d) if n.endswith(".conf"))
@@ -211,28 +240,40 @@ for path in files:
     except OSError as exc:
         problems.append(f"unverified {path}: cannot be read ({exc.strerror})")
         continue
-    block = False
-    for number, raw in enumerate(lines, 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
+    active = [(n, raw.strip()) for n, raw in enumerate(lines, 1)]
+    active = [(n, line) for n, line in active if line and not line.startswith("#")]
+    block = None  # None, "rules", or the bracket that closes another table
+    at = 0
+    while at < len(active):
+        number, line = active[at]
         where = f"{path}:{number}"
-        if block:
+        at += 1
+        if block == "rules":
             if line == "};":
-                block = False
-            elif m := ENTRY.match(line):
-                rules[m[1]] = (m[2], where)
+                block = None
+            elif m := ENTRY.fullmatch(line):
+                rule(m, where, line)
             else:
-                problems.append(f"unverified {where}: not a literal rule: {line[:80]}")
-            continue
-        if m := ONE.match(line):
-            rules[m[1]] = (m[2], where)
-        elif OPEN.match(line):
-            rules, block = {}, True
-        elif "override_rc" in line or WHOLE.search(line):
-            problems.append(f"unverified {where}: changes the restart rules in a way this check does not read: {line[:80]}")
+                problems.append(f"unverified {where}: not one literal rule: {line[:80]}")
+        elif block:
+            if line == block + ";":
+                block = None
+            elif not ITEM.fullmatch(line) or "nrconf" in line:
+                problems.append(f"unverified {where}: not a plain table entry: {line[:80]}")
+        elif m := ONE.fullmatch(line):
+            rule(m, where, line)
+        elif OPEN.fullmatch(line):
+            rules, block = {}, "rules"
+        elif (m := TABLE.fullmatch(line)) and m[1] != "override_rc":
+            block = "]" if m[2] == "[" else "}"
+        elif (m := SCALAR.fullmatch(line)) and m[1] != "override_rc":
+            pass
+        elif path == main and ["".join(x.split()) for _, x in active[at - 1 : at - 1 + len(LOADER)]] == LOADER:
+            at += len(LOADER) - 1
+        else:
+            problems.append(f"unverified {where}: not a line this check can read: {line[:80]}")
     if block:
-        problems.append(f"unverified {path}: the rule table is not closed")
+        problems.append(f"unverified {path}: a table is not closed")
 
 if not any(value == "0" and covers_all(pattern) for pattern, (value, _) in rules.items()):
     problems.append(f"unprotected: no rule defers every service whose name starts with {PREFIX}")
@@ -257,7 +298,7 @@ needrestart_step() {
   status=0; report=$(needrestart_policy) || status=$?
   if [ "$status" = 0 ]; then
     echo "needrestart override: in effect: a rule defers every tos- service and no restart rule can match one"
-    echo "  read as text, not run: $NEEDRESTART_CONF and $NEEDRESTART_DIR/*.conf (literal restart rules only)"
+    echo "  read as text, not run: $NEEDRESTART_CONF and $NEEDRESTART_DIR/*.conf; every line in them is a plain setting"
     return 0
   fi
   if [ -n "$check" ]; then
