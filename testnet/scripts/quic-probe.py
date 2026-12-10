@@ -2,7 +2,8 @@
 """Check that QUIC on UDP 31001 works between this host and other validators.
 
   quic-probe.py [--port 31001] [--source-port PORT] [--count 40]
-                [--interval 0.5] [--max-loss 10] [--json] [TARGET ...]
+                [--interval 0.5] [--max-loss 10] [--fresh-ports 20] [--json]
+                [TARGET ...]
 
 A TARGET is IPV4 or NAME=IPV4. Without targets on the command line, one target
 per line is read from standard input, as "NAME IPV4" or "IPV4". Target names
@@ -20,21 +21,46 @@ Why: some paths drop QUIC on UDP 31001 while plain UDP on 30001 passes, so a
 UDP ingress test (preflight.py) can pass while the node's QUIC handshakes time
 out.
 
-A missing reply is not always the path. A node checks its per-address admission
-limit before it answers: 10 new connections at once, then one every 0.2 s. The
-probe therefore sends at most one packet per target every 0.25 s, and a node
-running on the same host spends the same per-address quota. A node also refuses
-an address it is already holding too many handshakes for. Before concluding
-that a network drops QUIC, compare with another host and ask the coordinator to
-look at the target's side.
+What a result means. Every probe is an Initial packet, the first packet of a
+new connection, so the probe measures whether new QUIC connections can start.
+It says nothing about a connection that is already established: a validator
+whose connections are up keeps working on a path that drops Initial packets,
+and is judged by the blocks it creates, not by this probe.
+
+All probes to a target leave one socket, so they are one UDP flow carrying many
+Initial packets with different connection ids. A real client never does that,
+and a filter on the path can answer the first few and drop the rest. To tell
+that from a path that drops QUIC, a target that fails is probed a second time
+with --fresh-ports packets, each from its own new source port (skipped with
+--source-port, which fixes the port). The verdict per target is then:
+
+  PASS     at most --max-loss percent lost on the one flow.
+  LIMITED  the one flow lost more, but packets from new source ports were
+           answered: something on the path limits repeated Initial packets on
+           one flow. A node sends only a few per connection, so new
+           connections can start. Report it to the coordinator.
+  FAIL     both lost more than --max-loss percent, or the second pass could
+           not run: new QUIC connections to this target do not start reliably
+           from here.
+
+For a target that is not PASS the output also names the shape of the loss:
+the first N answered and none after, none at all, or scattered.
+
+A node checks its per-address admission limit before it answers: 10 new
+connections at once, then one every 0.2 s. The probe therefore sends at most
+one packet per target every 0.25 s. A node running on this host shares that
+quota, but a healthy node opens few new connections: probing from a host with
+a validator in the active set was measured at no loss. Before concluding that
+a network drops QUIC, compare with a host on another network and ask the
+coordinator to look at the target's side (whether the probes arrive).
 
 The validator dials from its own QUIC port (normally 31001). The probe uses an
 ephemeral source port unless --source-port is given; use --source-port 31001
 before the node starts on this host, to cover firewall or NAT rules that differ
 by source port. The local port used is reported.
 
-Exit status: 0 when every target lost at most --max-loss percent, 1 when any
-lost more or the socket failed, 2 on a usage error.
+Exit status: 0 when every target is PASS, 1 when any is FAIL or the socket
+failed, 3 when none is FAIL but at least one is LIMITED, 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -44,6 +70,7 @@ import ipaddress
 import json
 import math
 import os
+import select
 import socket
 import statistics
 import struct
@@ -62,6 +89,8 @@ TAIL_WAIT = 2.0
 # A node allows one new connection per address every 0.2 s after its burst;
 # probing slower than that keeps the probe under the limit on its own.
 MIN_INTERVAL = 0.25
+DEFAULT_MAX_LOSS = 10.0
+DEFAULT_FRESH_PORTS = 20
 TYPE_NAMES = {0: "Initial", 1: "0-RTT", 2: "Handshake", 3: "Retry"}
 
 
@@ -155,6 +184,12 @@ class Result:
     rtts_ms: list[float] = field(default_factory=list)
     kinds: dict[str, int] = field(default_factory=dict)
     error: str = ""
+    # One entry per probe sent on the shared socket, in send order: answered or not.
+    answered: list[bool] = field(default_factory=list)
+    # The second pass, one new source port per probe; None when it did not run.
+    fresh_sent: int | None = None
+    fresh_replies: int = 0
+    fresh_error: str = ""
 
     @property
     def replies(self) -> int:
@@ -175,7 +210,44 @@ class Result:
         ordered = sorted(self.rtts_ms)
         return ordered[math.ceil(0.95 * len(ordered)) - 1]
 
-    def as_dict(self) -> dict:
+    @property
+    def fresh_loss_percent(self) -> float | None:
+        if not self.fresh_sent:
+            return None
+        return 100.0 * (self.fresh_sent - self.fresh_replies) / self.fresh_sent
+
+    def shape(self) -> tuple[str, int]:
+        """How the answers are spread over the probes of the shared socket, and
+        the number of leading answered probes: ("all", n), ("none", 0),
+        ("first-then-none", n) when exactly the first n were answered, or
+        ("scattered", n)."""
+        prefix = 0
+        for hit in self.answered:
+            if not hit:
+                break
+            prefix += 1
+        hits = sum(self.answered)
+        if not self.answered or hits == 0:
+            return "none", 0
+        if hits == len(self.answered):
+            return "all", prefix
+        if hits == prefix:
+            return "first-then-none", prefix
+        return "scattered", prefix
+
+    def verdict(self, max_loss: float) -> str:
+        """"pass", "limited" or "fail"; see the module text."""
+        if self.error:
+            return "fail"
+        if self.loss_percent <= max_loss:
+            return "pass"
+        fresh_loss = self.fresh_loss_percent
+        if fresh_loss is not None and not self.fresh_error and fresh_loss <= max_loss:
+            return "limited"
+        return "fail"
+
+    def as_dict(self, max_loss: float = DEFAULT_MAX_LOSS) -> dict:
+        shape, prefix = self.shape()
         return {
             "name": self.name,
             "address": self.address,
@@ -186,6 +258,17 @@ class Result:
             "rtt_p95_ms": self.p95(),
             "kinds": self.kinds,
             "error": self.error,
+            "verdict": self.verdict(max_loss),
+            "shape": shape,
+            "answered_first": prefix,
+            "fresh_ports": None
+            if self.fresh_sent is None
+            else {
+                "sent": self.fresh_sent,
+                "replies": self.fresh_replies,
+                "loss_percent": None if self.fresh_loss_percent is None else round(self.fresh_loss_percent, 1),
+                "error": self.fresh_error,
+            },
         }
 
 
@@ -203,7 +286,7 @@ def open_socket(source_port: int) -> socket.socket:
 def run_probes(results: list[Result], port: int, count: int, interval: float, sock: socket.socket) -> None:
     """Send count probes to every target, one per target every interval seconds,
     from sock, and record the matching replies in results."""
-    outstanding: dict[bytes, tuple[Result, float]] = {}
+    outstanding: dict[bytes, tuple[Result, float, int]] = {}
 
     def receive_until(deadline: float, *, final: bool = False) -> None:
         while time.monotonic() < deadline:
@@ -224,9 +307,10 @@ def run_probes(results: list[Result], port: int, count: int, interval: float, so
             entry = outstanding.pop(dcid, None)
             if entry is None:
                 continue  # not ours, or a second reply to the same probe
-            result, started = entry
+            result, started, index = entry
             result.rtts_ms.append((time.monotonic() - started) * 1000.0)
             result.kinds[kind] = result.kinds.get(kind, 0) + 1
+            result.answered[index] = True
 
     for number in range(count):
         round_end = time.monotonic() + interval
@@ -239,12 +323,65 @@ def run_probes(results: list[Result], port: int, count: int, interval: float, so
             except OSError as e:
                 result.error = f"send: {e}"
                 continue
-            outstanding[scid] = (result, time.monotonic())
+            outstanding[scid] = (result, time.monotonic(), len(result.answered))
+            result.answered.append(False)
             result.sent += 1
         if all(r.error for r in results):
             break
         receive_until(round_end)
     receive_until(time.monotonic() + TAIL_WAIT, final=True)
+
+
+def run_fresh_probes(result: Result, port: int, count: int, interval: float) -> None:
+    """Send count probes to one target, each from its own new source port, one
+    every interval seconds, and record how many were answered. Each probe is
+    then its own UDP flow, as a new connection is."""
+    result.fresh_sent, result.fresh_replies, result.fresh_error = 0, 0, ""
+    waiting: dict[socket.socket, bytes] = {}
+
+    def collect(deadline: float) -> None:
+        while waiting:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                readable, _, _ = select.select(list(waiting), [], [], min(remaining, 0.05))
+            except OSError:
+                return
+            for sock in readable:
+                try:
+                    data, _ = sock.recvfrom(4096)
+                except OSError:
+                    continue
+                parsed = reply_kind(data)
+                if parsed is None or parsed[0] != waiting[sock]:
+                    continue
+                result.fresh_replies += 1
+                del waiting[sock]
+                sock.close()
+
+    try:
+        for number in range(count):
+            round_end = time.monotonic() + interval
+            scid = os.urandom(CID_LEN)
+            try:
+                sock = open_socket(0)
+            except OSError as e:
+                result.fresh_error = f"socket: {e}"
+                break
+            try:
+                sock.sendto(initial_packet(os.urandom(CID_LEN), scid, number), (result.address, port))
+            except OSError as e:
+                sock.close()
+                result.fresh_error = f"send: {e}"
+                break
+            waiting[sock] = scid
+            result.fresh_sent += 1
+            collect(round_end)
+        collect(time.monotonic() + TAIL_WAIT)
+    finally:
+        for sock in waiting:
+            sock.close()
 
 
 def parse_target(text: str) -> tuple[str, str]:
@@ -277,6 +414,39 @@ def format_result(result: Result) -> str:
     )
 
 
+def format_detail(result: Result) -> list[str]:
+    """The lines that explain a target that is not PASS."""
+    if result.error and not result.sent:
+        return []
+    shape, prefix = result.shape()
+    if shape == "first-then-none":
+        spread = f"the first {prefix} of {result.sent} probes were answered, none after"
+    elif shape == "none":
+        spread = f"none of the {result.sent} probes was answered"
+    else:
+        spread = f"{result.replies} of {result.sent} probes were answered, scattered"
+    lines = [f"  {result.name}: {spread}"]
+    if result.fresh_sent is None:
+        lines.append(f"  {result.name}: no second pass from new source ports")
+    else:
+        error = f"  error: {result.fresh_error}" if result.fresh_error else ""
+        lines.append(
+            f"  {result.name}: from a new source port per probe: "
+            f"{result.fresh_replies}/{result.fresh_sent} replies" + error
+        )
+    return lines
+
+
+LIMITED_NOTE = (
+    "LIMITED: repeated Initial packets on one flow are dropped on the path, new flows are answered. "
+    "New connections can start; tell the coordinator."
+)
+FAIL_NOTE = (
+    "FAIL concerns new QUIC connections only. A validator whose connections are already up "
+    "is judged by the blocks it creates."
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("targets", nargs="*", help="IPV4 or NAME=IPV4; read from stdin when absent")
@@ -286,7 +456,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--interval", type=float, default=0.5, help=f"seconds between probes to one target ({MIN_INTERVAL}-10)"
     )
-    parser.add_argument("--max-loss", type=float, default=10.0, help="loss percent above which a target fails")
+    parser.add_argument("--max-loss", type=float, default=DEFAULT_MAX_LOSS, help="loss percent above which a target fails")
+    parser.add_argument(
+        "--fresh-ports",
+        type=int,
+        default=DEFAULT_FRESH_PORTS,
+        help="probes of the second pass for a target that fails, each from a new source port (0-100; 0 skips it)",
+    )
     parser.add_argument("--json", action="store_true", help="print one JSON document instead of lines")
     args = parser.parse_args(argv)
 
@@ -300,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--interval must be {MIN_INTERVAL}-10 seconds")
     if not 0 <= args.max_loss <= 100:
         parser.error("--max-loss must be 0-100")
+    if not 0 <= args.fresh_ports <= 100:
+        parser.error("--fresh-ports must be 0-100")
 
     lines = args.targets or [line for line in sys.stdin.read().splitlines() if line.strip()]
     if not lines:
@@ -332,8 +510,16 @@ def main(argv: list[str] | None = None) -> int:
         with sock:
             local_port = sock.getsockname()[1]
             run_probes(results, args.port, args.count, args.interval, sock)
+        # A fixed source port is the point of --source-port, so the second pass
+        # runs only without it.
+        if args.fresh_ports and not args.source_port:
+            for result in results:
+                if not result.error and result.loss_percent > args.max_loss:
+                    run_fresh_probes(result, args.port, args.fresh_ports, args.interval)
 
-    failed = [r for r in results if r.error or r.loss_percent > args.max_loss]
+    verdicts = {r.name: r.verdict(args.max_loss) for r in results}
+    failed = [r for r in results if verdicts[r.name] == "fail"]
+    limited = [r for r in results if verdicts[r.name] == "limited"]
     if args.json:
         print(
             json.dumps(
@@ -345,8 +531,11 @@ def main(argv: list[str] | None = None) -> int:
                     "count": args.count,
                     "interval": args.interval,
                     "max_loss_percent": args.max_loss,
-                    "passed": not failed,
-                    "targets": [r.as_dict() for r in results],
+                    "fresh_ports": args.fresh_ports,
+                    "passed": not failed and not limited,
+                    "limited": [r.name for r in limited],
+                    "failed": [r.name for r in failed],
+                    "targets": [r.as_dict(args.max_loss) for r in results],
                 },
                 indent=2,
             )
@@ -356,8 +545,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"source port {local_port} ({kind}), target port {args.port}")
         for r in results:
             print(format_result(r))
-        print("PASS" if not failed else "FAIL: " + ", ".join(r.name for r in failed))
-    return 1 if failed else 0
+        for r in failed + limited:
+            for line in format_detail(r):
+                print(line)
+        if not failed and not limited:
+            print("PASS")
+        if limited:
+            print(LIMITED_NOTE)
+            print("LIMITED: " + ", ".join(r.name for r in limited))
+        if failed:
+            print(FAIL_NOTE)
+            print("FAIL: " + ", ".join(r.name for r in failed))
+    if failed:
+        return 1
+    return 3 if limited else 0
 
 
 if __name__ == "__main__":

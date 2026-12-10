@@ -30,7 +30,7 @@ class Responder:
     """A loopback UDP server that answers every Initial with a Retry, except the
     ones `drop` selects, and can also send junk before each answer."""
 
-    def __init__(self, drop=lambda n: False, junk=b"", repeat=1, limit=None, reply=None):
+    def __init__(self, drop=lambda n: False, junk=b"", repeat=1, limit=None, reply=None, flow_limit=None):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.settimeout(0.2)
@@ -38,6 +38,9 @@ class Responder:
         self.drop, self.junk, self.repeat, self.seen = drop, junk, repeat, []
         self.reply = reply or retry_for
         self.arrivals = []
+        # Packets answered per (address, port): a filter that lets the first
+        # few packets of one UDP flow through and drops the rest.
+        self.flow_limit, self.flows, self.peers = flow_limit, {}, []
         # (capacity, period): a token bucket per source address, checked before
         # the Retry as the pinned node's admission does.
         self.limit, self.buckets = limit, {}
@@ -53,12 +56,19 @@ class Responder:
             n = len(self.seen)
             self.seen.append(data)
             self.arrivals.append(time.monotonic())
-            if self.drop(n) or not self.admit(peer[0]):
+            self.peers.append(peer)
+            if self.drop(n) or not self.admit(peer[0]) or not self.flow_allows(peer):
                 continue
             if self.junk:
                 self.sock.sendto(self.junk, peer)
             for _ in range(self.repeat):
                 self.sock.sendto(self.reply(data), peer)
+
+    def flow_allows(self, peer):
+        if self.flow_limit is None:
+            return True
+        self.flows[peer] = self.flows.get(peer, 0) + 1
+        return self.flows[peer] <= self.flow_limit
 
     def admit(self, address):
         if self.limit is None:
@@ -379,3 +389,153 @@ def test_reply_kind_refuses_server_0rtt():
     assert quic_probe.reply_kind(packet) is None
     handshake = bytes([0xE0]) + packet[1:]
     assert quic_probe.reply_kind(handshake) == (scid, "Handshake")
+
+
+def result_with(answered, fresh=None, error=""):
+    result = quic_probe.Result("a", "127.0.0.1", sent=len(answered), error=error)
+    result.answered = list(answered)
+    result.rtts_ms = [1.0] * sum(answered)
+    if fresh is not None:
+        result.fresh_sent, result.fresh_replies = fresh
+    return result
+
+
+@pytest.mark.parametrize(
+    "answered,expected",
+    [
+        ([True] * 5, ("all", 5)),
+        ([False] * 5, ("none", 0)),
+        ([], ("none", 0)),
+        ([True, True, False, False, False], ("first-then-none", 2)),
+        ([True, False, True, False, False], ("scattered", 1)),
+        ([False, True, True, True, True], ("scattered", 0)),
+    ],
+)
+def test_shape_names_how_the_answers_are_spread(answered, expected):
+    assert result_with(answered).shape() == expected
+
+
+@pytest.mark.parametrize(
+    "answered,fresh,expected",
+    [
+        ([True] * 10, None, "pass"),
+        ([True] * 9 + [False], None, "pass"),  # 10% lost is still within --max-loss 10
+        ([True] * 8 + [False] * 2, None, "fail"),  # no second pass: nothing excuses the loss
+        ([True] * 2 + [False] * 8, (20, 20), "limited"),
+        ([True] * 2 + [False] * 8, (20, 18), "limited"),  # 10% lost on new ports is within the limit
+        ([True] * 2 + [False] * 8, (20, 17), "fail"),
+        ([True] * 2 + [False] * 8, (20, 0), "fail"),
+        ([True] * 2 + [False] * 8, (0, 0), "fail"),  # a second pass that sent nothing proves nothing
+    ],
+)
+def test_verdict_is_limited_only_when_new_source_ports_are_answered(answered, fresh, expected):
+    assert result_with(answered, fresh).verdict(10.0) == expected
+
+
+def test_verdict_fails_on_an_error_whatever_was_answered():
+    assert result_with([True] * 10, error="send: refused").verdict(10.0) == "fail"
+    limited = result_with([True] + [False] * 9, (20, 20))
+    limited.fresh_error = "socket: too many open files"
+    assert limited.verdict(10.0) == "fail"
+
+
+def test_run_probes_records_which_probes_were_answered():
+    with Responder(drop=lambda n: n in (1, 3)) as server:
+        result = quic_probe.Result("local", "127.0.0.1")
+        probe(result, server.port, 5, 0.25)
+    assert result.answered == [True, False, True, False, True]
+    assert result.shape() == ("scattered", 1)
+
+
+def test_fresh_probes_each_leave_their_own_source_port():
+    with Responder() as server:
+        result = quic_probe.Result("local", "127.0.0.1")
+        quic_probe.run_fresh_probes(result, server.port, 4, 0.25)
+        ports = [peer[1] for peer in server.peers]
+    assert (result.fresh_sent, result.fresh_replies, result.fresh_error) == (4, 4, "")
+    assert len(set(ports)) == 4
+
+
+def test_fresh_probes_count_only_the_answered_ones():
+    with Responder(drop=lambda n: n == 1) as server:
+        result = quic_probe.Result("local", "127.0.0.1")
+        quic_probe.run_fresh_probes(result, server.port, 3, 0.25)
+    assert (result.fresh_sent, result.fresh_replies) == (3, 2)
+
+
+def test_cli_reports_a_per_flow_filter_as_limited():
+    # The filter answers the first 3 packets of each flow and no more.
+    with Responder(flow_limit=3) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "8", "--interval", "0.25", "--fresh-ports", "4", "a=127.0.0.1"
+        )
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    lines = proc.stdout.strip().splitlines()
+    assert lines[-1] == "LIMITED: a"
+    assert "  a: the first 3 of 8 probes were answered, none after" in lines
+    assert "  a: from a new source port per probe: 4/4 replies" in lines
+    assert not any(line.startswith("FAIL") or line == "PASS" for line in lines)
+
+
+def test_cli_fails_when_new_source_ports_are_dropped_too():
+    with Responder(drop=lambda n: True) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "3", "--interval", "0.25", "--fresh-ports", "2", "--json", "a=127.0.0.1"
+        )
+        seen = len(server.seen)
+    assert proc.returncode == 1
+    report = json.loads(proc.stdout)
+    target = report["targets"][0]
+    assert report["passed"] is False and report["failed"] == ["a"] and report["limited"] == []
+    assert target["verdict"] == "fail" and target["shape"] == "none" and target["answered_first"] == 0
+    assert target["fresh_ports"] == {"sent": 2, "replies": 0, "loss_percent": 100.0, "error": ""}
+    assert seen == 5
+
+
+def test_cli_json_names_a_limited_target():
+    with Responder(flow_limit=2) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "6", "--interval", "0.25", "--fresh-ports", "3", "--json", "a=127.0.0.1"
+        )
+    assert proc.returncode == 3
+    report = json.loads(proc.stdout)
+    target = report["targets"][0]
+    assert report["passed"] is False and report["limited"] == ["a"] and report["failed"] == []
+    assert (target["verdict"], target["shape"], target["answered_first"]) == ("limited", "first-then-none", 2)
+    assert target["fresh_ports"]["replies"] == 3
+
+
+def test_cli_runs_no_second_pass_for_a_target_that_passes():
+    with Responder() as server:
+        proc = run_cli("--port", str(server.port), "--count", "3", "--interval", "0.25", "--json", "a=127.0.0.1")
+        seen = len(server.seen)
+    report = json.loads(proc.stdout)
+    assert proc.returncode == 0 and seen == 3
+    assert report["targets"][0]["verdict"] == "pass" and report["targets"][0]["fresh_ports"] is None
+
+
+def test_cli_skips_the_second_pass_when_asked():
+    with Responder(flow_limit=1) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--count", "4", "--interval", "0.25", "--fresh-ports", "0", "a=127.0.0.1"
+        )
+        seen = len(server.seen)
+    lines = proc.stdout.strip().splitlines()
+    assert proc.returncode == 1 and seen == 4 and lines[-1] == "FAIL: a"
+    assert "  a: no second pass from new source ports" in lines
+
+
+def test_cli_runs_no_second_pass_with_a_fixed_source_port():
+    port = free_udp_port()
+    with Responder(flow_limit=1) as server:
+        proc = run_cli(
+            "--port", str(server.port), "--source-port", str(port), "--count", "4", "--interval", "0.25", "a=127.0.0.1"
+        )
+        ports = {peer[1] for peer in server.peers}
+    assert proc.returncode == 1 and ports == {port}
+    assert proc.stdout.strip().splitlines()[-1] == "FAIL: a"
+
+
+def test_cli_refuses_a_bad_fresh_port_count():
+    proc = run_cli("--fresh-ports", "101", "127.0.0.1")
+    assert proc.returncode == 2 and "--fresh-ports must be 0-100" in proc.stderr
