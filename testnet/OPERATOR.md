@@ -901,17 +901,13 @@ To see whether a host has it, without root and without writing anything:
 /opt/tos-testnet/scripts/install-node.sh needrestart --check
 ```
 
-It prints `needrestart override: in effect` and exits 0, or `NOT in effect`
-with the reason and exits 1. Both commands read
-`/etc/needrestart/needrestart.conf` and every file in
-`/etc/needrestart/conf.d` as text and run none of it. They accept only plain
-settings, as the shipped file and the distribution's file write them: a line
-that is anything else (a condition, a variable, two statements on one line)
-is reported as `unverified` with its file and line, because the check cannot
-tell what applies around it. A rule that restarts and could match a `tos-`
-service is reported as `conflict`. In both cases the step fails instead of
-claiming protection. It puts back only its own file; correct a line in
-another file yourself, or send the output to the coordinator. An operations bundle older than this step does not know it: run it
+It prints `needrestart override: installed` and exits 0 when the file on the
+host is the shipped file, and `MISSING` or `DIFFERS` with exit status 1
+otherwise. The check covers that one file. needrestart also reads
+`/etc/needrestart/needrestart.conf` and any other file in
+`/etc/needrestart/conf.d`, and a rule there can undo this one; the check
+names those files and does not judge them. If you have added needrestart
+rules of your own, make sure none of them matches a `tos-` service. An operations bundle older than this step does not know it: run it
 from a newer checkout as the coordinator's message says, without replacing
 the installed bundle.
 
