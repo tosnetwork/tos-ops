@@ -15,8 +15,10 @@
 # from restarting tos- services after a package update; prepare and binaries
 # install the same file, so only a host prepared before that needs it. It
 # writes that one file, restarts nothing and takes no --role. --check writes
-# nothing and needs no root: exit status 0 when the override is in place, 1
-# when it is not.
+# nothing and needs no root: exit status 0 when the policy protects every tos-
+# service, 1 when it does not. Both read the policy as needrestart does (every
+# conf.d/*.conf, in order), so a rule in another file that restarts a tos-
+# service is reported, and the step fails rather than claim protection.
 #
 # --standby (activate --role validator): a standby host (network/profile.json
 # elections.standby_note). It also serves a public lite server on 30003/tcp
@@ -140,36 +142,86 @@ install_needrestart_override() {
   install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
-# Whether the override is in place: the file exists and carries the shipped
-# directive. A file written by hand with only that line counts too.
-needrestart_override_present() {
-  local directive
-  directive=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$TESTNET/needrestart/50-tos-jobs.conf") \
-    || die "$TESTNET/needrestart/50-tos-jobs.conf has no directive"
-  [ -f "$NEEDRESTART_DIR/50-tos-jobs.conf" ] && grep -qxF -- "$directive" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+# What needrestart would do with the tos- services, read the way it reads its
+# policy: every /etc/needrestart/conf.d/*.conf in sorted order, each one Perl
+# that assigns $nrconf{override_rc}{PATTERN} = 0 (defer) or 1 (restart).
+# needrestart takes the first pattern that matches a unit, in no fixed order,
+# so a unit is protected only when at least one pattern matches it and every
+# pattern that matches it is 0. Prints one line per problem and exits 1; exits
+# 2 when a file cannot be read as Perl. The main needrestart.conf is not read:
+# the distribution's copy has no rule for a tos- unit.
+needrestart_policy() {
+  local names=() path name
+  for path in "$TESTNET"/systemd/*.service* "$TESTNET"/systemd/*/*.service*; do
+    [ -e "$path" ] || continue
+    name=${path##*/}; names+=("${name%.in}")
+  done
+  # A transient job, as the build and the load tools start them.
+  names+=("tos-job-1.service")
+  command -v perl >/dev/null 2>&1 || die "perl is needed to read the needrestart policy"
+  perl - "$NEEDRESTART_DIR" "${names[@]}" <<'PERL'
+use strict; use warnings;
+our %nrconf = (override_rc => {});
+my ($dir, @names) = @ARGV;
+my %origin;
+for my $file (sort glob("$dir/*.conf")) {
+  my %before = %{ $nrconf{override_rc} };
+  unless (-r $file) { print "error $file: cannot be read\n"; exit 2; }
+  $@ = '';
+  do $file;
+  if ($@) { (my $why = $@) =~ s/\s+$//; print "error $file: $why\n"; exit 2; }
+  my $rc = $nrconf{override_rc};
+  unless (ref $rc eq 'HASH') { print "error $file: override_rc is no longer a table\n"; exit 2; }
+  for my $key (keys %$rc) {
+    $origin{$key} = $file
+      if !exists $before{$key} || ($before{$key} // '') ne ($rc->{$key} // '');
+  }
+}
+my $bad = 0;
+for my $name (@names) {
+  my @hits = grep { $name =~ /$_/ } keys %{ $nrconf{override_rc} };
+  unless (@hits) { print "unprotected $name: no rule matches it\n"; $bad = 1; next; }
+  for my $key (sort @hits) {
+    my $value = $nrconf{override_rc}{$key};
+    next if defined $value && $value eq '0';
+    print "conflict $name: $origin{$key} sets $key to " . ($value // 'undef') . "\n";
+    $bad = 1;
+  }
+}
+exit $bad;
+PERL
 }
 
 # The step for a running host: no role, no service check, one file.
 needrestart_step() {
-  local check=""
+  local check="" report status
   case "${1-}" in
     "") ;;
     --check) check=1; shift ;;
     *) die "unknown option $1 (needrestart takes only --check)" ;;
   esac
   [ $# -eq 0 ] || die "unknown option $1 (needrestart takes only --check)"
-  if needrestart_override_present; then
-    echo "needrestart override: in place ($NEEDRESTART_DIR/50-tos-jobs.conf); package updates do not restart tos- services"
+  status=0; report=$(needrestart_policy) || status=$?
+  if [ "$status" = 0 ]; then
+    echo "needrestart override: in effect ($NEEDRESTART_DIR): every rule that matches a tos- service defers its restart"
     return 0
   fi
   if [ -n "$check" ]; then
-    echo "needrestart override: MISSING ($NEEDRESTART_DIR/50-tos-jobs.conf); a package update can restart tos- services. Install it: sudo $0 needrestart" >&2
+    echo "needrestart override: NOT in effect ($NEEDRESTART_DIR); a package update can restart tos- services:" >&2
+    printf '%s\n' "$report" | head -20 | while IFS= read -r line; do echo "  $line" >&2; done
+    echo "Install it: sudo $0 needrestart" >&2
     return 1
   fi
   [ "$(id -u)" = 0 ] || die "run as root"
+  # The file this script owns is put back as shipped; no other file is touched.
   install_needrestart_override
-  needrestart_override_present || die "$NEEDRESTART_DIR/50-tos-jobs.conf is not in place after installing it"
-  echo "needrestart override: installed ($NEEDRESTART_DIR/50-tos-jobs.conf); nothing was restarted"
+  status=0; report=$(needrestart_policy) || status=$?
+  if [ "$status" != 0 ]; then
+    echo "install-node: $NEEDRESTART_DIR/50-tos-jobs.conf is installed, but tos- services are still not protected:" >&2
+    printf '%s\n' "$report" | head -20 | while IFS= read -r line; do echo "  $line" >&2; done
+    die "another file in $NEEDRESTART_DIR changes the rule; remove that rule and run this step again"
+  fi
+  echo "needrestart override: installed ($NEEDRESTART_DIR/50-tos-jobs.conf) and in effect; nothing was restarted"
 }
 
 [ $# -ge 1 ] || die "usage: install-node.sh prepare|activate|binaries --role ROLE ... | needrestart [--check]"

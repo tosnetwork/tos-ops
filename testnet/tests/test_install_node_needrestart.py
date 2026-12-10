@@ -234,7 +234,8 @@ def test_the_needrestart_step_is_idempotent(fake_host):  # noqa: F811
 def test_the_check_reports_a_missing_override_and_writes_nothing(fake_host):  # noqa: F811
     failed, log = run_needrestart(fake_host, "--check")
     assert failed is not None and failed.returncode == 1
-    assert "needrestart override: MISSING" in failed.stderr
+    assert "needrestart override: NOT in effect" in failed.stderr
+    assert "unprotected tos-testnet-validator.service: no rule matches it" in failed.stderr
     assert log == "" and not (fake_host.prefix / INSTALLED).exists()
 
 
@@ -244,34 +245,87 @@ def test_the_check_passes_once_the_override_is_installed(fake_host):  # noqa: F8
     assert failed is None and log == ""
 
 
-def test_a_hand_written_file_with_the_directive_counts_and_is_left_alone(fake_host):  # noqa: F811
-    # The one-off line the guide used to give wrote only the directive.
-    path = fake_host.prefix / INSTALLED
-    path.parent.mkdir(parents=True)
-    path.write_text(directives()[0] + "\n")
-    assert run_needrestart(fake_host, "--check")[0] is None
-    failed, log = run_needrestart(fake_host)
-    assert failed is None and log == ""
-    assert path.read_text() == directives()[0] + "\n"
+def write_conf(fake_host, name, text):  # noqa: F811
+    path = fake_host.prefix / "etc/needrestart/conf.d" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    return path
+
+
+DEFER = "$nrconf{override_rc}{qr(^tos-)} = 0;"
+RESTART = "$nrconf{override_rc}{qr(^tos-)} = 1;"
 
 
 @pytest.mark.parametrize(
     "content",
-    [
-        "",
-        "# $nrconf{override_rc}{qr(^tos-)} = 0;\n",  # commented out
-        "$nrconf{override_rc}{qr(^tos-)} = 1;\n",  # 1 restarts
-        "$nrconf{override_rc}{qr(^tos-testnet-)} = 0;\n",  # misses transient tos- jobs
-    ],
+    [DEFER + "\n", DEFER + "   \n", DEFER + "\r\n", "# by hand\n\n" + DEFER.replace(" = ", "=") + "\n"],
+    ids=["as-documented", "trailing-space", "crlf", "other-spelling"],
 )
-def test_a_file_without_the_directive_is_missing_and_gets_replaced(fake_host, content):  # noqa: F811
-    path = fake_host.prefix / INSTALLED
-    path.parent.mkdir(parents=True)
-    path.write_text(content)
-    failed, _ = run_needrestart(fake_host, "--check")
-    assert failed is not None and failed.returncode == 1
+def test_a_hand_written_file_that_defers_counts_and_is_left_alone(fake_host, content):  # noqa: F811
+    # What counts is the policy the file sets, not its bytes.
+    path = write_conf(fake_host, "50-tos-jobs.conf", content)
+    assert run_needrestart(fake_host, "--check")[0] is None
+    failed, log = run_needrestart(fake_host)
+    assert failed is None and log == ""
+    assert path.read_bytes() == content.encode()
+
+
+@pytest.mark.parametrize(
+    "content,reason",
+    [
+        ("", "unprotected tos-testnet-validator.service: no rule matches it"),
+        ("# " + DEFER + "\n", "unprotected tos-testnet-validator.service"),
+        (RESTART + "\n", "sets (?^:^tos-) to 1"),
+        (DEFER + "\n" + RESTART + "\n", "sets (?^:^tos-) to 1"),  # the later assignment wins
+        ("$nrconf{override_rc}{qr(^tos-testnet-)} = 0;\n", "unprotected tos-job-1.service"),
+    ],
+    ids=["empty", "commented-out", "restart", "defer-then-restart", "misses-transient-jobs"],
+)
+def test_a_managed_file_that_does_not_protect_is_reported_and_replaced(fake_host, content, reason):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", content)
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1 and log == ""
+    assert reason in failed.stderr, failed.stderr
     assert run_needrestart(fake_host)[0] is None
     installed(fake_host)
+    assert run_needrestart(fake_host, "--check")[0] is None
+
+
+@pytest.mark.parametrize(
+    "name,rule",
+    [
+        ("99-local.conf", RESTART),  # the same pattern, assigned again by a later file
+        ("99-local.conf", "$nrconf{override_rc}{qr(^tos-testnet-validator\\.service$)} = 1;"),  # an overlapping one
+        ("10-early.conf", "$nrconf{override_rc}{qr(validator)} = 1;"),  # overlapping, from an earlier file
+    ],
+    ids=["later-same-pattern", "later-overlap", "earlier-overlap"],
+)
+def test_a_rule_in_another_file_that_restarts_a_tos_service_is_refused(fake_host, name, rule):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    other = write_conf(fake_host, name, rule + "\n")
+    failed, log = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1 and log == ""
+    assert f"conflict tos-testnet-validator.service: {other} sets" in failed.stderr, failed.stderr
+    # The step repairs its own file only, and does not claim protection.
+    failed, _ = run_needrestart(fake_host)
+    assert failed is not None and "still not protected" in failed.stderr
+    assert str(other) in failed.stderr and "in effect" not in failed.stdout
+    assert other.read_text() == rule + "\n", "another file is never changed"
+    installed(fake_host)
+
+
+def test_a_rule_for_other_services_in_another_file_is_no_conflict(fake_host):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    write_conf(fake_host, "60-site.conf", "$nrconf{override_rc}{qr(^nginx)} = 1;\n$nrconf{restart} = 'a';\n")
+    assert run_needrestart(fake_host, "--check")[0] is None
+
+
+def test_a_file_that_is_not_perl_is_an_error_not_protection(fake_host):  # noqa: F811
+    write_conf(fake_host, "50-tos-jobs.conf", CONF.read_text())
+    broken = write_conf(fake_host, "70-broken.conf", "$nrconf{override_rc}{ = ;\n")
+    failed, _ = run_needrestart(fake_host, "--check")
+    assert failed is not None and failed.returncode == 1
+    assert f"error {broken}:" in failed.stderr
 
 
 def test_the_check_needs_no_root(tmp_path):
@@ -286,9 +340,9 @@ def test_the_check_needs_no_root(tmp_path):
     env = {"PATH": f"{fakebin}:/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(prefix)}
     script = str(TESTNET / "scripts" / "install-node.sh")
     missing = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
-    assert missing.returncode == 1 and "MISSING" in missing.stderr
+    assert missing.returncode == 1 and "NOT in effect" in missing.stderr
     refused = subprocess.run(["bash", script, "needrestart"], capture_output=True, text=True, env=env)
     assert refused.returncode == 1 and "run as root" in refused.stderr and not conf.exists()
     conf.write_bytes(CONF.read_bytes())
     present = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
-    assert present.returncode == 0 and "in place" in present.stdout
+    assert present.returncode == 0 and "in effect" in present.stdout

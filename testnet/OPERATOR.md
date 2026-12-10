@@ -901,8 +901,13 @@ To see whether a host has it, without root and without writing anything:
 /opt/tos-testnet/scripts/install-node.sh needrestart --check
 ```
 
-It prints `needrestart override: in place` and exits 0, or `MISSING` and
-exits 1. An operations bundle older than this step does not know it: run it
+It prints `needrestart override: in effect` and exits 0, or `NOT in effect`
+with the reason and exits 1. Both commands read the policy as needrestart
+does, from every file in `/etc/needrestart/conf.d`: a rule there that
+restarts a `tos-` service is named, and the step then fails instead of
+claiming protection. It puts back only its own file; remove a conflicting
+rule in another file yourself. The main `/etc/needrestart/needrestart.conf` is
+not read. An operations bundle older than this step does not know it: run it
 from a newer checkout as the coordinator's message says, without replacing
 the installed bundle.
 
