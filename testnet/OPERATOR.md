@@ -975,10 +975,32 @@ tos-pq-consensus-key generate KEYFILE --algorithm "$SUITE"
 tos-pq-consensus-key show KEYFILE --algorithm "$SUITE"
 ```
 
-Compare the reported key ID with the one in the next validator set. Keep
-the current key available until its signing duties end. The genesis manifest
-and initial ML-DSA-44 enrollment commands continue to use the default
-algorithm.
+Once the election publishes the next validator set, ask the coordinator for
+the trusted anchor, the historical request pinned to the full masterchain
+block ID, and the raw proof material for ConfigParams 8 and 36. Use the
+`tos-proof-verify` binary from the same verified build. Confirm the anchor
+and full checkpoint ID with the coordinator. Run the command as the validator
+key owner with read access to the complete tos-ops checkout and the proof
+inputs. Choose a new output file in an existing directory that account can
+write to, or omit `--out` to print the record to standard output.
+
+```bash
+python3 /path/to/tos-ops/testnet/scripts/testnet-operator.py rotation-record \
+  --db /var/lib/tos/validator --seed KEYFILE --validator-id POOL_ID \
+  --algorithm "$SUITE" --committee next \
+  --anchor ANCHOR_JSON --request REQUEST_JSON --material MATERIAL_DIR \
+  --proof-verifier /path/to/tos-proof-verify \
+  --out /path/to/writable-directory/rotation-record.json
+```
+
+The command checks the proved version, pool ID, consensus public key,
+key ID, and ADNL against CP36. After the transition, use `--committee current`
+with a fresh named proof for ConfigParams 8 and 34. Both commands emit
+public data only. Send the record privately to the coordinator. If either
+proof or identity check fails, resolve the mismatch before submitting the
+record. Keep the current key available until its signing duties end.
+Confirm the running node's loaded key through the rotation procedure.
+Initial enrollment and genesis continue to use the ML-DSA-44 default.
 
 ### External-message pool option migration
 
