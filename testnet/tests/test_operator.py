@@ -189,7 +189,19 @@ def test_rotation_record_matches_the_selected_key_to_the_proved_committee(
     assert output["anchor"] == proof["anchor"]
     assert output["key_id"] == key and output["algorithm_id"] == suite
     assert output["validator_id"] == pool and output["adnl_id"] == adnl
+    capsys.readouterr()
+    assert operator.main(command) == 1
+    refused = capsys.readouterr()
+    assert "already exists" in refused.err
+    assert refused.out == ""
+    assert json.loads(args.out.read_text()) == output
     args.out.unlink()
+    missing_parent = tmp_path / "missing-parent" / "record.json"
+    assert operator.main([*command[:-1], str(missing_parent)]) == 1
+    refused = capsys.readouterr()
+    assert "cannot write rotation record" in refused.err
+    assert refused.out == ""
+    assert not missing_parent.exists()
     for case, message, expected in (
         ("wrong_key", "does not match", ["verify", "show"]),
         ("bad_evidence", "requires a verified historical block proof", ["verify"]),

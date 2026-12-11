@@ -979,15 +979,18 @@ Once the election publishes the next validator set, ask the coordinator for
 the trusted anchor, the historical request pinned to the full masterchain
 block ID, and the raw proof material for ConfigParams 8 and 36. Use the
 `tos-proof-verify` binary from the same verified build. Confirm the anchor
-and full checkpoint ID with the coordinator, then run this from a complete
-tos-ops checkout as the validator key owner:
+and full checkpoint ID with the coordinator. Run the command as the validator
+key owner with read access to the complete tos-ops checkout and the proof
+inputs. Choose a new output file in an existing directory that account can
+write to, or omit `--out` to print the record to standard output.
 
 ```bash
-python3 testnet/scripts/testnet-operator.py rotation-record \
+python3 /path/to/tos-ops/testnet/scripts/testnet-operator.py rotation-record \
   --db /var/lib/tos/validator --seed KEYFILE --validator-id POOL_ID \
   --algorithm "$SUITE" --committee next \
   --anchor ANCHOR_JSON --request REQUEST_JSON --material MATERIAL_DIR \
-  --proof-verifier /path/to/tos-proof-verify --out rotation-record.json
+  --proof-verifier /path/to/tos-proof-verify \
+  --out /path/to/writable-directory/rotation-record.json
 ```
 
 The command checks the proved version, pool ID, consensus public key,

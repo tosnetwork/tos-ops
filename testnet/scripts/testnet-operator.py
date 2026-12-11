@@ -401,7 +401,10 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         "public_key": public.hex(),
     }
     if args.out:
-        lib.write_new_json(args.out, record)
+        try:
+            lib.write_new_json(args.out, record)
+        except OSError as exc:
+            raise lib.TestnetError(f"cannot write rotation record: {exc}") from exc
     print(json.dumps(record, indent=2))
 
 
