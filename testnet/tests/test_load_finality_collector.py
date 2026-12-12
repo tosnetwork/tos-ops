@@ -738,3 +738,77 @@ def test_original_deadline_refuses_further_retry_before_sleep(configured, tmp_pa
         assert calls == [2.0, 2.0] and sleeps == []
     finally:
         c.close()
+
+
+def test_every_history_attempt_is_admitted_by_the_budget_first(configured, tmp_path):
+    """Each endpoint attempt, failovers included, is charged to the caller's budget
+    before its request goes out, bounded by the capture's own deadline."""
+    args, _ = configured
+    events = []
+
+    def admit(endpoint, deadline):
+        events.append(("admit", endpoint, deadline))
+        return True
+
+    confirm = "http://127.0.0.1:8083/jsonRPC"
+    c = collector.NativeCollector(**args, confirm_rpc=confirm, admit=admit)
+    path = tmp_path / "rpc-page"
+    path.mkdir()
+    deadline = time.monotonic() + 5
+
+    def response(argv, output, error, end, _directory):
+        events.append(("send", argv[-1], end))
+        assert "--fail" not in argv
+        sent = sum(1 for e in events if e[0] == "send")
+        value = (
+            {"error": {"code": -32005, "message": "Rate limit exceeded (per-IP)"}}
+            if sent == 1
+            else {"result": [{"data": "untrusted-BOC"}]}
+        )
+        collector.write_file(output, json.dumps(value).encode())
+        collector.write_file(error, b"")
+
+    c._run = response
+    try:
+        assert c._rpc_page(path, Head(1, "11" * 32), 0, deadline) == [{"data": "untrusted-BOC"}]
+        assert events == [
+            ("admit", args["rpc"], deadline),
+            ("send", args["rpc"], deadline),
+            ("admit", confirm, deadline),
+            ("send", confirm, deadline),
+        ]
+        failed = json.loads((path / "rpc-failover/page-0.json").read_text())
+        assert failed["error"]["code"] == -32005
+    finally:
+        c.close()
+
+
+def test_no_budget_room_before_the_deadline_sends_nothing(configured, tmp_path):
+    args, _ = configured
+    c = collector.NativeCollector(**args, admit=lambda endpoint, deadline: False)
+    path = tmp_path / "rpc-page"
+    path.mkdir()
+    c._run = lambda *_: pytest.fail("a request went out without budget room")
+    try:
+        with pytest.raises(HistoryError, match="capture deadline expired"):
+            c._rpc_page(path, Head(1, "11" * 32), 0, time.monotonic() + 5)
+    finally:
+        c.close()
+
+
+def test_a_page_that_is_not_json_is_refused(configured, tmp_path):
+    args, _ = configured
+    c = collector.NativeCollector(**args)
+    path = tmp_path / "rpc-page"
+    path.mkdir()
+
+    def response(argv, output, error, *_):
+        collector.write_file(output, b"<html>502 Bad Gateway</html>")
+        collector.write_file(error, b"")
+
+    c._run = response
+    try:
+        with pytest.raises(HistoryError, match="bounded RPC history page"):
+            c._rpc_page(path, Head(1, "11" * 32), 0, time.monotonic() + 5)
+    finally:
+        c.close()

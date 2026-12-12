@@ -20,9 +20,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -2991,7 +2993,10 @@ def rpc_result(answer: Any, url: str, method: str) -> Any:
     )
 
 
-def rpc(url: str, method: str, /, timeout: float = 10, **params: Any) -> Any:
+RPC_TIMEOUT_SECONDS = 10.0
+
+
+def rpc(url: str, method: str, /, timeout: float = RPC_TIMEOUT_SECONDS, **params: Any) -> Any:
     """One JSON-RPC 2.0 call with named parameters. Environment proxies are
     ignored: the named node must answer.
 
@@ -3080,5 +3085,286 @@ def retrying_reads(rpc, sleep=None, clock=None):
                 delay = min(delay * 2, NOT_APPLIED_MAX_DELAY)
 
     call.retries_not_applied = True  # type: ignore[attr-defined]
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+# A node's JSON-RPC server admits a bounded number of requests per source address
+# (tos validator-engine/json-rpc-server.h: 600 per 10 s) and refuses the rest with
+# RATE_LIMITED. Every client behind one tunnel or NAT shares that budget.
+RATE_LIMITED_CODE = -32005
+NODE_PER_IP_REQUESTS = 600
+NODE_PER_IP_WINDOW = 10
+# The share of the node's per-address window one load run may ever take: the rest
+# stays for the coordinator's monitor and samplers behind the same tunnel.
+LOAD_SHARE_REQUESTS = 200
+# How long a read refused for now (rate limit, timeout, node not ready, no
+# connection) is retried before the caller sees the last error.
+TRANSIENT_RETRY_SECONDS = 10.0
+TRANSIENT_FIRST_DELAY = 0.5
+TRANSIENT_MAX_DELAY = 4.0
+
+
+def transient_read_error(exc: BaseException) -> bool:
+    """True for a refusal that the same read can outlive: the node's rate limit,
+    a retryable UPSTREAM_UNAVAILABLE (a timeout, a node not ready or behind), or
+    a transport failure (no connection, connection reset, socket timeout)."""
+    if isinstance(exc, RpcError):
+        if exc.code == RATE_LIMITED_CODE or exc.reason == "RATE_LIMITED":
+            return True
+        return exc.reason == "UPSTREAM_UNAVAILABLE" and exc.retryable
+    return isinstance(exc, OSError)
+
+
+class ReadDeadline(TestnetError):
+    """A read not started, or given up, because its caller's pass deadline came."""
+
+
+_pass_deadline = threading.local()
+
+
+@contextmanager
+def read_deadline(at: float | None):
+    """Bound every budget wait, read and retry sleep in this thread by `at` (on the
+    clock the budget and retry wrappers use); nested deadlines keep the earliest.
+    None leaves the current bound in place."""
+    previous = getattr(_pass_deadline, "at", None)
+    if at is not None:
+        _pass_deadline.at = at if previous is None else min(previous, at)
+    try:
+        yield
+    finally:
+        _pass_deadline.at = previous
+
+
+def current_read_deadline() -> float | None:
+    return getattr(_pass_deadline, "at", None)
+
+
+class RequestBudget:
+    """At most `requests` calls to each URL in any closed `seconds`-long window.
+
+    `take(url)` returns once a call to `url` fits the budget, waiting as long as
+    needed: a caller is delayed, never refused, unless a read_deadline would pass
+    first (ReadDeadline). An admission exactly `seconds` old still counts. Every
+    admission is decided under one lock, on one clock reading, and reported to
+    `on_admit(url, now)` there, so every thread of one process draws on the same
+    budget per URL.
+    """
+
+    def __init__(self, requests: int, seconds: float, clock=None, sleep=None, on_admit=None):
+        if (
+            not isinstance(requests, int)
+            or isinstance(requests, bool)
+            or requests <= 0
+            or not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or not 0 < seconds < float("inf")
+        ):
+            raise TestnetError(
+                f"a request budget needs a positive count and window: {requests}/{seconds}"
+            )
+        self.requests, self.seconds = requests, float(seconds)
+        self.clock, self.sleep = clock or time.monotonic, sleep or time.sleep
+        self.on_admit = on_admit
+        self.lock = threading.Lock()
+        self.sent: dict[str, deque] = {}
+
+    def take(self, url: str) -> None:
+        deadline = current_read_deadline()
+        while True:
+            with self.lock:
+                now = self.clock()
+                if deadline is not None and now >= deadline:
+                    # A free slot does not matter: the caller's pass is over.
+                    raise ReadDeadline(f"{url}: the deadline passed before budget admission")
+                sent = self.sent.setdefault(url, deque())
+                while sent and sent[0] < now - self.seconds:
+                    sent.popleft()
+                if len(sent) < self.requests:
+                    sent.append(now)
+                    if self.on_admit is not None:
+                        self.on_admit(url, now)
+                    return
+                wait = max(sent[0] + self.seconds - now, 0.0) + 0.001
+            if deadline is not None and now + wait > deadline:
+                raise ReadDeadline(f"{url}: no room in the request budget before the deadline")
+            self.sleep(wait)
+
+
+def budget_window_demand(requests: int, seconds: Fraction | float, window: int) -> int:
+    """The most calls a RequestBudget(requests, seconds) can admit to one URL in any
+    closed `window`-second span: a full burst every `seconds` (and a moment), so
+    ceil(window / seconds) bursts fit."""
+    bursts = -(-Fraction(window) // Fraction(seconds))
+    return requests * int(bursts)
+
+
+def parse_request_budget(text: str) -> tuple[int, float]:
+    """`REQUESTS/SECONDS` (for example 200/10) as (requests, seconds). Refused unless
+    the most it can admit in any node window (NODE_PER_IP_WINDOW seconds) stays
+    within LOAD_SHARE_REQUESTS, whatever window the budget itself uses."""
+    match = re.fullmatch(r"\s*([0-9]+)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*", str(text))
+    if not match:
+        raise TestnetError(f"a request budget is REQUESTS/SECONDS, for example 200/10: {text!r}")
+    requests, seconds = int(match.group(1)), Fraction(match.group(2))
+    if requests <= 0 or seconds <= 0:
+        raise TestnetError(f"a request budget needs a positive count and window: {text!r}")
+    demand = budget_window_demand(requests, seconds, NODE_PER_IP_WINDOW)
+    if demand > LOAD_SHARE_REQUESTS:
+        raise TestnetError(
+            f"{text} admits up to {demand} requests in {NODE_PER_IP_WINDOW} s; a load run "
+            f"may take at most {LOAD_SHARE_REQUESTS} of the node's {NODE_PER_IP_REQUESTS} "
+            f"per {NODE_PER_IP_WINDOW} s from one address"
+        )
+    return requests, float(seconds)
+
+
+class EndpointHealth:
+    """When each endpoint last stopped answering: set at its first failed attempt
+    (a refusal for now, or no answer at all), cleared by any answer. Thread-safe."""
+
+    def __init__(self, clock=None):
+        self.clock = clock or time.monotonic
+        self.lock = threading.Lock()
+        self.since: dict[str, float] = {}
+
+    def answered(self, url: str) -> None:
+        with self.lock:
+            self.since.pop(url, None)
+
+    def failed(self, url: str) -> None:
+        with self.lock:
+            self.since.setdefault(url, self.clock())
+
+    def failing_since(self, url: str) -> float | None:
+        with self.lock:
+            return self.since.get(url)
+
+
+def health_tracked(rpc, health: EndpointHealth):
+    """`rpc` with every attempt's outcome recorded in `health`: a result or a node's
+    final refusal is an answer; a transient_read_error or a transport failure is not."""
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        try:
+            result = rpc(url, method, **params)
+        except ReadDeadline:
+            raise  # not sent, or cut short by its caller's deadline: no outcome
+        except RpcError as exc:
+            if transient_read_error(exc):
+                health.failed(url)
+            else:
+                health.answered(url)
+            raise
+        except (TestnetError, OSError):
+            health.failed(url)
+            raise
+        health.answered(url)
+        return result
+
+    call.health = health  # type: ignore[attr-defined]
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+def budgeted(rpc, budget: RequestBudget):
+    """`rpc` with every call, sends included, waiting for room in `budget`."""
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        budget.take(url)
+        return rpc(url, method, **params)
+
+    call.budget = budget  # type: ignore[attr-defined]
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+def deadline_bounded(rpc, clock=None, timeout: float = RPC_TIMEOUT_SECONDS):
+    """`rpc` held to the thread's read_deadline (on `clock`): a call is not made once
+    the deadline has passed (ReadDeadline), and the transport waits for the answer
+    no longer than the time left, at most `timeout` seconds, passed as its own
+    `timeout`. A transport failure after a wait the deadline cut short is no
+    answer from the node either way: it raises ReadDeadline too, so the read
+    counts as not made, not as failed. Without a deadline the call is unchanged."""
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        cutoff = current_read_deadline()
+        if cutoff is None:
+            return rpc(url, method, **params)
+        now = clock or time.monotonic
+        remaining = cutoff - now()
+        if remaining <= 0:
+            raise ReadDeadline(f"{url} {method}: not sent, the pass deadline has passed")
+        wait = min(timeout, remaining)
+        try:
+            return rpc(url, method, timeout=wait, **params)
+        except OSError as exc:
+            if wait < timeout and now() >= cutoff:
+                raise ReadDeadline(f"{url} {method}: cut at the pass deadline ({exc})") from exc
+            raise
+
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
+    """`rpc` with every read retried while the node refuses it for now.
+
+    A transient_read_error is retried for `bound` seconds (default
+    TRANSIENT_RETRY_SECONDS) after the first attempt, the delay doubling from
+    TRANSIENT_FIRST_DELAY up to TRANSIENT_MAX_DELAY; a block_not_applied answer
+    keeps its own NOT_APPLIED_RETRY_SECONDS bound. A read_deadline bounds both:
+    no attempt, first or retry, starts once it has passed. A read never attempted
+    raises ReadDeadline; one attempted raises its last attempt's error. Any other
+    error, and every NEVER_RETRIED_METHODS call, is raised at once: a send is
+    never repeated. The result also counts as retrying_reads, so it is not
+    wrapped again.
+    """
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        if method not in NEVER_RETRIED_METHODS:
+            return read(url, method, **params)
+        return rpc(url, method, **params)
+
+    def read(url: str, method: str, /, **params: Any) -> Any:
+        wait = sleep or time.sleep
+        now = clock or time.monotonic
+        limit = TRANSIENT_RETRY_SECONDS if bound is None else bound
+        cutoff = current_read_deadline()
+        start = now()
+        delay = TRANSIENT_FIRST_DELAY
+        last: BaseException | None = None
+        while True:
+            if cutoff is not None and now() >= cutoff:
+                if last is not None:
+                    raise last
+                raise ReadDeadline(f"{url} {method}: not started, the pass deadline has passed")
+            try:
+                return rpc(url, method, **params)
+            except ReadDeadline:
+                # Not sent (no budget room or no time left before the deadline): a
+                # retry reports the attempt that was made, not the one skipped.
+                if last is not None:
+                    raise last from None
+                raise
+            except (TestnetError, OSError) as exc:
+                if block_not_applied(exc):
+                    deadline = start + NOT_APPLIED_RETRY_SECONDS
+                elif transient_read_error(exc):
+                    deadline = start + limit
+                else:
+                    raise
+                last = exc
+                if cutoff is not None:
+                    deadline = min(deadline, cutoff)
+                left = deadline - now()
+                if left <= 0:
+                    raise
+                wait(min(delay, left))
+                delay = min(delay * 2, TRANSIENT_MAX_DELAY)
+
+    call.retries_not_applied = True  # type: ignore[attr-defined]
+    call.retries_transient = True  # type: ignore[attr-defined]
     call.wrapped = rpc  # type: ignore[attr-defined]
     return call

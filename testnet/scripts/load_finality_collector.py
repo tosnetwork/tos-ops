@@ -32,6 +32,11 @@ MIN_FREE_INODES = 8192
 F_ADD_SEALS, F_GET_SEALS = 1033, 1034
 
 
+# JSON-RPC errors a history page read tries again: an internal error (a lagging
+# shard client) and the node's per-address rate limit.
+RETRIED_RPC_CODES = (-32603, -32005)
+
+
 def require(ok, reason):
     if not ok:
         raise HistoryError(reason)
@@ -176,6 +181,7 @@ class NativeCollector:
         timeout=8,
         max_captures=200000,
         storage_budget=256 << 30,
+        admit=None,
     ):
         require(type(max_age) is int and 1 <= max_age <= 30, "native age must be 1..30")
         require(
@@ -240,6 +246,9 @@ class NativeCollector:
         self.max_age, self.timeout = max_age, timeout
         self.max_captures, self.storage_budget = max_captures, storage_budget
         self.rpc, self.captures, self.retained = rpc, 0, 0
+        # admit(endpoint, deadline) -> bool: the caller's request budget, charged
+        # once for every endpoint attempt; False when no room comes before deadline.
+        self.admit = admit
         self.confirm_rpc = confirm_rpc if confirm_rpc != rpc else None
         self.state_source = None
         self.last_head = None
@@ -313,15 +322,18 @@ class NativeCollector:
                 delay = 0.25 * (2 ** (round_number - 1))
                 require(deadline - time.monotonic() > delay, "capture deadline expired")
                 time.sleep(delay)
+            if self.admit is not None:
+                require(self.admit(endpoint, deadline), "capture deadline expired")
             remaining = deadline - time.monotonic()
             require(remaining > 0, "capture deadline expired")
+            # No --fail: a node's refusal before dispatch (a rate limit is HTTP 429)
+            # carries a JSON-RPC error body, which decides the retry below.
             self._run(
                 [
                     self.curl,
                     "--disable",
                     "--silent",
                     "--show-error",
-                    "--fail",
                     "--proto",
                     "=http,https",
                     "--max-time",
@@ -339,17 +351,22 @@ class NativeCollector:
                 deadline,
                 path,
             )
-            result = json.loads(response.read_bytes())
-            # A native-proven head can lead a particular RPC shard client. Try
-            # four finite rounds of the configured endpoints for internal RPC
-            # errors only, all inside the original capture deadline. Neither an error nor fallback rows authenticate history;
-            # capture() still checks every BOC back to the prior native head.
+            try:
+                result = json.loads(response.read_bytes())
+            except ValueError:
+                result = None
+            # A native-proven head can lead a particular RPC shard client, and a
+            # shared endpoint can rate-limit this address. Try four finite rounds
+            # of the configured endpoints for internal RPC errors and rate limits
+            # only, all inside the original capture deadline. Neither an error nor
+            # fallback rows authenticate history; capture() still checks every BOC
+            # back to the prior native head.
             error = result.get("error") if isinstance(result, dict) else None
             if (
                 attempt + 1 < attempts
                 and isinstance(error, dict)
                 and type(error.get("code")) is int
-                and error["code"] == -32603
+                and error["code"] in RETRIED_RPC_CODES
                 and "result" not in result
             ):
                 failed = path / "rpc-failover"

@@ -495,14 +495,16 @@ class OneRound:
         return False
 
 
-def refill_once(tmp_path, monkeypatch, rpc):
+def refill_once(tmp_path, monkeypatch, rpc, driver=None, funded=None):
     monkeypatch.setattr(lib, "NOT_APPLIED_FIRST_DELAY", 0.001)
     monkeypatch.setattr(lib, "NOT_APPLIED_MAX_DELAY", 0.002)
     monkeypatch.setattr(lib, "NOT_APPLIED_RETRY_SECONDS", 0.05)
-    args = load_args(tmp_path, relayer_amount="10", dry_run=False)
-    driver = elections.LoadDriver(args, elections.Chain("http://fake", rpc), 2)
-    funded = []
-    monkeypatch.setattr(driver, "fund_from_owner", lambda *a: funded.append(a[:3]))
+    if driver is None:
+        args = load_args(tmp_path, relayer_amount="10", dry_run=False)
+        driver = elections.LoadDriver(args, elections.Chain("http://fake", rpc), 2)
+        driver.clock = lambda: 1000.0
+        funded = []
+        monkeypatch.setattr(driver, "fund_from_owner", lambda *a: funded.append(a[:3]))
     driver.refill([elections.Relayer(3, RELAYER)], OneRound())
     return driver, funded
 
@@ -516,22 +518,37 @@ def test_a_refill_read_waits_for_a_lagging_node(tmp_path, monkeypatch, failures)
     assert rpc.calls == ["getAddressInformation"] * (failures + 1)
 
 
-def test_a_refill_read_still_not_applied_after_the_bound_is_a_safety_stop(tmp_path, monkeypatch):
-    # Far more refusals than the bound admits (each wait is at least 1 ms), and few
-    # enough that a read without a bound gets an answer and the test sees it.
-    rpc = LaggingRpc(200)
+@pytest.mark.parametrize(
+    "error",
+    [
+        NOT_APPLIED,
+        lib.RpcError("http://fake", "m", -32603, "UPSTREAM_UNAVAILABLE", "timeout", True),
+        lib.RpcError("http://fake", "m", -32005, "RATE_LIMITED", "Rate limit (per-IP)", True),
+    ],
+)
+def test_a_refill_read_refused_for_now_stops_only_after_the_unanswered_window(
+    tmp_path, monkeypatch, error
+):
+    # Far more refusals than the read's own bound admits (each wait is at least 1 ms),
+    # and few enough that a read without a bound gets an answer and the test sees it.
+    rpc = LaggingRpc(400, error)
     driver, funded = refill_once(tmp_path, monkeypatch, rpc)
-    assert driver.refill_error, "the read outlasted its bound"
-    assert driver.refill_error.startswith("refilling relayer 3: http://fake getAddressInformation")
-    assert "UPSTREAM_UNAVAILABLE -32603" in driver.refill_error
-    assert "is not applied" in driver.refill_error
-    assert funded == [] and 2 < len(rpc.calls) < 200
+    assert driver.refill_error is None, "one failed read stopped the load"
+    assert funded == [] and len(rpc.calls) < 200
+    # The node still refuses the read once --unanswered-stop has passed: a stop.
+    driver.clock = lambda: 1000.0 + elections.UNANSWERED_STOP_SECONDS
+    refill_once(tmp_path, monkeypatch, rpc, driver, funded)
+    assert driver.refill_error, "the read outlasted the unanswered window"
+    assert driver.refill_error.startswith(
+        "refilling relayer 3: the relayer balance reads did not answer for 30 s: http://fake"
+    )
+    assert str(error) in driver.refill_error
+    assert funded == [] and len(rpc.calls) < 400
 
 
 @pytest.mark.parametrize(
     "error",
     [
-        lib.RpcError("http://fake", "m", -32603, "UPSTREAM_UNAVAILABLE", "timeout", True),
         lib.RpcError("http://fake", "m", -32004, "BLOCK_UNAVAILABLE", NOT_APPLIED.message, False),
         lib.TestnetError("http://fake getAddressInformation: HTTP 502"),
     ],

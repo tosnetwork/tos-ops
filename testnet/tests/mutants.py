@@ -41,6 +41,7 @@ VHOST = W / "scripts/validator_host.py"
 PREFLIGHT = W / "scripts/preflight.py"
 INDEX_UNIT = W / "systemd/tos-testnet-wallet-index.service"
 RPC_UNIT = W / "systemd/tos-testnet-rpc.service"
+COLLECTOR = W / "scripts/load_finality_collector.py"
 
 M = [
     # The bootstrap wallet's sweep, its burn and the epoch genesis check.
@@ -1791,6 +1792,316 @@ M += [
         EL,
         "        self._rpc = lib.retrying_reads(rpc)",
         "        self._rpc = rpc",
+    ),
+    # The load command on a shared endpoint: request budget, read retries, safety
+    # window, bounded seqno polls and wallet-transaction scans.
+    (
+        "LB1 request budget never waits",
+        LIB,
+        "                if len(sent) < self.requests:",
+        "                if True:",
+    ),
+    (
+        "LB2 load calls bypass the budget",
+        EL,
+        "lib.retrying_transient_reads(lib.budgeted(transport, budget), sleep=sleep",
+        "lib.retrying_transient_reads(transport, sleep=sleep",
+    ),
+    (
+        "LB3 load operations off the budget",
+        EL,
+        "                operations_for(args, global_id, rpc)\n",
+        "                operations_for(args, global_id)\n",
+    ),
+    (
+        "LB4 rate limit not retried",
+        LIB,
+        '        if exc.code == RATE_LIMITED_CODE or exc.reason == "RATE_LIMITED":\n            return True',
+        '        if exc.code == RATE_LIMITED_CODE or exc.reason == "RATE_LIMITED":\n            return False',
+    ),
+    (
+        "LB5 non-retryable upstream error retried",
+        LIB,
+        '        return exc.reason == "UPSTREAM_UNAVAILABLE" and exc.retryable',
+        '        return exc.reason == "UPSTREAM_UNAVAILABLE"',
+    ),
+    (
+        "LB6 load broadcast retried",
+        LIB,
+        "        if method not in NEVER_RETRIED_METHODS:",
+        "        if True:",
+    ),
+    (
+        "LB7 transient retry without a bound",
+        LIB,
+        "                if left <= 0:\n                    raise",
+        "                if False:\n                    raise",
+    ),
+    (
+        "LB8 one failed safety read stops",
+        EL,
+        "        if silent >= self.unanswered_stop():",
+        "        if True:",
+    ),
+    (
+        "LB9 a silent node never stops",
+        EL,
+        "        if silent >= self.unanswered_stop():",
+        "        if False:",
+    ),
+    (
+        "LB10 an answer does not reset the window",
+        EL,
+        '        self.__dict__.setdefault("unanswered_since", {}).pop(key, None)',
+        "        pass",
+    ),
+    (
+        "LB11 start check tolerates a failed read",
+        EL,
+        '                if strict:\n                    return f"{url} did not answer: {exc}"',
+        '                if False:\n                    return f"{url} did not answer: {exc}"',
+    ),
+    (
+        "LB12 refill tolerates any read error",
+        EL,
+        "                    if not lib.transient_read_error(exc):",
+        "                    if False:",
+    ),
+    (
+        "LB13 poll interval does not scale",
+        EL,
+        "    return max(POLL_SECONDS, relayers / SEQNO_POLLS_PER_SECOND)",
+        "    return POLL_SECONDS",
+    ),
+    (
+        "LB14 every relayer polled every tick",
+        EL,
+        '        due = [r for r in busy if now >= r.inflight.get("poll_at", 0)]',
+        "        due = busy",
+    ),
+    (
+        "LB15 one getter call per batch",
+        EL,
+        "            if now < item[2] - VERIFY_FALLBACK_SECONDS:",
+        "            if False:",
+    ),
+    (
+        "LB16 wallet scan never pages",
+        EL,
+        "            if reached or seen is None or len(page) < limit or cursor is None:",
+        "            if True:",
+    ),
+    (
+        "LB17 wallet scan reads past the last lt seen",
+        EL,
+        "                if seen is not None and lt <= seen:",
+        "                if False:",
+    ),
+    (
+        "LB18 refused submission counted executed",
+        EL,
+        '    if compute.get("success") is not True or action.get("success") is not True:',
+        "    if False:",
+    ),
+    (
+        "LB19 expired external stays watched",
+        EL,
+        '            self.unwatch(flight["ids"])\n            self.fail(',
+        "            self.fail(",
+    ),
+    (
+        "LB20 budget validated by its average rate",
+        LIB,
+        "    if demand > LOAD_SHARE_REQUESTS:",
+        "    if requests * NODE_PER_IP_WINDOW > LOAD_SHARE_REQUESTS * seconds:",
+    ),
+    (
+        "LB21 window demand counts one burst",
+        LIB,
+        "    return requests * int(bursts)",
+        "    return requests",
+    ),
+    (
+        "LB22 verification pass without a deadline",
+        EL,
+        '        with lib.read_deadline(pass_end):\n            if getattr(self, "qualification", None):',
+        '        if True:\n            if getattr(self, "qualification", None):',
+    ),
+    (
+        "LB23 safety pass without a deadline",
+        EL,
+        "        with lib.read_deadline(None if strict else self.clock() + SAFETY_PASS_SECONDS):",
+        "        with lib.read_deadline(None):",
+    ),
+    (
+        "LB24 relayer poll pass without a deadline",
+        EL,
+        "            with lib.read_deadline(pass_end):\n                return self.try_seqno(relayer)",
+        "            if True:\n                return self.try_seqno(relayer)",
+    ),
+    (
+        "LB25 unanswered window starts at the safety read",
+        EL,
+        "            since = min(since, failing)",
+        "            pass",
+    ),
+    (
+        "LB26 endpoint failures not recorded",
+        LIB,
+        "            self.since.setdefault(url, self.clock())",
+        "            pass",
+    ),
+    (
+        "LB27 read retries outlive the pass deadline",
+        LIB,
+        "                if cutoff is not None:\n                    deadline = min(deadline, cutoff)",
+        "                if False:\n                    deadline = min(deadline, cutoff)",
+    ),
+    (
+        "LB28 reads start after the pass deadline",
+        LIB,
+        "            if cutoff is not None and now() >= cutoff:",
+        "            if False:",
+    ),
+    (
+        "LB29 budget waits past the deadline",
+        LIB,
+        "            if deadline is not None and now + wait > deadline:",
+        "            if False:",
+    ),
+    (
+        "LB30 skipped read counted as a failure",
+        EL,
+        "        if isinstance(exc, lib.ReadDeadline) and failing is None:",
+        "        if False:",
+    ),
+    (
+        "LB31 native collector gets no admission",
+        EL,
+        "            admit=self.native_admission(),",
+        "            admit=None,",
+    ),
+    (
+        "LB32 native history attempt not charged",
+        COLLECTOR,
+        '                require(self.admit(endpoint, deadline), "capture deadline expired")',
+        "                pass",
+    ),
+    (
+        "LB33 native history rate limit not retried",
+        COLLECTOR,
+        "RETRIED_RPC_CODES = (-32603, -32005)",
+        "RETRIED_RPC_CODES = (-32603,)",
+    ),
+    (
+        "LB34 budget admits after the deadline",
+        LIB,
+        "                if deadline is not None and now >= deadline:",
+        "                if False:",
+    ),
+    (
+        "LB35 transport keeps its full timeout",
+        LIB,
+        "            return rpc(url, method, timeout=wait, **params)",
+        "            return rpc(url, method, **params)",
+    ),
+    (
+        "LB36 call sent after the deadline",
+        LIB,
+        "        if remaining <= 0:\n            raise ReadDeadline",
+        "        if False:\n            raise ReadDeadline",
+    ),
+    (
+        "LB37 load transport not deadline bounded",
+        EL,
+        "    transport = lib.health_tracked(lib.deadline_bounded(rpc, clock), health)",
+        "    transport = lib.health_tracked(rpc, health)",
+    ),
+    (
+        "LB38 a skipped retry hides the attempt made",
+        LIB,
+        "                if last is not None:\n                    raise last from None",
+        "                if False:\n                    raise last from None",
+    ),
+    (
+        "LB39 safety reads always in natural order",
+        EL,
+        "        order = checks if strict else sorted(checks, key=lambda check: tried[check[0]])",
+        "        order = checks",
+    ),
+    (
+        "LB40 a failing safety read keeps first place",
+        EL,
+        "                if not isinstance(exc, lib.ReadDeadline):\n                    tried[name] = self.clock()",
+        "                if False:\n                    tried[name] = self.clock()",
+    ),
+    (
+        "LB41 safety observation age unbounded",
+        EL,
+        "            if unread >= stop:",
+        "            if False:",
+    ),
+    (
+        "LB42 verification phases never alternate",
+        EL,
+        '        self.verify_first = second if skipped else "scan"',
+        '        self.verify_first = "scan"',
+    ),
+    (
+        "LB43 a skipped getter read is not reported",
+        EL,
+        "                except lib.ReadDeadline:\n                    # Not started for the pass deadline: due again next pass.\n"
+        "                    untried.append(query_id)\n                    continue\n",
+        "",
+    ),
+    (
+        "LB44 an untried qualified id becomes unconfirmed",
+        EL,
+        "                except lib.ReadDeadline:\n                    untried.append((query, item[2]))\n"
+        "                    continue\n",
+        "",
+    ),
+    (
+        "LB45 qualified prelude error tolerated",
+        EL,
+        "                    if not isinstance(exc, lib.ReadDeadline):\n                        return str(exc)",
+        "                    if False:\n                        return str(exc)",
+    ),
+    (
+        "LB46 qualified first-source answer not kept",
+        EL,
+        "                        if query not in first and self.processed(wallet, query):",
+        "                        if self.processed(wallet, query):",
+    ),
+    (
+        "LB47 untried qualified ids queued last",
+        EL,
+        "        checks[:0] = [(now, [query], grace) for query, grace in untried]",
+        "        checks.extend([(now, [query], grace) for query, grace in untried])",
+    ),
+    (
+        "LB48 a wait cut by the deadline counted as failed",
+        LIB,
+        "            if wait < timeout and now() >= cutoff:",
+        "            if False:",
+    ),
+    (
+        "LB49 endpoint record counts reads not made",
+        LIB,
+        "        except ReadDeadline:\n            raise  # not sent, or cut short by its caller's deadline: no outcome\n",
+        "",
+    ),
+    (
+        "LB50 qualified fee ignores per-relayer top-ups",
+        EL,
+        "        topped = sum(latest[address][1] for address in addresses)",
+        "        topped = 0",
+    ),
+    (
+        "LB51 qualified id verified without its confirmation",
+        EL,
+        "                        done = query in first and self.processed_on(",
+        "                        done = query in first or self.processed_on(",
     ),
     (
         "FR1 provenance tag and commit ignored",

@@ -964,6 +964,67 @@ genesis`, `testnet-elections.py pool`, `onboard` and `load`), beside `manifest
 - The alert peer sees the coordinator heartbeat, not chain state. Independent
   chain observation requires another approved endpoint/deployment.
 
+### Load against a shared JSON-RPC endpoint
+
+A node's JSON-RPC server admits 600 requests per 10 s from one source address and
+answers the rest with `RATE_LIMITED` (-32005). On the coordinator host every client
+reaches a node through one SSH tunnel, so `testnet-elections.py load`, the minute
+monitor and the signer sampler share that one allowance. The load command therefore:
+
+- sends every JSON-RPC call it makes to an endpoint, funding reads and sends and
+  the native-finality collector's history pages (every failover attempt) included,
+  through one budget per endpoint, `--rpc-budget REQUESTS/SECONDS` (default
+  `200/10`, a third of the node's limit). The budget admits a full burst every
+  window, so a value is refused unless the most it can admit in any 10 s span
+  (REQUESTS times the number of its windows that start within 10 s) stays within
+  200: `100/5` and `20/1` pass, `1000/100` and `201/3.4` do not. A call waits for
+  room; it is never dropped;
+- retries a read the node refuses for now (`RATE_LIMITED`, a timeout or another
+  retryable `UPSTREAM_UNAVAILABLE`, a block not applied yet, a refused or reset
+  connection) with backoff from 0.5 s to 4 s, for up to 10 s (30 s for a block not
+  applied). A broadcast (`sendBoc`) is never repeated: funding keeps its journal
+  rules. The native collector fails over to the next endpoint on a rate limit as
+  it does on an internal error, within its capture deadline;
+- bounds each pass of the send loop's reads by a deadline that includes budget
+  waits, retry sleeps and each request's own HTTP timeout (the time left in the
+  pass, at most 10 s): 10 s for a safety check, 5 s for a verification pass or a
+  relayer poll, qualified runs (their per-query checks on both RPC sources and the
+  genesis and fee check) included. No attempt, first or retry, starts at or after
+  the deadline, even with room in the budget; what does not fit waits for the next
+  pass, so verification never holds back the next safety check. A request whose
+  wait the deadline cut short counts as not made, not as an endpoint failure. An id
+  a qualified pass did not try stays pending, and leads the next pass; only a read
+  made can leave it unconfirmed. Qualified checks resume at their own reads: an id
+  `--rpc` has answered processed keeps that answer and the next pass asks only
+  `--confirm-rpc`, and the genesis of each source and each balance behind the fee
+  stop are separate observations (the fee uses each relayer's top-ups as they stood
+  when its balance was read), so a check larger than one pass still completes;
+- keeps every pass making progress: a safety check reads the least recently tried
+  head or balance first, so a pass cut short resumes where it stopped and a failing
+  read goes to the back, and the verification scan and the getter fallback take
+  turns going first whenever a pass ends before the second could start;
+- stops on a node that answers no safety read for `--unanswered-stop` seconds
+  (default 30), counted from the endpoint's first failed attempt by any read
+  (verification and polls included), on any head or balance (and, in a qualified
+  run, any source's genesis) not read for that long whatever the reason, on a
+  masterchain head older than 60 s, or on a balance below its floor, never on one
+  failed read. The check before the start still refuses on any
+  failed read. A relayer-balance read in the refill thread follows the same window;
+  any other refill or funding error stops the run at once;
+- reads execution from the high-volume wallet's transaction list, one
+  `getTransactions` page every 3 s sized to the rate and paged back to the last
+  transaction already seen, instead of one getter call per batch. The
+  `processed?` getter is asked only for an id not seen 15 s before its 60 s grace
+  ends; an id the wallet still has not recorded at the end of the grace is refused;
+- reads a relayer's seqno first 2 s after its send, then at most 4 times per
+  second across all relayers in flight, whatever `--relayers` is.
+
+In a fake-chain run (8 relayers, `testnet/tests/test_load_rpc_budget.py`) the
+offering costs about 6.3 requests/s at 1.25 batches/s and 7.6 requests/s at 5
+batches/s, sends included, plus 1.6 requests/s of refill balance reads; the
+previous code made 12.7 and 16.2 requests/s in the same run. Qualified runs keep
+their per-query checks on both RPC sources.
+
 ### Qualified load evidence
 
 `testnet-elections.py load --qualify-load` adds bounded, durable evidence to the

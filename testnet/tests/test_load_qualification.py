@@ -962,8 +962,11 @@ def test_actual_send_result_loop_does_not_count_canceled_preparations(tmp_path, 
     path.write_bytes(b"FAKE-NOT-SIGNED")
     relayer = SimpleNamespace(seqno=7, inflight=None)
     counts = {"externals_sent": 0, "batches_sent": 0}
+    watched = []
     obj = SimpleNamespace(
-        counts=counts, fail=lambda *a: pytest.fail("canceled result treated as failure")
+        counts=counts,
+        fail=lambda *a: pytest.fail("canceled result treated as failure"),
+        watch=watched.append,
     )
     error = AdmissionClosed("test-boot", 10, 10) if cancel else None
     scope = {
@@ -975,9 +978,11 @@ def test_actual_send_result_loop_does_not_count_canceled_preparations(tmp_path, 
         "AdmissionClosed": AdmissionClosed,
         "time": time,
         "EXTERNAL_TTL": 300,
+        "FIRST_SEQNO_POLL": 2.0,
     }
     exec(compile(ast.Module(body=[loop], type_ignores=[]), "actual-result-loop", "exec"), scope)
     assert counts == {"externals_sent": 0 if cancel else 1, "batches_sent": 0 if cancel else 1}
+    assert watched == ([] if cancel else [[1]])
     assert (relayer.inflight is None) == cancel
     assert not path.exists()
 
