@@ -347,25 +347,28 @@ command. See [operator incidents/leaving](../testnet/OPERATOR.md#9-incidents-lea
 
 ## 10. Releases, upgrades and restarts
 
-Production takes its node binaries from the tos repository's GitHub release for
-the approved tag, not from a build on each host (the testnet keeps its host
-builds). [fetch-release.py](../testnet/scripts/fetch-release.py) is that path.
+Production validator hosts run Ubuntu 24.04 LTS on x86-64 or arm64. Install
+the binaries for the approved tag from the tos repository's GitHub release
+with [fetch-release.py](../testnet/scripts/fetch-release.py). The December 5
+public testnet uses its own host requirements and build procedure.
 
-The release binaries are dynamically linked and need Ubuntu 24.04 or later
-(glibc 2.39 or newer) with these runtime packages. Install them before
-fetching; the fetch tool installs nothing:
+The release binaries are dynamically linked and require glibc 2.39 or newer.
+Install the runtime packages for the supported Ubuntu 24.04 host before
+fetching.
 
 | Architecture | Packages |
 | --- | --- |
 | x86_64 | `libjemalloc2 libblas3 libreadline8t64` |
 | arm64 | `libjemalloc2 libblas3 libreadline8t64 libatomic1` |
 
-Releases built with `TOS_STATIC_GSL=ON` (the build record's `flags` line ends
-with it) carry GSL inside the node binaries and need no GSL package, so the
-same release runs on Ubuntu 24.04 and 26.04. An older release's node binaries
-link `libgsl.so.27`: on Ubuntu 24.04 also install `libgsl27`; Ubuntu 26.04
-ships only `libgsl28`, so such a release cannot run there, and
-`fetch-release.py` refuses it, naming the missing library.
+Releases built with `TOS_STATIC_GSL=ON` (recorded in the build record's
+`flags` line) carry GSL inside the node binaries. The
+[v2026.12 release notes](https://github.com/tosnetwork/tos/releases/tag/v2026.12)
+record that this build can load on Ubuntu 26.04. The supported production
+validator platform remains Ubuntu 24.04. For older releases whose build
+records list `libgsl.so.27`, also install `libgsl27` on Ubuntu 24.04.
+Ubuntu 26.04 ships the newer `libgsl28`. If `libgsl.so.27` is absent,
+`fetch-release.py` reports that missing library.
 
 `libjemalloc.so.2` is linked into `validator-engine` and `dht-server`,
 `libblas.so.3` into `validator-engine`, `libreadline.so.8`
@@ -375,10 +378,14 @@ this list. The fetch also uses `ldd` (glibc) and `readelf` (binutils). tosctl
 is fetched separately and needs only `libssl3t64`
 ([section 10.2](#102-tosctl)).
 
+By default, the fetch tool uses the host architecture. To select it explicitly,
+use `--arch x86_64` on x86-64 or `--arch arm64` on arm64.
+
 ```bash
-sudo apt-get install libjemalloc2 libblas3 libreadline8t64   # arm64: also libatomic1; an older release: also libgsl27
+sudo apt-get install libjemalloc2 libblas3 libreadline8t64
+# On arm64, also install libatomic1. For a release that requires libgsl.so.27, install libgsl27.
 sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
-  --rev <FULL_40_CHARACTER_COMMIT> --role validator --arch x86_64 \
+  --rev <FULL_40_CHARACTER_COMMIT> --role validator \
   --out /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT>
 sudo /opt/tos-testnet/scripts/install-node.sh binaries --role validator \
   --release /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT> --rev <FULL_40_CHARACTER_COMMIT>
@@ -400,9 +407,10 @@ It downloads over HTTPS, without a GitHub login, the role's
   record's `slhdsa_sha256` line shows `TOS_SLHDSA_SHA_NI=ON` on x86-64 or
   `TOS_SLHDSA_ARMV8_SHA2=ON` on arm64. A build record without the line is
   accepted on x86-64, whose builds had the backend before the line existed,
-  and refused on arm64, whose builds did not: release v2026.11 serves an
-  x86-64 validator and no arm64 validator (its arm64 assets serve the
-  `fullnode`, `rpc` and `dht` roles). A line that is not exactly
+  and refused on arm64, whose builds did not. Release v2026.11 serves an
+  x86-64 validator, and its arm64 assets serve the `fullnode`, `rpc` and
+  `dht` roles. The v2026.12 records show the hardware backend enabled for
+  each architecture. A line that is not exactly
   `TOS_SLHDSA_SHA_NI=<ON|OFF> TOS_SLHDSA_ARMV8_SHA2=<ON|OFF>` is refused for
   every role;
 - the provenance names the tos repository, the tag and a commit equal to
@@ -446,7 +454,7 @@ an implementation reference, not a production approval.
 
 ```bash
 sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
-  --rev <FULL_40_CHARACTER_COMMIT> --role rpc --arch x86_64 \
+  --rev <FULL_40_CHARACTER_COMMIT> --role rpc \
   --out /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT>
 # binaries and prepare refuse while the node or a service runs: stopping the
 # node stops the index and tos-rpc with it, starting it starts them again.
@@ -467,9 +475,9 @@ from the same release, with the same checks, by its own role. No node role
 fetches it, and the host needs no Rust toolchain:
 
 ```bash
-sudo apt-get install libssl3t64   # part of a standard Ubuntu 24.04 or later installation
+sudo apt-get install libssl3t64
 sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
-  --rev <FULL_40_CHARACTER_COMMIT> --role tosctl --arch x86_64 \
+  --rev <FULL_40_CHARACTER_COMMIT> --role tosctl \
   --out /var/lib/tos-build/tosctl-<FULL_40_CHARACTER_COMMIT>
 sudo /opt/tos-testnet/scripts/install-tosctl.sh \
   --release /var/lib/tos-build/tosctl-<FULL_40_CHARACTER_COMMIT> --rev <FULL_40_CHARACTER_COMMIT>
@@ -483,10 +491,10 @@ provenance, `SHA256SUMS`, byte identity with the `tosctl` member of
 `rust_flags` lines of tosctl's recipe, which the directory's `BUILD-INFO`
 keeps. On this host `ldd` must find every library and `tosctl --version` must
 print the exact line `COMMIT_ID: <rev>` (tosctl has no `-V` that reports the
-commit). tosctl links `libssl.so.3` and `libcrypto.so.3`, both in the Ubuntu
-24.04 and later package `libssl3t64`, which a refusal names when either is missing; it
-uses none of the node binaries' libraries. The validator's CPU and backend
-checks do not apply to this role.
+commit). On Ubuntu 24.04, `libssl3t64` provides the `libssl.so.3` and
+`libcrypto.so.3` libraries used by tosctl. A refusal names that package
+if either is missing. The validator's CPU and backend checks do not apply to
+this role.
 
 [install-tosctl.sh](../testnet/scripts/install-tosctl.sh) downloads and builds
 nothing. It runs `check-release.sh` on the directory for `--rev`, requires the
