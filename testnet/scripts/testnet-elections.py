@@ -306,7 +306,9 @@ ceremony has set elections.external_validators.
       broadcast is never repeated. Each pass of the send loop's reads (a
       safety check 10 s, a verification or relayer poll 5 s, qualified runs
       included, budget waits, retries and each request's own timeout included)
-      is cut off at its deadline: no attempt starts after it. The unanswered
+      is cut off at its deadline: no attempt starts after it, and a qualified
+      check larger than one pass resumes at the read it had not finished
+      (an id's --confirm-rpc answer, a source's genesis, a balance). The unanswered
       window starts at the endpoint's first failed attempt, whichever read
       made it. A safety check reads the least recently tried head or balance
       first, so a pass cut short resumes where it stopped, and any head or
@@ -4177,7 +4179,7 @@ def load_rpc(args: argparse.Namespace, rpc=lib.rpc, clock=None, sleep=None):
     requests, seconds = lib.parse_request_budget(getattr(args, "rpc_budget", DEFAULT_RPC_BUDGET))
     health = lib.EndpointHealth(clock)
     budget = lib.RequestBudget(requests, seconds, clock, sleep)
-    transport = lib.deadline_bounded(lib.health_tracked(rpc, health), clock)
+    transport = lib.health_tracked(lib.deadline_bounded(rpc, clock), health)
     call = lib.retrying_transient_reads(lib.budgeted(transport, budget), sleep=sleep, clock=clock)
     call.budget, call.health = budget, health
     return call
@@ -4683,6 +4685,8 @@ class LoadDriver:
                             None,
                         )
                         self.topped_up += amount - balance
+                        by = self.__dict__.setdefault("topped_up_by", {})
+                        by[relayer.address] = by.get(relayer.address, 0) + amount - balance
                 except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
                     self.refill_error = f"refilling relayer {relayer.index}: {exc}"
                     return
@@ -4709,15 +4713,18 @@ class LoadDriver:
         read, fail_closed). A read returns a stop reason or None; a fail_closed one
         stops on any error it raises once its read was attempted."""
         checks: list = []
-        if getattr(self, "qualification", None) and hasattr(self, "qualification_start_balances"):
-            checks.append(
-                (
-                    "the qualified genesis and fee check",
-                    self.chain.url,
-                    lambda: self.qualified_fee_check(wallet, relayers),
-                    True,
+        if self.qualified_running():
+            # One observation per source: a pass cut short keeps the genesis
+            # answers it has, and the next pass reads the sources it did not reach.
+            for source in self.qualified_genesis_urls():
+                checks.append(
+                    (
+                        f"{source} (qualified genesis)",
+                        source,
+                        functools.partial(self.check_url_genesis, source),
+                        True,
+                    )
                 )
-            )
         for url in [self.chain.url] + list(self.args.watch_rpc or []):
             checks.append((url, url, functools.partial(self.head_check, url), False))
         floor = parse_tos(self.args.wallet_floor, "--wallet-floor")
@@ -4759,13 +4766,23 @@ class LoadDriver:
         )
         return checks
 
-    def qualified_fee_check(self, wallet: str, relayers: list[Relayer]) -> str | None:
-        self.check_qualified_genesis()
-        spent = (
-            sum(self.qualification_start_balances.values())
-            + self.topped_up
-            - sum(self.balances(wallet, relayers).values())
+    def qualified_running(self) -> bool:
+        return bool(getattr(self, "qualification", None)) and hasattr(
+            self, "qualification_start_balances"
         )
+
+    def qualified_fee_check(self, wallet: str, relayers: list[Relayer]) -> str | None:
+        """The observed fee stop, from the latest balance observation of the wallet
+        and of each relayer (each one's own read, bounded in age by the safety
+        check), with each relayer's top-ups as they stood when its balance was
+        read. None until every one of them has been read once."""
+        latest = self.__dict__.setdefault("balance_reads", {})
+        addresses = [wallet] + [relayer.address for relayer in relayers]
+        if any(address not in latest for address in addresses):
+            return None
+        held = sum(latest[address][0] for address in addresses)
+        topped = sum(latest[address][1] for address in addresses)
+        spent = sum(self.qualification_start_balances.values()) + topped - held
         if self.qualification.observe_fees(spent):
             return "qualified observed fee stop reached (in-flight costs may still settle)"
         return None
@@ -4778,6 +4795,8 @@ class LoadDriver:
 
     def floor_check(self, address: str, floor: int, what: str) -> str | None:
         balance = self.chain.account(address)[1]
+        topped = self.__dict__.setdefault("topped_up_by", {}).get(address, 0)
+        self.__dict__.setdefault("balance_reads", {})[address] = (balance, topped)
         if balance < floor:
             return f"{what} {balance / NANO:.3f} TOS is below the floor"
         return None
@@ -4822,6 +4841,10 @@ class LoadDriver:
                 return reason
         if strict:
             return None
+        if self.qualified_running():
+            reason = self.qualified_fee_check(wallet, relayers)
+            if reason:
+                return reason
         now, stop = self.clock(), self.unanswered_stop()
         for name, *_ in checks:
             unread = now - seen[name]
@@ -5443,20 +5466,28 @@ class LoadDriver:
                 checks.append((now + 3, waiting, item[2]))
         return skipped
 
-    def check_qualified_genesis(self):
-        from load_qualification import check_genesis
-
-        for url in {
+    def qualified_genesis_urls(self) -> list[str]:
+        """Every source a qualified run reads or sends through, each once."""
+        urls = [
             self.chain.url,
             self.args.confirm_rpc,
             *(self.args.watch_rpc or []),
             *(self.args.send_rpc or []),
-        }:
-            check_genesis(
-                self.chain.rpc(url, "getMasterchainInfo"),
-                self.args.expected_genesis_root,
-                self.args.expected_genesis_file,
-            )
+        ]
+        return list(dict.fromkeys(url for url in urls if url))
+
+    def check_url_genesis(self, url: str) -> None:
+        from load_qualification import check_genesis
+
+        check_genesis(
+            self.chain.rpc(url, "getMasterchainInfo"),
+            self.args.expected_genesis_root,
+            self.args.expected_genesis_file,
+        )
+
+    def check_qualified_genesis(self):
+        for url in self.qualified_genesis_urls():
+            self.check_url_genesis(url)
 
     def check_send_genesis(self, route):
         from load_qualification import check_genesis
@@ -5482,6 +5513,10 @@ class LoadDriver:
         --confirm-rpc. An id whose read the pass deadline did not let start stays
         pending, due again next pass, whatever its grace: only a read made can make
         it unconfirmed."""
+        # Ids whose --rpc answer was already processed: a pass cut short before the
+        # confirmation keeps it, and the next pass asks only --confirm-rpc. The
+        # wallet keeps a processed id recorded, so the answer stays true.
+        first = self.__dict__.setdefault("qualified_first_source", set())
         untried = []
         for item in [c for c in checks if c[0] <= now]:
             checks.remove(item)
@@ -5491,27 +5526,32 @@ class LoadDriver:
                     if self.qualification.native is not None:
                         done = self.qualification.native.finalized(query)
                     else:
-                        done = self.processed(wallet, query)
-                        if done:
-                            done = self.processed_on(self.args.confirm_rpc, wallet, query)
+                        if query not in first and self.processed(wallet, query):
+                            first.add(query)
+                        done = query in first and self.processed_on(
+                            self.args.confirm_rpc, wallet, query
+                        )
                 except lib.ReadDeadline:
                     untried.append((query, item[2]))
                     continue
                 except (lib.TestnetError, OSError):
                     done = None
                 if done:
+                    first.discard(query)
                     self.counts["verified"] += 1
                     self.qualification.terminal(query, True)
                 elif now < item[2]:
                     remaining.append(query)
                 else:
+                    first.discard(query)
                     self.counts["unconfirmed"] += 1
                     self.qualification.terminal(query, False)
                     self.stop = True
             if remaining:
                 checks.append((now + 3, remaining, item[2]))
-        for query, grace in untried:
-            checks.append((now, [query], grace))
+        # Untried ids lead the next pass, in their order, so later ids cannot keep
+        # taking the pass from them.
+        checks[:0] = [(now, [query], grace) for query, grace in untried]
 
     def native_admission(self):
         """The native collector's admission to the load call's request budget: every

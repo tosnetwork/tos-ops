@@ -2002,8 +2002,8 @@ M += [
     (
         "LB35 transport keeps its full timeout",
         LIB,
-        "        return rpc(url, method, timeout=min(timeout, remaining), **params)",
-        "        return rpc(url, method, **params)",
+        "            return rpc(url, method, timeout=wait, **params)",
+        "            return rpc(url, method, **params)",
     ),
     (
         "LB36 call sent after the deadline",
@@ -2014,7 +2014,7 @@ M += [
     (
         "LB37 load transport not deadline bounded",
         EL,
-        "    transport = lib.deadline_bounded(lib.health_tracked(rpc, health), clock)",
+        "    transport = lib.health_tracked(lib.deadline_bounded(rpc, clock), health)",
         "    transport = lib.health_tracked(rpc, health)",
     ),
     (
@@ -2066,6 +2066,42 @@ M += [
         EL,
         "                    if not isinstance(exc, lib.ReadDeadline):\n                        return str(exc)",
         "                    if False:\n                        return str(exc)",
+    ),
+    (
+        "LB46 qualified first-source answer not kept",
+        EL,
+        "                        if query not in first and self.processed(wallet, query):",
+        "                        if self.processed(wallet, query):",
+    ),
+    (
+        "LB47 untried qualified ids queued last",
+        EL,
+        "        checks[:0] = [(now, [query], grace) for query, grace in untried]",
+        "        checks.extend([(now, [query], grace) for query, grace in untried])",
+    ),
+    (
+        "LB48 a wait cut by the deadline counted as failed",
+        LIB,
+        "            if wait < timeout and now() >= cutoff:",
+        "            if False:",
+    ),
+    (
+        "LB49 endpoint record counts reads not made",
+        LIB,
+        "        except ReadDeadline:\n            raise  # not sent, or cut short by its caller's deadline: no outcome\n",
+        "",
+    ),
+    (
+        "LB50 qualified fee ignores per-relayer top-ups",
+        EL,
+        "        topped = sum(latest[address][1] for address in addresses)",
+        "        topped = 0",
+    ),
+    (
+        "LB51 qualified id verified without its confirmation",
+        EL,
+        "                        done = query in first and self.processed_on(",
+        "                        done = query in first or self.processed_on(",
     ),
     (
         "FR1 provenance tag and commit ignored",

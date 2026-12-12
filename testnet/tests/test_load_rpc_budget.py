@@ -552,9 +552,15 @@ def test_a_slow_transport_waits_only_for_the_time_left_in_the_pass():
         raise TimeoutError("timed out")
 
     call = load_call(slow, t)
-    with lib.read_deadline(t.now + 5), pytest.raises(TimeoutError):
+    with lib.read_deadline(t.now + 5), pytest.raises(lib.ReadDeadline, match="cut at the pass"):
         call("http://a", "getMasterchainInfo")
     assert dispatched == [(1000.0, 5.0)] and t.now == 1005.0
+    # Cut short by its caller, the wait is no answer either way: no endpoint failure.
+    assert call.health.failing_since("http://a") is None
+    # A wait that was not shortened and times out is a failure of the endpoint.
+    with lib.read_deadline(t.now + 60), pytest.raises(TimeoutError):
+        call("http://a", "getMasterchainInfo")
+    assert call.health.failing_since("http://a") is not None
 
 
 def test_no_retry_starts_at_the_pass_deadline():
@@ -829,6 +835,76 @@ def test_qualified_verification_is_one_bounded_pass(monkeypatch):
     assert sorted(q for _, ids, _ in checks for q in ids) == list(range(1, 8))
 
 
+def test_a_two_source_confirmation_larger_than_one_pass_completes(monkeypatch):
+    """--rpc answers processed in 4 s and --confirm-rpc in 2 s: a pair needs 6 s, more
+    than one 5 s pass. The --rpc answer is kept and the next pass asks only the
+    confirmation, so both ids verify well within their grace, none unconfirmed."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    reads = []
+
+    def slow_pair(url, method, /, timeout=lib.RPC_TIMEOUT_SECONDS, **params):
+        cost = 4 if url == "http://a" else 2
+        reads.append((int(params["stack"][0][1]), url))
+        t.now += min(cost, timeout)
+        if timeout < cost:
+            raise TimeoutError("timed out")
+        return {"exit_code": 0, "stack": [["num", "-0x1"]]}
+
+    driver = qualified_verify_driver(slow_pair, t)
+    checks = [(t.now, [0, 1], t.now + 60)]
+    began = t.now
+    while checks and not driver.stop:
+        pass_began = t.now
+        driver.verify(WALLET, checks)
+        assert t.now - pass_began <= elections.VERIFY_PASS_SECONDS
+        assert t.now - began < 60, "the confirmations never completed"
+    assert driver.terminal == [(0, True), (1, True)] and driver.counts["unconfirmed"] == 0
+    assert reads.count((0, "http://a")) == 1 and reads.count((1, "http://a")) >= 1
+    assert {(0, "http://b"), (1, "http://b")} <= set(reads)
+    assert driver.qualified_first_source == set()
+
+
+def test_an_id_a_pass_did_not_finish_leads_the_next_pass(monkeypatch):
+    """An id --rpc keeps answering unprocessed in 4 s goes back in line; the id the
+    pass cut short goes first next pass instead of behind it, and is verified."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+
+    def rpc(url, method, /, timeout=lib.RPC_TIMEOUT_SECONDS, **params):
+        query = int(params["stack"][0][1])
+        cost = 4 if url == "http://a" else 0.5
+        t.now += min(cost, timeout)
+        if timeout < cost:
+            raise TimeoutError("timed out")
+        done = query == 1 or url != "http://a"
+        return {"exit_code": 0, "stack": [["num", "-0x1" if done else "0x0"]]}
+
+    driver = qualified_verify_driver(rpc, t)
+    checks = [(t.now, [0, 1], t.now + 600)]
+    for _ in range(4):
+        driver.verify(WALLET, checks)
+    assert driver.terminal == [(1, True)] and not driver.stop
+
+
+def test_a_first_source_not_processed_is_not_confirmed(monkeypatch):
+    """Both-source confirmation still holds: an id --rpc has not processed is never
+    asked of --confirm-rpc and, past its grace, is unconfirmed."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    reads = []
+
+    def pending_on_a(url, method, /, **params):
+        reads.append(url)
+        done = url != "http://a"
+        return {"exit_code": 0, "stack": [["num", "-0x1" if done else "0x0"]]}
+
+    driver = qualified_verify_driver(pending_on_a, t)
+    checks = [(t.now, [0], t.now - 1)]
+    driver.verify(WALLET, checks)
+    assert reads == ["http://a"] and driver.terminal == [(0, False)]
+
+
 def test_qualified_verification_reaches_every_id_across_passes(monkeypatch):
     """Both sources answer, each read in 2 s: a pass fits one id, and the untried
     ids are due again at once, so all eight are verified on both endpoints."""
@@ -853,9 +929,59 @@ def test_qualified_verification_reaches_every_id_across_passes(monkeypatch):
     assert {url for url, _ in reads} == {"http://a", "http://b"}
 
 
-def test_the_qualified_safety_prelude_is_bounded_by_the_pass(monkeypatch):
-    """The genesis and fee check of a qualified run shares the safety pass deadline;
-    a read it attempted that keeps failing still stops the run at once."""
+GENESIS_ROOT, GENESIS_FILE = "00" * 32, "11" * 32
+GENESIS_INFO = {
+    "last": {"seqno": 9},
+    "init": {
+        "workchain": -1,
+        "seqno": 0,
+        "root_hash": base64.b64encode(bytes.fromhex(GENESIS_ROOT)).decode(),
+        "file_hash": base64.b64encode(bytes.fromhex(GENESIS_FILE)).decode(),
+    },
+}
+
+
+def qualified_safety_driver(rpc, t, **extra):
+    driver = safety_driver(
+        load_call(rpc, t),
+        t,
+        confirm_rpc="http://b",
+        send_rpc=[],
+        expected_genesis_root=GENESIS_ROOT,
+        expected_genesis_file=GENESIS_FILE,
+        **extra,
+    )
+    driver.fees = []
+    driver.qualification = SimpleNamespace(
+        observe_fees=lambda spent: driver.fees.append(spent) or False
+    )
+    driver.qualification_start_balances, driver.topped_up = {"total": 5 * 1000 * NANO}, 0
+    return driver
+
+
+def answering_in(t, seconds, genesis=GENESIS_INFO, balance=1000 * NANO):
+    """Every read answers after `seconds`, cut by the transport timeout it is given."""
+    calls = []
+
+    def rpc(url, method, /, timeout=lib.RPC_TIMEOUT_SECONDS, **params):
+        calls.append((url, method, params.get("address")))
+        t.now += min(seconds, timeout)
+        if timeout < seconds:
+            raise TimeoutError("timed out")
+        if method == "getMasterchainInfo":
+            return genesis
+        if method == "getBlockHeader":
+            return {"gen_utime": int(t.now)}
+        if method == "getAddressInformation":
+            return {"state": "active", "balance": str(balance)}
+        raise AssertionError(method)
+
+    return rpc, calls
+
+
+def test_the_qualified_genesis_check_fails_closed_within_the_pass(monkeypatch):
+    """A qualified genesis read that keeps failing stops the run at once, within the
+    safety pass; a wrong genesis stops it too."""
     t = FakeTime()
     monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
 
@@ -863,14 +989,55 @@ def test_the_qualified_safety_prelude_is_bounded_by_the_pass(monkeypatch):
         t.now += 1
         raise rate_limited(url, method)
 
-    driver = safety_driver(load_call(refusing, t), t)
-    driver.qualification = SimpleNamespace(observe_fees=lambda spent: False)
-    driver.qualification_start_balances, driver.topped_up = {}, 0
-    driver.check_qualified_genesis = lambda: driver.chain.rpc("http://a", "getMasterchainInfo")
+    driver = qualified_safety_driver(refusing, t)
     began = t.now
     reason = driver.check_safety(WALLET, RELAYERS)
     assert t.now - began <= elections.SAFETY_PASS_SECONDS
     assert "RATE_LIMITED" in reason
+    wrong = dict(GENESIS_INFO, init=dict(GENESIS_INFO["init"], seqno=1))
+    rpc, _ = answering_in(t, 0, genesis=wrong)
+    reason = qualified_safety_driver(rpc, t).check_safety(WALLET, RELAYERS)
+    assert reason == "qualified RPC genesis does not match the explicit ceremony"
+
+
+def test_a_qualified_safety_check_larger_than_one_pass_completes_across_passes(monkeypatch):
+    """Two sources, four relayers, every read 2 s: the whole qualified observation
+    needs 18 s, more than one 10 s pass. Passes resume where the last one stopped:
+    nothing stops the run, every genesis and balance is read within the window, and
+    the fee is observed once every balance has been read."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    rpc, calls = answering_in(t, 2)
+    driver = qualified_safety_driver(rpc, t)
+    relayers = [elections.Relayer(i, relayer_address(i)) for i in range(4)]
+    for _ in range(12):
+        began = t.now
+        assert driver.check_safety(WALLET, relayers) is None
+        assert t.now - began <= elections.SAFETY_PASS_SECONDS
+    assert {url for url, method, _ in calls if method == "getMasterchainInfo"} >= {
+        "http://a",
+        "http://b",
+    }
+    assert driver.fees and driver.fees[-1] == 5 * 1000 * NANO - 5 * 1000 * NANO
+    assert all(t.now - at < 30 for at in driver.safety_seen.values())
+
+
+def test_the_qualified_fee_uses_each_relayers_top_ups_as_read(monkeypatch):
+    """The fee is spent value: start balances plus top-ups minus balances, each
+    relayer's top-ups taken as they stood when its balance was read."""
+    t = FakeTime()
+    rpc, _ = answering_in(t, 0, balance=900 * NANO)
+    driver = qualified_safety_driver(rpc, t)
+    relayers = [elections.Relayer(i, relayer_address(i)) for i in range(4)]
+    driver.qualification_start_balances = {"total": 5 * 1000 * NANO}
+    assert driver.qualified_fee_check(WALLET, relayers) is None and driver.fees == []
+    driver.floor_check(WALLET, 0, "w")
+    driver.topped_up_by = {relayers[0].address: 50 * NANO}
+    for relayer in relayers:
+        driver.floor_check(relayer.address, 0, "r")
+    driver.topped_up_by = {relayers[0].address: 80 * NANO}  # read before this top-up
+    assert driver.qualified_fee_check(WALLET, relayers) is None
+    assert driver.fees == [5 * 100 * NANO + 50 * NANO]
 
 
 def test_native_history_reads_take_the_load_budget(tmp_path, monkeypatch):

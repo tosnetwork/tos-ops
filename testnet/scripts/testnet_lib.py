@@ -3249,6 +3249,8 @@ def health_tracked(rpc, health: EndpointHealth):
     def call(url: str, method: str, /, **params: Any) -> Any:
         try:
             result = rpc(url, method, **params)
+        except ReadDeadline:
+            raise  # not sent, or cut short by its caller's deadline: no outcome
         except RpcError as exc:
             if transient_read_error(exc):
                 health.failed(url)
@@ -3282,16 +3284,25 @@ def deadline_bounded(rpc, clock=None, timeout: float = RPC_TIMEOUT_SECONDS):
     """`rpc` held to the thread's read_deadline (on `clock`): a call is not made once
     the deadline has passed (ReadDeadline), and the transport waits for the answer
     no longer than the time left, at most `timeout` seconds, passed as its own
-    `timeout`. Without a deadline the call is unchanged."""
+    `timeout`. A transport failure after a wait the deadline cut short is no
+    answer from the node either way: it raises ReadDeadline too, so the read
+    counts as not made, not as failed. Without a deadline the call is unchanged."""
 
     def call(url: str, method: str, /, **params: Any) -> Any:
         cutoff = current_read_deadline()
         if cutoff is None:
             return rpc(url, method, **params)
-        remaining = cutoff - (clock or time.monotonic)()
+        now = clock or time.monotonic
+        remaining = cutoff - now()
         if remaining <= 0:
             raise ReadDeadline(f"{url} {method}: not sent, the pass deadline has passed")
-        return rpc(url, method, timeout=min(timeout, remaining), **params)
+        wait = min(timeout, remaining)
+        try:
+            return rpc(url, method, timeout=wait, **params)
+        except OSError as exc:
+            if wait < timeout and now() >= cutoff:
+                raise ReadDeadline(f"{url} {method}: cut at the pass deadline ({exc})") from exc
+            raise
 
     call.wrapped = rpc  # type: ignore[attr-defined]
     return call
