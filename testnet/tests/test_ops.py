@@ -875,6 +875,112 @@ def test_history_without_progress_or_past_its_cap_is_unknown(world, monkeypatch)
         operations.nodes[0].history(BOOT, None)
 
 
+def lookup_timeout(url, method):
+    return lib.RpcError(
+        url, method, -32603, "INTERNAL_ERROR", "getTransactions: [Error : -503 : timeout]", False
+    )
+
+
+def slow_history(node, monkeypatch, loads, limits=None, error=lookup_timeout):
+    """A validator that loads at most `loads` transactions of a history page within
+    its lookup time and refuses a larger page with `error`; every requested limit
+    is appended to `limits`."""
+    original = node.rpc
+
+    def rpc(url, method, /, _original=original, **kw):
+        if method == "getTransactionsStd":
+            if limits is not None:
+                limits.append(kw["limit"])
+            if kw["limit"] > loads:
+                raise error(url, method)
+        return _original(url, method, **kw)
+
+    monkeypatch.setattr(node, "rpc", rpc)
+
+
+def self_transfers(chain, count):
+    for seqno in range(1, count + 1):
+        chain.send(
+            build_external(BOOT, 2, seqno, chain.now + 300, internal_message(BOOT, NANO, False))
+        )
+        chain.settle_all()
+
+
+def test_a_page_the_node_cannot_load_in_time_is_halved_and_stays_small(world, monkeypatch):
+    chain, operations, _ = world
+    self_transfers(chain, 10)
+    expected = operations.nodes[1].history(BOOT, None)
+    boundary = {"lt": str(expected[-3]["lt"]), "hash": expected[-3]["hash"]}
+    limits = []
+    slow_history(operations.nodes[0], monkeypatch, 3, limits)
+    assert operations.nodes[0].history(BOOT, None) == expected
+    assert limits[:4] == [16, 8, 4, 2] and set(limits[4:]) == {2}
+    assert operations.nodes[0].history(BOOT, boundary) == expected[:-3]
+    # The agreed history of both validators, one of them slow, is the same.
+    assert operations.history(BOOT, boundary) == expected[:-3]
+
+
+def test_history_still_completes_one_transaction_per_page(world, monkeypatch):
+    chain, operations, _ = world
+    self_transfers(chain, 4)
+    expected = operations.nodes[1].history(BOOT, None)
+    limits = []
+    slow_history(operations.nodes[0], monkeypatch, 1, limits)
+    assert operations.nodes[0].history(BOOT, None) == expected
+    assert limits[:5] == [16, 8, 4, 2, 1] and set(limits[5:]) == {1}
+    assert len(limits) == 4 + len(expected)
+
+
+def test_a_node_that_cannot_load_one_transaction_is_still_unknown(world, monkeypatch):
+    chain, operations, _ = world
+    self_transfers(chain, 2)
+    limits = []
+    slow_history(operations.nodes[0], monkeypatch, 0, limits)
+    with pytest.raises(ops.Unknown, match=r"-503 : timeout"):
+        operations.nodes[0].history(BOOT, None)
+    assert limits == [16, 8, 4, 2, 1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        lambda url, method: lib.RpcError(
+            url, method, -32603, "INTERNAL_ERROR", "lt not in db", False
+        ),
+        lambda url, method: lib.RpcError(
+            url, method, -32603, "UPSTREAM_UNAVAILABLE", "getTransactions: timeout", True
+        ),
+        lambda url, method: lib.RpcError(
+            url, method, -32005, "RATE_LIMITED", "[Error : -503 : timeout]", True
+        ),
+        lambda url, method: lib.TestnetError(f"{url} {method}: HTTP 502"),
+    ],
+)
+def test_other_history_errors_do_not_shrink_the_page(world, monkeypatch, error):
+    chain, operations, _ = world
+    self_transfers(chain, 2)
+    limits = []
+    slow_history(operations.nodes[0], monkeypatch, 0, limits, error)
+    with pytest.raises(ops.Unknown):
+        operations.nodes[0].history(BOOT, None)
+    assert limits == [16]
+
+
+def test_a_shrunk_history_keeps_its_cap_in_transactions(world, monkeypatch):
+    """The cap counts the transactions the pages may cover, so smaller pages reach
+    as far back as full ones and no further."""
+    chain, operations, _ = world
+    self_transfers(chain, 3)
+    count = len(operations.nodes[1].history(BOOT, None))
+    monkeypatch.setattr(ops, "HISTORY_PAGE", 2)
+    slow_history(operations.nodes[0], monkeypatch, 1)
+    monkeypatch.setattr(ops, "HISTORY_PAGES", (count - 1) // 2)
+    with pytest.raises(ops.Unknown, match="longer than"):
+        operations.nodes[0].history(BOOT, None)
+    monkeypatch.setattr(ops, "HISTORY_PAGES", (count + 1) // 2)
+    assert len(operations.nodes[0].history(BOOT, None)) == count
+
+
 def test_malformed_answers_are_unknown_not_tracebacks():
     for data in (None, "", "!!", base64.b64encode(b"not a bag of cells").decode()):
         with pytest.raises(ops.Unknown):
