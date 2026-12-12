@@ -20,9 +20,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -3080,5 +3082,140 @@ def retrying_reads(rpc, sleep=None, clock=None):
                 delay = min(delay * 2, NOT_APPLIED_MAX_DELAY)
 
     call.retries_not_applied = True  # type: ignore[attr-defined]
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+# A node's JSON-RPC server admits a bounded number of requests per source address
+# (tos validator-engine/json-rpc-server.h: 600 per 10 s) and refuses the rest with
+# RATE_LIMITED. Every client behind one tunnel or NAT shares that budget.
+RATE_LIMITED_CODE = -32005
+NODE_PER_IP_REQUESTS = 600
+NODE_PER_IP_WINDOW = 10.0
+# How long a read refused for now (rate limit, timeout, node not ready, no
+# connection) is retried before the caller sees the last error.
+TRANSIENT_RETRY_SECONDS = 10.0
+TRANSIENT_FIRST_DELAY = 0.5
+TRANSIENT_MAX_DELAY = 4.0
+
+
+def transient_read_error(exc: BaseException) -> bool:
+    """True for a refusal that the same read can outlive: the node's rate limit,
+    a retryable UPSTREAM_UNAVAILABLE (a timeout, a node not ready or behind), or
+    a transport failure (no connection, connection reset, socket timeout)."""
+    if isinstance(exc, RpcError):
+        if exc.code == RATE_LIMITED_CODE or exc.reason == "RATE_LIMITED":
+            return True
+        return exc.reason == "UPSTREAM_UNAVAILABLE" and exc.retryable
+    return isinstance(exc, OSError)
+
+
+class RequestBudget:
+    """At most `requests` calls to each URL in any `seconds`-long window.
+
+    `take(url)` returns once a call to `url` fits the budget, waiting as long as
+    needed: a caller is delayed, never refused. Thread-safe, so every thread of
+    one process draws on the same budget per URL.
+    """
+
+    def __init__(self, requests: int, seconds: float, clock=None, sleep=None):
+        if (
+            not isinstance(requests, int)
+            or isinstance(requests, bool)
+            or requests <= 0
+            or not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or not 0 < seconds < float("inf")
+        ):
+            raise TestnetError(
+                f"a request budget needs a positive count and window: {requests}/{seconds}"
+            )
+        self.requests, self.seconds = requests, float(seconds)
+        self.clock, self.sleep = clock or time.monotonic, sleep or time.sleep
+        self.lock = threading.Lock()
+        self.sent: dict[str, deque] = {}
+
+    def take(self, url: str) -> None:
+        while True:
+            with self.lock:
+                now = self.clock()
+                sent = self.sent.setdefault(url, deque())
+                while sent and sent[0] <= now - self.seconds:
+                    sent.popleft()
+                if len(sent) < self.requests:
+                    sent.append(now)
+                    return
+                wait = sent[0] + self.seconds - now
+            self.sleep(max(wait, 0.001))
+
+
+def parse_request_budget(text: str) -> tuple[int, float]:
+    """`REQUESTS/SECONDS` (for example 200/10) as (requests, seconds)."""
+    match = re.fullmatch(r"\s*([0-9]+)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*", str(text))
+    if not match:
+        raise TestnetError(f"a request budget is REQUESTS/SECONDS, for example 200/10: {text!r}")
+    requests, seconds = int(match.group(1)), float(match.group(2))
+    if requests <= 0 or seconds <= 0:
+        raise TestnetError(f"a request budget needs a positive count and window: {text!r}")
+    if requests / seconds > NODE_PER_IP_REQUESTS / NODE_PER_IP_WINDOW:
+        raise TestnetError(
+            f"{text} is above the node's own limit of {NODE_PER_IP_REQUESTS} requests per "
+            f"{NODE_PER_IP_WINDOW:g} s from one address"
+        )
+    return requests, seconds
+
+
+def budgeted(rpc, budget: RequestBudget):
+    """`rpc` with every call, sends included, waiting for room in `budget`."""
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        budget.take(url)
+        return rpc(url, method, **params)
+
+    call.budget = budget  # type: ignore[attr-defined]
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
+def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
+    """`rpc` with every read retried while the node refuses it for now.
+
+    A transient_read_error is retried for `bound` seconds (default
+    TRANSIENT_RETRY_SECONDS) after the first attempt, the delay doubling from
+    TRANSIENT_FIRST_DELAY up to TRANSIENT_MAX_DELAY; a block_not_applied answer
+    keeps its own NOT_APPLIED_RETRY_SECONDS bound. Any other error, and every
+    NEVER_RETRIED_METHODS call, is raised at once: a send is never repeated.
+    The result also counts as retrying_reads, so it is not wrapped again.
+    """
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        if method not in NEVER_RETRIED_METHODS:
+            return read(url, method, **params)
+        return rpc(url, method, **params)
+
+    def read(url: str, method: str, /, **params: Any) -> Any:
+        wait = sleep or time.sleep
+        now = clock or time.monotonic
+        limit = TRANSIENT_RETRY_SECONDS if bound is None else bound
+        start = now()
+        delay = TRANSIENT_FIRST_DELAY
+        while True:
+            try:
+                return rpc(url, method, **params)
+            except (TestnetError, OSError) as exc:
+                if block_not_applied(exc):
+                    deadline = start + NOT_APPLIED_RETRY_SECONDS
+                elif transient_read_error(exc):
+                    deadline = start + limit
+                else:
+                    raise
+                left = deadline - now()
+                if left <= 0:
+                    raise
+                wait(min(delay, left))
+                delay = min(delay * 2, TRANSIENT_MAX_DELAY)
+
+    call.retries_not_applied = True  # type: ignore[attr-defined]
+    call.retries_transient = True  # type: ignore[attr-defined]
     call.wrapped = rpc  # type: ignore[attr-defined]
     return call

@@ -259,6 +259,7 @@ ceremony has set elections.external_validators.
           [--actions-per-batch K] [--duration S] [--relayers N]
           [--send-rpc URL]... [--watch-rpc URL]... [--transfers skip|deliver]
           [--deploy-amount TOS] [--relayer-amount TOS] [--dry-run]
+          [--rpc-budget REQUESTS/SECONDS] [--unanswered-stop SECONDS]
           [--previous-ceremony DIR]...
       Load test through a post-quantum high-volume wallet
       (crypto/smartcont/pq-highload-wallet-code.fc). Once: an ML-DSA-44 key
@@ -289,8 +290,23 @@ ceremony has set elections.external_validators.
       with batches, transfers, gas and the fees spent (balance delta of the
       wallet and the relayers, top-ups included). It stops after the messages
       in flight on SIGINT, and on its own when a --rpc or --watch-rpc node's
-      masterchain head is older than 60 s or a balance (the funding owner's
-      included, --owner-floor) falls below its floor.
+      masterchain head is older than 60 s, a balance (the funding owner's
+      included, --owner-floor) falls below its floor, or a node has answered
+      no safety read for --unanswered-stop seconds (default 30); one failed
+      read never stops it, but any failed read before the start refuses it.
+      A node admits 600 JSON-RPC requests per 10 s from one address, and every
+      client behind the same tunnel shares them (the coordinator's monitor and
+      samplers too): every call of a load run, funding included, waits for
+      room in --rpc-budget per endpoint (default 200/10, a third of that), and
+      a read the node refuses for now (RATE_LIMITED, a timeout or another
+      retryable UPSTREAM_UNAVAILABLE, a block it has not applied yet, no
+      connection) is retried with backoff for up to 10 s (30 s for a block not
+      applied); a broadcast is never repeated. Execution is read from the
+      wallet's transaction list (one getTransactions page every 3 s, paged
+      back to the last transaction already seen), not one getter call per
+      batch; the processed? getter is asked only for an id still unseen 15 s
+      before its 60 s grace ends. A relayer's seqno is first read 2 s after
+      its send and then at most 4 times per second across all relayers.
       --dry-run signs one batch into DIR/dry-run-<time>/ and broadcasts nothing.
 
 Resets. Every testnet epoch uses global id 2, so a wallet key that survives a
@@ -516,7 +532,7 @@ def sign_wallet_v3(
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 
 
-def operations_for(args: argparse.Namespace, global_id: int) -> ops.Operations:
+def operations_for(args: argparse.Namespace, global_id: int, rpc=lib.rpc) -> ops.Operations:
     """The two validators value-moving steps run against: --rpc and --confirm-rpc."""
     confirm = getattr(args, "confirm_rpc", None)
     if not confirm:
@@ -525,7 +541,7 @@ def operations_for(args: argparse.Namespace, global_id: int) -> ops.Operations:
         )
     return ops.Operations(
         Path(args.ceremony),
-        [ops.Node(args.rpc), ops.Node(confirm)],
+        [ops.Node(args.rpc, rpc), ops.Node(confirm, rpc)],
         global_id,
         profile_path=getattr(args, "profile", lib.PROFILE_PATH),
     )
@@ -3795,6 +3811,28 @@ EXTERNAL_TTL = 60
 CREATED_AT_SLACK = 20
 MAX_HEAD_AGE = 60
 POLL_SECONDS = 0.5
+# Relayer seqno reads per second across all relayers in flight: more relayers are
+# each polled less often, so the poll traffic stays the same as --relayers grows.
+SEQNO_POLLS_PER_SECOND = 4
+# A relayer's external lands in a block a few seconds after it is sent: its first
+# seqno read waits this long, later reads follow at seqno_poll_interval.
+FIRST_SEQNO_POLL = 2.0
+# Execution is read from the wallet's own transaction list, one page per scan (more
+# only to catch up), instead of one getter call per batch.
+SUBMIT_OP = 0x50514857
+VERIFY_SCAN_SECONDS = 3.0
+WALLET_PAGE_LIMIT = 100
+WALLET_PAGES_PER_SCAN = 4
+# A query id the scans have not seen this long before its EXECUTION_GRACE ends is
+# asked of the wallet's processed? getter, one call per id.
+VERIFY_FALLBACK_SECONDS = 15
+# Every JSON-RPC call of one load run shares this budget per endpoint: a third of
+# the node's per-address limit, which the coordinator's monitor and samplers
+# behind the same tunnel also draw on.
+DEFAULT_RPC_BUDGET = "200/10"
+# A safety check stops the run when a node has not answered for this long.
+UNANSWERED_STOP_SECONDS = 30.0
+LOAD_READ_ERRORS = (lib.TestnetError, OSError, KeyError, ValueError)
 # How long an accepted batch may wait in the queue before it counts as refused.
 EXECUTION_GRACE = 60
 STATE_FILE = "load-state.json"
@@ -3891,6 +3929,57 @@ def gas_from_transaction(tx: dict, price: float, lump: float) -> int | None:
     if spent <= 0:
         return None
     return round(spent / price)
+
+
+def transaction_cursor(tx: dict) -> tuple[int, int, str] | None:
+    """(lt, previous lt, previous hash in base64) of one getTransactions entry, from
+    its transaction BOC; None when the entry carries no readable transaction."""
+    try:
+        cells, root = lib.parse_boc_cells(base64.b64decode(tx["data"]), exotic=True)
+        s = lib.Slice(cells[root])
+        if s.bits(4) != 0b0111:
+            return None
+        s.bits(256)  # account
+        lt = s.bits(64)
+        prev_hash = s.bytes(32)
+        prev_lt = s.bits(64)
+    except (lib.TestnetError, KeyError, TypeError, ValueError, IndexError):
+        return None
+    return lt, prev_lt, base64.b64encode(prev_hash).decode()
+
+
+def executed_request_hash(tx: dict) -> str | None:
+    """The hash (hex) of the signed request one wallet transaction executed: an
+    internal submission whose compute and action phases both succeeded, which is
+    when the wallet records its query id. None for anything else (a refused or
+    bounced submission, a deposit, an unreadable entry)."""
+    in_msg = tx.get("in_msg") or {}
+    compute = tx.get("compute") or {}
+    action = tx.get("action") or {}
+    if in_msg.get("kind") != "internal" or in_msg.get("bounced"):
+        return None
+    if compute.get("success") is not True or action.get("success") is not True:
+        return None
+    try:
+        cells, root = lib.parse_boc_cells(base64.b64decode(tx["data"]), exotic=True)
+        messages = cells[root].refs[0]
+        if not lib.Slice(messages).bits(1):
+            return None
+        for body in messages.refs[0].refs:
+            s = lib.Slice(body)
+            if body.bits >= 96 and len(body.refs) == 2 and s.bits(32) == SUBMIT_OP:
+                return body.refs[0].hash().hex()
+    except (lib.TestnetError, KeyError, TypeError, ValueError, IndexError):
+        return None
+    return None
+
+
+def wallet_scan_limit(rate: float) -> int:
+    """Transactions per getTransactions page: twice what the wallet executes between
+    two scans at `rate` batches/s, plus a margin, within the node's page limit."""
+    if rate <= 0:
+        raise lib.TestnetError("the rate must be positive")
+    return max(16, min(WALLET_PAGE_LIMIT, math.ceil(rate * VERIFY_SCAN_SECONDS * 2) + 8))
 
 
 def submission_value(required_nanotos: int) -> int:
@@ -4050,6 +4139,21 @@ def block_interval(before: dict[str, int], after: dict[str, int], seconds: float
     if not steps or seconds <= 0:
         raise lib.TestnetError("no basechain block was produced while measuring")
     return seconds * len(steps) / sum(steps)
+
+
+def seqno_poll_interval(relayers: int) -> float:
+    """Seconds between seqno polls of the relayers in flight: POLL_SECONDS for a few
+    relayers, longer for many, so at most SEQNO_POLLS_PER_SECOND reads go out per second."""
+    if relayers <= 0:
+        raise lib.TestnetError("the poll interval needs at least one relayer")
+    return max(POLL_SECONDS, relayers / SEQNO_POLLS_PER_SECOND)
+
+
+def load_rpc(args: argparse.Namespace, rpc=lib.rpc):
+    """The load command's JSON-RPC call: every call to an endpoint waits for room in
+    one shared --rpc-budget, and a read refused for now is retried (sends never are)."""
+    requests, seconds = lib.parse_request_budget(getattr(args, "rpc_budget", DEFAULT_RPC_BUDGET))
+    return lib.retrying_transient_reads(lib.budgeted(rpc, lib.RequestBudget(requests, seconds)))
 
 
 def pack_size(rate: float) -> int:
@@ -4462,6 +4566,25 @@ class LoadDriver:
 
     # -- safety
 
+    # Monotonic seconds for the unanswered-node window; a test replaces it.
+    clock = staticmethod(time.monotonic)
+
+    def unanswered_stop(self) -> float:
+        return float(getattr(self.args, "unanswered_stop", None) or UNANSWERED_STOP_SECONDS)
+
+    def unanswered(self, key: str, exc: BaseException, since: float) -> str | None:
+        """Record that `key` did not answer a read begun at `since`. A stop reason once
+        it has answered nothing for --unanswered-stop seconds, None before that."""
+        first = self.__dict__.setdefault("unanswered_since", {}).setdefault(key, since)
+        silent = self.clock() - first
+        if silent >= self.unanswered_stop():
+            return f"{key} did not answer for {silent:.0f} s: {exc}"
+        print(f"load: {key} did not answer ({str(exc)[:200]}); still running", flush=True)
+        return None
+
+    def answered(self, key: str) -> None:
+        self.__dict__.setdefault("unanswered_since", {}).pop(key, None)
+
     def balances(self, wallet: str, relayers: list[Relayer]) -> dict[str, int]:
         out = {"wallet": self.chain.account(wallet)[1]}
         for relayer in relayers:
@@ -4481,8 +4604,28 @@ class LoadDriver:
                     and (self.stop or self.qualification.halted)
                 ):
                     return
+                # A balance read the node refuses for now (after its own retries) is
+                # tried again next round, until the node has been silent for
+                # --unanswered-stop; any other read error and any funding error
+                # stop the run at once.
+                key = "the relayer balance reads"
+                started = self.clock()
                 try:
                     balance = self.chain.account(relayer.address)[1]
+                except (lib.TestnetError, OSError) as exc:
+                    if not lib.transient_read_error(exc):
+                        self.refill_error = f"refilling relayer {relayer.index}: {exc}"
+                        return
+                    reason = self.unanswered(key, exc, started)
+                    if reason:
+                        self.refill_error = f"refilling relayer {relayer.index}: {reason}"
+                        return
+                    break
+                except (KeyError, ValueError) as exc:
+                    self.refill_error = f"refilling relayer {relayer.index}: {exc}"
+                    return
+                self.answered(key)
+                try:
                     if done.is_set() or (
                         getattr(self, "qualification", None)
                         and (self.stop or self.qualification.halted)
@@ -4500,7 +4643,12 @@ class LoadDriver:
                     self.refill_error = f"refilling relayer {relayer.index}: {exc}"
                     return
 
-    def check_safety(self, wallet: str, relayers: list[Relayer]) -> str | None:
+    def check_safety(
+        self, wallet: str, relayers: list[Relayer], strict: bool = False
+    ) -> str | None:
+        """A reason to stop, or None. A node that fails a read is a reason only once it
+        has answered nothing for --unanswered-stop seconds (each read already retries
+        a refusal for now); `strict`, before the run starts, refuses on any failure."""
         if self.refill_error:
             return self.refill_error
         if getattr(self, "qualification", None) and hasattr(self, "qualification_start_balances"):
@@ -4516,27 +4664,44 @@ class LoadDriver:
             if self.qualification.observe_fees(spent):
                 return "qualified observed fee stop reached (in-flight costs may still settle)"
         for url in [self.chain.url] + list(self.args.watch_rpc or []):
+            started = self.clock()
             try:
                 age = head_age(Chain(url, self.chain.rpc))
-            except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
-                return f"{url} did not answer: {exc}"
+            except LOAD_READ_ERRORS as exc:
+                if strict:
+                    return f"{url} did not answer: {exc}"
+                reason = self.unanswered(url, exc, started)
+                if reason:
+                    return reason
+                continue
+            self.answered(url)
             if age > MAX_HEAD_AGE:
                 return f"{url} masterchain head is {age} s old"
         floor = parse_tos(self.args.wallet_floor, "--wallet-floor")
-        balance = self.chain.account(wallet)[1]
-        if balance < floor:
-            return f"the wallet balance {balance / NANO:.3f} TOS is below the floor"
         relayer_floor = parse_tos(self.args.relayer_floor, "--relayer-floor")
-        for relayer in relayers:
-            balance = self.chain.account(relayer.address)[1]
-            if balance < relayer_floor:
-                return (
-                    f"relayer {relayer.index} balance {balance / NANO:.3f} TOS is below the floor"
-                )
+        owner_floor = parse_tos(self.args.owner_floor, "--owner-floor")
         _, owner = self.funding_owner()
-        balance = self.chain.account(owner)[1]
-        if balance < parse_tos(self.args.owner_floor, "--owner-floor"):
-            return f"the funding owner's balance {balance / NANO:.3f} TOS is below the floor"
+        key = f"{self.chain.url} (balances)"
+        started = self.clock()
+        try:
+            balance = self.chain.account(wallet)[1]
+            if balance < floor:
+                return f"the wallet balance {balance / NANO:.3f} TOS is below the floor"
+            for relayer in relayers:
+                balance = self.chain.account(relayer.address)[1]
+                if balance < relayer_floor:
+                    return (
+                        f"relayer {relayer.index} balance {balance / NANO:.3f} TOS "
+                        "is below the floor"
+                    )
+            balance = self.chain.account(owner)[1]
+            if balance < owner_floor:
+                return f"the funding owner's balance {balance / NANO:.3f} TOS is below the floor"
+        except LOAD_READ_ERRORS as exc:
+            if strict:
+                return f"{self.chain.url} did not answer: {exc}"
+            return self.unanswered(key, exc, started)
+        self.answered(key)
         return None
 
     # -- run
@@ -4654,9 +4819,17 @@ class LoadDriver:
                 f"{delivered:.0f} delivered transfers/s would build a dispatch-queue backlog "
                 f"(over {MAX_DELIVERED_PER_SECOND}/s); use --transfers skip or fewer actions"
             )
-        reason = self.check_safety(wallet, relayers)
+        reason = self.check_safety(wallet, relayers, strict=True)
         if reason:
             raise lib.TestnetError(f"not starting: {reason}")
+        self.scan_rate = rate
+        if not getattr(self, "qualification", None):
+            # Scans read only what the wallet executes from here on.
+            latest = self.chain.transactions(wallet, 1)
+            cursor = transaction_cursor(latest[0]) if latest else None
+            if latest and cursor is None:
+                raise lib.TestnetError("not starting: the wallet's last transaction is unreadable")
+            self.wallet_seen_lt = cursor[0] if cursor else 0
         start_balances = self.balances(wallet, relayers)
         self.qualification_start_balances = start_balances
         print(
@@ -4704,9 +4877,7 @@ class LoadDriver:
                 last = now
                 if now >= next_poll:
                     next_poll = now + POLL_SECONDS
-                    busy = [r for r in relayers if r.inflight]
-                    for relayer, seqno in zip(busy, pool.map(self.try_seqno, busy)):
-                        self.settle(relayer, seqno, pending_checks)
+                    self.poll_relayers(relayers, pending_checks, pool.map)
                 free = [r for r in relayers if not r.inflight]
                 plan = []
                 routes = []
@@ -4741,11 +4912,15 @@ class LoadDriver:
                                 relayer.seqno = seqno
                         else:
                             relayer.route = route
+                            sent_at = time.time()
                             relayer.inflight = {
                                 "seqno": relayer.seqno,
                                 "ids": ids,
-                                "expires": time.time() + EXTERNAL_TTL + 5,
+                                "expires": sent_at + EXTERNAL_TTL + 5,
+                                "poll_at": sent_at + FIRST_SEQNO_POLL,
                             }
+                            if not getattr(self, "qualification", None):
+                                self.watch(ids)
                 self.verify(wallet, pending_checks)
                 if self.measured_gas is None and self.counts["verified"] >= 8:
                     rate = self.remeasure(wallet, rate, interval)
@@ -4779,9 +4954,8 @@ class LoadDriver:
             # Let what is in flight land or expire, then check the last ones.
             deadline = time.time() + EXTERNAL_TTL + 10
             while any(r.inflight for r in relayers) and time.time() < deadline:
-                for relayer in [r for r in relayers if r.inflight]:
-                    self.settle(relayer, self.try_seqno(relayer), pending_checks)
-                time.sleep(1)
+                self.poll_relayers(relayers, pending_checks, map)
+                time.sleep(POLL_SECONDS)
             deadline = time.time() + EXECUTION_GRACE + 5
             while pending_checks and time.time() < deadline:
                 self.verify(wallet, pending_checks)
@@ -4855,6 +5029,7 @@ class LoadDriver:
         self.measured_gas = gas
         if interval and self.args.target_gas_per_block:
             rate = batch_rate(int(self.args.target_gas_per_block), gas, interval)
+            self.scan_rate = rate
         print(f"load: measured {gas:,} gas per batch; rate {rate:.2f} batches/s", flush=True)
         return rate
 
@@ -4967,30 +5142,132 @@ class LoadDriver:
             relayer.inflight = None
             if seqno is not None:
                 relayer.seqno = seqno
+            self.unwatch(flight["ids"])
             self.fail(relayer, len(flight["ids"]), "the external message expired unprocessed")
 
+    def poll_relayers(self, relayers: list[Relayer], checks: list, mapper=map) -> int:
+        """Read the seqno of each relayer in flight whose read is due, and settle it.
+        The first read waits FIRST_SEQNO_POLL after the send, later ones follow at
+        seqno_poll_interval of the relayers in flight. Returns the reads made."""
+        now = time.time()
+        busy = [r for r in relayers if r.inflight]
+        due = [r for r in busy if now >= r.inflight.get("poll_at", 0)]
+        if not due:
+            return 0
+        again = seqno_poll_interval(len(busy))
+        for relayer, seqno in zip(due, list(mapper(self.try_seqno, due))):
+            self.settle(relayer, seqno, checks)
+            if relayer.inflight:
+                relayer.inflight["poll_at"] = time.time() + again
+        return len(due)
+
+    def watch(self, ids: list[int]) -> None:
+        """Expect `ids` in the wallet's transactions, by the hash of their signed request."""
+        hashes = self.__dict__.setdefault("watched_hashes", {})
+        by_id = self.__dict__.setdefault("watched_ids", {})
+        for query_id in ids:
+            request_hash = self.request_hashes[query_id]
+            hashes[request_hash] = query_id
+            by_id[query_id] = request_hash
+
+    def unwatch(self, ids: list[int]) -> None:
+        hashes = self.__dict__.setdefault("watched_hashes", {})
+        by_id = self.__dict__.setdefault("watched_ids", {})
+        executed = self.__dict__.setdefault("executed_ids", set())
+        for query_id in ids:
+            hashes.pop(by_id.pop(query_id, None), None)
+            executed.discard(query_id)
+
+    def scan_wallet(self, wallet: str) -> int:
+        """Mark every watched query id the wallet executed since the last scan: newest
+        page first, back by previous lt until the last lt already seen, at most
+        WALLET_PAGES_PER_SCAN pages (an id a scan misses is left to the getter).
+        Returns the calls made."""
+        hashes = self.__dict__.setdefault("watched_hashes", {})
+        by_id = self.__dict__.setdefault("watched_ids", {})
+        executed = self.__dict__.setdefault("executed_ids", set())
+        seen = getattr(self, "wallet_seen_lt", None)
+        limit = wallet_scan_limit(getattr(self, "scan_rate", 1.0))
+        newest = None
+        cursor: tuple[int, str] | None = None
+        calls = 0
+        for _ in range(WALLET_PAGES_PER_SCAN):
+            params = {} if cursor is None else {"lt": str(cursor[0]), "hash": cursor[1]}
+            calls += 1
+            page = self.chain.rpc(
+                self.chain.url, "getTransactions", address=wallet, limit=limit, **params
+            )
+            if not isinstance(page, list):
+                raise lib.TestnetError(f"getTransactions answered {str(page)[:200]}")
+            cursor, reached = None, False
+            for tx in page:
+                position = transaction_cursor(tx) if isinstance(tx, dict) else None
+                if position is None:
+                    raise lib.TestnetError("getTransactions answered an unreadable transaction")
+                lt, prev_lt, prev_hash = position
+                newest = lt if newest is None else max(newest, lt)
+                if seen is not None and lt <= seen:
+                    reached = True
+                    break
+                query_id = hashes.pop(executed_request_hash(tx) or "", None)
+                if query_id is not None:
+                    by_id.pop(query_id, None)
+                    executed.add(query_id)
+                cursor = (prev_lt, prev_hash) if prev_lt else None
+            if reached or seen is None or len(page) < limit or cursor is None:
+                break
+        if newest is not None:
+            self.wallet_seen_lt = max(seen or 0, newest)
+        return calls
+
     def verify(self, wallet: str, checks: list) -> None:
-        """Whether the wallet executed accepted batches: one getter call per external.
-        A full shard carries inbound messages over to later blocks, so a batch not yet
-        executed is checked again until EXECUTION_GRACE after its acceptance."""
+        """Whether the wallet executed accepted batches, from its transaction list: one
+        scan every VERIFY_SCAN_SECONDS, whatever the number of batches. A full shard
+        carries inbound messages over to later blocks, so an id not seen yet waits
+        until EXECUTION_GRACE after its acceptance; from VERIFY_FALLBACK_SECONDS before
+        that, the wallet's processed? getter is asked for it, and an id the wallet
+        still has not recorded when the grace ends is refused."""
         now = time.time()
         if getattr(self, "qualification", None):
             self.verify_qualified(wallet, checks, now)
             return
+        executed = self.__dict__.setdefault("executed_ids", set())
+        if checks and now >= getattr(self, "next_wallet_scan", 0):
+            self.next_wallet_scan = now + VERIFY_SCAN_SECONDS
+            try:
+                self.scan_wallet(wallet)
+            except LOAD_READ_ERRORS as exc:
+                print(f"load: cannot read the wallet's transactions yet: {exc}", flush=True)
         for item in [c for c in checks if c[0] <= now]:
             checks.remove(item)
-            try:
-                done = self.processed(wallet, item[1][-1])
-            except (lib.TestnetError, OSError):
-                done = None
-            if done:
-                self.counts["verified"] += len(item[1])
-            elif now < item[2]:
-                checks.append((now + 3, item[1], item[2]))
-            elif done is False:
-                self.counts["refused"] += len(item[1])
-            else:
-                checks.append((now + 3, item[1], item[2]))
+            unseen = []
+            for query_id in item[1]:
+                if query_id in executed:
+                    executed.discard(query_id)
+                    self.counts["verified"] += 1
+                else:
+                    unseen.append(query_id)
+            if not unseen:
+                continue
+            if now < item[2] - VERIFY_FALLBACK_SECONDS:
+                checks.append((now + VERIFY_SCAN_SECONDS, unseen, item[2]))
+                continue
+            waiting = []
+            for query_id in unseen:
+                try:
+                    done = self.processed(wallet, query_id)
+                except (lib.TestnetError, OSError):
+                    done = None
+                if done:
+                    self.counts["verified"] += 1
+                    self.unwatch([query_id])
+                elif done is False and now >= item[2]:
+                    self.counts["refused"] += 1
+                    self.unwatch([query_id])
+                else:
+                    waiting.append(query_id)
+            if waiting:
+                checks.append((now + 3, waiting, item[2]))
 
     def check_qualified_genesis(self):
         from load_qualification import check_genesis
@@ -5214,6 +5491,10 @@ def check_load_args(args: argparse.Namespace) -> None:
         raise lib.TestnetError("--wallet-timeout must be 1..4194303 s")
     if args.transfer_nanotos < 0:
         raise lib.TestnetError("--transfer-nanotos cannot be negative")
+    lib.parse_request_budget(getattr(args, "rpc_budget", DEFAULT_RPC_BUDGET))
+    unanswered = getattr(args, "unanswered_stop", UNANSWERED_STOP_SECONDS)
+    if not (isinstance(unanswered, (int, float)) and 0 < unanswered < float("inf")):
+        raise lib.TestnetError("--unanswered-stop must be a positive number of seconds")
     relayer_target = parse_tos(getattr(args, "relayer_amount", "50"), "--relayer-amount")
     relayer_floor = parse_tos(getattr(args, "relayer_floor", "2"), "--relayer-floor")
     if relayer_target // 3 <= relayer_floor:
@@ -5389,6 +5670,21 @@ def main(argv: list[str] | None = None) -> int:
     p_load.add_argument("--owner-floor", default="100")
     p_load.add_argument("--watch-rpc", action="append")
     p_load.add_argument("--send-rpc", action="append")
+    p_load.add_argument(
+        "--rpc-budget",
+        default=DEFAULT_RPC_BUDGET,
+        metavar="REQUESTS/SECONDS",
+        help="JSON-RPC calls this run makes to each endpoint, at most (default "
+        f"{DEFAULT_RPC_BUDGET}, a third of the node's per-address limit); calls wait for room",
+    )
+    p_load.add_argument(
+        "--unanswered-stop",
+        type=float,
+        default=UNANSWERED_STOP_SECONDS,
+        metavar="SECONDS",
+        help="stop when a node has answered no safety read for this long "
+        f"(default {UNANSWERED_STOP_SECONDS:g})",
+    )
     p_load.add_argument("--dry-run", action="store_true")
     p_load.add_argument("--qualify-load", action="store_true")
     p_load.add_argument("--native-finality", action="store_true")
@@ -5426,13 +5722,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "pool":
             stake_pool(args, global_id)
             return 0
-        chain = Chain(args.rpc)
+        # Only load shares one request budget per endpoint; every other command
+        # keeps the plain call.
+        rpc = load_rpc(args) if args.command == "load" else lib.rpc
+        chain = Chain(args.rpc, rpc)
         if args.command == "load" and args.dry_run:
             check_load_args(args)
             os.umask(0o077)
             run_load(args, chain, global_id)
         else:
-            operations = operations_for(args, global_id)
+            operations = (
+                operations_for(args, global_id, rpc)
+                if args.command == "load"
+                else operations_for(args, global_id)
+            )
             if args.command == "fund":
                 fund(args, operations, global_id)
             elif args.command == "load":
