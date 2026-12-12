@@ -3072,6 +3072,44 @@ M += [
         "            if destination_port is not None and port != destination_port:",
         "            if False:",
     ),
+    # History paging through a validator that loads few transactions per request.
+    (
+        "HP1 a page the node cannot load in time is not shrunk",
+        OPS,
+        "                    if size <= 1 or not node_lookup_timeout(exc):",
+        "                    if True:",
+    ),
+    (
+        "HP2 any history error shrinks the page",
+        OPS,
+        "                    if size <= 1 or not node_lookup_timeout(exc):",
+        "                    if size <= 1:",
+    ),
+    (
+        "HP3 every page starts at the full size again",
+        OPS,
+        "        while slots > 0:\n            while True:",
+        "        while slots > 0:\n            size = 1 if since is not None else HISTORY_PAGE\n"
+        "            while True:",
+    ),
+    (
+        "HP4 the history cap counts requests, not transactions",
+        OPS,
+        "            slots -= size\n",
+        "            slots -= HISTORY_PAGE\n",
+    ),
+    (
+        "HP5 any internal error counts as the node's lookup timeout",
+        OPS,
+        '        and NODE_LOOKUP_TIMEOUT.search(cause.message or "") is not None\n',
+        "",
+    ),
+    (
+        "HP6 the lookup timeout text under another code shrinks the page",
+        OPS,
+        "        and cause.code == -32603\n        and NODE_LOOKUP_TIMEOUT",
+        "        and NODE_LOOKUP_TIMEOUT",
+    ),
 ]
 
 

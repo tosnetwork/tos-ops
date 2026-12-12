@@ -57,6 +57,10 @@ SETTLE_SECONDS = 150
 POLL_SECONDS = 3
 HISTORY_PAGE = 16
 HISTORY_PAGES = 256
+# A node gives one history request a fixed internal lookup time and answers
+# "[Error : -503 : timeout]" (under -32603) when the page's transactions do not
+# load within it; a busy wallet on a slow validator may fit only a few per page.
+NODE_LOOKUP_TIMEOUT = re.compile(r"\[Error\s*:\s*-503\s*:\s*timeout\]")
 # Operational search envelope from the emitted message, independent of account history.
 DELIVERY_BLOCKS = 512
 DELIVERY_BLOCK_PAGES = 128
@@ -365,6 +369,17 @@ def credit_of(transaction_boc: bytes) -> int | None:
     return read_currency(d)
 
 
+def node_lookup_timeout(exc: BaseException) -> bool:
+    """True when the node gave up loading a history page within its own lookup time
+    (the -503 timeout); every other refusal, its other timeouts included, is not."""
+    cause = exc.__cause__ if isinstance(exc, Unknown) else exc
+    return (
+        isinstance(cause, lib.RpcError)
+        and cause.code == -32603
+        and NODE_LOOKUP_TIMEOUT.search(cause.message or "") is not None
+    )
+
+
 def read_currency_dict(s: lib.Slice) -> int:
     value = read_coins(s)
     if s.bits(1):
@@ -433,7 +448,12 @@ class Node:
         getTransactionsStd pages backward through previous_transaction_id. The
         boundary must be reached exactly; anything else is Unknown. A since cutoff
         stops only after decoding an older transaction, without requesting older
-        pages that may already have been collected."""
+        pages that may already have been collected.
+
+        A page the node cannot load within its lookup time (node_lookup_timeout)
+        is asked again at half the size, down to one transaction, and later pages
+        of this call keep the smaller size. The pages may cover HISTORY_PAGES
+        pages of the first size in all, whatever size they end up with."""
         info = self.account(address)
         last = info.get("last_transaction_id") or {}
         lt, hash_b64 = str(last.get("lt", "0")), last.get("hash", "")
@@ -445,14 +465,20 @@ class Node:
             # Nothing after the boundary; its block may already be pruned.
             return []
         out, seen = [], set()
-        for _ in range(HISTORY_PAGES):
-            page = self.call(
-                "getTransactionsStd",
-                address=address,
-                lt=lt,
-                hash=hash_b64,
-                limit=1 if since is not None else HISTORY_PAGE,
-            )
+        size = 1 if since is not None else HISTORY_PAGE
+        slots = HISTORY_PAGES * size
+        while slots > 0:
+            while True:
+                try:
+                    page = self.call(
+                        "getTransactionsStd", address=address, lt=lt, hash=hash_b64, limit=size
+                    )
+                    break
+                except Unknown as exc:
+                    if size <= 1 or not node_lookup_timeout(exc):
+                        raise
+                    size = max(1, size // 2)
+            slots -= size
             txs = page.get("transactions") if isinstance(page, dict) else None
             if not isinstance(txs, list) or not txs:
                 raise Unknown(f"{self.url}: empty history page for {address} at {lt}")
