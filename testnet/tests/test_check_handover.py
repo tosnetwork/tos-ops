@@ -148,7 +148,7 @@ def test_mixed_certificate_uses_each_members_registered_suite():
     payload = ch.build_payload(ch.b64(cert["session_id"]), cert["slot"], ch.b64(cert["candidate"]))
     validators = {}
     cert["signatures"] = []
-    for algorithm, backend in ((1, ML_DSA_44), (5, ML_DSA_87), (6, ML_DSA_65)):
+    for algorithm, backend in ((1, ML_DSA_44), (5, ML_DSA_65), (6, ML_DSA_87)):
         identity = bytes([algorithm]) * 32
         public_key, secret_key = backend.key_derive(identity)
         signature = backend.sign(secret_key, payload, ctx=ch.CONTEXT)

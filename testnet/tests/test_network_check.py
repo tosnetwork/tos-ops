@@ -181,7 +181,7 @@ def test_key_id_is_derived_not_trusted():
 
 def test_production_decoder_accepts_mixed_validator_suites():
     leaves = {}
-    for index, (algorithm, length) in enumerate(((1, 1312), (5, 2592), (6, 1952))):
+    for index, (algorithm, length) in enumerate(((1, 1312), (5, 1952), (6, 2592))):
         key = bytes([algorithm]) * length
         key_id = hashlib.sha256(wire.PQ_KEY_DOMAIN + algorithm.to_bytes(2, "little") + key).digest()
         chain = None
@@ -197,7 +197,7 @@ def test_production_decoder_accepts_mixed_validator_suites():
     cell = wire.cell_from_bits(prefix, [dictionary(leaves, 16)])
     parsed = n.decode_set(cell)
     assert [row["algorithm"] for row in parsed["validators"]] == [1, 5, 6]
-    assert [len(bytes.fromhex(row["public_key"])) for row in parsed["validators"]] == [1312, 2592, 1952]
+    assert [len(bytes.fromhex(row["public_key"])) for row in parsed["validators"]] == [1312, 1952, 2592]
 
 
 def test_snapshot_parser_refuses_truncation():
