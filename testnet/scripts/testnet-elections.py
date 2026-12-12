@@ -296,12 +296,18 @@ ceremony has set elections.external_validators.
       read never stops it, but any failed read before the start refuses it.
       A node admits 600 JSON-RPC requests per 10 s from one address, and every
       client behind the same tunnel shares them (the coordinator's monitor and
-      samplers too): every call of a load run, funding included, waits for
-      room in --rpc-budget per endpoint (default 200/10, a third of that), and
-      a read the node refuses for now (RATE_LIMITED, a timeout or another
-      retryable UPSTREAM_UNAVAILABLE, a block it has not applied yet, no
-      connection) is retried with backoff for up to 10 s (30 s for a block not
-      applied); a broadcast is never repeated. Execution is read from the
+      samplers too): every call of a load run, funding and native-finality
+      history pages included, waits for room in --rpc-budget per endpoint
+      (default 200/10; refused unless it can never admit more than 200 in any
+      10 s, so 100/5 or 20/1 pass and 1000/100 or 201/3.4 do not), and a read
+      the node refuses for now (RATE_LIMITED, a timeout or another retryable
+      UPSTREAM_UNAVAILABLE, a block it has not applied yet, no connection) is
+      retried with backoff for up to 10 s (30 s for a block not applied); a
+      broadcast is never repeated. Each pass of the send loop's reads (a
+      safety check 10 s, a verification or relayer poll 5 s, budget waits and
+      retries included) is cut off at its deadline, and the unanswered window
+      starts at the endpoint's first failed attempt, whichever read made it.
+      Execution is read from the
       wallet's transaction list (one getTransactions page every 3 s, paged
       back to the last transaction already seen), not one getter call per
       batch; the processed? getter is asked only for an id still unseen 15 s
@@ -3832,6 +3838,12 @@ VERIFY_FALLBACK_SECONDS = 15
 DEFAULT_RPC_BUDGET = "200/10"
 # A safety check stops the run when a node has not answered for this long.
 UNANSWERED_STOP_SECONDS = 30.0
+# Each pass of the send loop's reads (a safety check, a verification, a relayer
+# poll), budget waits and retry sleeps included, ends within this long, so no
+# pass holds back the next safety check by more than that.
+SAFETY_PASS_SECONDS = 10.0
+VERIFY_PASS_SECONDS = 5.0
+POLL_PASS_SECONDS = 5.0
 LOAD_READ_ERRORS = (lib.TestnetError, OSError, KeyError, ValueError)
 # How long an accepted batch may wait in the queue before it counts as refused.
 EXECUTION_GRACE = 60
@@ -4149,11 +4161,19 @@ def seqno_poll_interval(relayers: int) -> float:
     return max(POLL_SECONDS, relayers / SEQNO_POLLS_PER_SECOND)
 
 
-def load_rpc(args: argparse.Namespace, rpc=lib.rpc):
+def load_rpc(args: argparse.Namespace, rpc=lib.rpc, clock=None, sleep=None):
     """The load command's JSON-RPC call: every call to an endpoint waits for room in
-    one shared --rpc-budget, and a read refused for now is retried (sends never are)."""
+    one shared --rpc-budget, a read refused for now is retried (sends never are),
+    and every attempt's outcome is recorded per endpoint. The call carries the
+    budget (`.budget`) and the record (`.health`)."""
     requests, seconds = lib.parse_request_budget(getattr(args, "rpc_budget", DEFAULT_RPC_BUDGET))
-    return lib.retrying_transient_reads(lib.budgeted(rpc, lib.RequestBudget(requests, seconds)))
+    health = lib.EndpointHealth(clock)
+    budget = lib.RequestBudget(requests, seconds, clock, sleep)
+    call = lib.retrying_transient_reads(
+        lib.budgeted(lib.health_tracked(rpc, health), budget), sleep=sleep, clock=clock
+    )
+    call.budget, call.health = budget, health
+    return call
 
 
 def pack_size(rate: float) -> int:
@@ -4572,10 +4592,27 @@ class LoadDriver:
     def unanswered_stop(self) -> float:
         return float(getattr(self.args, "unanswered_stop", None) or UNANSWERED_STOP_SECONDS)
 
-    def unanswered(self, key: str, exc: BaseException, since: float) -> str | None:
+    def endpoint_health(self):
+        """The per-endpoint answer record of the load call (lib.EndpointHealth), if any."""
+        return getattr(getattr(getattr(self, "chain", None), "rpc", None), "health", None)
+
+    def unanswered(
+        self, key: str, exc: BaseException, since: float, url: str | None = None
+    ) -> str | None:
         """Record that `key` did not answer a read begun at `since`. A stop reason once
-        it has answered nothing for --unanswered-stop seconds, None before that."""
-        first = self.__dict__.setdefault("unanswered_since", {}).setdefault(key, since)
+        it has answered nothing for --unanswered-stop seconds, None before that. The
+        window starts at the endpoint's first failed attempt wherever it happened (a
+        verification or poll read included), not at this read. A read skipped for
+        its pass deadline while the endpoint is answering is no failure."""
+        health = self.endpoint_health()
+        failing = health.failing_since(url) if health is not None and url else None
+        if isinstance(exc, lib.ReadDeadline) and failing is None:
+            print(f"load: {key} not read this pass ({exc})", flush=True)
+            return None
+        if failing is not None:
+            since = min(since, failing)
+        table = self.__dict__.setdefault("unanswered_since", {})
+        first = table[key] = min(table.get(key, since), since)
         silent = self.clock() - first
         if silent >= self.unanswered_stop():
             return f"{key} did not answer for {silent:.0f} s: {exc}"
@@ -4616,7 +4653,7 @@ class LoadDriver:
                     if not lib.transient_read_error(exc):
                         self.refill_error = f"refilling relayer {relayer.index}: {exc}"
                         return
-                    reason = self.unanswered(key, exc, started)
+                    reason = self.unanswered(key, exc, started, getattr(self.chain, "url", None))
                     if reason:
                         self.refill_error = f"refilling relayer {relayer.index}: {reason}"
                         return
@@ -4663,6 +4700,13 @@ class LoadDriver:
             )
             if self.qualification.observe_fees(spent):
                 return "qualified observed fee stop reached (in-flight costs may still settle)"
+        # Every read of one check, budget waits and retries included, fits one
+        # bounded pass, so the loop comes back to its other work and the next check.
+        with lib.read_deadline(None if strict else self.clock() + SAFETY_PASS_SECONDS):
+            return self.safety_reads(wallet, relayers, strict)
+
+    def safety_reads(self, wallet: str, relayers: list[Relayer], strict: bool) -> str | None:
+        """The heads of --rpc and every --watch-rpc, then the balances against floors."""
         for url in [self.chain.url] + list(self.args.watch_rpc or []):
             started = self.clock()
             try:
@@ -4670,7 +4714,7 @@ class LoadDriver:
             except LOAD_READ_ERRORS as exc:
                 if strict:
                     return f"{url} did not answer: {exc}"
-                reason = self.unanswered(url, exc, started)
+                reason = self.unanswered(url, exc, started, url)
                 if reason:
                     return reason
                 continue
@@ -4700,7 +4744,7 @@ class LoadDriver:
         except LOAD_READ_ERRORS as exc:
             if strict:
                 return f"{self.chain.url} did not answer: {exc}"
-            return self.unanswered(key, exc, started)
+            return self.unanswered(key, exc, started, self.chain.url)
         self.answered(key)
         return None
 
@@ -5155,7 +5199,14 @@ class LoadDriver:
         if not due:
             return 0
         again = seqno_poll_interval(len(busy))
-        for relayer, seqno in zip(due, list(mapper(self.try_seqno, due))):
+        pass_end = self.clock() + POLL_PASS_SECONDS
+
+        def read(relayer: Relayer) -> int | None:
+            # The pool's threads each bound their read by the same pass deadline.
+            with lib.read_deadline(pass_end):
+                return self.try_seqno(relayer)
+
+        for relayer, seqno in zip(due, list(mapper(read, due))):
             self.settle(relayer, seqno, checks)
             if relayer.inflight:
                 relayer.inflight["poll_at"] = time.time() + again
@@ -5231,6 +5282,14 @@ class LoadDriver:
         if getattr(self, "qualification", None):
             self.verify_qualified(wallet, checks, now)
             return
+        # One bounded pass: the scan and every getter call share one deadline
+        # (budget waits and retry sleeps included); what does not fit waits for the
+        # next pass, after the loop's safety check has had its turn.
+        pass_end = self.clock() + VERIFY_PASS_SECONDS
+        with lib.read_deadline(pass_end):
+            self.verify_pass(wallet, checks, now)
+
+    def verify_pass(self, wallet: str, checks: list, now: float) -> None:
         executed = self.__dict__.setdefault("executed_ids", set())
         if checks and now >= getattr(self, "next_wallet_scan", 0):
             self.next_wallet_scan = now + VERIFY_SCAN_SECONDS
@@ -5254,6 +5313,7 @@ class LoadDriver:
                 continue
             waiting = []
             for query_id in unseen:
+                # Past pass_end the read is not started (lib.ReadDeadline): pending.
                 try:
                     done = self.processed(wallet, query_id)
                 except (lib.TestnetError, OSError):
@@ -5329,6 +5389,24 @@ class LoadDriver:
             if remaining:
                 checks.append((now + 3, remaining, item[2]))
 
+    def native_admission(self):
+        """The native collector's admission to the load call's request budget: every
+        history-page attempt waits for room on its endpoint, up to the capture's own
+        deadline. None without a budget (a call that is not load_rpc's)."""
+        budget = getattr(getattr(getattr(self, "chain", None), "rpc", None), "budget", None)
+        if budget is None:
+            return None
+
+        def admit(url: str, deadline: float) -> bool:
+            try:
+                with lib.read_deadline(deadline):
+                    budget.take(url)
+            except lib.ReadDeadline:
+                return False
+            return True
+
+        return admit
+
     def start_native_observer(self, wallet):
         from load_finality_collector import NativeCollector
         from load_native_observer import NativeObserver
@@ -5356,6 +5434,7 @@ class LoadDriver:
             global_version=16,
             subwallet_id=HIGHLOAD_SUBWALLET,
             max_captures=max_captures,
+            admit=self.native_admission(),
         )
         self.native_observer = NativeObserver(
             collector,

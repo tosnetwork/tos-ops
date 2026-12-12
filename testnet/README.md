@@ -971,18 +971,28 @@ answers the rest with `RATE_LIMITED` (-32005). On the coordinator host every cli
 reaches a node through one SSH tunnel, so `testnet-elections.py load`, the minute
 monitor and the signer sampler share that one allowance. The load command therefore:
 
-- sends every JSON-RPC call it makes to an endpoint, funding reads and sends
-  included, through one budget per endpoint, `--rpc-budget REQUESTS/SECONDS`
-  (default `200/10`, a third of the node's limit; above the node's own rate it is
-  refused). A call waits for room; it is never dropped;
+- sends every JSON-RPC call it makes to an endpoint, funding reads and sends and
+  the native-finality collector's history pages (every failover attempt) included,
+  through one budget per endpoint, `--rpc-budget REQUESTS/SECONDS` (default
+  `200/10`, a third of the node's limit). The budget admits a full burst every
+  window, so a value is refused unless the most it can admit in any 10 s span
+  (REQUESTS times the number of its windows that start within 10 s) stays within
+  200: `100/5` and `20/1` pass, `1000/100` and `201/3.4` do not. A call waits for
+  room; it is never dropped;
 - retries a read the node refuses for now (`RATE_LIMITED`, a timeout or another
   retryable `UPSTREAM_UNAVAILABLE`, a block not applied yet, a refused or reset
   connection) with backoff from 0.5 s to 4 s, for up to 10 s (30 s for a block not
   applied). A broadcast (`sendBoc`) is never repeated: funding keeps its journal
-  rules;
+  rules. The native collector fails over to the next endpoint on a rate limit as
+  it does on an internal error, within its capture deadline;
+- bounds each pass of the send loop's reads by a deadline that includes budget
+  waits and retry sleeps: 10 s for a safety check, 5 s for a verification pass or a
+  relayer poll. A read past the deadline is not started and waits for the next
+  pass, so verification never holds back the next safety check;
 - stops on a node that answers no safety read for `--unanswered-stop` seconds
-  (default 30), on a masterchain head older than 60 s, or on a balance below its
-  floor, never on one failed read. The check before the start still refuses on any
+  (default 30), counted from the endpoint's first failed attempt by any read
+  (verification and polls included), on a masterchain head older than 60 s, or on
+  a balance below its floor, never on one failed read. The check before the start still refuses on any
   failed read. A relayer-balance read in the refill thread follows the same window;
   any other refill or funding error stops the run at once;
 - reads execution from the high-volume wallet's transaction list, one

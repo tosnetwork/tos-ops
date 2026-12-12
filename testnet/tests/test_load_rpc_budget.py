@@ -47,6 +47,10 @@ class FakeTime:
 # ------------------------------------------------------------- request budget
 
 
+def most_in_a_closed_window(stamps, window):
+    return max(sum(1 for s in stamps[i:] if s <= start + window) for i, start in enumerate(stamps))
+
+
 def test_the_budget_bounds_a_burst_in_every_window():
     t = FakeTime()
     budget = lib.RequestBudget(200, 10, t.clock, t.sleep)
@@ -55,10 +59,8 @@ def test_the_budget_bounds_a_burst_in_every_window():
         budget.take("http://a")
         stamps.append(t.now)
     # The first 200 go at once, then one more each time a slot leaves the window.
-    assert stamps[199] == 1000.0 and stamps[200] > 1000.0
-    for i, start in enumerate(stamps):
-        inside = [s for s in stamps[i:] if s < start + 10]
-        assert len(inside) <= 200, (i, len(inside))
+    assert stamps[199] == 1000.0 and stamps[200] > 1010.0
+    assert most_in_a_closed_window(stamps, 10) == 200
     assert stamps[-1] - stamps[0] >= 30
     # Another endpoint has its own budget.
     before = t.now
@@ -66,39 +68,135 @@ def test_the_budget_bounds_a_burst_in_every_window():
     assert t.now == before
 
 
-def test_the_budget_is_shared_by_threads():
-    budget = lib.RequestBudget(30, 0.5)
-    stamps, guard = [], threading.Lock()
+class LockedTime(FakeTime):
+    """A logical clock several threads advance: each sleep moves it forward."""
+
+    def __init__(self):
+        super().__init__()
+        self.guard = threading.Lock()
+
+    def sleep(self, seconds):
+        with self.guard:
+            self.now += seconds
+
+    def clock(self):
+        with self.guard:
+            return self.now
+
+
+def test_concurrent_admissions_stay_within_the_window():
+    """Admissions are observed where the budget decides them (under its lock, on the
+    clock reading it used), so thread scheduling cannot shift what is measured."""
+    t = LockedTime()
+    admitted = []
+    budget = lib.RequestBudget(
+        30, 0.5, t.clock, t.sleep, on_admit=lambda url, now: admitted.append((url, now))
+    )
+    start = threading.Barrier(4)
 
     def worker():
-        for _ in range(20):
+        start.wait()
+        for _ in range(40):
             budget.take("http://a")
-            with guard:
-                stamps.append(time.monotonic())
 
     threads = [threading.Thread(target=worker) for _ in range(4)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    stamps.sort()
-    assert len(stamps) == 80
-    for i, start in enumerate(stamps):
-        assert sum(1 for s in stamps[i:] if s < start + 0.5) <= 30
+    stamps = [now for _, now in admitted]
+    assert len(stamps) == 160 and stamps == sorted(stamps)
+    assert most_in_a_closed_window(stamps, 0.5) == 30
+
+
+def test_threads_share_one_budget_state():
+    """Every thread's admission lands in the one shared record (no timing claim)."""
+    admitted = []
+    budget = lib.RequestBudget(1000, 10, on_admit=lambda url, now: admitted.append(url))
+
+    def worker(url):
+        for _ in range(50):
+            budget.take(url)
+
+    threads = [threading.Thread(target=worker, args=(f"http://{i % 2}",)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(admitted) == 200
+    assert {url: len(sent) for url, sent in budget.sent.items()} == {
+        "http://0": 100,
+        "http://1": 100,
+    }
 
 
 @pytest.mark.parametrize(
     "text, expect",
-    [("200/10", (200, 10.0)), ("60/1", (60, 1.0)), (" 100 / 10 ", (100, 10.0))],
+    [
+        ("200/10", (200, 10.0)),
+        ("20/1", (20, 1.0)),
+        (" 100 / 10 ", (100, 10.0)),
+        ("100/5", (100, 5.0)),
+        ("60/3.4", (60, 3.4)),
+        ("200/60", (200, 60.0)),
+    ],
 )
 def test_a_budget_is_parsed(text, expect):
     assert lib.parse_request_budget(text) == expect
 
 
-@pytest.mark.parametrize("text", ["", "200", "0/10", "200/0", "-1/10", "a/b", "601/10", "61/1"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "200",
+        "0/10",
+        "200/0",
+        "-1/10",
+        "a/b",
+        "601/10",
+        "61/1",
+        "60/1",
+        "21/1",
+        "101/5",
+        "201/10",
+        "201/3.4",
+        "1000/100",
+    ],
+)
 def test_a_bad_budget_is_refused(text):
     with pytest.raises(lib.TestnetError):
         lib.parse_request_budget(text)
+
+
+@pytest.mark.parametrize(
+    "requests, seconds, demand",
+    [
+        (200, 10, 200),
+        (100, 5, 200),
+        (20, 1, 200),
+        (60, 3.4, 180),
+        (201, 3.4, 603),
+        (1000, 100, 1000),
+    ],
+)
+def test_the_demand_in_a_node_window_is_what_a_budget_can_admit(requests, seconds, demand):
+    """Take far more than the budget admits at once: the most admitted in any closed
+    10 s window is the computed demand, which validation keeps within 200."""
+    t = FakeTime()
+    budget = lib.RequestBudget(requests, seconds, t.clock, t.sleep)
+    stamps = []
+    for _ in range(demand * 3):
+        budget.take("http://a")
+        stamps.append(t.now)
+    assert most_in_a_closed_window(stamps, 10) == demand
+    assert lib.budget_window_demand(requests, seconds, 10) == demand
+    text = f"{requests}/{seconds}"
+    if demand <= lib.LOAD_SHARE_REQUESTS:
+        assert lib.parse_request_budget(text) == (requests, float(seconds))
+    else:
+        with pytest.raises(lib.TestnetError, match=f"up to {demand} requests"):
+            lib.parse_request_budget(text)
 
 
 def test_every_load_call_waits_for_the_budget(monkeypatch):
@@ -361,6 +459,146 @@ def test_the_check_before_starting_refuses_any_failed_read():
     driver = safety_driver(SafetyChain(t.clock, rate_limited(), 1), t)
     reason = driver.check_safety(WALLET, RELAYERS, strict=True)
     assert reason.startswith("http://a did not answer: http://a getMasterchainInfo: RATE_LIMITED")
+
+
+def refusing_load_driver(monkeypatch, t):
+    """A driver on the production load call (budget, retries, endpoint record) over a
+    node that refuses every request with RATE_LIMITED, on one logical clock."""
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    calls = []
+
+    def refusing(url, method, /, **params):
+        calls.append((t.now, method))
+        raise rate_limited(url, method)
+
+    call = elections.load_rpc(
+        argparse.Namespace(rpc_budget="200/10"), refusing, clock=t.clock, sleep=t.sleep
+    )
+    driver = safety_driver(call, t)
+    driver.counts = {"verified": 0, "refused": 0}
+    driver.wallet_seen_lt, driver.scan_rate = 0, 1.25
+    return driver, calls
+
+
+def test_unseen_ids_do_not_hold_back_the_safety_check(monkeypatch):
+    """Eight ids unseen 46 s after acceptance, every read refused: each verification
+    pass ends within VERIFY_PASS_SECONDS, and the safety check, run between passes,
+    stops 30 s after the first refused read (made by verification, not by it)."""
+    t = FakeTime()
+    driver, calls = refusing_load_driver(monkeypatch, t)
+    ids = list(range(8))
+    driver.request_hashes = {q: request_hash(q) for q in ids}
+    driver.watch(ids)
+    checks = [(t.now, ids, t.now - 46 + elections.EXECUTION_GRACE)]
+    first = t.now
+    driver.verify(WALLET, checks)
+    assert t.now - first <= elections.VERIFY_PASS_SECONDS
+    # The scan used the whole pass: no getter was started after its deadline.
+    assert {method for _, method in calls} == {"getTransactions"}
+    assert [c[1] for c in checks] == [ids] and driver.counts == {"verified": 0, "refused": 0}
+    assert driver.endpoint_health().failing_since("http://a") == first
+    reason, passes = None, []
+    while reason is None:
+        began = t.now
+        reason = driver.check_safety(WALLET, RELAYERS)
+        assert t.now - began <= elections.SAFETY_PASS_SECONDS
+        if reason is None:
+            began = t.now
+            driver.verify(WALLET, checks)
+            passes.append(t.now - began)
+            assert t.now - first < 60, "the safety check never stopped"
+    assert reason.startswith("http://a did not answer for 30 s: http://a getMasterchainInfo")
+    assert elections.UNANSWERED_STOP_SECONDS <= t.now - first <= 30 + 10
+    assert all(p <= elections.VERIFY_PASS_SECONDS for p in passes)
+    assert driver.counts["refused"] == 0 and calls
+
+
+def test_a_relayer_poll_pass_is_bounded_when_every_read_is_refused(monkeypatch):
+    t = FakeTime()
+    driver, calls = refusing_load_driver(monkeypatch, t)
+    relayers = [elections.Relayer(i, relayer_address(i)) for i in range(8)]
+    for relayer in relayers:
+        relayer.inflight = {"seqno": 0, "ids": [relayer.index], "expires": 10**9, "poll_at": 0}
+    began = t.now
+    assert driver.poll_relayers(relayers, []) == 8
+    assert t.now - began <= elections.POLL_PASS_SECONDS
+    assert all(relayer.inflight for relayer in relayers)
+    assert driver.endpoint_health().failing_since("http://a") == began
+
+
+def test_a_read_skipped_by_its_pass_while_the_node_answers_is_no_failure(monkeypatch):
+    t = FakeTime()
+    driver, _ = refusing_load_driver(monkeypatch, t)
+    skipped = lib.ReadDeadline("http://a getAddressInformation: not started")
+    assert driver.unanswered("http://a (balances)", skipped, t.now, "http://a") is None
+    assert driver.__dict__.get("unanswered_since", {}) == {}
+
+
+def test_native_history_reads_take_the_load_budget(tmp_path, monkeypatch):
+    """The native collector is built with an admission to the same budget, charged
+    per endpoint attempt and bounded by the capture deadline."""
+    import load_finality_collector
+    import load_native_observer
+
+    received = {}
+
+    def collector(**fields):
+        received.update(fields)
+        return object()
+
+    class Observer:
+        def __init__(self, *_args, **_fields):
+            pass
+
+        def bootstrap(self):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(load_finality_collector, "NativeCollector", collector)
+    monkeypatch.setattr(load_native_observer, "NativeObserver", Observer)
+    t = FakeTime()
+    admitted = []
+    call = elections.load_rpc(
+        argparse.Namespace(rpc_budget="2/10"), lambda *a, **k: {}, clock=t.clock, sleep=t.sleep
+    )
+    call.budget.on_admit = lambda url, now: admitted.append((url, now))
+    obj = object.__new__(elections.LoadDriver)
+    obj.chain = elections.Chain("http://a", call)
+    obj.args = SimpleNamespace(
+        duration=120,
+        native_poll_seconds=None,
+        native_verifier="helper",
+        native_verifier_sha256="11" * 32,
+        native_anchor="anchor",
+        native_anchor_sha256="22" * 32,
+        native_liteserver="lite",
+        native_wallet_code_hash="33" * 32,
+        rpc="http://a",
+        confirm_rpc="http://b",
+        native_cutoff_policy=None,
+        native_slo_population=None,
+    )
+    obj.global_id = 2
+    obj.qualification = SimpleNamespace(
+        guard=threading.RLock(),
+        run=tmp_path,
+        halt=lambda _: None,
+        event=lambda *a, **k: None,
+        attach_native=lambda _: None,
+    )
+    obj.start_native_observer("public-wallet")
+    admit = received["admit"]
+    assert admit("http://a", t.now + 30) and admit("http://b", t.now + 30)
+    assert admit("http://a", t.now + 30)
+    assert admitted == [("http://a", 1000.0), ("http://b", 1000.0), ("http://a", 1000.0)]
+    # The window is full: a third read of http://a fits only after 10 s.
+    assert not admit("http://a", t.now + 5) and t.now == 1000.0
+    assert admit("http://a", t.now + 30) and admitted[-1][1] > 1010.0
+    # A driver whose call has no budget gives the collector none.
+    obj.chain = elections.Chain("http://a", lambda *a, **k: {})
+    assert obj.native_admission() is None
 
 
 # ------------------------------------------------------------- relayer polls
@@ -756,7 +994,13 @@ def run_whole_load(module, tmp_path, monkeypatch, rate, relayers=8, duration=120
     monkeypatch.setattr(module.LoadDriver, "refill", lambda self, relayers, done: None)
     monkeypatch.setattr(module, "record_fresh_wallets", lambda *a: None)
     monkeypatch.setattr(lib, "run", sign)
-    driver = module.LoadDriver(args, module.Chain("http://fake", chain), 2)
+    rpc = chain
+    if hasattr(module, "load_rpc"):
+        rpc = module.load_rpc(
+            argparse.Namespace(rpc_budget="200/10"), chain, clock=t.clock, sleep=t.sleep
+        )
+    driver = module.LoadDriver(args, module.Chain("http://fake", rpc), 2)
+    driver.clock = t.clock
     try:
         summary = driver.run()
     finally:

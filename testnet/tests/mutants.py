@@ -41,6 +41,7 @@ VHOST = W / "scripts/validator_host.py"
 PREFLIGHT = W / "scripts/preflight.py"
 INDEX_UNIT = W / "systemd/tos-testnet-wallet-index.service"
 RPC_UNIT = W / "systemd/tos-testnet-rpc.service"
+COLLECTOR = W / "scripts/load_finality_collector.py"
 
 M = [
     # The bootstrap wallet's sweep, its burn and the epoch genesis check.
@@ -1803,8 +1804,8 @@ M += [
     (
         "LB2 load calls bypass the budget",
         EL,
-        "lib.retrying_transient_reads(lib.budgeted(rpc, lib.RequestBudget(requests, seconds)))",
-        "lib.retrying_transient_reads(rpc)",
+        "        lib.budgeted(lib.health_tracked(rpc, health), budget), sleep=sleep, clock=clock",
+        "        lib.health_tracked(rpc, health), sleep=sleep, clock=clock",
     ),
     (
         "LB3 load operations off the budget",
@@ -1907,6 +1908,90 @@ M += [
         EL,
         '            self.unwatch(flight["ids"])\n            self.fail(',
         "            self.fail(",
+    ),
+    (
+        "LB20 budget validated by its average rate",
+        LIB,
+        "    if demand > LOAD_SHARE_REQUESTS:",
+        "    if requests * NODE_PER_IP_WINDOW > LOAD_SHARE_REQUESTS * seconds:",
+    ),
+    (
+        "LB21 window demand counts one burst",
+        LIB,
+        "    return requests * int(bursts)",
+        "    return requests",
+    ),
+    (
+        "LB22 verification pass without a deadline",
+        EL,
+        "        with lib.read_deadline(pass_end):\n            self.verify_pass(",
+        "        if True:\n            self.verify_pass(",
+    ),
+    (
+        "LB23 safety pass without a deadline",
+        EL,
+        "        with lib.read_deadline(None if strict else self.clock() + SAFETY_PASS_SECONDS):",
+        "        with lib.read_deadline(None):",
+    ),
+    (
+        "LB24 relayer poll pass without a deadline",
+        EL,
+        "            with lib.read_deadline(pass_end):\n                return self.try_seqno(relayer)",
+        "            if True:\n                return self.try_seqno(relayer)",
+    ),
+    (
+        "LB25 unanswered window starts at the safety read",
+        EL,
+        "            since = min(since, failing)",
+        "            pass",
+    ),
+    (
+        "LB26 endpoint failures not recorded",
+        LIB,
+        "            self.since.setdefault(url, self.clock())",
+        "            pass",
+    ),
+    (
+        "LB27 read retries outlive the pass deadline",
+        LIB,
+        "                if cutoff is not None:\n                    deadline = min(deadline, cutoff)",
+        "                if False:\n                    deadline = min(deadline, cutoff)",
+    ),
+    (
+        "LB28 reads start after the pass deadline",
+        LIB,
+        "        if cutoff is not None and start >= cutoff:",
+        "        if False:",
+    ),
+    (
+        "LB29 budget waits past the deadline",
+        LIB,
+        "            if deadline is not None and now + wait > deadline:",
+        "            if False:",
+    ),
+    (
+        "LB30 skipped read counted as a failure",
+        EL,
+        "        if isinstance(exc, lib.ReadDeadline) and failing is None:",
+        "        if False:",
+    ),
+    (
+        "LB31 native collector gets no admission",
+        EL,
+        "            admit=self.native_admission(),",
+        "            admit=None,",
+    ),
+    (
+        "LB32 native history attempt not charged",
+        COLLECTOR,
+        '                require(self.admit(endpoint, deadline), "capture deadline expired")',
+        "                pass",
+    ),
+    (
+        "LB33 native history rate limit not retried",
+        COLLECTOR,
+        "RETRIED_RPC_CODES = (-32603, -32005)",
+        "RETRIED_RPC_CODES = (-32603,)",
     ),
     (
         "FR1 provenance tag and commit ignored",
