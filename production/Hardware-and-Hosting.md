@@ -15,7 +15,7 @@ Proposed starting profile, subject to representative-load measurements:
 | Resource | Proposal / verification |
 | --- | --- |
 | Host | Dedicated bare metal in a data center, one validator identity per host; no shared VPS, no residential connection, no unknown CPU/disk tenants |
-| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS (x86-64: SHA-NI, e.g. AMD Zen 2 or later, Intel Ice Lake or later); prefer high single-core performance, because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O; record model, instruction baseline and frequency policy |
+| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS. x86-64 needs SHA-NI, SSSE3, SSE4.1 and SSE4.2. arm64 needs AES, PMULL, SHA1 and SHA2. Prefer high single-core performance because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O. Record the CPU model, instruction baseline and frequency policy. |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
 | RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
 | Storage | NVMe, required, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical. SATA SSDs are not accepted: on a testnet host with two of them in software RAID 1 a synchronous write took 25 to 35 ms and the validator created a block in only about half of its leader slots (testnet/README.md, "Why NVMe is required") |
@@ -26,7 +26,7 @@ Proposed starting profile, subject to representative-load measurements:
 | Latency | Round-trip time to most other validators at most about 50–80 ms; prefer the region where most validators run |
 | UDP buffers | `net.core.rmem_max` and `net.core.wmem_max` at least 33554432 (32 MiB) |
 | Time | Selected reachable NTP source; a synchronization flag alone is insufficient |
-| Build | Linux release and CPU-compatible verified binaries; current testnet scripts target Ubuntu 24.04 LTS or a later LTS release, x86_64/x86-64-v2 |
+| OS and binaries | The supported production validator platform is Ubuntu 24.04 LTS on x86-64 or arm64. Use the [approved release binaries for the host architecture](Production-Node.md#10-releases-upgrades-and-restarts). |
 
 These are candidate floors, not a promise that 32 GiB or a particular disk size
 supports every validator count/load. Section 1.4 records the observations behind
@@ -161,9 +161,11 @@ heartbeat only, so it does not satisfy independent chain-observer coverage.
 
 Keep the approved private inventory outside this repository: roles, public
 identities, provider/ASN/site, resource model, jurisdiction and verification date.
-Use the testnet preflight only for its actual checks, after review. Supplying
-`--profile` can change floors but cannot turn the x86 build installer or testnet
-network assumptions into an accepted production procedure.
+Use the testnet preflight only for its actual checks, after review. Its
+`--profile` option changes preflight floors. The December 5 campaign uses its
+own host and network requirements, and its source-build wrapper targets
+x86-64-v2.
+Use the approved release path for production validators on either architecture.
 
 ### 4.6 Be ready to move
 
