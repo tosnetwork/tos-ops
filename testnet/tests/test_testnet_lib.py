@@ -276,10 +276,10 @@ def test_report_without_algorithm_is_refused():
 
 
 def test_explicit_mldsa65_key_report_preserves_the_legacy_default():
-    public = bytes([6]) * 1952
-    key_id = hashlib.sha256(lib.PQ_KEY_DOMAIN + b"\x06\x00" + public).digest()
+    public = bytes([5]) * 1952
+    key_id = hashlib.sha256(lib.PQ_KEY_DOMAIN + b"\x05\x00" + public).digest()
     report = f"algorithm mldsa65\nkey_id {key_id.hex()}\npublic {public.hex()}\n"
-    assert lib.parse_consensus_key_report(report, 6) == (key_id, public)
+    assert lib.parse_consensus_key_report(report, 5) == (key_id, public)
     with pytest.raises(lib.TestnetError, match="does not name algorithm mldsa44"):
         lib.parse_consensus_key_report(report)
 

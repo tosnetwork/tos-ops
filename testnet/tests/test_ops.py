@@ -1960,7 +1960,7 @@ def test_successor_stake_requires_matching_elector_confirmation(
 ):
     chain, operations, _, _, _ = election_world
     backends = pytest.importorskip("dilithium_py.ml_dsa")
-    backend = {5: backends.ML_DSA_87, 6: backends.ML_DSA_65}[algorithm]
+    backend = {5: backends.ML_DSA_65, 6: backends.ML_DSA_87}[algorithm]
     election = chain.now + 3600
     elector = "-1:" + "33" * 32
     public, secret = backend.key_derive(bytes([algorithm]) * 32)
