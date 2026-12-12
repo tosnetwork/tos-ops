@@ -1804,8 +1804,8 @@ M += [
     (
         "LB2 load calls bypass the budget",
         EL,
-        "        lib.budgeted(lib.health_tracked(rpc, health), budget), sleep=sleep, clock=clock",
-        "        lib.health_tracked(rpc, health), sleep=sleep, clock=clock",
+        "lib.retrying_transient_reads(lib.budgeted(transport, budget), sleep=sleep",
+        "lib.retrying_transient_reads(transport, sleep=sleep",
     ),
     (
         "LB3 load operations off the budget",
@@ -1924,8 +1924,8 @@ M += [
     (
         "LB22 verification pass without a deadline",
         EL,
-        "        with lib.read_deadline(pass_end):\n            self.verify_pass(",
-        "        if True:\n            self.verify_pass(",
+        '        with lib.read_deadline(pass_end):\n            if getattr(self, "qualification", None):',
+        '        if True:\n            if getattr(self, "qualification", None):',
     ),
     (
         "LB23 safety pass without a deadline",
@@ -1960,8 +1960,8 @@ M += [
     (
         "LB28 reads start after the pass deadline",
         LIB,
-        "        if cutoff is not None and start >= cutoff:",
-        "        if False:",
+        "            if cutoff is not None and now() >= cutoff:",
+        "            if False:",
     ),
     (
         "LB29 budget waits past the deadline",
@@ -1992,6 +1992,80 @@ M += [
         COLLECTOR,
         "RETRIED_RPC_CODES = (-32603, -32005)",
         "RETRIED_RPC_CODES = (-32603,)",
+    ),
+    (
+        "LB34 budget admits after the deadline",
+        LIB,
+        "                if deadline is not None and now >= deadline:",
+        "                if False:",
+    ),
+    (
+        "LB35 transport keeps its full timeout",
+        LIB,
+        "        return rpc(url, method, timeout=min(timeout, remaining), **params)",
+        "        return rpc(url, method, **params)",
+    ),
+    (
+        "LB36 call sent after the deadline",
+        LIB,
+        "        if remaining <= 0:\n            raise ReadDeadline",
+        "        if False:\n            raise ReadDeadline",
+    ),
+    (
+        "LB37 load transport not deadline bounded",
+        EL,
+        "    transport = lib.deadline_bounded(lib.health_tracked(rpc, health), clock)",
+        "    transport = lib.health_tracked(rpc, health)",
+    ),
+    (
+        "LB38 a skipped retry hides the attempt made",
+        LIB,
+        "                if last is not None:\n                    raise last from None",
+        "                if False:\n                    raise last from None",
+    ),
+    (
+        "LB39 safety reads always in natural order",
+        EL,
+        "        order = checks if strict else sorted(checks, key=lambda check: tried[check[0]])",
+        "        order = checks",
+    ),
+    (
+        "LB40 a failing safety read keeps first place",
+        EL,
+        "                if not isinstance(exc, lib.ReadDeadline):\n                    tried[name] = self.clock()",
+        "                if False:\n                    tried[name] = self.clock()",
+    ),
+    (
+        "LB41 safety observation age unbounded",
+        EL,
+        "            if unread >= stop:",
+        "            if False:",
+    ),
+    (
+        "LB42 verification phases never alternate",
+        EL,
+        '        self.verify_first = second if skipped else "scan"',
+        '        self.verify_first = "scan"',
+    ),
+    (
+        "LB43 a skipped getter read is not reported",
+        EL,
+        "                except lib.ReadDeadline:\n                    # Not started for the pass deadline: due again next pass.\n"
+        "                    untried.append(query_id)\n                    continue\n",
+        "",
+    ),
+    (
+        "LB44 an untried qualified id becomes unconfirmed",
+        EL,
+        "                except lib.ReadDeadline:\n                    untried.append((query, item[2]))\n"
+        "                    continue\n",
+        "",
+    ),
+    (
+        "LB45 qualified prelude error tolerated",
+        EL,
+        "                    if not isinstance(exc, lib.ReadDeadline):\n                        return str(exc)",
+        "                    if False:\n                        return str(exc)",
     ),
     (
         "FR1 provenance tag and commit ignored",

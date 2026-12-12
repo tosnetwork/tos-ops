@@ -2993,7 +2993,10 @@ def rpc_result(answer: Any, url: str, method: str) -> Any:
     )
 
 
-def rpc(url: str, method: str, /, timeout: float = 10, **params: Any) -> Any:
+RPC_TIMEOUT_SECONDS = 10.0
+
+
+def rpc(url: str, method: str, /, timeout: float = RPC_TIMEOUT_SECONDS, **params: Any) -> Any:
     """One JSON-RPC 2.0 call with named parameters. Environment proxies are
     ignored: the named node must answer.
 
@@ -3172,6 +3175,9 @@ class RequestBudget:
         while True:
             with self.lock:
                 now = self.clock()
+                if deadline is not None and now >= deadline:
+                    # A free slot does not matter: the caller's pass is over.
+                    raise ReadDeadline(f"{url}: the deadline passed before budget admission")
                 sent = self.sent.setdefault(url, deque())
                 while sent and sent[0] < now - self.seconds:
                     sent.popleft()
@@ -3272,14 +3278,34 @@ def budgeted(rpc, budget: RequestBudget):
     return call
 
 
+def deadline_bounded(rpc, clock=None, timeout: float = RPC_TIMEOUT_SECONDS):
+    """`rpc` held to the thread's read_deadline (on `clock`): a call is not made once
+    the deadline has passed (ReadDeadline), and the transport waits for the answer
+    no longer than the time left, at most `timeout` seconds, passed as its own
+    `timeout`. Without a deadline the call is unchanged."""
+
+    def call(url: str, method: str, /, **params: Any) -> Any:
+        cutoff = current_read_deadline()
+        if cutoff is None:
+            return rpc(url, method, **params)
+        remaining = cutoff - (clock or time.monotonic)()
+        if remaining <= 0:
+            raise ReadDeadline(f"{url} {method}: not sent, the pass deadline has passed")
+        return rpc(url, method, timeout=min(timeout, remaining), **params)
+
+    call.wrapped = rpc  # type: ignore[attr-defined]
+    return call
+
+
 def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
     """`rpc` with every read retried while the node refuses it for now.
 
     A transient_read_error is retried for `bound` seconds (default
     TRANSIENT_RETRY_SECONDS) after the first attempt, the delay doubling from
     TRANSIENT_FIRST_DELAY up to TRANSIENT_MAX_DELAY; a block_not_applied answer
-    keeps its own NOT_APPLIED_RETRY_SECONDS bound. A read_deadline bounds both,
-    and a read is not started at all once it has passed (ReadDeadline). Any other
+    keeps its own NOT_APPLIED_RETRY_SECONDS bound. A read_deadline bounds both:
+    no attempt, first or retry, starts once it has passed. A read never attempted
+    raises ReadDeadline; one attempted raises its last attempt's error. Any other
     error, and every NEVER_RETRIED_METHODS call, is raised at once: a send is
     never repeated. The result also counts as retrying_reads, so it is not
     wrapped again.
@@ -3296,12 +3322,21 @@ def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
         limit = TRANSIENT_RETRY_SECONDS if bound is None else bound
         cutoff = current_read_deadline()
         start = now()
-        if cutoff is not None and start >= cutoff:
-            raise ReadDeadline(f"{url} {method}: not started, the pass deadline has passed")
         delay = TRANSIENT_FIRST_DELAY
+        last: BaseException | None = None
         while True:
+            if cutoff is not None and now() >= cutoff:
+                if last is not None:
+                    raise last
+                raise ReadDeadline(f"{url} {method}: not started, the pass deadline has passed")
             try:
                 return rpc(url, method, **params)
+            except ReadDeadline:
+                # Not sent (no budget room or no time left before the deadline): a
+                # retry reports the attempt that was made, not the one skipped.
+                if last is not None:
+                    raise last from None
+                raise
             except (TestnetError, OSError) as exc:
                 if block_not_applied(exc):
                     deadline = start + NOT_APPLIED_RETRY_SECONDS
@@ -3309,6 +3344,7 @@ def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
                     deadline = start + limit
                 else:
                     raise
+                last = exc
                 if cutoff is not None:
                     deadline = min(deadline, cutoff)
                 left = deadline - now()

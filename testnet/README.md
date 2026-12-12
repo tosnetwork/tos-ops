@@ -986,13 +986,23 @@ monitor and the signer sampler share that one allowance. The load command theref
   rules. The native collector fails over to the next endpoint on a rate limit as
   it does on an internal error, within its capture deadline;
 - bounds each pass of the send loop's reads by a deadline that includes budget
-  waits and retry sleeps: 10 s for a safety check, 5 s for a verification pass or a
-  relayer poll. A read past the deadline is not started and waits for the next
-  pass, so verification never holds back the next safety check;
+  waits, retry sleeps and each request's own HTTP timeout (the time left in the
+  pass, at most 10 s): 10 s for a safety check, 5 s for a verification pass or a
+  relayer poll, qualified runs (their per-query checks on both RPC sources and the
+  genesis and fee check) included. No attempt, first or retry, starts at or after
+  the deadline, even with room in the budget; what does not fit waits for the next
+  pass, so verification never holds back the next safety check. An id a qualified
+  pass did not try stays pending; only a read made can leave it unconfirmed;
+- keeps every pass making progress: a safety check reads the least recently tried
+  head or balance first, so a pass cut short resumes where it stopped and a failing
+  read goes to the back, and the verification scan and the getter fallback take
+  turns going first whenever a pass ends before the second could start;
 - stops on a node that answers no safety read for `--unanswered-stop` seconds
   (default 30), counted from the endpoint's first failed attempt by any read
-  (verification and polls included), on a masterchain head older than 60 s, or on
-  a balance below its floor, never on one failed read. The check before the start still refuses on any
+  (verification and polls included), on any head or balance (and, in a qualified
+  run, the genesis and fee check) not read for that long whatever the reason, on a
+  masterchain head older than 60 s, or on a balance below its floor, never on one
+  failed read. The check before the start still refuses on any
   failed read. A relayer-balance read in the refill thread follows the same window;
   any other refill or funding error stops the run at once;
 - reads execution from the high-volume wallet's transaction list, one

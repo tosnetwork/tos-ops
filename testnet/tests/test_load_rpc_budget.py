@@ -393,7 +393,7 @@ def test_one_rate_limited_safety_read_does_not_stop(method):
     [
         ("getMasterchainInfo", "http://a"),
         ("getBlockHeader", "http://a"),
-        ("getAddressInformation", "http://a (balances)"),
+        ("getAddressInformation", "http://a (wallet balance)"),
     ],
 )
 def test_thirty_seconds_without_an_answer_stops(method, key):
@@ -507,7 +507,7 @@ def test_unseen_ids_do_not_hold_back_the_safety_check(monkeypatch):
             driver.verify(WALLET, checks)
             passes.append(t.now - began)
             assert t.now - first < 60, "the safety check never stopped"
-    assert reason.startswith("http://a did not answer for 30 s: http://a getMasterchainInfo")
+    assert " did not answer for 30 s: http://a " in reason and "RATE_LIMITED" in reason
     assert elections.UNANSWERED_STOP_SECONDS <= t.now - first <= 30 + 10
     assert all(p <= elections.VERIFY_PASS_SECONDS for p in passes)
     assert driver.counts["refused"] == 0 and calls
@@ -532,6 +532,345 @@ def test_a_read_skipped_by_its_pass_while_the_node_answers_is_no_failure(monkeyp
     skipped = lib.ReadDeadline("http://a getAddressInformation: not started")
     assert driver.unanswered("http://a (balances)", skipped, t.now, "http://a") is None
     assert driver.__dict__.get("unanswered_since", {}) == {}
+
+
+def load_call(rpc, t):
+    return elections.load_rpc(
+        argparse.Namespace(rpc_budget="200/10"), rpc, clock=t.clock, sleep=t.sleep
+    )
+
+
+def test_a_slow_transport_waits_only_for_the_time_left_in_the_pass():
+    """A transport that uses its whole timeout: under a 5 s pass it is given 5 s, not
+    its 10 s default, and the read ends at the deadline without another attempt."""
+    t = FakeTime()
+    dispatched = []
+
+    def slow(url, method, /, timeout=lib.RPC_TIMEOUT_SECONDS, **params):
+        dispatched.append((t.now, timeout))
+        t.now += timeout
+        raise TimeoutError("timed out")
+
+    call = load_call(slow, t)
+    with lib.read_deadline(t.now + 5), pytest.raises(TimeoutError):
+        call("http://a", "getMasterchainInfo")
+    assert dispatched == [(1000.0, 5.0)] and t.now == 1005.0
+
+
+def test_no_retry_starts_at_the_pass_deadline():
+    """Each attempt takes 4.5 s and is refused: the retry sleep is cut to the 0.5 s
+    left, and no second attempt starts at the deadline; the read raises the refusal
+    of the attempt it made."""
+    t = FakeTime()
+    dispatched = []
+
+    def refused_slowly(url, method, /, **params):
+        dispatched.append((t.now, params.get("timeout")))
+        t.now += 4.5
+        raise rate_limited(url, method)
+
+    call = load_call(refused_slowly, t)
+    with lib.read_deadline(t.now + 5), pytest.raises(lib.RpcError, match="RATE_LIMITED"):
+        call("http://a", "getMasterchainInfo")
+    assert dispatched == [(1000.0, 5.0)] and t.now == 1005.0
+
+
+def test_the_retry_wrapper_alone_starts_no_attempt_at_the_deadline():
+    """Without a budget or a bounded transport beneath it, the retry wrapper itself
+    checks the deadline before each attempt, first and retry."""
+    t = FakeTime()
+    dispatched = []
+
+    def refused_slowly(url, method, /, **params):
+        dispatched.append(t.now)
+        t.now += 4.5
+        raise rate_limited(url, method)
+
+    read = lib.retrying_transient_reads(refused_slowly, sleep=t.sleep, clock=t.clock)
+    with lib.read_deadline(t.now + 5), pytest.raises(lib.RpcError, match="RATE_LIMITED"):
+        read("http://a", "getMasterchainInfo")
+    assert dispatched == [1000.0]
+    with lib.read_deadline(t.now), pytest.raises(lib.ReadDeadline):
+        read("http://a", "getMasterchainInfo")
+    assert dispatched == [1000.0]
+
+
+def test_without_a_deadline_the_transport_keeps_its_own_timeout():
+    t = FakeTime()
+    seen = []
+    call = load_call(lambda url, method, /, **params: seen.append(params) or {}, t)
+    call("http://a", "getMasterchainInfo", seqno=1)
+    assert seen == [{"seqno": 1}]
+
+
+def test_an_expired_deadline_is_refused_even_with_room_in_the_budget():
+    t = FakeTime()
+    admitted = []
+    budget = lib.RequestBudget(
+        200, 10, t.clock, t.sleep, on_admit=lambda url, at: admitted.append(at)
+    )
+    with lib.read_deadline(t.now), pytest.raises(lib.ReadDeadline):
+        budget.take("http://a")
+    with lib.read_deadline(t.now + 1):
+        budget.take("http://a")
+    assert admitted == [1000.0]
+
+
+def test_a_call_admitted_after_its_deadline_is_not_sent():
+    """The budget admits at its last moment and the clock then passes the deadline:
+    the transport is not called, and no failure is recorded for the endpoint."""
+    t = FakeTime()
+    sent = []
+    health = lib.EndpointHealth(t.clock)
+    transport = lib.deadline_bounded(
+        lib.health_tracked(lambda *a, **k: sent.append(a), health), t.clock
+    )
+    budget = lib.RequestBudget(200, 10, t.clock, t.sleep)
+    budget.on_admit = lambda url, at: setattr(t, "now", t.now + 1)
+    call = lib.budgeted(transport, budget)
+    with lib.read_deadline(t.now + 1), pytest.raises(lib.ReadDeadline):
+        call("http://a", "getMasterchainInfo")
+    assert sent == [] and health.failing_since("http://a") is None
+
+
+def test_a_retry_refused_by_the_deadline_reports_the_attempt_made():
+    t = FakeTime()
+    rpc = FlakyRpc(rate_limited(), lib.ReadDeadline("no room"), answer={})
+    read = lib.retrying_transient_reads(rpc, sleep=t.sleep, clock=t.clock)
+    with lib.read_deadline(t.now + 5), pytest.raises(lib.RpcError, match="RATE_LIMITED"):
+        read("http://a", "getMasterchainInfo")
+    assert rpc.calls == ["getMasterchainInfo"] * 2
+
+
+def slow_primary_node(t, balance="0", watched_error=TimeoutError):
+    """The primary answers each head read in 5 s with a fresh head; a watched node
+    raises `watched_error` at once; every balance is `balance`."""
+    calls = []
+
+    def rpc(url, method, /, **params):
+        calls.append((url, method))
+        if url != "http://a":
+            raise watched_error("watched node unreachable")
+        if method == "getMasterchainInfo":
+            t.now += 5
+            return {"last": {"seqno": 9}}
+        if method == "getBlockHeader":
+            t.now += 5
+            return {"gen_utime": int(t.now)}
+        if method == "getAddressInformation":
+            return {"state": "active", "balance": balance}
+        raise AssertionError(method)
+
+    return rpc, calls
+
+
+def test_slow_early_safety_reads_do_not_hide_a_low_balance(monkeypatch):
+    """The primary's two head reads take a whole pass: the next passes go on with
+    the reads not reached, and the zero wallet balance stops the run."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    rpc, calls = slow_primary_node(t)
+    driver = safety_driver(load_call(rpc, t), t, watch_rpc=["http://w"])
+    reasons = []
+    while not any(reasons):
+        began = t.now
+        reasons.append(driver.check_safety(WALLET, []))
+        assert t.now - began <= elections.SAFETY_PASS_SECONDS
+        assert len(reasons) < 6, f"no stop after {reasons}"
+    assert "wallet balance 0.000 TOS is below the floor" in reasons[-1]
+    assert ("http://w", "getMasterchainInfo") in calls
+
+
+def test_slow_early_safety_reads_do_not_hide_a_silent_watched_node(monkeypatch):
+    """Balances fine, the watched node never answers and the primary is slow: the
+    watched node is still read, and its silence stops the run within the window."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    rpc, calls = slow_primary_node(t, balance=str(1000 * NANO))
+    driver = safety_driver(load_call(rpc, t), t, watch_rpc=["http://w"])
+    first, reason = t.now, None
+    while reason is None:
+        reason = driver.check_safety(WALLET, RELAYERS)
+        assert t.now - first < 60, "the watched node was never read"
+    assert reason.startswith("http://w ")
+    assert t.now - first <= elections.UNANSWERED_STOP_SECONDS + elections.SAFETY_PASS_SECONDS
+    assert {url for url, method in calls if method == "getAddressInformation"} == {"http://a"}
+
+
+def test_every_safety_observation_is_read_across_passes(monkeypatch):
+    """Each pass fits only part of the reads; within a few passes every head and
+    balance has been read once more, and none is older than the window."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+
+    def rpc(url, method, /, **params):
+        t.now += 3
+        return SafetyChain(t.clock)(url, method, **params)
+
+    driver = safety_driver(load_call(rpc, t), t, watch_rpc=["http://w"])
+    for _ in range(6):
+        assert driver.check_safety(WALLET, RELAYERS) is None
+    names = {name for name, *_ in driver.safety_checks(WALLET, RELAYERS)}
+    assert set(driver.safety_seen) == names
+    assert all(t.now - at < 30 for at in driver.safety_seen.values())
+
+
+def test_an_observation_left_unread_for_the_window_stops(monkeypatch):
+    """Whatever kept it unread, a required observation older than --unanswered-stop
+    is a stop reason, even when every read this pass answered or was skipped."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+
+    def rpc(url, method, /, **params):
+        if method == "getAddressInformation" and params.get("address") == OWNER:
+            raise lib.ReadDeadline("not started")
+        return SafetyChain(t.clock)(url, method, **params)
+
+    driver = safety_driver(rpc, t)
+    assert driver.check_safety(WALLET, RELAYERS) is None
+    t.now += 29
+    assert driver.check_safety(WALLET, RELAYERS) is None
+    t.now += 1
+    reason = driver.check_safety(WALLET, RELAYERS)
+    assert reason == "http://a (funding owner balance) has not been read for 30 s"
+
+
+def test_slow_scans_do_not_starve_the_getter_fallback(monkeypatch):
+    """Every scan is refused for a whole pass; ids near their grace are still asked
+    of the getter on the next pass, which goes first, and are verified."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    calls = []
+
+    def rpc(url, method, /, **params):
+        calls.append(method)
+        if method == "getTransactions":
+            raise rate_limited(url, method)
+        if method == "runGetMethod":
+            return {"exit_code": 0, "stack": [["num", "-0x1"]]}
+        raise AssertionError(method)
+
+    driver = verify_driver(load_call(rpc, t))
+    driver.clock = t.clock
+    checks = []
+    accept(driver, list(range(8)), t.now - 46, checks)
+    passes = []
+    for _ in range(3):
+        began = t.now
+        driver.verify(WALLET, checks)
+        passes.append(t.now - began)
+    assert all(p <= elections.VERIFY_PASS_SECONDS for p in passes)
+    assert driver.counts["verified"] == 8 and checks == []
+    assert calls.count("runGetMethod") == 8
+
+
+def test_slow_getters_do_not_starve_the_scan(monkeypatch):
+    """Getter reads that take a whole pass hand the next pass to the scan."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    calls = []
+
+    def rpc(url, method, /, **params):
+        calls.append(method)
+        if method == "runGetMethod":
+            t.now += 5
+            return {"exit_code": 0, "stack": [["num", "0x0"]]}
+        return []
+
+    driver = verify_driver(load_call(rpc, t))
+    driver.clock = t.clock
+    driver.verify_first = "getters"
+    driver.next_wallet_scan = 0
+    checks = []
+    accept(driver, list(range(8)), t.now - 46, checks)
+    driver.verify(WALLET, checks)
+    assert calls == ["runGetMethod"] and driver.verify_first == "scan"
+    driver.verify(WALLET, checks)
+    assert calls[1] == "getTransactions"
+
+
+def qualified_verify_driver(rpc, t):
+    driver = verify_driver(load_call(rpc, t))
+    driver.clock = t.clock
+    driver.args = argparse.Namespace(confirm_rpc="http://b")
+    driver.counts = {"verified": 0, "refused": 0, "unconfirmed": 0}
+    driver.stop = False
+    driver.terminal = []
+    driver.qualification = SimpleNamespace(
+        native=None, terminal=lambda query, ok: driver.terminal.append((query, ok))
+    )
+    return driver
+
+
+def test_qualified_verification_is_one_bounded_pass(monkeypatch):
+    """Eight qualified ids, every processed? read refused: one verify() ends within
+    VERIFY_PASS_SECONDS; the ids it did not try stay pending, not unconfirmed."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    calls = []
+
+    def refusing(url, method, /, **params):
+        calls.append(int(params["stack"][0][1]))
+        raise rate_limited(url, method)
+
+    driver = qualified_verify_driver(refusing, t)
+    checks = [(t.now, list(range(8)), t.now + 60)]
+    began = t.now
+    driver.verify(WALLET, checks)
+    assert t.now - began <= elections.VERIFY_PASS_SECONDS
+    assert set(calls) == {0} and driver.stop is False
+    pending = sorted(q for _, ids, _ in checks for q in ids)
+    assert pending == list(range(8)) and driver.terminal == []
+    # Past the grace only a read made can make an id unconfirmed.
+    checks[:] = [(t.now, list(range(8)), t.now - 1)]
+    calls.clear()
+    driver.verify(WALLET, checks)
+    assert driver.terminal == [(0, False)] and driver.counts["unconfirmed"] == 1
+    assert sorted(q for _, ids, _ in checks for q in ids) == list(range(1, 8))
+
+
+def test_qualified_verification_reaches_every_id_across_passes(monkeypatch):
+    """Both sources answer, each read in 2 s: a pass fits one id, and the untried
+    ids are due again at once, so all eight are verified on both endpoints."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+    reads = []
+
+    def slow(url, method, /, timeout=lib.RPC_TIMEOUT_SECONDS, **params):
+        reads.append((url, int(params["stack"][0][1])))
+        t.now += min(2, timeout)
+        if timeout < 2:
+            raise TimeoutError("timed out")
+        return {"exit_code": 0, "stack": [["num", "-0x1"]]}
+
+    driver = qualified_verify_driver(slow, t)
+    checks = [(t.now, list(range(8)), t.now + 600)]
+    for _ in range(8):
+        began = t.now
+        driver.verify(WALLET, checks)
+        assert t.now - began <= elections.VERIFY_PASS_SECONDS
+    assert sorted(q for q, ok in driver.terminal if ok) == list(range(8)) and checks == []
+    assert {url for url, _ in reads} == {"http://a", "http://b"}
+
+
+def test_the_qualified_safety_prelude_is_bounded_by_the_pass(monkeypatch):
+    """The genesis and fee check of a qualified run shares the safety pass deadline;
+    a read it attempted that keeps failing still stops the run at once."""
+    t = FakeTime()
+    monkeypatch.setattr(elections, "time", SimpleNamespace(time=t.clock))
+
+    def refusing(url, method, /, **params):
+        t.now += 1
+        raise rate_limited(url, method)
+
+    driver = safety_driver(load_call(refusing, t), t)
+    driver.qualification = SimpleNamespace(observe_fees=lambda spent: False)
+    driver.qualification_start_balances, driver.topped_up = {}, 0
+    driver.check_qualified_genesis = lambda: driver.chain.rpc("http://a", "getMasterchainInfo")
+    began = t.now
+    reason = driver.check_safety(WALLET, RELAYERS)
+    assert t.now - began <= elections.SAFETY_PASS_SECONDS
+    assert "RATE_LIMITED" in reason
 
 
 def test_native_history_reads_take_the_load_budget(tmp_path, monkeypatch):

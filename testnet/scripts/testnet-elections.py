@@ -304,9 +304,14 @@ ceremony has set elections.external_validators.
       UPSTREAM_UNAVAILABLE, a block it has not applied yet, no connection) is
       retried with backoff for up to 10 s (30 s for a block not applied); a
       broadcast is never repeated. Each pass of the send loop's reads (a
-      safety check 10 s, a verification or relayer poll 5 s, budget waits and
-      retries included) is cut off at its deadline, and the unanswered window
-      starts at the endpoint's first failed attempt, whichever read made it.
+      safety check 10 s, a verification or relayer poll 5 s, qualified runs
+      included, budget waits, retries and each request's own timeout included)
+      is cut off at its deadline: no attempt starts after it. The unanswered
+      window starts at the endpoint's first failed attempt, whichever read
+      made it. A safety check reads the least recently tried head or balance
+      first, so a pass cut short resumes where it stopped, and any head or
+      balance not read for --unanswered-stop seconds stops the run; the scan
+      and the getter fallback take turns going first when a pass is cut short.
       Execution is read from the
       wallet's transaction list (one getTransactions page every 3 s, paged
       back to the last transaction already seen), not one getter call per
@@ -336,6 +341,7 @@ from __future__ import annotations
 import argparse
 import base64
 import calendar
+import functools
 import json
 import math
 import os
@@ -4164,14 +4170,15 @@ def seqno_poll_interval(relayers: int) -> float:
 def load_rpc(args: argparse.Namespace, rpc=lib.rpc, clock=None, sleep=None):
     """The load command's JSON-RPC call: every call to an endpoint waits for room in
     one shared --rpc-budget, a read refused for now is retried (sends never are),
-    and every attempt's outcome is recorded per endpoint. The call carries the
-    budget (`.budget`) and the record (`.health`)."""
+    and every attempt's outcome is recorded per endpoint. Under a read_deadline no
+    attempt starts after it, admitted or not, and the transport's own timeout is
+    the time left. The call carries the budget (`.budget`) and the record
+    (`.health`)."""
     requests, seconds = lib.parse_request_budget(getattr(args, "rpc_budget", DEFAULT_RPC_BUDGET))
     health = lib.EndpointHealth(clock)
     budget = lib.RequestBudget(requests, seconds, clock, sleep)
-    call = lib.retrying_transient_reads(
-        lib.budgeted(lib.health_tracked(rpc, health), budget), sleep=sleep, clock=clock
-    )
+    transport = lib.deadline_bounded(lib.health_tracked(rpc, health), clock)
+    call = lib.retrying_transient_reads(lib.budgeted(transport, budget), sleep=sleep, clock=clock)
     call.budget, call.health = budget, health
     return call
 
@@ -4685,67 +4692,141 @@ class LoadDriver:
     ) -> str | None:
         """A reason to stop, or None. A node that fails a read is a reason only once it
         has answered nothing for --unanswered-stop seconds (each read already retries
-        a refusal for now); `strict`, before the run starts, refuses on any failure."""
+        a refusal for now); `strict`, before the run starts, refuses on any failure.
+
+        Every read of one check, budget waits and retries included, fits one bounded
+        pass, so the loop comes back to its other work. A pass reads the stalest
+        observation first, so one cut short is resumed where it stopped, and any
+        required observation (a head, a balance, the qualified genesis and fee
+        check) left unread for --unanswered-stop seconds is itself a reason."""
         if self.refill_error:
             return self.refill_error
-        if getattr(self, "qualification", None) and hasattr(self, "qualification_start_balances"):
-            try:
-                self.check_qualified_genesis()
-            except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
-                return str(exc)
-            spent = (
-                sum(self.qualification_start_balances.values())
-                + self.topped_up
-                - sum(self.balances(wallet, relayers).values())
-            )
-            if self.qualification.observe_fees(spent):
-                return "qualified observed fee stop reached (in-flight costs may still settle)"
-        # Every read of one check, budget waits and retries included, fits one
-        # bounded pass, so the loop comes back to its other work and the next check.
         with lib.read_deadline(None if strict else self.clock() + SAFETY_PASS_SECONDS):
             return self.safety_reads(wallet, relayers, strict)
 
-    def safety_reads(self, wallet: str, relayers: list[Relayer], strict: bool) -> str | None:
-        """The heads of --rpc and every --watch-rpc, then the balances against floors."""
+    def safety_checks(self, wallet: str, relayers: list[Relayer]) -> list:
+        """The required observations, in their natural order: (name, endpoint,
+        read, fail_closed). A read returns a stop reason or None; a fail_closed one
+        stops on any error it raises once its read was attempted."""
+        checks: list = []
+        if getattr(self, "qualification", None) and hasattr(self, "qualification_start_balances"):
+            checks.append(
+                (
+                    "the qualified genesis and fee check",
+                    self.chain.url,
+                    lambda: self.qualified_fee_check(wallet, relayers),
+                    True,
+                )
+            )
         for url in [self.chain.url] + list(self.args.watch_rpc or []):
-            started = self.clock()
-            try:
-                age = head_age(Chain(url, self.chain.rpc))
-            except LOAD_READ_ERRORS as exc:
-                if strict:
-                    return f"{url} did not answer: {exc}"
-                reason = self.unanswered(url, exc, started, url)
-                if reason:
-                    return reason
-                continue
-            self.answered(url)
-            if age > MAX_HEAD_AGE:
-                return f"{url} masterchain head is {age} s old"
+            checks.append((url, url, functools.partial(self.head_check, url), False))
         floor = parse_tos(self.args.wallet_floor, "--wallet-floor")
         relayer_floor = parse_tos(self.args.relayer_floor, "--relayer-floor")
         owner_floor = parse_tos(self.args.owner_floor, "--owner-floor")
         _, owner = self.funding_owner()
-        key = f"{self.chain.url} (balances)"
-        started = self.clock()
-        try:
-            balance = self.chain.account(wallet)[1]
-            if balance < floor:
-                return f"the wallet balance {balance / NANO:.3f} TOS is below the floor"
-            for relayer in relayers:
-                balance = self.chain.account(relayer.address)[1]
-                if balance < relayer_floor:
-                    return (
-                        f"relayer {relayer.index} balance {balance / NANO:.3f} TOS "
-                        "is below the floor"
-                    )
-            balance = self.chain.account(owner)[1]
-            if balance < owner_floor:
-                return f"the funding owner's balance {balance / NANO:.3f} TOS is below the floor"
-        except LOAD_READ_ERRORS as exc:
-            if strict:
-                return f"{self.chain.url} did not answer: {exc}"
-            return self.unanswered(key, exc, started, self.chain.url)
-        self.answered(key)
+        url = self.chain.url
+        checks.append(
+            (
+                f"{url} (wallet balance)",
+                url,
+                functools.partial(self.floor_check, wallet, floor, "the wallet balance"),
+                False,
+            )
+        )
+        for relayer in relayers:
+            checks.append(
+                (
+                    f"{url} (relayer {relayer.index} balance)",
+                    url,
+                    functools.partial(
+                        self.floor_check,
+                        relayer.address,
+                        relayer_floor,
+                        f"relayer {relayer.index} balance",
+                    ),
+                    False,
+                )
+            )
+        checks.append(
+            (
+                f"{url} (funding owner balance)",
+                url,
+                functools.partial(
+                    self.floor_check, owner, owner_floor, "the funding owner's balance"
+                ),
+                False,
+            )
+        )
+        return checks
+
+    def qualified_fee_check(self, wallet: str, relayers: list[Relayer]) -> str | None:
+        self.check_qualified_genesis()
+        spent = (
+            sum(self.qualification_start_balances.values())
+            + self.topped_up
+            - sum(self.balances(wallet, relayers).values())
+        )
+        if self.qualification.observe_fees(spent):
+            return "qualified observed fee stop reached (in-flight costs may still settle)"
+        return None
+
+    def head_check(self, url: str) -> str | None:
+        age = head_age(Chain(url, self.chain.rpc))
+        if age > MAX_HEAD_AGE:
+            return f"{url} masterchain head is {age} s old"
+        return None
+
+    def floor_check(self, address: str, floor: int, what: str) -> str | None:
+        balance = self.chain.account(address)[1]
+        if balance < floor:
+            return f"{what} {balance / NANO:.3f} TOS is below the floor"
+        return None
+
+    def safety_reads(self, wallet: str, relayers: list[Relayer], strict: bool) -> str | None:
+        checks = self.safety_checks(wallet, relayers)
+        # seen: when each observation last completed (its age bounds the run);
+        # tried: when its read last ended, answered or not (it orders the reads).
+        seen = self.__dict__.setdefault("safety_seen", {})
+        tried = self.__dict__.setdefault("safety_tried", {})
+        begun = self.clock()
+        for name, *_ in checks:
+            seen.setdefault(name, begun)
+            tried.setdefault(name, begun)
+        # Least recently tried first (ties in natural order): reads a pass cut short
+        # did not start go first next pass, and a failing read goes to the back
+        # instead of taking every pass from the others.
+        order = checks if strict else sorted(checks, key=lambda check: tried[check[0]])
+        for name, url, read, fail_closed in order:
+            started = self.clock()
+            try:
+                reason = read()
+            except LOAD_READ_ERRORS as exc:
+                if not isinstance(exc, lib.ReadDeadline):
+                    tried[name] = self.clock()
+                if strict:
+                    return f"{url} did not answer: {exc}"
+                if fail_closed:
+                    if not isinstance(exc, lib.ReadDeadline):
+                        return str(exc)
+                    print(f"load: {name} not read this pass ({exc})", flush=True)
+                    break
+                reason = self.unanswered(name, exc, started, url)
+                if reason:
+                    return reason
+                if isinstance(exc, lib.ReadDeadline):
+                    break  # the pass is over: the reads left go first next pass
+                continue
+            self.answered(name)
+            seen[name] = tried[name] = self.clock()
+            if reason:
+                return reason
+        if strict:
+            return None
+        now, stop = self.clock(), self.unanswered_stop()
+        for name, *_ in checks:
+            unread = now - seen[name]
+            if unread >= stop:
+                return f"{name} has not been read for {unread:.0f} s"
         return None
 
     # -- run
@@ -5279,24 +5360,50 @@ class LoadDriver:
         that, the wallet's processed? getter is asked for it, and an id the wallet
         still has not recorded when the grace ends is refused."""
         now = time.time()
-        if getattr(self, "qualification", None):
-            self.verify_qualified(wallet, checks, now)
-            return
-        # One bounded pass: the scan and every getter call share one deadline
-        # (budget waits and retry sleeps included); what does not fit waits for the
-        # next pass, after the loop's safety check has had its turn.
+        # One bounded pass: every read shares one deadline (budget waits and retry
+        # sleeps included); what does not fit waits for the next pass, after the
+        # loop's safety check has had its turn.
         pass_end = self.clock() + VERIFY_PASS_SECONDS
         with lib.read_deadline(pass_end):
-            self.verify_pass(wallet, checks, now)
+            if getattr(self, "qualification", None):
+                self.verify_qualified(wallet, checks, now)
+            else:
+                self.verify_pass(wallet, checks, now)
 
     def verify_pass(self, wallet: str, checks: list, now: float) -> None:
+        """The scan and the getter fallback, in turn first: when a pass ends before
+        the one that went second could start a read, it goes first next pass, so
+        neither can take every pass from the other."""
+        first = getattr(self, "verify_first", "scan")
+        phases = {
+            "scan": lambda: self.scan_phase(wallet, checks, now),
+            "getters": lambda: self.getter_phase(wallet, checks, now),
+        }
+        second = "getters" if first == "scan" else "scan"
+        phases[first]()
+        skipped = phases[second]()
+        self.verify_first = second if skipped else "scan"
+
+    def scan_phase(self, wallet: str, checks: list, now: float) -> bool:
+        """One scan when due; True when it was due but not started for the deadline."""
+        if not checks or now < getattr(self, "next_wallet_scan", 0):
+            return False
+        self.next_wallet_scan = now + VERIFY_SCAN_SECONDS
+        try:
+            self.scan_wallet(wallet)
+        except lib.ReadDeadline as exc:
+            self.next_wallet_scan = 0
+            print(f"load: the wallet's transactions not read this pass ({exc})", flush=True)
+            return True
+        except LOAD_READ_ERRORS as exc:
+            print(f"load: cannot read the wallet's transactions yet: {exc}", flush=True)
+        return False
+
+    def getter_phase(self, wallet: str, checks: list, now: float) -> bool:
+        """Count the ids scans saw; ask the getter for those unseen near their grace.
+        True when a getter read was due but not started for the deadline."""
         executed = self.__dict__.setdefault("executed_ids", set())
-        if checks and now >= getattr(self, "next_wallet_scan", 0):
-            self.next_wallet_scan = now + VERIFY_SCAN_SECONDS
-            try:
-                self.scan_wallet(wallet)
-            except LOAD_READ_ERRORS as exc:
-                print(f"load: cannot read the wallet's transactions yet: {exc}", flush=True)
+        skipped = False
         for item in [c for c in checks if c[0] <= now]:
             checks.remove(item)
             unseen = []
@@ -5311,11 +5418,14 @@ class LoadDriver:
             if now < item[2] - VERIFY_FALLBACK_SECONDS:
                 checks.append((now + VERIFY_SCAN_SECONDS, unseen, item[2]))
                 continue
-            waiting = []
+            waiting, untried = [], []
             for query_id in unseen:
-                # Past pass_end the read is not started (lib.ReadDeadline): pending.
                 try:
                     done = self.processed(wallet, query_id)
+                except lib.ReadDeadline:
+                    # Not started for the pass deadline: due again next pass.
+                    untried.append(query_id)
+                    continue
                 except (lib.TestnetError, OSError):
                     done = None
                 if done:
@@ -5326,8 +5436,12 @@ class LoadDriver:
                     self.unwatch([query_id])
                 else:
                     waiting.append(query_id)
+            if untried:
+                skipped = True
+                checks.append((now, untried, item[2]))
             if waiting:
                 checks.append((now + 3, waiting, item[2]))
+        return skipped
 
     def check_qualified_genesis(self):
         from load_qualification import check_genesis
@@ -5364,6 +5478,11 @@ class LoadDriver:
             raise lib.TestnetError("funding thread still active; original run remains unfinished")
 
     def verify_qualified(self, wallet, checks, now):
+        """Each due id from native finality, or from processed? on --rpc then on
+        --confirm-rpc. An id whose read the pass deadline did not let start stays
+        pending, due again next pass, whatever its grace: only a read made can make
+        it unconfirmed."""
+        untried = []
         for item in [c for c in checks if c[0] <= now]:
             checks.remove(item)
             remaining = []
@@ -5375,6 +5494,9 @@ class LoadDriver:
                         done = self.processed(wallet, query)
                         if done:
                             done = self.processed_on(self.args.confirm_rpc, wallet, query)
+                except lib.ReadDeadline:
+                    untried.append((query, item[2]))
+                    continue
                 except (lib.TestnetError, OSError):
                     done = None
                 if done:
@@ -5388,6 +5510,8 @@ class LoadDriver:
                     self.stop = True
             if remaining:
                 checks.append((now + 3, remaining, item[2]))
+        for query, grace in untried:
+            checks.append((now, [query], grace))
 
     def native_admission(self):
         """The native collector's admission to the load call's request budget: every
