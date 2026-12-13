@@ -22,7 +22,7 @@ Proposed starting profile, subject to representative-load measurements:
 | Endurance | Measure sustained writes and rated TBW/DWPD; keep replacement headroom |
 | Public address | Static public IPv4 configured on the host's own interface; no NAT or port forwarding |
 | Network | At least 1 Gbit/s symmetric and unmetered, with at least 200 Mbit/s of sustained upload available to the node |
-| UDP path | ADNL (30001) and QUIC (31001) UDP not filtered, shaped or rate-limited anywhere on the path; before activation, probe several current validators from the host with `testnet/scripts/quic-probe.py` (tos-ops #167) and expect about 0% loss |
+| UDP path | ADNL (30001) and QUIC (31001) UDP not filtered, shaped or rate-limited anywhere on the path; before activation, probe every current validator from the host with `testnet/scripts/quic-probe.py` (tos-ops #167), at least 60 probes per target, and expect about 0% loss to each; a sample is not enough, because a path can cut QUIC to some hosting networks and not others (section 1.4) |
 | Latency | Round-trip time to most other validators at most about 50–80 ms; prefer the region where most validators run |
 | UDP buffers | `net.core.rmem_max` and `net.core.wmem_max` at least 33554432 (32 MiB) |
 | Time | Selected reachable NTP source; a synchronization flag alone is insufficient |
@@ -85,7 +85,10 @@ What the observations show:
   packets per flow, while ADNL (UDP 30001) between the same hosts worked.
   The probe in the UDP path row screens for this before a host joins; it
   checks reachability of handshake packets, not a complete session or
-  sustained throughput.
+  sustained throughput. From one of these paths the cut depended on the
+  destination: new flows passed to every validator on two hosting networks
+  and were cut to every validator on three others, which is why the probe
+  covers every current validator.
 - **High latency came with loss.** The one host about 156 ms from the others
   also had 20% probe loss and appeared in about 20% of certificates; latency
   alone was not isolated.

@@ -363,14 +363,21 @@ production capacity guarantee. See [profile](network/profile.json) and
    [production node §4.1](../production/Production-Node.md#41-kernel-udp-receive-buffer).
 6. **Check that QUIC reaches other validators.** The UDP probes in step 3 prove
    that plain UDP arrives; some paths still drop QUIC on 31001, and the node's
-   handshakes then time out while 30001 works. From this host, probe a few
-   validators the coordinator names (by private message; the list is not
-   published):
+   handshakes then time out while 30001 works. From this host, probe every
+   current validator. The coordinator sends the list of names and IPv4
+   addresses by private message; the list is not published. Put one
+   `<NAME> <VALIDATOR_IPV4>` pair per line in a file and run:
 
    ```bash
-   printf '<NAME> <VALIDATOR_IPV4>\n<NAME> <VALIDATOR_IPV4>\n' \
-     | python3 /opt/tos-testnet/scripts/quic-probe.py --count 40 --interval 0.5
+   python3 /opt/tos-testnet/scripts/quic-probe.py --count 60 --interval 0.5 < validators.txt
    ```
+
+   Probe all of them, not a sample: whether a path cuts QUIC can depend on
+   the destination network. From one host in December 2026, new flows passed
+   to every validator on two hosting networks and were cut after about a
+   dozen packets to every validator on three others, so a probe of a few
+   validators could pass while the node could not reach most of the set. Use
+   at least 60 probes per target; the cut showed after about 13 packets.
 
    Before the node first starts on this host, add `--source-port 31001`: the
    validator dials from that port, and a firewall or NAT rule can treat it
@@ -379,7 +386,7 @@ production capacity guarantee. See [profile](network/profile.json) and
 
    It sends tokenless QUIC Initial packets, which a node answers with a
    stateless Retry, and needs no root. Expected: about 0% loss to every target
-   and a final `PASS`.
+   and a final `PASS`. Do not stake from this host until every target passes.
 
    The probe tests whether **new** QUIC connections can start. It is meant for
    a host before its node joins. It says nothing about connections that are
