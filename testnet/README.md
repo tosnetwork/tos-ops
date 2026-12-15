@@ -478,6 +478,11 @@ sample that is not collected in time can never be judged. Therefore:
    5 blocks past the end of the window. Starting before the slot leaves that
    full wait available after the slot begins. Once the heads are ready, reading
    the 600 blocks takes about 12 more minutes per node at the 0.6 s spacing.
+   When one team node is slow or distant, `--certificates-from URL` asks only the
+   other for the finality certificates (the large answers); the slow node then
+   serves the headers alone, which are still compared block by block, and a
+   certificate only for a block the chosen node failed to serve. In the
+   coordinator monitor's configuration, mark that team node `"certificates": true`.
 
    ```bash
    SLOT=$(( $(date -u +%s) / 14400 * 14400 ))   # the 4-hour slot that just began

@@ -875,6 +875,51 @@ def test_collect_retries_a_block_request_that_fails_once(tmp_path):
     assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
 
 
+@pytest.mark.parametrize("failing", [0, 2])
+def test_collect_asks_only_the_chosen_node_for_certificates(tmp_path, failing):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, "scheduled")
+    chosen = next(u for u, n in fake.urls.items() if n == "node-2")
+    args.certificates_from = chosen
+    wall = Clock(fake.c["boundary"] + 60.0)
+    # The chosen node fails the certificate of one block on both attempts when failing=2.
+    transport, asked = failing_block_transport(
+        fake, "node-2", "getMasterchainBlockSignatures", 230380, failing
+    )
+    done = st.collect(
+        args, transport=transport, clock=wall, sleep=wall.sleep, now=wall, pacer_factory=fake.pacer
+    )
+    sample_dir = args.root / done[0]["sample"]
+    collection = json.loads((sample_dir / "collection.json").read_text())
+    assert collection["certificates_from"] == "node-2"
+    certificate_calls = [
+        (n, p.get("seqno")) for n, m, p in fake.calls if m == "getMasterchainBlockSignatures"
+    ]
+    others = [(n, s) for n, s in certificate_calls if n != "node-2"]
+    if failing:
+        # Every other node is asked for exactly that one block, nothing else.
+        assert sorted({s for _, s in others}) == [230380]
+        assert len(others) == len(fake.urls) - 1
+    else:
+        assert others == []
+    for name in collection["nodes"]:
+        assert all("header" in e for e in collection["blocks"][name].values())
+    out = st.tally([sample_dir], tmp_path / "tally.jsonl", GENESIS, recorded, GLOBAL_ID)
+    assert out[0]["result"] == "appended"
+    assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
+
+
+def test_collect_refuses_a_certificate_source_that_is_not_an_rpc(tmp_path):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, "scheduled")
+    args.certificates_from = "http://localhost:1/other"
+    wall = Clock(fake.c["boundary"] + 60.0)
+    with pytest.raises(st.TallyError, match="must be one of the --rpc"):
+        st.collect(
+            args, transport=fake, clock=wall, sleep=wall.sleep, now=wall, pacer_factory=fake.pacer
+        )
+
+
 def test_collect_keeps_a_block_error_that_repeats_and_tally_refuses_it(tmp_path):
     fake = FakeNodes()
     args = collect_args(tmp_path, fake, "scheduled")

@@ -134,7 +134,8 @@ def config(path):
         raise ValueError("exactly two independent team nodes are required")
     for node in c["team_nodes"]:
         if (
-            set(node) != {"ssh_alias", "local_port"}
+            not REQUIRED_NODE_KEYS <= set(node) <= REQUIRED_NODE_KEYS | {"certificates"}
+            or node.get("certificates", True) is not True
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", node["ssh_alias"])
             or not isinstance(node["local_port"], int)
             or isinstance(node["local_port"], bool)
@@ -146,6 +147,8 @@ def config(path):
         or len({n["local_port"] for n in c["team_nodes"]}) != 2
     ):
         raise ValueError("team nodes must use different SSH aliases and local ports")
+    if sum("certificates" in n for n in c["team_nodes"]) > 1:
+        raise ValueError("at most one team node may be marked as the certificate source")
     if set(c["alert"]) != {"token_file", "chat_file", "state_dir"}:
         raise ValueError("alert must name token_file, chat_file and a dedicated state_dir")
     for value in c["alert"].values():
@@ -191,8 +194,20 @@ def runtime_locks():
     return path
 
 
+REQUIRED_NODE_KEYS = frozenset({"ssh_alias", "local_port"})
+
+
 def urls(c):
     return [f"http://localhost:{n['local_port']}" for n in c["team_nodes"]]
+
+
+def certificate_source(c):
+    """The URL of the team node marked `"certificates": true`, or None. Only that
+    node is asked for finality certificates; the other still serves every header."""
+    for url, node in zip(urls(c), c["team_nodes"]):
+        if node.get("certificates"):
+            return url
+    return None
 
 
 def election_times(current, parameters):
@@ -592,6 +607,9 @@ def collect(c, kind, start, root, ledger, runner=run):
     )
     for url in urls(c):
         argv += ["--rpc", url]
+    primary = certificate_source(c)
+    if primary is not None:
+        argv += ["--certificates-from", primary]
     tally = tool("signer-tally.py")
     sample_dir = root / tally.make_sample(kind, start)["id"]
     judge = command(

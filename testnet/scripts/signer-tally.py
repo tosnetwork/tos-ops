@@ -8,6 +8,7 @@ certificates in each uptime sample, and the per-validator uptime summary.
                            --rpc URL --rpc URL [--rpc URL ...]
                            --genesis-config global.config.json --root DIR
                            [--blocks 600] [--interval 0.6] [--max-wait 3600] [--lock-dir DIR]
+                           [--certificates-from URL]
   signer-tally.py tally    (--sample DIR ... | --root DIR) --ledger FILE
                            --genesis-config global.config.json [--global-id N]
   signer-tally.py summary  --ledger FILE [--from TIME --to TIME [--handover UNIXTIME ...]]
@@ -36,7 +37,14 @@ every set source the headers and certificates name (with check-handover's
 substitution when a node has garbage-collected a key block's state). A block
 request that a node answers with an error or not at all is asked once more after
 a short pause; both attempts are journaled and the collection keeps the last
-answer. Each
+answer. With
+--certificates-from URL (one of the --rpc endpoints), only that node is asked
+for the finality certificates; every other node is asked for the headers alone,
+which are still compared across every node, and for the certificate of a block
+only when the chosen node failed to give one after its retry. That keeps the
+heavy certificate requests off a slow or distant node. A sample is judged
+exactly as before: every block needs a verified certificate from some node.
+Each
 sample lands in ROOT/<sample id>/collection.json with its journal; a sample
 already collected is skipped, and a partial directory is refused.
 
@@ -243,6 +251,9 @@ def collect_sample(
         raise TallyError(f"--blocks must be between 1 and {MAX_WINDOW}")
     if len(args.rpc) < 2 or len(set(args.rpc)) != len(args.rpc):
         raise TallyError("give at least two distinct --rpc URLs, one per team node")
+    primary = getattr(args, "certificates_from", None)
+    if primary is not None and primary not in args.rpc:
+        raise TallyError("--certificates-from must be one of the --rpc URLs")
     zero = ch.zero_state(json.loads(Path(args.genesis_config).read_text()))
     start = sample["start"]
     out.mkdir(parents=True, exist_ok=True)
@@ -301,26 +312,51 @@ def collect_sample(
             entry = node.call(method, **params)
         return entry
 
+    def gives_certificates(node) -> bool:
+        return primary is None or node.url == primary
+
     def per_node(node) -> None:
         mine: dict[str, Any] = {}
         blocks[node.name] = mine
         try:
             for s in range(lo, hi + 1):
-                mine[str(s)] = {
-                    "signatures": fetch(node, "getMasterchainBlockSignatures", seqno=s),
-                    "header": fetch(node, "getBlockHeader", **ch.mc_params(s)),
-                }
+                entry: dict[str, Any] = {}
+                if gives_certificates(node):
+                    entry["signatures"] = fetch(node, "getMasterchainBlockSignatures", seqno=s)
+                entry["header"] = fetch(node, "getBlockHeader", **ch.mc_params(s))
+                mine[str(s)] = entry
         except Exception as exc:  # recorded and refused below; the thread must not die silently
             errors.append(f"{node.name}: {type(exc).__name__}: {exc}")
 
     ch.run_parallel(nodes, per_node)
     if errors:
         raise TallyError("block collection failed: " + "; ".join(errors))
+    if primary is not None:
+        chosen = next(n for n in nodes if n.url == primary)
+        lacking = [
+            s
+            for s in range(lo, hi + 1)
+            if ch.outcome(blocks[chosen.name][str(s)]["signatures"]) != "result"
+        ]
+
+        def per_node_fallback(node) -> None:
+            try:
+                for s in lacking:
+                    blocks[node.name][str(s)]["signatures"] = fetch(
+                        node, "getMasterchainBlockSignatures", seqno=s
+                    )
+            except Exception as exc:  # recorded and refused below
+                errors.append(f"{node.name}: {type(exc).__name__}: {exc}")
+
+        if lacking:
+            ch.run_parallel([n for n in nodes if n is not chosen], per_node_fallback)
+        if errors:
+            raise TallyError("certificate fallback failed: " + "; ".join(errors))
 
     sources: set[int] = set()
     for name in names:
         for entry in blocks[name].values():
-            header, cert = ch.maybe(entry["header"]), ch.maybe(entry["signatures"])
+            header, cert = ch.maybe(entry["header"]), ch.maybe(entry.get("signatures"))
             if isinstance(header, dict) and is_int(header.get("prev_key_block_seqno")):
                 sources.add(header["prev_key_block_seqno"])
             source = ch.cert_source(cert)
@@ -346,6 +382,7 @@ def collect_sample(
         "range": [lo, hi],
         "nodes": names,
         "rpc": {n.name: n.url for n in nodes},
+        "certificates_from": next((n.name for n in nodes if n.url == primary), None),
         "started_utc": started,
         "start_lookups": lookups,
         "previous_headers": previous,
@@ -1037,6 +1074,12 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
         help="seconds to wait for all nodes to pass the sample window (default: %(default)s)",
     )
     c.add_argument("--lock-dir", type=Path, help="share the per-node spacing with other processes")
+    c.add_argument(
+        "--certificates-from",
+        metavar="URL",
+        help="ask only this --rpc node for certificates; the others give headers "
+        "(and a certificate only where this node failed)",
+    )
     t = sub.add_parser("tally", help="judge collected samples into the ledger (offline)")
     where = t.add_mutually_exclusive_group(required=True)
     where.add_argument("--sample", type=Path, action="append", metavar="DIR")
