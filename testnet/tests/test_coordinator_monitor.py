@@ -1,5 +1,6 @@
 """Coordinator schedules, no-backfill semantics, user units and risk alarms."""
 
+import copy
 import fcntl
 import importlib.util
 import os
@@ -366,6 +367,40 @@ def test_configuration_refuses_duplicate_team_identity_and_unsafe_paths(cfg, tmp
     m.atomic(path, cfg)
     with pytest.raises(ValueError, match="different SSH"):
         m.config(path)
+
+
+def test_configuration_marks_at_most_one_certificate_source(cfg, tmp_path):
+    path = tmp_path / "config.json"
+    cfg["team_nodes"][1]["certificates"] = True
+    m.atomic(path, cfg)
+    assert m.config(path) == cfg
+    assert m.certificate_source(cfg) == m.urls(cfg)[1]
+    for bad, match in (({"certificates": False}, "SSH alias"), ({"other": 1}, "SSH alias")):
+        trial = copy.deepcopy(cfg)
+        trial["team_nodes"][0].update(bad)
+        m.atomic(path, trial)
+        with pytest.raises(ValueError, match=match):
+            m.config(path)
+    cfg["team_nodes"][0]["certificates"] = True
+    m.atomic(path, cfg)
+    with pytest.raises(ValueError, match="at most one team node"):
+        m.config(path)
+
+
+@pytest.mark.parametrize("marked", [None, 1])
+def test_collect_passes_the_certificate_source(cfg, tmp_path, marked):
+    if marked is not None:
+        cfg["team_nodes"][marked]["certificates"] = True
+    run = Runner()
+    m.collect(cfg, "scheduled", S, tmp_path / "root", tmp_path / "ledger.jsonl", runner=run)
+    argv = run.calls[0][0]
+    assert "collect" in argv
+    if marked is None:
+        assert "--certificates-from" not in argv
+    else:
+        i = argv.index("--certificates-from")
+        assert argv[i + 1] == m.urls(cfg)[marked]
+        assert argv.count("--rpc") == 2
 
 
 def test_installer_only_calls_user_manager(cfg, tmp_path, monkeypatch):
