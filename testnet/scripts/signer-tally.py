@@ -33,7 +33,10 @@ blocks past it), and reads --blocks consecutive masterchain blocks from there
 on every node: the finality certificate and the header, plus the header of the
 block before the window; then ConfigParam 34 at
 every set source the headers and certificates name (with check-handover's
-substitution when a node has garbage-collected a key block's state). Each
+substitution when a node has garbage-collected a key block's state). A block
+request that a node answers with an error or not at all is asked once more after
+a short pause; both attempts are journaled and the collection keeps the last
+answer. Each
 sample lands in ROOT/<sample id>/collection.json with its journal; a sample
 already collected is skipped, and a partial directory is refused.
 
@@ -147,6 +150,7 @@ ROSTER_SCHEMA = "tos-signer-tally-roster/1"
 WINDOW_BLOCKS = 600
 MAX_WINDOW = 2000
 GRID_SECONDS = 4 * 3600
+BLOCK_RETRY_PAUSE = 5.0
 MAX_SAMPLES = 10000
 KINDS = ("scheduled", "handover")
 EXCEPTIONS = ("X1", "X2", "X3", "X4", "X5", "X6")
@@ -285,14 +289,26 @@ def collect_sample(
     blocks: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
 
+    def fetch(node, method: str, **params: Any) -> dict[str, Any]:
+        """One block request, asked once more after a pause when the node answers
+        with an error or not at all. A single transient error (a node-side timeout,
+        a dropped connection) would otherwise leave the whole sample unjudgeable.
+        Both attempts are in the journal; the collection keeps the last answer,
+        which tally verifies like any other."""
+        entry = node.call(method, **params)
+        if ch.outcome(entry) != "result":
+            sleep(BLOCK_RETRY_PAUSE)
+            entry = node.call(method, **params)
+        return entry
+
     def per_node(node) -> None:
         mine: dict[str, Any] = {}
         blocks[node.name] = mine
         try:
             for s in range(lo, hi + 1):
                 mine[str(s)] = {
-                    "signatures": node.call("getMasterchainBlockSignatures", seqno=s),
-                    "header": node.call("getBlockHeader", **ch.mc_params(s)),
+                    "signatures": fetch(node, "getMasterchainBlockSignatures", seqno=s),
+                    "header": fetch(node, "getBlockHeader", **ch.mc_params(s)),
                 }
         except Exception as exc:  # recorded and refused below; the thread must not die silently
             errors.append(f"{node.name}: {type(exc).__name__}: {exc}")

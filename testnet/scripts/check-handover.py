@@ -75,14 +75,14 @@ import copy
 import datetime
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import struct
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 import zlib
 from pathlib import Path
 from typing import Any, Callable
@@ -152,22 +152,82 @@ def full_id(block: Any) -> tuple:
 # ---------------------------------------------------------------- collection
 
 
+_connections = threading.local()
+
+
+def _connection(url: str, timeout: float) -> tuple[http.client.HTTPConnection, str]:
+    """This thread's persistent connection to `url`'s host, and the request path.
+
+    A sample is about a thousand requests per node; opening a connection for each
+    costs extra round trips that dominate on a distant node. Each thread keeps its
+    own connection per URL, so parallel per-node collection never shares one."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"unsupported RPC URL {url!r}")
+    cache = getattr(_connections, "by_url", None)
+    if cache is None:
+        cache = _connections.by_url = {}
+    connection = cache.get(url)
+    if connection is None:
+        kind = (
+            http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        )
+        connection = kind(parts.hostname, parts.port, timeout=timeout)
+        cache[url] = connection
+    connection.timeout = timeout
+    if connection.sock is not None:
+        connection.sock.settimeout(timeout)
+    path = parts.path or "/"
+    return connection, path + ("?" + parts.query if parts.query else "")
+
+
+def _drop_connection(url: str) -> None:
+    connection = getattr(_connections, "by_url", {}).pop(url, None)
+    if connection is not None:
+        connection.close()
+
+
+def _exchange(url: str, body: bytes, timeout: float) -> tuple[int, bytes]:
+    """One request on the persistent connection. A connection the server closed
+    while idle fails before any answer arrives; it is replaced and the request
+    sent once more, which is safe because only read-only methods are posted."""
+    for attempt in (1, 2):
+        connection, path = _connection(url, timeout)
+        reused = connection.sock is not None
+        try:
+            connection.request(
+                "POST", path, body, {"Content-Type": "application/json", "Connection": "keep-alive"}
+            )
+            response = connection.getresponse()
+        except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+            _drop_connection(url)
+            if reused and attempt == 1:
+                continue
+            raise
+        except BaseException:
+            _drop_connection(url)
+            raise
+        try:
+            raw = response.read(MAX_RESPONSE + 1)
+            if len(raw) > MAX_RESPONSE or response.will_close or not response.isclosed():
+                # An oversized answer is not drained, and a closing server is not reused.
+                _drop_connection(url)
+            return response.status, raw
+        except BaseException:
+            _drop_connection(url)
+            raise
+    raise ConnectionError("unreachable")  # pragma: no cover - the loop always returns or raises
+
+
 def post(url: str, method: str, params: dict[str, Any], timeout: float = 30) -> dict[str, Any]:
     """One JSON-RPC request. Returns what was observed, never raises for a node's
     answer: {"http": status, "answer": envelope} or {"http": status|None, "transport_error": text}."""
     body = json.dumps(
         {"jsonrpc": "2.0", "id": lib.RPC_REQUEST_ID, "method": method, "params": params}
-    )
-    request = urllib.request.Request(
-        url, body.encode(), {"Content-Type": "application/json"}, method="POST"
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    ).encode()
     try:
-        with opener.open(request, timeout=timeout) as response:
-            status, raw = response.status, response.read(MAX_RESPONSE + 1)
-    except urllib.error.HTTPError as exc:
-        status, raw = exc.code, exc.read(MAX_RESPONSE + 1)
-    except (OSError, ValueError) as exc:
+        status, raw = _exchange(url, body, timeout)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         return {"http": None, "transport_error": f"{type(exc).__name__}: {exc}"}
     if len(raw) > MAX_RESPONSE:
         return {"http": status, "transport_error": "answer exceeds the byte budget"}
@@ -328,8 +388,11 @@ def boundary_block(
 
     A node that has not yet received the blocks after the boundary answers the
     time lookup with its own, older head or with an error. That is lag, not a
-    disagreement: the lookup is repeated until --max-wait. Only nodes whose heads
-    are all past the margin and still name different blocks are refused."""
+    disagreement: the lookup is repeated until --max-wait. A node's time index can
+    also trail its head by a few seconds, so when several blocks share the boundary
+    second it may still name an earlier one while its head is already past the
+    margin. Different answers are therefore repeated too, and refused only when
+    they still differ at --max-wait."""
     while True:
         lookups = {
             n.name: n.call("lookupBlock", workchain=-1, shard=SHARD, unixtime=boundary)
@@ -341,11 +404,12 @@ def boundary_block(
             centers = {full_id(result_of(e, f"{k} lookupBlock")) for k, e in lookups.items()}
         except Reject as exc:
             centers, unavailable = set(), exc
-        if centers and lowest >= max(int(c[2]) for c in centers) + HEAD_MARGIN:
-            if len(centers) != 1:
-                raise HandoverError("the nodes disagree on the block at the boundary time")
+        settled = bool(centers) and lowest >= max(int(c[2]) for c in centers) + HEAD_MARGIN
+        if settled and len(centers) == 1:
             return lookups, int(next(iter(centers))[2])
         if clock() > deadline:
+            if settled:
+                raise HandoverError("the nodes disagree on the block at the boundary time")
             if unavailable is not None:
                 raise HandoverError(
                     f"the block at the boundary time is unavailable: {unavailable}"
