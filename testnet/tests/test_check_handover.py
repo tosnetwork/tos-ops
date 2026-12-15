@@ -573,8 +573,37 @@ def test_collect_refuses_disagreeing_boundary_blocks(tmp_path):
     key = ("node-3", "lookupBlock", canon(fake.c["boundary_lookups"]["node-3"]["params"]))
     fake.index[key] = copy.deepcopy(fake.index[key])
     fake.index[key]["result"]["seqno"] += 1
+    wall = Clock(fake.c["boundary"] + 1.0)
     with pytest.raises(ch.HandoverError, match="disagree on the block at the boundary"):
-        run_collect(tmp_path, fake)
+        run_collect(tmp_path, fake, wall=wall, max_wait=60)
+    assert not (tmp_path / "run" / "collection.json").exists()
+    # A disagreement that persists is refused at --max-wait, not on first sight.
+    assert len(time_lookups(fake, "node-3")) > 1 and wall.t > fake.c["boundary"] + 61
+
+
+def test_collect_waits_for_a_time_lookup_that_trails_its_head(tmp_path):
+    """Several blocks can share the boundary second. A node whose time index trails
+    its head names an earlier one of them for a few seconds while its head is already
+    past the margin; that is lag, so the lookup is repeated until the nodes agree."""
+    fake = FakeNodes()
+    wall = Clock(fake.c["boundary"] + 1.0)
+    until = fake.c["boundary"] + 15.0
+    boundary = fake.c["boundary_lookups"]["node-3"]["answer"]["result"]["seqno"]
+
+    def trailing(url, method, params):
+        out = fake(url, method, params)
+        if fake.urls[url] == "node-3" and method == "lookupBlock" and "unixtime" in params:
+            if wall() < until:
+                out = copy.deepcopy(out)
+                out["answer"]["result"]["seqno"] = boundary - 1
+        return out
+
+    args, summary = run_collect(tmp_path, fake, wall=wall, transport=trailing)
+    assert summary["center"] == boundary and wall.t >= until
+    assert len(time_lookups(fake, "node-3")) > 1
+    collected = json.loads((args.out / "collection.json").read_text())
+    assert collected["boundary_lookups"]["node-3"]["answer"]["result"]["seqno"] == boundary
+    assert run(collected)["result"] == "PASS"
 
 
 def lagging_transport(fake, wall, node, until, behind=1, error=False):
@@ -706,3 +735,109 @@ def test_pacer_spacing_and_floor(tmp_path):
     b = ch.Pacer(0.6, clock=clock, sleep=clock.sleep, lock=lock)
     shared = [a.wait(), b.wait(), a.wait(), b.wait()]
     assert all(y - x >= 0.6 - 1e-9 for x, y in zip(shared, shared[1:]))
+
+
+# ---------------------------------------------------------------- persistent transport
+
+
+class RpcServer:
+    """A loopback JSON-RPC server that records each client connection.
+
+    mode "keep": HTTP/1.1 keep-alive; "close": answers with Connection: close;
+    "drop": answers without announcing a close, then closes (a server that drops
+    an idle connection); "big": answers more than the byte budget."""
+
+    def __init__(self, mode="keep"):
+        import http.server
+        import socketserver
+        import threading
+
+        server = self
+        self.mode, self.connections, self.requests = mode, [], 0
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def setup(self):
+                super().setup()
+                server.connections.append(self.client_address)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                server.requests += 1
+                if server.mode == "big":
+                    body = b"x" * (ch.MAX_RESPONSE + 2)
+                else:
+                    body = json.dumps(
+                        {"jsonrpc": "2.0", "id": 1, "result": {"n": server.requests}}
+                    ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                if server.mode == "close":
+                    self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                if server.mode in ("close", "drop"):
+                    self.close_connection = True
+
+            def log_message(self, *args):
+                pass
+
+        class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+
+        self.httpd = Server(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/jsonRPC"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        ch._drop_connection(self.url)
+
+
+@pytest.fixture
+def rpc_server():
+    servers = []
+
+    def make(mode="keep"):
+        servers.append(RpcServer(mode))
+        return servers[-1]
+
+    yield make
+    for s in servers:
+        s.close()
+
+
+def test_post_reuses_one_connection(rpc_server):
+    server = rpc_server("keep")
+    answers = [ch.post(server.url, "getMasterchainInfo", {}) for _ in range(5)]
+    assert [a["answer"]["result"]["n"] for a in answers] == [1, 2, 3, 4, 5]
+    assert len(server.connections) == 1
+
+
+@pytest.mark.parametrize("mode", ["close", "drop"])
+def test_post_reconnects_when_the_server_closes(rpc_server, mode):
+    server = rpc_server(mode)
+    answers = [ch.post(server.url, "getMasterchainInfo", {}) for _ in range(3)]
+    assert [a.get("answer", {}).get("result", {}).get("n") for a in answers] == [1, 2, 3]
+    assert server.requests == 3 and len(server.connections) == 3
+
+
+def test_post_refuses_an_oversized_answer_and_drops_the_connection(rpc_server):
+    server = rpc_server("big")
+    out = ch.post(server.url, "getMasterchainInfo", {})
+    assert out == {"http": 200, "transport_error": "answer exceeds the byte budget"}
+    assert server.url not in getattr(ch._connections, "by_url", {})
+
+
+def test_post_reports_an_unreachable_node_without_raising():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    out = ch.post(f"http://127.0.0.1:{port}/jsonRPC", "getMasterchainInfo", {}, timeout=2)
+    assert out["http"] is None and "transport_error" in out

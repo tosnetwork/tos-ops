@@ -830,6 +830,67 @@ def test_collect_then_tally(tmp_path, kind, rare_counted):
     assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
 
 
+NODE_TIMEOUT = {
+    "http": 200,
+    "answer": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {"code": -32603, "message": "lookupBlock: [Error : -503 : timeout]"},
+    },
+}
+
+
+def failing_block_transport(fake, node, method, seqno, times):
+    """`node` answers `method` for block `seqno` with a node-side timeout the
+    first `times` times it is asked, and normally afterwards."""
+    asked = []
+
+    def transport(url, m, params):
+        if fake.urls[url] == node and m == method and params.get("seqno") == seqno:
+            asked.append(params)
+            if len(asked) <= times:
+                return copy.deepcopy(NODE_TIMEOUT)
+        return fake(url, m, params)
+
+    return transport, asked
+
+
+def test_collect_retries_a_block_request_that_fails_once(tmp_path):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, "scheduled")
+    wall = Clock(fake.c["boundary"] + 60.0)
+    transport, asked = failing_block_transport(fake, "node-2", "getBlockHeader", 230380, 1)
+    done = st.collect(
+        args, transport=transport, clock=wall, sleep=wall.sleep, now=wall, pacer_factory=fake.pacer
+    )
+    assert len(asked) == 2
+    sample_dir = args.root / done[0]["sample"]
+    journal = [json.loads(x) for x in (sample_dir / "journal.jsonl").read_text().splitlines()]
+    failed = [x for x in journal if x["outcome"] != "result"]
+    assert [(x["node"], x["method"], x["params"]["seqno"]) for x in failed] == [
+        ("node-2", "getBlockHeader", 230380)
+    ]
+    out = st.tally([sample_dir], tmp_path / "tally.jsonl", GENESIS, recorded, GLOBAL_ID)
+    assert out[0]["result"] == "appended"
+    assert sorted(out[0]["counted"] + out[0]["not_counted"]) == ALL
+
+
+def test_collect_keeps_a_block_error_that_repeats_and_tally_refuses_it(tmp_path):
+    fake = FakeNodes()
+    args = collect_args(tmp_path, fake, "scheduled")
+    wall = Clock(fake.c["boundary"] + 60.0)
+    transport, asked = failing_block_transport(fake, "node-2", "getBlockHeader", 230380, times=10)
+    done = st.collect(
+        args, transport=transport, clock=wall, sleep=wall.sleep, now=wall, pacer_factory=fake.pacer
+    )
+    assert len(asked) == 2  # one retry, never more
+    ledger = tmp_path / "tally.jsonl"
+    out = st.tally([args.root / done[0]["sample"]], ledger, GENESIS, recorded, GLOBAL_ID)
+    assert out[0]["result"] == "unjudgeable"
+    assert any("node-2/230380" in f for f in out[0]["failures"])
+    assert not ledger.exists() or not ledger.read_text().strip()
+
+
 @pytest.mark.parametrize("flags, expected", [([], 0), (["--max-wait", "900"], 2)])
 def test_cli_collect_slow_window(tmp_path, monkeypatch, capsys, flags, expected):
     fake = FakeNodes()
