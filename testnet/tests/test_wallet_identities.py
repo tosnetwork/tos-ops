@@ -260,7 +260,7 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
 
     monkeypatch.setattr(coordinator, "create_state", create_state)
     monkeypatch.setattr(coordinator, "tos_revision", lambda root: "0" * 40)
-    monkeypatch.setattr(lib, "patch_template", lambda text, *rest: text + "patched\n")
+    monkeypatch.setattr(lib, "patch_template", lambda text, *rest, **kw: text + "patched\n")
     monkeypatch.setattr(lib, "patch_genesis_set", lambda text, *rest: text + "genesis set\n")
     monkeypatch.setattr(
         lib,
@@ -269,8 +269,8 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
     )
     monkeypatch.setenv(lib.AUTH_NETWORK_TAG_ENV, PROFILE_TAG)
 
-    def auth_policy(boc, root_hash, global_id, version, tag):
-        assert (global_id, version, tag.hex()) == (2, 16, PROFILE_TAG)
+    def auth_policy(boc, root_hash, global_id, version, tag, suites=None):
+        assert (global_id, version, tag.hex(), suites) == (2, 17, PROFILE_TAG, 1)
         return {"network_tag_hex": tag.hex(), "config_param_48_hash_hex": "48" * 32}
 
     monkeypatch.setattr(lib, "zero_state_auth_policy", auth_policy)

@@ -91,6 +91,33 @@ TEMPLATE_AUTH_GUARD_LINE = (
     'def? quantum-network-tag not abort"Version 16 Genesis requires an explicit AUTH network tag"'
 )
 AUTH_TAG_CONSTANT = "quantum-network-tag"
+# ConfigParam 8. The canonical template writes global version 16; a testnet
+# genesis replaces the number with genesis.global_version and keeps the
+# capabilities. Only the versions this tooling has been reviewed for are taken.
+TEMPLATE_GLOBAL_VERSION = 16
+TEMPLATE_VERSION_CAPABILITIES = (
+    "capCreateStats capBounceMsgBody or capReportVersion or capShortDequeue or "
+    "capStoreOutMsgQueueSize or capMsgMetadata or capDeferMessages or config.version!"
+)
+TEMPLATE_VERSION_LINE = f"{TEMPLATE_GLOBAL_VERSION} {TEMPLATE_VERSION_CAPABILITIES}"
+GENESIS_GLOBAL_VERSIONS = (16, 17)
+# ConfigParam 49, the validator consensus signature policy
+# (pq_consensus_policy_v1#a2 suites:uint8, tos crypto/block/pq-consensus-config.tlb).
+# Bits 1, 2 and 4 admit ML-DSA-44, ML-DSA-87 and ML-DSA-65; an absent parameter
+# admits ML-DSA-44 only. An explicit policy needs global version 17, and once
+# installed it can be neither removed nor kept with a lower version.
+PQ_CONSENSUS_POLICY_TAG = 0xA2
+PQ_CONSENSUS_POLICY_MIN_VERSION = 17
+# Validator descriptor algorithm id -> suite bit (tos pq_initial_validator).
+CONSENSUS_SUITE_BITS = {1: 1, 6: 2, 5: 4}
+CONSENSUS_SUITE_NAMES = {1: "ML-DSA-44", 2: "ML-DSA-87", 4: "ML-DSA-65"}
+KNOWN_CONSENSUS_SUITES = 7
+MLDSA44_SUITE = 1
+# The template's manifest loader writes every genesis validator as an ML-DSA-44
+# descriptor (algorithm 1); the manifest carries 1,312-byte ML-DSA-44 keys only.
+TEMPLATE_GENESIS_DESCRIPTOR_LINE = (
+    "    <b x{b3} s, genesis-id @ 256 u, 1 16 u, genesis-key-id @ 256 u,"
+)
 
 # ConfigParam 15, in the order config.election_params! takes it.
 ELECTION_PARAM_NAMES = (
@@ -156,6 +183,7 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
         raise TestnetError(f"{path}: unsupported schema_version")
     global_id = profile.get("global_id", {}).get("value")
     check_global_id(global_id)
+    profile_genesis_consensus(profile)
     validator_schedule(profile)
     # The limits and the stake rule are checked on every load; the ceremony values
     # (the external count and what follows from it) once they are set.
@@ -1781,11 +1809,66 @@ def pack_manifest(records: list[dict[str, Any]]) -> bytes:
 # ---------------------------------------------------------------- genesis template
 
 
+def check_genesis_global_version(version: Any) -> int:
+    """A ConfigParam 8 version this tooling writes at genesis, or a refusal."""
+    if type(version) is not int or version not in GENESIS_GLOBAL_VERSIONS:
+        raise TestnetError(
+            f"genesis global version {version!r} is not one of {list(GENESIS_GLOBAL_VERSIONS)}"
+        )
+    return version
+
+
+def check_pq_consensus_suites(suites: Any, global_version: int) -> int | None:
+    """The ConfigParam 49 suite mask a genesis writes, None for no explicit policy.
+
+    Refused: a mask that is not a positive value of known bits, an explicit
+    policy below global version 17 (the node refuses it), and a mask that does
+    not admit ML-DSA-44, the only algorithm the template's genesis set loader
+    writes, so the genesis set would be outside the policy."""
+    if suites is None:
+        return None
+    if type(suites) is not int or suites <= 0 or suites & ~KNOWN_CONSENSUS_SUITES:
+        raise TestnetError(
+            f"the consensus suite mask must be a positive value of the known bits "
+            f"{KNOWN_CONSENSUS_SUITES:#x}: {suites!r}"
+        )
+    if global_version < PQ_CONSENSUS_POLICY_MIN_VERSION:
+        raise TestnetError(
+            f"a consensus suite policy (ConfigParam 49) needs global version "
+            f"{PQ_CONSENSUS_POLICY_MIN_VERSION}, not {global_version}"
+        )
+    if not suites & MLDSA44_SUITE:
+        raise TestnetError(
+            f"the consensus suite mask {suites:#x} does not admit ML-DSA-44, the algorithm "
+            "of every genesis validator"
+        )
+    return suites
+
+
+def profile_genesis_consensus(profile: dict[str, Any]) -> tuple[int, int | None]:
+    """(genesis.global_version, genesis.pq_consensus_suites or None), both checked."""
+    genesis = profile.get("genesis", {})
+    version = check_genesis_global_version(genesis.get("global_version"))
+    return version, check_pq_consensus_suites(genesis.get("pq_consensus_suites"), version)
+
+
 def patch_template(
-    text: str, global_id: int, epoch: int, schedule: dict[str, int], auth_tag: bytes
+    text: str,
+    global_id: int,
+    epoch: int,
+    schedule: dict[str, int],
+    auth_tag: bytes,
+    *,
+    global_version: int = TEMPLATE_GLOBAL_VERSION,
+    pq_consensus_suites: int | None = None,
 ) -> str:
     """Return the canonical template with its mainnet pins and schedule replaced
     and the AUTH network tag defined.
+
+    The ConfigParam 8 line is rewritten with `global_version` (the template's 16
+    leaves it unchanged). With `pq_consensus_suites` the ConfigParam 49 policy
+    line is written right after it; without, the template writes none and the
+    node admits ML-DSA-44 only.
 
     `schedule` is what validator_schedule() returns, `auth_tag` what
     supplied_auth_network_tag() returns. Each replaced line must occur exactly
@@ -1797,6 +1880,8 @@ def patch_template(
     admission candidate.
     """
     check_global_id(global_id)
+    version = check_genesis_global_version(global_version)
+    suites = check_pq_consensus_suites(pq_consensus_suites, version)
     tag = check_auth_network_tag(auth_tag.hex() if isinstance(auth_tag, bytes) else auth_tag)
     if text.count(TEMPLATE_AUTH_GUARD_LINE) != 1:
         raise TestnetError("the template's AUTH network tag guard is not there exactly once")
@@ -1837,6 +1922,24 @@ def patch_template(
         if any(binding.search(line) for i, line in enumerate(lines) if i != index):
             raise TestnetError(f"the template binds {name} more than once")
         lines[index] = f"{value} constant {name}"
+    # ConfigParam 8 is written once, by this line; nothing else may write it.
+    writers = [line for line in lines if "config.version!" in line]
+    if writers != [TEMPLATE_VERSION_LINE]:
+        raise TestnetError(
+            f"the template writes ConfigParam 8 other than on {TEMPLATE_VERSION_LINE!r}: {writers}"
+        )
+    version_index = only(TEMPLATE_VERSION_LINE)
+    lines[version_index] = f"{version} {TEMPLATE_VERSION_CAPABILITIES}"
+    if suites is not None:
+        if any(re.search(r"\b49\s+config!", line) for line in lines):
+            raise TestnetError("the template already writes ConfigParam 49")
+        if [line for line in lines if " 16 u, genesis-key-id" in line] != [
+            TEMPLATE_GENESIS_DESCRIPTOR_LINE
+        ]:
+            raise TestnetError(
+                "the template's genesis set loader does not write ML-DSA-44 descriptors only"
+            )
+        lines.insert(version_index + 1, f"<b x{{a2}} s, {suites} 8 u, b> 49 config!")
     if lines[0] != TEMPLATE_FIRST_LINE:
         raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
     lines.insert(
@@ -1963,13 +2066,14 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
         if v.bits(8) != VALIDATOR_PQ_TAG:
             raise TestnetError(f"validator {index} is not a post-quantum descriptor")
         validator_id = v.bits(256)
-        v.bits(16)  # algorithm
+        algorithm = v.bits(16)
         key_id = v.bits(256)
         v.take_ref()  # public key
         weight, adnl = v.bits(64), v.bits(256)
         validators.append(
             {
                 "validator_id": f"{validator_id:064x}",
+                "algorithm": algorithm,
                 "key_id": f"{key_id:064x}",
                 "adnl_id": f"{adnl:064x}",
                 "weight": weight,
@@ -2452,8 +2556,68 @@ def zero_state_retired_params(boc: bytes) -> None:
                 )
 
 
+def pq_consensus_policy(cell: Cell) -> int:
+    """ConfigParam 49 (pq_consensus_policy_v1#a2 suites:uint8): its suite mask, or a
+    refusal for another tag, extra bits or references, or an unknown or empty mask."""
+    s = Slice(cell)
+    if cell.bits != 16 or cell.refs or s.bits(8) != PQ_CONSENSUS_POLICY_TAG:
+        raise TestnetError("ConfigParam 49 is not exactly a pq_consensus_policy_v1#a2 record")
+    suites = s.bits(8)
+    if not suites or suites & ~KNOWN_CONSENSUS_SUITES:
+        raise TestnetError(f"ConfigParam 49 admits no known suite set ({suites:#x})")
+    return suites
+
+
+def zero_state_consensus_policy(
+    boc: bytes, global_version: int, suites: int | None
+) -> dict[str, Any]:
+    """Refuse a zero state whose ConfigParam 49 is not the profile's policy, or whose
+    genesis set (ConfigParam 34) holds an algorithm the policy does not admit.
+
+    With a policy, ConfigParam 49 must be exactly 0xA2 then the mask; without,
+    it must be absent (the node then admits ML-DSA-44 only). Returns what
+    genesis.json records beside the AUTH policy: nothing for no policy."""
+    expected = check_pq_consensus_suites(suites, check_genesis_global_version(global_version))
+    params = zero_state_config(boc)[2]
+    if expected is None:
+        if 49 in params:
+            raise TestnetError("the zero state defines ConfigParam 49, which the profile does not")
+        admitted = MLDSA44_SUITE
+    else:
+        if 49 not in params:
+            raise TestnetError("the zero state has no ConfigParam 49")
+        actual = pq_consensus_policy(params[49])
+        if actual != expected:
+            raise TestnetError(f"ConfigParam 49 admits {actual:#x}, expected {expected:#x}")
+        admitted = expected
+    algorithms = []
+    for index, validator in enumerate(zero_state_genesis_set(boc)["validators"]):
+        bit = CONSENSUS_SUITE_BITS.get(validator["algorithm"])
+        if bit is None or not bit & admitted:
+            raise TestnetError(
+                f"genesis validator {index} uses algorithm {validator['algorithm']}, "
+                f"which the consensus policy ({admitted:#x}) does not admit"
+            )
+        algorithms.append(CONSENSUS_SUITE_NAMES[bit])
+    if expected is None:
+        return {}
+    return {
+        "config_param_49_hash_hex": params[49].hash().hex(),
+        "pq_consensus_suites": expected,
+        "pq_consensus_suite_names": [
+            name for bit, name in sorted(CONSENSUS_SUITE_NAMES.items()) if bit & expected
+        ],
+        "genesis_set_algorithms": algorithms,
+    }
+
+
 def zero_state_auth_policy(
-    boc: bytes, root_hash: bytes, global_id: int, global_version: int, tag: bytes
+    boc: bytes,
+    root_hash: bytes,
+    global_id: int,
+    global_version: int,
+    tag: bytes,
+    pq_consensus_suites: int | None = None,
 ) -> dict[str, Any]:
     """Check a version-16 zero state's AUTH policy and return what the ceremony records.
 
@@ -2484,9 +2648,11 @@ def zero_state_auth_policy(
     for number, name in ((9, "mandatory"), (10, "critical")):
         if 48 not in hashmap_items(params[number], 32):
             raise TestnetError(f"ConfigParam 48 is not {name} (ConfigParam {number})")
+    consensus = zero_state_consensus_policy(boc, global_version, pq_consensus_suites)
     return {
         "network_tag_hex": tag.hex(),
         "config_param_48_hash_hex": params[48].hash().hex(),
+        **consensus,
         "policy_identity_sha256": AUTH_POLICY_SPEC_HASH.hex(),
         "sequence": 0,
         "retired": 0,

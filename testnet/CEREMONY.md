@@ -679,7 +679,8 @@ ConfigParam 16 and 17 and the validator set back from the zero state: the
 profile's limits, and exactly the genesis set in order, all main validators of
 equal weight (`genesis.json` `genesis_set`, with the plan as `election_plan`). It generates the zero state twice and compares the outputs. Then it
 reads the zero state back (its cell parser checked against create-state's root
-hash first) and refuses unless ConfigParam 8 is version 16, ConfigParam 48 is
+hash first) and refuses unless ConfigParam 8 is the profile's
+`genesis.global_version`, ConfigParam 48 is
 the initial policy for this tag (sequence 0, nothing retired, no deadline, the
 v1 policy identity `5e4380ae…`) and 48 is in both ConfigParam 9 and 10. It
 also refuses a zero state that still defines ConfigParam 47, or lists it in
@@ -701,6 +702,21 @@ create-state itself runs the node's configuration check (`valid_config_data`,
 which includes `validate_auth_policy_config`) before it writes a zero state,
 and every node checks it again when it starts. `genesis.json` records the
 result as `auth_policy`: the tag, its rule and the ConfigParam 48 cell hash.
+
+The template writes global version 16; `genesis` rewrites that one line with
+`genesis.global_version` (16 or 17; any other writer of ConfigParam 8 is
+refused). When the profile names `genesis.pq_consensus_suites` it writes
+ConfigParam 49, the validator consensus signature policy
+`pq_consensus_policy_v1#a2 suites:uint8` (bits 1 ML-DSA-44, 2 ML-DSA-87,
+4 ML-DSA-65), on the line after it. It refuses a mask that is not a positive
+value of known bits, a policy below version 17 (tos refuses it, and once
+installed the Config contract refuses to remove it or to lower ConfigParam 8
+below 17) and a mask without ML-DSA-44, the algorithm the template's loader
+writes for every genesis validator. It reads ConfigParam 49 back: exactly
+`0xA2` then the mask with no extra bits or references, absent when the profile
+names none, and every ConfigParam 34 descriptor's algorithm admitted (ML-DSA-44
+alone without a policy). `auth_policy` then also records the ConfigParam 49
+cell hash, the mask and the genesis set's algorithms.
 Between
 the two runs it derives the bootstrap wallet's public key from the new
 `main-wallet.pk` and refuses one that an earlier epoch named with
