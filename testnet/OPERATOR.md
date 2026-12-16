@@ -1163,6 +1163,15 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    refusal means the coordinator's `change-validator` has not settled or named
    another wallet.
 
+   If the node already has a direct wallet binding, use a tosctl build
+   listing `config bind attach-pool`. Disable future bids, finish all duties
+   and recoveries and verify the receipts before stopping the elections
+   service. Keep node control and RPC online. Onboarding checks the existing
+   wallet's chain obligations before saving the pool and binding together.
+   A refusal leaves the registration unchanged. An identical pool entry
+   from an interrupted attempt is reusable. Older tools can still onboard
+   fresh nodes but cannot perform this checked conversion.
+
    An earlier version of the script registered a moved pool with its owner and
    then stopped at `enable-elections: the election task did not report a pool or
    an election within 60 s`. Run the same command again with the current

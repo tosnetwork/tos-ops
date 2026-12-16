@@ -1320,3 +1320,70 @@ def test_moved_repair_requires_confirmed_stopped_unit(external, monkeypatch, uni
 
     monkeypatch.setattr(host, "run", transitional)
     refused_unchanged(external, "not confirmed stopped", moved=True)
+
+
+@pytest.mark.parametrize("key", ["status", "enable", "both"])
+def test_moved_repair_accepts_explicit_defaults(external, monkeypatch, key):
+    host = left_by_the_earlier_version(external)
+    host.repair_moved = True
+    binding = host.config["bindings"]["node-1"]
+    for field in ("status", "enable"):
+        if key in (field, "both"):
+            del binding[field]
+    real = host.tosctl
+
+    def serialize(arguments, timeout=240):
+        out = real(arguments, timeout)
+        if arguments.startswith("config pool repair-moved"):
+            binding.setdefault("status", "idle")
+            binding.setdefault("enable", False)
+        return out
+
+    monkeypatch.setattr(host, "tosctl", serialize)
+    assert operator(external, moved=True)["elections_unit"] == "active"
+
+
+@pytest.mark.parametrize("change", [{"enable": True}, {"status": "draining"}, {"wallet": "other"}])
+def test_direct_binding_refused_before_pool_write(external, change):
+    coordinator_until_hand_off(external)
+    host = external["host"]
+    wallet_activated(host)
+    host.config["bindings"]["node-1"] = {"wallet": "op-node-1", **change}
+    refused_unchanged(external, "direct binding")
+
+
+@pytest.mark.parametrize("refuse", [True, False])
+def test_direct_binding_checked_before_pool_write(external, monkeypatch, refuse):
+    coordinator_until_hand_off(external)
+    host = external["host"]
+    wallet_activated(host)
+    host.config["bindings"]["node-1"] = {"wallet": "op-node-1"}
+    real = host.tosctl
+    calls = []
+
+    def checked(arguments, timeout=240):
+        if arguments == "config bind --help":
+            return "add ls rm attach-pool"
+        if arguments.startswith("config bind attach-pool"):
+            calls.append(arguments)
+            assert not host.config["pools"]
+            if refuse:
+                raise lib.TestnetError("outstanding stake")
+            host.config["pools"]["pool-node-1"] = {
+                "address": external["pool"],
+                "owner": external["owner"],
+            }
+            host.config["bindings"]["node-1"] = {**BINDING, "enable": False}
+            return ""
+        return real(arguments, timeout)
+
+    monkeypatch.setattr(host, "tosctl", checked)
+    if refuse:
+        refused_unchanged(external, "outstanding stake")
+    else:
+        assert operator(external)["elections_unit"] == "active"
+        operator(external)
+    assert calls == [
+        "config bind attach-pool --node node-1 --wallet op-node-1 --pool pool-node-1"
+        f" --address {external['pool']} --owner {external['owner']}"
+    ]
