@@ -34,7 +34,13 @@ itself proves nothing. The check refuses unless:
     version. The summary says whether ConfigParam 48 is still the genesis
     cell (a governance replacement may legitimately move its sequence on). A
     genesis.json of version 16 or later without auth_policy is refused, not
-    skipped.
+    skipped;
+  * with an auth_policy, live ConfigParam 49 (the consensus suite policy)
+    agrees with what genesis.json recorded: absent and not critical when the
+    genesis wrote none, present, well formed and critical (ConfigParam 10) when
+    it did. A suite mask other than the genesis one is reported
+    (unchanged_since_genesis false), not refused: governance may admit or,
+    with the Elector's acknowledgement, retire a suite.
 
 Agreement among observers is detection, not a consensus proof: the nodes are
 trusted to report what they hold. Prints a JSON summary; exits 1 on refusal.
@@ -62,6 +68,53 @@ full_id = shared.full_id
 decode_config34 = shared.decode_config34
 config_cell = shared.config_cell
 check_auth_policy = shared.check_auth_policy
+# The node's typed answer for a parameter the configuration does not hold.
+CONFIG_PARAM_ABSENT = ("CONFIG_PARAM_ABSENT", -32004)
+
+
+def optional_config_cell(rpc, url: str, param: int, height: int) -> lib.Cell | None:
+    """A ConfigParam at `height`, or None when the node answers that it is absent."""
+    try:
+        return config_cell(rpc, url, param, height)
+    except lib.RpcError as exc:
+        if (exc.reason, exc.code) == CONFIG_PARAM_ABSENT:
+            return None
+        raise
+
+
+def check_consensus_policy(rpc, url: str, height: int, genesis: dict) -> dict:
+    """Live ConfigParam 49 and its ConfigParam 10 membership against genesis.json."""
+    recorded = genesis["auth_policy"]
+    suites = recorded.get("pq_consensus_suites")
+    cell = optional_config_cell(rpc, url, 49, height)
+    critical = 49 in lib.hashmap_items(config_cell(rpc, url, 10, height), 32)
+    if suites is None:
+        if cell is not None:
+            raise lib.TestnetError(
+                "live ConfigParam 49 is present, but genesis.json records no consensus policy"
+            )
+        if critical:
+            raise lib.TestnetError(
+                "live ConfigParam 49 is critical (ConfigParam 10), but genesis.json records "
+                "no consensus policy"
+            )
+        return {"present": False, "critical": False}
+    if cell is None:
+        raise lib.TestnetError(
+            f"live ConfigParam 49 is absent, but genesis.json records consensus policy {suites:#x}"
+        )
+    live = lib.pq_consensus_policy(cell)
+    if recorded.get("config_param_49_critical") and not critical:
+        raise lib.TestnetError("live ConfigParam 49 is not critical (ConfigParam 10)")
+    return {
+        "present": True,
+        "suites": live,
+        "genesis_suites": suites,
+        "hash_hex": cell.hash().hex(),
+        "unchanged_since_genesis": cell.hash().hex()
+        == str(recorded.get("config_param_49_hash_hex", "")).lower(),
+        "critical": critical,
+    }
 
 
 def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_config34) -> dict:
@@ -71,6 +124,7 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
     height = summary["height"]
     if "auth_policy" in genesis:
         summary["config48"] = check_auth_policy(rpc, args.rpc[0], height, genesis)
+        summary["config49"] = check_consensus_policy(rpc, args.rpc[0], height, genesis)
     elif int(genesis.get("global_version", 0)) >= 16:
         # Every version-16 genesis carries ConfigParam 48; a genesis.json that does
         # not record it is not one the ceremony wrote, so the check is not skipped.
