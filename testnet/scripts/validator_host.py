@@ -282,13 +282,11 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> bool:
                 "changed)"
             )
     unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
-    if unit == "active":
+    if unit not in {"inactive", "failed"}:
+        state = "running" if unit == "active" else f"not confirmed stopped ({unit or 'unknown'})"
         raise lib.TestnetError(
-            f"pool-{name} is registered with its owner, which a moved seat's election task "
-            f"cannot open, and {ELECTIONS_UNIT} is running: the registration is not replaced "
-            "under a running task. A task that fails on 'calculated pool address does not "
-            f"match' restarts every half minute; rerun, or stop it (systemctl stop "
-            f"{ELECTIONS_UNIT}) and rerun (nothing was changed)"
+            f"{ELECTIONS_UNIT} is {state}. Stop the task (systemctl stop {ELECTIONS_UNIT}) "
+            "before repairing the moved pool, then rerun (nothing was changed)"
         )
     if binding is not None and "repair-moved" in host.tosctl("config pool --help").split():
         entry = current["pools"][f"pool-{name}"]

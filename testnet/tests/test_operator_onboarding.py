@@ -920,12 +920,12 @@ def moved_seat(b):
 def left_by_the_earlier_version(b, **binding):
     """What onboard --moved left before it registered a moved seat by address: the
     pool with its owner, the node bound, and an election task that cannot open the
-    pool and is restarted by systemd."""
+    pool, stopped by the operator before repair."""
     moved_seat(b)
     host = b["host"]
     host.config["pools"]["pool-node-1"] = {"address": b["pool"], "owner": b["owner"]}
     host.config["bindings"]["node-1"] = {**BINDING, **binding}
-    host.restarting = True
+    host.restarting = False
     wallet_activated(host)
     return host
 
@@ -1304,3 +1304,19 @@ def test_moved_repair_refusal_never_falls_back_to_delete(external):
         operator(external, moved=True)
     assert not any(" rm " in c for c in configuration_commands(host))
     assert host.config["pools"]["pool-node-1"]["owner"] == external["owner"]
+
+
+@pytest.mark.parametrize("unit", ["activating", "deactivating", "reloading", "unknown", ""])
+@pytest.mark.parametrize("modern", [True, False])
+def test_moved_repair_requires_confirmed_stopped_unit(external, monkeypatch, unit, modern):
+    host = left_by_the_earlier_version(external)
+    host.repair_moved = modern
+    run = host.run
+
+    def transitional(command, *args, **kwargs):
+        if command.startswith(f"systemctl is-active {UNIT}"):
+            return unit + "\n"
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(host, "run", transitional)
+    refused_unchanged(external, "not confirmed stopped", moved=True)

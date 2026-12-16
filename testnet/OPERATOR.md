@@ -1173,9 +1173,9 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    `config bind rm` and `config pool rm` to recreate the registration by
    address. Both paths require exactly
    the entry the earlier version wrote, with the binding idle and the election
-   task not running, and it touches no wallet or key. The failing task restarts
-   every half minute; if the script reports it running, run it again, or stop
-   the task first (`sudo systemctl stop tos-testnet-elections`). The two
+   task confirmed stopped (`inactive` or `failed`). Neither path changes a
+   wallet or key. A task in automatic restart is still activating. Stop it
+   first (`sudo systemctl stop tos-testnet-elections`) and rerun. The two
    conditions are separate. tosctl refuses to delete a binding whose
    staking-lifecycle status is not idle; it keeps that status in its
    configuration from set membership, participation and stake to recover, so a

@@ -2884,8 +2884,8 @@ M += [
     (
         "MV7 the repair runs under a running election task",
         VHOST,
-        '    if unit == "active":\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
-        '    if False:\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
+        '    if unit not in {"inactive", "failed"}:',
+        "    if False:",
     ),
     (
         "MV8 the repair removes a binding that is not idle",
