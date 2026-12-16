@@ -708,15 +708,19 @@ The template writes global version 16; `genesis` rewrites that one line with
 refused). When the profile names `genesis.pq_consensus_suites` it writes
 ConfigParam 49, the validator consensus signature policy
 `pq_consensus_policy_v1#a2 suites:uint8` (bits 1 ML-DSA-44, 2 ML-DSA-87,
-4 ML-DSA-65), on the line after it. It refuses a mask that is not a positive
+4 ML-DSA-65), on the line after it, and adds 49 to the ConfigParam 10
+(critical) list the template writes once the AUTH tag is defined, so a policy
+change needs a critical vote; ConfigParam 9 (mandatory) is left alone. It
+refuses a template whose critical list is not there exactly once or already
+names 49. It refuses a mask that is not a positive
 value of known bits, a policy below version 17 (tos refuses it, and once
 installed the Config contract refuses to remove it or to lower ConfigParam 8
 below 17) and a mask without ML-DSA-44, the algorithm the template's loader
 writes for every genesis validator. It reads ConfigParam 49 back: exactly
-`0xA2` then the mask with no extra bits or references, absent when the profile
-names none, and every ConfigParam 34 descriptor's algorithm admitted (ML-DSA-44
+`0xA2` then the mask with no extra bits or references and in ConfigParam 10,
+absent and not critical when the profile names none, and every ConfigParam 34 descriptor's algorithm admitted (ML-DSA-44
 alone without a policy). `auth_policy` then also records the ConfigParam 49
-cell hash, the mask and the genesis set's algorithms.
+cell hash, the mask, that it is critical and the genesis set's algorithms.
 Between
 the two runs it derives the bootstrap wallet's public key from the new
 `main-wallet.pk` and refuses one that an earlier epoch named with

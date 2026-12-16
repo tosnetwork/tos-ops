@@ -447,6 +447,7 @@ TEMPLATE = "\n".join(
         "now dup orig_vset_valid_for + 0 config.validators!",
         lib.TEMPLATE_VERSION_LINE,
         lib.TEMPLATE_GENESIS_DESCRIPTOR_LINE,
+        lib.TEMPLATE_CRITICAL_PARAMS_LINE,
     ]
 )
 SCHEDULE = {

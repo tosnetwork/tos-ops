@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 import testnet_lib as lib
-from testnet_support import DATA
+from testnet_support import DATA, one_key_list
 
 TAG = lib.derive_auth_network_tag("tos-public-testnet", 2, 10)
 EPOCH = 1800000000
@@ -45,6 +45,7 @@ TEMPLATE = "\n".join(
         lib.TEMPLATE_VERSION_LINE,
         "<b globalid@ 32 i, b> 19 config!",
         lib.TEMPLATE_GENESIS_DESCRIPTOR_LINE,
+        lib.TEMPLATE_CRITICAL_PARAMS_LINE,
     ]
 )
 POLICY_LINE = "<b x{a2} s, 1 8 u, b> 49 config!"
@@ -65,12 +66,18 @@ def test_v17_with_mask_1_writes_the_version_and_the_policy_line():
     assert lib.TEMPLATE_VERSION_LINE not in lines
     assert sum("config.version!" in line for line in lines) == 1
     assert sum("49 config!" in line for line in lines) == 1
+    # 49 joins the critical list in force; the mandatory list is untouched.
+    assert lib.TEMPLATE_CRITICAL_PARAMS_WITH_POLICY in lines
+    assert lib.TEMPLATE_CRITICAL_PARAMS_LINE not in lines
+    assert lib.TEMPLATE_CRITICAL_PARAMS_WITH_POLICY.count(" 49 ") == 1
+    assert not any("mandatory_params!" in line and "49" in line for line in lines)
 
 
 def test_v17_without_a_policy_writes_no_config_param_49():
     lines = patch(global_version=17).split("\n")
     assert V17_LINE in lines
     assert not any("49 config!" in line for line in lines)
+    assert lib.TEMPLATE_CRITICAL_PARAMS_LINE in lines
 
 
 def test_v16_is_unchanged():
@@ -80,6 +87,7 @@ def test_v16_is_unchanged():
     # Only the AUTH tag line is added; the version line stays the template's.
     lines = default.split("\n")
     assert lib.TEMPLATE_VERSION_LINE in lines
+    assert lib.TEMPLATE_CRITICAL_PARAMS_LINE in lines
     assert not any("49 config!" in line for line in lines)
     assert len(lines) == len(TEMPLATE.split("\n")) + 1
 
@@ -132,6 +140,31 @@ def test_a_template_that_already_writes_config_param_49_is_refused():
             global_version=17,
             pq_consensus_suites=1,
         )
+
+
+def test_a_template_without_the_critical_list_exactly_once_is_refused():
+    for text in (
+        TEMPLATE.replace(lib.TEMPLATE_CRITICAL_PARAMS_LINE, "// gone"),
+        TEMPLATE + "\n" + lib.TEMPLATE_CRITICAL_PARAMS_LINE,
+    ):
+        with pytest.raises(lib.TestnetError, match="exactly once"):
+            patch(text, global_version=17, pq_consensus_suites=1)
+        # Without a policy the critical list is not touched.
+        patch(text, global_version=17)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        lib.TEMPLATE_CRITICAL_PARAMS_WITH_POLICY,
+        "( -999 -1000 -1001 0 1 3 4 5 8 9 10 12 14 15 16 17 19 32 34 36 49 84 ) "
+        "config.critical_params!",
+        "( 49 ) config.critical_params!",
+    ],
+)
+def test_a_template_that_already_lists_49_as_critical_is_refused(line):
+    with pytest.raises(lib.TestnetError, match="already lists ConfigParam 49 as critical"):
+        patch(TEMPLATE + "\n" + line, global_version=17, pq_consensus_suites=1)
 
 
 def test_a_template_whose_loader_writes_another_algorithm_is_refused():
@@ -250,12 +283,26 @@ def test_a_missing_config_param_49_is_refused():
 
 def test_a_matching_config_param_49_is_recorded(monkeypatch):
     cell = policy_cell("1010001000000001")
-    with_params(monkeypatch, p49=cell)
+    with_params(monkeypatch, p49=cell, p10=one_key_list(49))
     found = lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
     assert found["config_param_49_hash_hex"] == cell.hash().hex()
     assert found["pq_consensus_suites"] == 1
+    assert found["config_param_49_critical"] is True
     assert found["pq_consensus_suite_names"] == ["ML-DSA-44"]
     assert set(found["genesis_set_algorithms"]) == {"ML-DSA-44"}
+
+
+def test_a_policy_that_is_not_critical_is_refused(monkeypatch):
+    # The fixture's ConfigParam 10 does not list 49.
+    with_params(monkeypatch, p49=policy_cell("1010001000000001"))
+    with pytest.raises(lib.TestnetError, match="is not critical"):
+        lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
+
+
+def test_49_critical_without_a_policy_is_refused(monkeypatch):
+    with_params(monkeypatch, p10=one_key_list(49))
+    with pytest.raises(lib.TestnetError, match="critical .ConfigParam 10. without"):
+        lib.zero_state_consensus_policy(ZERO_STATE, 16, None)
 
 
 def test_a_mismatched_config_param_49_is_refused(monkeypatch):
@@ -279,7 +326,11 @@ def test_a_config_param_49_the_profile_does_not_name_is_refused(monkeypatch):
 @pytest.mark.parametrize("algorithm, suites", [(6, 1), (5, 1), (5, 3), (2, 7), (1, None)])
 def test_a_genesis_validator_outside_the_policy_is_refused(monkeypatch, algorithm, suites):
     if suites is not None:
-        with_params(monkeypatch, p49=policy_cell("10100010" + format(suites, "08b")))
+        with_params(
+            monkeypatch,
+            p49=policy_cell("10100010" + format(suites, "08b")),
+            p10=one_key_list(49),
+        )
     real = lib.zero_state_genesis_set
 
     def other_algorithm(boc):
@@ -397,6 +448,10 @@ def test_create_state_writes_version_17_and_the_policy(tmp_path, suites):
     assert auth["genesis_set_algorithms"] == ["ML-DSA-44"]
     params = lib.zero_state_config(boc)[2]
     assert lib.config_version(params[8])[0] == 17
+    assert auth["config_param_49_critical"] is True
+    critical = lib.hashmap_items(params[10], 32)
+    assert 49 in critical and 48 in critical and 84 in critical
+    assert 49 not in lib.hashmap_items(params[9], 32)
     # The read-back refuses any other expectation of the same state.
     with pytest.raises(lib.TestnetError, match="expected"):
         lib.zero_state_auth_policy(boc, rhash, 2, 17, TAG, 7 if suites != 7 else 1)

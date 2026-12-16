@@ -118,6 +118,17 @@ MLDSA44_SUITE = 1
 TEMPLATE_GENESIS_DESCRIPTOR_LINE = (
     "    <b x{b3} s, genesis-id @ 256 u, 1 16 u, genesis-key-id @ 256 u,"
 )
+# ConfigParam 10 (critical parameters) as the template writes it once the AUTH
+# tag is defined, which a testnet genesis always does; this line is the one in
+# force. With a consensus policy, 49 joins it, so changing the policy needs a
+# critical vote. ConfigParam 9 (mandatory) is left as it is.
+TEMPLATE_CRITICAL_PARAMS_LINE = (
+    "  ( -999 -1000 -1001 0 1 3 4 5 8 9 10 12 14 15 16 17 19 32 34 36 48 84 ) "
+    "config.critical_params!"
+)
+TEMPLATE_CRITICAL_PARAMS_WITH_POLICY = TEMPLATE_CRITICAL_PARAMS_LINE.replace(
+    " 48 84 )", " 48 49 84 )"
+)
 
 # ConfigParam 15, in the order config.election_params! takes it.
 ELECTION_PARAM_NAMES = (
@@ -1867,8 +1878,9 @@ def patch_template(
 
     The ConfigParam 8 line is rewritten with `global_version` (the template's 16
     leaves it unchanged). With `pq_consensus_suites` the ConfigParam 49 policy
-    line is written right after it; without, the template writes none and the
-    node admits ML-DSA-44 only.
+    line is written right after it and 49 is added to the ConfigParam 10
+    (critical) list in force; without, the template writes none and the node
+    admits ML-DSA-44 only.
 
     `schedule` is what validator_schedule() returns, `auth_tag` what
     supplied_auth_network_tag() returns. Each replaced line must occur exactly
@@ -1939,6 +1951,10 @@ def patch_template(
             raise TestnetError(
                 "the template's genesis set loader does not write ML-DSA-44 descriptors only"
             )
+        critical = [line for line in lines if "config.critical_params!" in line]
+        if any(re.search(r"(\(|\s)49(\s|\))", line) for line in critical):
+            raise TestnetError("the template already lists ConfigParam 49 as critical")
+        lines[only(TEMPLATE_CRITICAL_PARAMS_LINE)] = TEMPLATE_CRITICAL_PARAMS_WITH_POLICY
         lines.insert(version_index + 1, f"<b x{{a2}} s, {suites} 8 u, b> 49 config!")
     if lines[0] != TEMPLATE_FIRST_LINE:
         raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
@@ -2574,8 +2590,9 @@ def zero_state_consensus_policy(
     """Refuse a zero state whose ConfigParam 49 is not the profile's policy, or whose
     genesis set (ConfigParam 34) holds an algorithm the policy does not admit.
 
-    With a policy, ConfigParam 49 must be exactly 0xA2 then the mask; without,
-    it must be absent (the node then admits ML-DSA-44 only). Returns what
+    With a policy, ConfigParam 49 must be exactly 0xA2 then the mask and be in
+    ConfigParam 10 (critical); without, it must be absent and not critical (the
+    node then admits ML-DSA-44 only). Returns what
     genesis.json records beside the AUTH policy: nothing for no policy."""
     expected = check_pq_consensus_suites(suites, check_genesis_global_version(global_version))
     params = zero_state_config(boc)[2]
@@ -2590,6 +2607,15 @@ def zero_state_consensus_policy(
         if actual != expected:
             raise TestnetError(f"ConfigParam 49 admits {actual:#x}, expected {expected:#x}")
         admitted = expected
+    if 10 not in params:
+        raise TestnetError("the zero state has no ConfigParam 10")
+    critical = 49 in hashmap_items(params[10], 32)
+    if critical != (expected is not None):
+        raise TestnetError(
+            "ConfigParam 49 is critical (ConfigParam 10) without a consensus policy"
+            if critical
+            else "the consensus policy ConfigParam 49 is not critical (ConfigParam 10)"
+        )
     algorithms = []
     for index, validator in enumerate(zero_state_genesis_set(boc)["validators"]):
         bit = CONSENSUS_SUITE_BITS.get(validator["algorithm"])
@@ -2604,6 +2630,7 @@ def zero_state_consensus_policy(
     return {
         "config_param_49_hash_hex": params[49].hash().hex(),
         "pq_consensus_suites": expected,
+        "config_param_49_critical": True,
         "pq_consensus_suite_names": [
             name for bit, name in sorted(CONSENSUS_SUITE_NAMES.items()) if bit & expected
         ],

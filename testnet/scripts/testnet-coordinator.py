@@ -185,8 +185,8 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       initial AUTH policy for this tag and 48 is in both ConfigParam 9
       (mandatory) and 10 (critical), as the node requires from version 16,
       and ConfigParam 49 is exactly the profile's genesis.pq_consensus_suites
-      policy (absent when the profile names none) and admits the algorithm of
-      every genesis validator.
+      policy and critical (absent and not critical when the profile names
+      none) and admits the algorithm of every genesis validator.
       It also refuses unless ConfigParam 5 names the blackhole -1:ff...ff,
       burns no fees (0/1) and is critical; the bootstrap wallet -1:111...1 holds
       exactly elections.bootstrap_wallet_tos and the state exactly
@@ -1420,7 +1420,10 @@ def cmd_genesis(args: argparse.Namespace) -> None:
                 *(
                     []
                     if consensus_suites is None
-                    else ["ConfigParam 49 consensus suite policy (inserted after ConfigParam 8)"]
+                    else [
+                        "ConfigParam 49 consensus suite policy (inserted after ConfigParam 8)",
+                        "ConfigParam 10 (49 added to the critical parameters)",
+                    ]
                 ),
                 *lib.GENESIS_SET_REPLACED,
             ],
