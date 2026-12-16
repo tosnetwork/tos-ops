@@ -108,6 +108,10 @@ def test_factory_passes_same_cadence_to_worker_and_collector(tmp_path, monkeypat
     obj.start_native_observer("public-wallet")
     assert received["collector"]["confirm_rpc"] == "confirm-rpc"
     assert received["collector"]["max_captures"] == 1540
+    # The expected ConfigParam 8 version is the repository profile's.
+    assert (
+        received["collector"]["global_version"] == lib.load_profile()["genesis"]["global_version"]
+    )
     assert received["worker"]["interval"] == 0.5
     assert received["worker"]["cutoff_policy"] == (cutoff or "fail")
     assert order == ["baseline", "attach", "start"]
@@ -129,3 +133,62 @@ def test_cutoff_option_requires_native_fixed_population():
         elections.check_load_args(
             SimpleNamespace(native_finality=True, duration=120, native_cutoff_policy="not-offered")
         )
+
+
+@pytest.mark.parametrize("version", [16, 17])
+def test_collector_takes_the_global_version_from_the_named_profile(tmp_path, monkeypatch, version):
+    import json
+
+    import load_finality_collector
+    import load_native_observer
+
+    received = {}
+
+    def collector(**fields):
+        received.update(fields)
+        return object()
+
+    class Observer:
+        def __init__(self, *_args, **_fields):
+            pass
+
+        def bootstrap(self):
+            pass
+
+        def start(self):
+            pass
+
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["genesis"]["global_version"] = version
+    if version < 17:
+        del profile["genesis"]["pq_consensus_suites"]
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile))
+    monkeypatch.setattr(load_finality_collector, "NativeCollector", collector)
+    monkeypatch.setattr(load_native_observer, "NativeObserver", Observer)
+    obj = object.__new__(elections.LoadDriver)
+    obj.args = SimpleNamespace(
+        profile=path,
+        duration=120,
+        native_poll_seconds=0.5,
+        native_verifier="helper",
+        native_verifier_sha256="11" * 32,
+        native_anchor="anchor",
+        native_anchor_sha256="22" * 32,
+        native_liteserver="lite",
+        native_wallet_code_hash="33" * 32,
+        rpc="rpc",
+        confirm_rpc="confirm-rpc",
+        native_cutoff_policy=None,
+        native_slo_population=None,
+    )
+    obj.global_id = 2
+    obj.qualification = SimpleNamespace(
+        guard=threading.RLock(),
+        run=tmp_path,
+        halt=lambda _: None,
+        event=lambda *a, **k: None,
+        attach_native=lambda _: None,
+    )
+    obj.start_native_observer("public-wallet")
+    assert received["global_version"] == version

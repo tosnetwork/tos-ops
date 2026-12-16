@@ -5583,6 +5583,10 @@ class LoadDriver:
             with self.qualification.guard:
                 self.qualification.event(kind, **fields)
 
+        # The ConfigParam 8 version the captured proofs must carry: the network
+        # profile's, the same source as the global id.
+        profile = lib.load_profile(getattr(self.args, "profile", lib.PROFILE_PATH))
+        global_version = lib.profile_genesis_consensus(profile)[0]
         collector = NativeCollector(
             verifier=self.args.native_verifier,
             verifier_sha256=self.args.native_verifier_sha256,
@@ -5595,7 +5599,7 @@ class LoadDriver:
             wallet=wallet,
             code_hash=self.args.native_wallet_code_hash,
             global_id=self.global_id,
-            global_version=16,
+            global_version=global_version,
             subwallet_id=HIGHLOAD_SUBWALLET,
             max_captures=max_captures,
             admit=self.native_admission(),
