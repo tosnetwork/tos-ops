@@ -23,6 +23,38 @@ coordinator never logs in to your host.
 
 ## Start here
 
+**New to this testnet?** You need no knowledge of earlier rounds. Each round
+(an *epoch*) is a new chain from a new genesis, and every participant, new or
+returning, generates new keys for it. Three things to know before you read on:
+
+- **Not admitted yet?** This guide starts once you hold a seat. To get one,
+  follow [How to apply](APPLY.md) while a round's intake is open; the
+  [invitation](ANNOUNCEMENT-20261205.md) gives the conditions and dates. The
+  dates and seat counts in this guide are those of the December 5, 2026 round,
+  whose intake is closed. A later round publishes its own invitation and seat
+  list.
+- **The coordinator** is the team member who runs genesis, funds the pools and
+  checks reports. You reach the coordinator by Discord direct message, using
+  the handle you gave in your application; the coordinator contacts you the
+  same way. Send application packages, bundles and anything about your host
+  only by direct message, never in a public channel. The coordinator also
+  announces what concerns every operator (windows, upgrades, the end of the
+  round) on Discord.
+- **Took part in an earlier round?** Nothing from it may be reused: not the
+  consensus key or seed, not the operator wallet or vault, not the node
+  database. A reset shares the earlier round's replay domain, and the
+  coordinator's intake refuses any validator id, consensus key id, ADNL id or
+  wallet an earlier round recorded. Before you prepare the host again, clear it
+  with the coordinator's approval as
+  [CEREMONY §9](CEREMONY.md#9-resetting-the-testnet) and
+  [Ended-epoch retirement/reset](#9-incidents-leaving-and-retirement)
+  describe. Do not delete the old state by hand. If this is your first round,
+  skip this step.
+
+During a round you send one short [report per term](#per-term-report), and at
+its end you [stop staking and wait for your last stake](#stop-staking-and-leave-at-the-end-of-a-round)
+before the host is retired.
+
 For the December 5, 2026 public testnet the seats are published in
 [`network/seats-20261205.json`](network/seats-20261205.json) (owner decision
 2026-12-02): find your entry by your operator label. It gives your node name
@@ -863,6 +895,41 @@ below a floor. It is not a full peer-count or transaction audit. Persistent peer
 timeouts need coordinator cross-node/UDP checks; this bundle has no dedicated
 peer-health command. Coordinator watching/alerts: [testnet README](README.md#watching-the-network).
 
+### Per-term report
+
+You file one report for each term your validator serves, as a pull request to
+the public repository
+[`tosnetwork/testnet-reports`](https://github.com/tosnetwork/testnet-reports).
+Its README gives the file name (`epoch<N>/<NODE_NAME>/<NODE_NAME>-R<n>-report.md`,
+where `n` is the term), how to submit from the browser without git, and what
+must never appear in a public report (IP addresses, host names, keys). Copy its
+`TEMPLATE.md`, keep every line, and write a value on the same line after each
+colon. An automatic check refuses a report with a missing or empty template
+line or without your pool address. The coordinator then compares the report
+with the chain and merges it.
+
+Where each line comes from:
+
+| Template line | What to write and where to get it |
+| --- | --- |
+| Epoch and node name | The epoch number and your node name, for example `epoch 9, ext-05`. |
+| Public pool address | Your pool address in the form `-1:<64 hex digits>`, from your seat entry or your bundle. |
+| Election ID and observed UTC interval | The election ID is the UTC start of the term as a Unix time. The elections journal prints it as `election_id=` when it builds the stake. Give the UTC interval you observed. |
+| Pre-election head, wallet balance, free disk, memory and restarts | The daily checks above, taken before the election window opens: `result.last.seqno`, the operator wallet balance, `df -h /var/lib/tos`, and `NRestarts` with `MemoryCurrent`. |
+| Stake acceptance | `PASS` with the elections journal line `stake found in elector` for that `election_id`, the logical time or hash of your pool's stake transaction, or the coordinator's confirmation. The stake for a term is sent in the election window the day before that term. |
+| Handover | `PASS` once your pool is in the set that took office at the start of the term. Cite the coordinator's handover confirmation or the key block it names. |
+| Previous stake recovery | The transaction in which an earlier stake returned to your pool, when one was due. In your first term write `NOT RUN: none due`. |
+| Read check | The result of the short read check in the [invitation's test plan](ANNOUNCEMENT-20261205.md#send-one-report-per-observed-cycle). |
+| Coordinated load window | Your host observations before and after a load window the coordinator announced. Otherwise `NOT RUN: no window this term`. |
+| Incident or unresolved item | One sentence on the same line; `none` if there was none. Details may follow in a list. |
+| Clock | The line `check-clock.py` printed and its UTC time. |
+
+Use `PASS`, `FAIL`, `PENDING` or `NOT RUN`, and give the reason for a pending
+or skipped check. Write `NOT RUN` with a reason for something you did not
+record; do not leave a line empty and do not guess. A report states what you
+observed for that term only: a stake sent on the day of a term belongs to the
+next term's report.
+
 The operator wallet pays only fees: 1.2 TOS with every stake order and 0.2 TOS
 with every recovery, plus its own gas. Onboarding gives it 10 TOS, about two
 elections past the first returned stake, and staking rewards never reach it (they
@@ -1070,11 +1137,63 @@ It changes only `local_ls_message_priority` through the node's console, which pe
 | Stake refused or not confirmed | Retain the query/transaction evidence; inspect the Elector result, the pool balance, the operator wallet's fee balance and the node's custody line (validator id = the pool). Do not resend or clear journals to force acceptance. |
 | Open operation | Coordinator runs read-only `reconcile`; human chooses verified `record`, original-message `resubmit`, or terminal-failure `retry`. See [recovery](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections). |
 
-**Leaving:** coordinate disabling new stakes, keep the node signing through all
-current and pending duties, wait for held funds to unfreeze and be recovered,
-then have the offline owner withdraw in a quiet window. Removing a host while
-its key remains in a set can halt the network. Permanent departure is not itself
-permission to run the ended-epoch reset script.
+### Stop staking and leave at the end of a round
+
+Leaving has two separate parts: stop sending **new** stakes, then keep
+everything running until the stakes already at the Elector have come back.
+Stopping a host while its key is still in a set can halt the network, and
+stopping the election task early leaves your last stake at the Elector.
+
+Do this when the coordinator announces the end of the round, or after you have
+told the coordinator that you are leaving, in the interval the coordinator
+gives: after the election for your last term has closed and before the next
+election opens.
+
+1. **Disable new stakes** for your node:
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections disable <NODE_NAME>'
+   ```
+
+2. **Restart the election task.** The command above only changes the
+   configuration file. With the file vault the running task cannot apply the
+   change by itself (its journal shows `failed to reopen vault`) and would stake
+   again in the next election. The restart is required and does not touch the
+   validator:
+
+   ```bash
+   sudo systemctl restart tos-testnet-elections
+   ```
+
+3. **Confirm it took effect**, about a minute later:
+
+   ```bash
+   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep 'skip elections'
+   ```
+
+   Expected: a line for your node with `excluded=true`. If you see
+   `failed to reopen vault` or no such line, tell the coordinator before the
+   next election opens.
+
+4. **Keep both services running.** Do not run `systemctl stop` on
+   `tos-testnet-elections` or `tos-testnet-validator`. The validator has duties
+   until the end of the last term it staked for. The election task, although
+   disabled for new stakes, is what recovers your stakes to the pool: a stake is
+   held for `stake_held_for` (6 h in the December profile) after its term ends
+   and is recovered after that, so the last one returns some hours after your
+   last term.
+
+5. **Wait for the coordinator's confirmation** that your pool is in no current
+   or pending set and that every held stake is back in the pool. The pool's
+   principal belongs to the coordinator's pool owner wallet, which withdraws it;
+   you send nothing.
+
+6. **Retire the host** only then, and only with the coordinator's approval, as
+   [Ended-epoch retirement/reset](#9-incidents-leaving-and-retirement) below
+   describes. Leaving a round is not itself permission to run the reset script.
+
+The `systemctl stop tos-testnet-elections` step in the host move below belongs
+to that procedure only, where the new host takes over the recovery.
 
 ### Move a validator to a new host
 
