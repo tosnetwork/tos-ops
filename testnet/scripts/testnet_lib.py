@@ -195,6 +195,7 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     global_id = profile.get("global_id", {}).get("value")
     check_global_id(global_id)
     profile_genesis_consensus(profile)
+    profile_tos_revision(profile)
     validator_schedule(profile)
     # The limits and the stake rule are checked on every load; the ceremony values
     # (the external count and what follows from it) once they are set.
@@ -1861,6 +1862,20 @@ def profile_genesis_consensus(profile: dict[str, Any]) -> tuple[int, int | None]
     genesis = profile.get("genesis", {})
     version = check_genesis_global_version(genesis.get("global_version"))
     return version, check_pq_consensus_suites(genesis.get("pq_consensus_suites"), version)
+
+
+def profile_tos_revision(profile: dict[str, Any]) -> str | None:
+    """genesis.tos_revision.value, the tos commit the genesis must run from, or None
+    when the profile names none. A named one must be 40 lowercase hex digits."""
+    entry = profile.get("genesis", {}).get("tos_revision")
+    if entry is None:
+        return None
+    value = entry.get("value") if isinstance(entry, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise TestnetError(
+            f"genesis.tos_revision.value must be a full 40-digit lowercase commit: {value!r}"
+        )
+    return value
 
 
 def patch_template(

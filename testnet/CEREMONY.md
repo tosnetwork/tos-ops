@@ -671,8 +671,10 @@ tos test namespace or the mainnet candidate's `0x42…`, and no earlier epoch
 named with `--previous-ceremony` recorded it. It defines the tag on the line
 after the template's first, as tos expects of a wrapper.
 
-`genesis` refuses a dirty tos checkout and a template whose mainnet lines
-changed. Besides the mainnet pins and the schedule it replaces the genesis set
+`genesis` refuses a dirty tos checkout, a checkout whose HEAD is not the
+profile's `genesis.tos_revision` when the profile names one (`genesis.json`
+records both as `tos_revision` and `tos_revision_profile`), and a template
+whose mainnet lines changed. Besides the mainnet pins and the schedule it replaces the genesis set
 size (the manifest loader's length check and loop), ConfigParam 16, ConfigParam
 17 and the bootstrap balance (`testnet_lib.patch_genesis_set`), and it reads
 ConfigParam 16 and 17 and the validator set back from the zero state: the

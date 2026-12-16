@@ -23,7 +23,7 @@
     "tos_revision": {
       "value": "5e1418b62a5663e28269bf7139fba97f408789d2",
       "status": "DRAFT",
-      "note": "The tos commit decided for the epoch-10 genesis and node builds. Recorded here for the ceremony; the genesis step records the checkout it ran from (genesis.json tos_revision) and does not compare it with this value. Confirm against the release before the ceremony."
+      "note": "The tos commit decided for the epoch-10 genesis and node builds. The genesis step refuses a tos checkout whose HEAD is another commit (and, as before, one with uncommitted changes) and records both the checkout (genesis.json tos_revision) and this pin (tos_revision_profile). Remove the field to lift the pin. Confirm against the release before the ceremony."
     },
     "initial_set_valid_for_seconds": 86400,
     "election_params": {

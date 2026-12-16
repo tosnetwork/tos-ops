@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def load_script(name: str, module: str):
 
 elections = load_script("testnet-elections.py", "testnet_elections_wallets")
 coordinator = load_script("testnet-coordinator.py", "testnet_coordinator_wallets")
+REAL_TOS_REVISION = coordinator.tos_revision
 REAL_BOOTSTRAP_CHECK = lib.zero_state_bootstrap
 REAL_LIMITS = lib.genesis_limits
 
@@ -216,6 +218,7 @@ def test_public_key_matches_an_independent_ed25519_derivation(tmp_path):
 
 
 PROFILE_TAG = profile_fixture()["genesis"]["auth_network_tag"]["value"]
+PROFILE_PIN = profile_fixture()["genesis"]["tos_revision"]["value"]
 # The ceremony's profile once registration closed: three external validators
 # beside the team's one, the four records manifest_records() writes.
 PLANNED_EXTERNAL = 3
@@ -259,7 +262,7 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
         return "ok\n"
 
     monkeypatch.setattr(coordinator, "create_state", create_state)
-    monkeypatch.setattr(coordinator, "tos_revision", lambda root: "0" * 40)
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: PROFILE_PIN)
     monkeypatch.setattr(lib, "patch_template", lambda text, *rest, **kw: text + "patched\n")
     monkeypatch.setattr(lib, "patch_genesis_set", lambda text, *rest: text + "genesis set\n")
     monkeypatch.setattr(
@@ -493,6 +496,67 @@ def test_load_refuses_an_empty_previous_ceremony(tmp_path):
 
 
 # ---------------------------------------------------------------- AUTH network tag
+
+
+def test_genesis_runs_from_the_pinned_tos_commit_and_records_both(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0a" * 32)
+    assert coordinator.main(args) == 0
+    summary = json.loads((ceremony / "genesis.json").read_text())
+    assert summary["tos_revision"] == summary["tos_revision_profile"] == PROFILE_PIN
+
+
+def test_genesis_refuses_another_tos_commit_before_create_state(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0b" * 32)
+    other = "1" * 40
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: other)
+    assert coordinator.main(args) == 1
+    err = capsys.readouterr().err
+    assert other in err and PROFILE_PIN in err and "genesis.tos_revision" in err
+    assert runs == []
+    assert not (ceremony / "genesis.json").exists()
+
+
+def test_genesis_without_a_pinned_commit_takes_any_clean_checkout(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0c" * 32)
+    path = planned_profile(tmp_path)
+    profile = json.loads(path.read_text())
+    del profile["genesis"]["tos_revision"]
+    path.write_text(json.dumps(profile))
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: "2" * 40)
+    assert coordinator.main(args) == 0
+    summary = json.loads((ceremony / "genesis.json").read_text())
+    assert summary["tos_revision"] == "2" * 40
+    assert "tos_revision_profile" not in summary
+
+
+def test_genesis_keeps_refusing_a_dirty_checkout(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0d" * 32)
+    real = coordinator.subprocess.run
+
+    def fake_git(argv, **kw):
+        if argv[:1] == ["git"] and "rev-parse" in argv:
+            return subprocess.CompletedProcess(argv, 0, PROFILE_PIN + "\n", "")
+        if argv[:1] == ["git"] and "status" in argv:
+            return subprocess.CompletedProcess(argv, 0, " M crypto/smartcont/x.fif\n", "")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(coordinator, "tos_revision", REAL_TOS_REVISION)
+    monkeypatch.setattr(coordinator.subprocess, "run", fake_git)
+    assert coordinator.main(args) == 1
+    assert "uncommitted changes" in capsys.readouterr().err
+    assert runs == []
+
+
+@pytest.mark.parametrize(
+    "value", ["5e1418b6", "G" * 40, "5E1418B62A5663E28269BF7139FBA97F408789D2", 7]
+)
+def test_a_malformed_pinned_commit_is_refused(tmp_path, value):
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["genesis"]["tos_revision"]["value"] = value
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile))
+    with pytest.raises(lib.TestnetError, match="40-digit lowercase commit"):
+        lib.load_profile(path)
 
 
 def test_genesis_records_the_auth_policy(tmp_path, monkeypatch):

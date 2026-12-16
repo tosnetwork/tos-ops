@@ -159,6 +159,10 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
 
   genesis --ceremony DIR --tos-root DIR --tos-build DIR --epoch UNIX_SECONDS
           [--previous-ceremony DIR ...]
+      Refuses a tos checkout with uncommitted changes and, when the profile
+      names genesis.tos_revision, a checkout whose HEAD is another commit;
+      genesis.json records the checkout (tos_revision) and the profile's pin
+      (tos_revision_profile).
       Copy the canonical template gen-zerostate.fif, replace only its mainnet
       global id and genesis epoch, the profile's validator schedule
       (ConfigParam 15 and the initial set's lifetime) and global version
@@ -1299,6 +1303,12 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         json.loads((ceremony / "genesis-set.json").read_text()), limits["validators"]
     )
     revision = tos_revision(args.tos_root)
+    pinned_revision = lib.profile_tos_revision(profile)
+    if pinned_revision is not None and revision != pinned_revision:
+        raise lib.TestnetError(
+            f"the tos checkout is at {revision}, but the profile's genesis.tos_revision is "
+            f"{pinned_revision}; run the ceremony from the pinned commit"
+        )
     template = args.tos_root / profile["genesis"]["template"]
     original = template.read_text()
     schedule = lib.validator_schedule(profile)
@@ -1429,6 +1439,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
             ],
         },
         "tos_revision": revision,
+        **({} if pinned_revision is None else {"tos_revision_profile": pinned_revision}),
         "create_state_sha256": lib.sha256_file(args.tos_build / "crypto/create-state"),
         "reproduced": "two independent create-state runs produced identical outputs",
     }
