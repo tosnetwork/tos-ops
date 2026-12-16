@@ -190,7 +190,7 @@ def test_the_repository_profile_is_the_epoch10_draft():
     assert profile["genesis"]["auth_network_tag"]["value"] == (
         "39b4481b190549fc6f9f83f37ca3a8590e35b6af8a877dc0880754ae7640bee3"
     )
-    assert profile["genesis"]["tos_revision"]["value"] == "5e1418b62a5663e28269bf7139fba97f408789d2"
+    assert profile["genesis"]["tos_revision"]["value"] == "95d6a1eb166b8e491344d635afb37bd74c0625f3"
 
 
 @pytest.mark.parametrize(

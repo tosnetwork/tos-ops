@@ -21,7 +21,7 @@
     "pq_consensus_suites": 1,
     "pq_consensus_suites_note": "DRAFT for epoch 10. ConfigParam 49, the validator consensus signature policy pq_consensus_policy_v1#a2 suites:uint8 (tos crypto/block/pq-consensus-config.tlb): bit 1 ML-DSA-44, 2 ML-DSA-87, 4 ML-DSA-65. 1 admits ML-DSA-44 only, the algorithm of every genesis validator. An explicit policy needs global version 17, and the Config contract later refuses to remove it or to lower ConfigParam 8 below 17 while it is installed; adding a suite is a governance change. The coordinator writes the line right after ConfigParam 8 and refuses a mask that is not a positive value of known bits, a policy below version 17 and a mask without ML-DSA-44; it reads ConfigParam 49 back (exactly 0xA2 then the mask, no extra bits or references), checks every genesis validator's algorithm against it and records the cell hash in genesis.json beside ConfigParam 48's. Remove this field to write no ConfigParam 49 (the node then admits ML-DSA-44 only).",
     "tos_revision": {
-      "value": "5e1418b62a5663e28269bf7139fba97f408789d2",
+      "value": "95d6a1eb166b8e491344d635afb37bd74c0625f3",
       "status": "DRAFT",
       "note": "The tos commit decided for the epoch-10 genesis and node builds. The genesis step refuses a tos checkout whose HEAD is another commit (and, as before, one with uncommitted changes) and records both the checkout (genesis.json tos_revision) and this pin (tos_revision_profile). Remove the field to lift the pin. Confirm against the release before the ceremony."
     },
