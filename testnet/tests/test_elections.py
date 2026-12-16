@@ -872,7 +872,14 @@ class BoardingHost:
         raise AssertionError(command)
 
     def tosctl(self, arguments, timeout=240):
+        if arguments == "config pool --help":
+            return "repair-moved" if getattr(self, "repair_moved", False) else "add rm ls"
         self.commands.append("tosctl " + arguments)
+        if arguments.startswith("config pool repair-moved "):
+            if self.repair_moved == "refuse":
+                raise lib.TestnetError("binding changed")
+            del self.config["pools"]["pool-node-1"]["owner"]
+            return ""
         words = arguments.split()
 
         def flag(name, default=None):

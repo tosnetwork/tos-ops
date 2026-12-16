@@ -1278,3 +1278,29 @@ def test_an_unreadable_elector_credit_is_refused(answer, message):
     reader = operator_tool.NodeReader("http://local", AnswerRpc(answer))
     with pytest.raises(lib.TestnetError, match=message):
         reader.elector_credit("-1:" + "ab" * 32)
+
+
+def test_moved_repair_preserves_enabled_binding(external):
+    host = left_by_the_earlier_version(external)
+    host.repair_moved = True
+    operator(external, moved=True)
+    commands = configuration_commands(host)
+    assert commands[0] == (
+        "tosctl config pool repair-moved --name pool-node-1 --node node-1 --wallet op-node-1"
+        f" --address {external['pool']} --owner {external['owner']}"
+    )
+    assert not any(" rm " in c or " add " in c for c in commands)
+    assert host.config["bindings"] == {"node-1": BINDING}
+    assert host.config["pools"] == {"pool-node-1": {"address": external["pool"]}}
+    done = len(host.commands)
+    operator(external, moved=True)
+    assert not configuration_commands(host, done)
+
+
+def test_moved_repair_refusal_never_falls_back_to_delete(external):
+    host = left_by_the_earlier_version(external)
+    host.repair_moved = "refuse"
+    with pytest.raises(lib.TestnetError, match="binding changed"):
+        operator(external, moved=True)
+    assert not any(" rm " in c for c in configuration_commands(host))
+    assert host.config["pools"]["pool-node-1"]["owner"] == external["owner"]

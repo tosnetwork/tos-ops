@@ -231,8 +231,15 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> None:
         if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):
             raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
         # Exactly what an onboard without the address-only rule wrote for this seat.
-        remove_owner_derived_pool(host, name, current, step)
-        entry = None
+        if remove_owner_derived_pool(host, name, current, step):
+            repaired = config()
+            entry = repaired.get("pools", {}).get(f"pool-{name}") or {}
+            if (entry.get("address"), entry.get("owner")) != registered or (
+                repaired.get("bindings", {}).get(name) != current["bindings"][name]
+            ):
+                raise lib.TestnetError("moved pool repair did not preserve the expected binding")
+        else:
+            entry = None
     if entry is None:
         step(f"config pool add pool-{name}" + (" (by address: a moved seat)" if moved else ""))
         by_owner = "" if moved else f" --owner {owner}"
@@ -256,18 +263,12 @@ def elections_enabled(host, name) -> bool:
     return (config.get("bindings", {}).get(name) or {}).get("enable") is True
 
 
-def remove_owner_derived_pool(host, name, current: dict, step) -> None:
-    """Undo a moved seat's registration by address and owner, which its election task
-    cannot open: the binding, then the pool entry (tosctl removes no pool a binding
-    names). Only with the binding idle and the election task not running, two
-    separate conditions: tosctl refuses to delete a binding whose staking lifecycle
-    is not idle, a status it keeps in its configuration from set membership,
-    participation and stake to recover, whether or not the task runs; and a
-    registration is never replaced under a running task. No wallet and no key is
-    touched. The caller registers the pool by address and binds it again; the new
-    binding is disabled until enable-elections.sh enables it and restarts the task,
-    which the caller decides from the configuration, so an interrupted repair is
-    finished by a rerun."""
+def remove_owner_derived_pool(host, name, current: dict, step) -> bool:
+    """Return True for an in-place repair and False if registration is needed.
+
+    Require the original idle binding and an inactive task. Older tools can
+    only remove and recreate the registration. Never downgrade a refused repair.
+    """
     binding = current.get("bindings", {}).get(name)
     if binding is not None:
         if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
@@ -289,6 +290,14 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> None:
             f"match' restarts every half minute; rerun, or stop it (systemctl stop "
             f"{ELECTIONS_UNIT}) and rerun (nothing was changed)"
         )
+    if binding is not None and "repair-moved" in host.tosctl("config pool --help").split():
+        entry = current["pools"][f"pool-{name}"]
+        step(f"pool-{name}: retaining the binding and removing the deployment owner hint")
+        host.tosctl(
+            f"config pool repair-moved --name pool-{name} --node {name} --wallet op-{name}"
+            f" --address {entry['address']} --owner {entry['owner']}"
+        )
+        return True
     step(f"pool-{name} was registered with its owner; registering it again by address")
     if binding is not None:
         try:
@@ -301,3 +310,4 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> None:
                 f"changed): {exc}"
             ) from exc
     host.tosctl(f"config pool rm --name pool-{name}")
+    return False

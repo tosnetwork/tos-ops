@@ -1166,9 +1166,12 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    An earlier version of the script registered a moved pool with its owner and
    then stopped at `enable-elections: the election task did not report a pool or
    an election within 60 s`. Run the same command again with the current
-   scripts: it removes that binding and pool entry (`config bind rm`, `config
-   pool rm`), registers the pool by address, binds it again and runs
-   `enable-elections.sh`, which restarts the task. It does so only for exactly
+   scripts. When tosctl lists `config pool repair-moved`, the script removes
+   only the local deployment owner hint after verifying the on-chain roles
+   and code. It preserves the pool address, binding and election setting.
+   A refusal stops the repair. Only older tools without this command use
+   `config bind rm` and `config pool rm` to recreate the registration by
+   address. Both paths require exactly
    the entry the earlier version wrote, with the binding idle and the election
    task not running, and it touches no wallet or key. The failing task restarts
    every half minute; if the script reports it running, run it again, or stop

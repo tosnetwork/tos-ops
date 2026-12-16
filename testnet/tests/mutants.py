@@ -2934,8 +2934,8 @@ M += [
     (
         "MV13 the repaired pool is not registered again",
         VHOST,
-        "        remove_owner_derived_pool(host, name, current, step)\n        entry = None\n",
-        "        remove_owner_derived_pool(host, name, current, step)\n",
+        "        else:\n            entry = None\n    if entry is None:",
+        "    if entry is None:",
     ),
     (
         "PL1 local mode reports untested ingress as passed",
