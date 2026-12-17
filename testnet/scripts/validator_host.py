@@ -229,7 +229,7 @@ def normalized_binding(binding):
 def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
     """The host's tosctl configuration: each step decided by what is there, never nested.
 
-    Return True only if this invocation created a binding.
+    Return True if a fresh binding is still needed after readiness checks.
 
     tosctl, given a pool's address and owner, recomputes the address from the owner
     and the host's operator wallet and refuses to open the pool when they differ.
@@ -293,14 +293,35 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
         by_owner = "" if moved else f" --owner {owner}"
         host.tosctl(f"config pool add --name pool-{name} --address {pool}{by_owner}")
     binding = config().get("bindings", {}).get(name)
-    created = binding is None
-    if created:
-        step(f"config bind add {name}")
-        host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
-        binding = config().get("bindings", {}).get(name) or {}
+    if binding is not None:
+        check_binding(binding, name)
+    return binding is None
+
+
+def check_binding(binding, name):
     if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
         raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
-    return created
+
+
+def finish_binding(host, name, pool, owner, step, pending, moved=False) -> bool:
+    """Create only the binding planned before custody and funding checks."""
+
+    def read():
+        current = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
+        entry = current.get("pools", {}).get(f"pool-{name}") or {}
+        if (entry.get("address"), entry.get("owner")) != (pool, None if moved else owner):
+            raise lib.TestnetError(f"pool-{name} changed during onboarding")
+        return current.get("bindings", {}).get(name)
+
+    binding = read()
+    if (binding is None) != pending:
+        raise lib.TestnetError(f"binding for {name} changed during onboarding")
+    if pending:
+        step(f"config bind add {name}")
+        host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
+        binding = read()
+    check_binding(binding or {}, name)
+    return pending
 
 
 def activation_option(host, name, args, created: bool) -> str:

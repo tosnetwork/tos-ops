@@ -1412,3 +1412,41 @@ def test_disable_during_custody_check_survives_onboarding(external, monkeypatch)
     with pytest.raises(lib.TestnetError, match="--reenable-elections"):
         operator(external)
     assert host.config["bindings"]["node-1"]["enable"] is False
+
+
+def test_fresh_local_binding_waits_for_custody(external, monkeypatch):
+    coordinator_until_hand_off(external)
+    host = external["host"]
+    check = operator_tool.vh.check_custody
+
+    def interrupted(*args):
+        check(*args)
+        assert "pool-node-1" in host.config["pools"]
+        assert "node-1" not in host.config["bindings"]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(operator_tool.vh, "check_custody", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        operator(external)
+    monkeypatch.setattr(operator_tool.vh, "check_custody", check)
+    operator(external)
+    assert host.config["bindings"]["node-1"]["enable"] is True
+
+
+@pytest.mark.parametrize("change", ["pool", "binding"])
+def test_registration_changed_during_custody_refuses_activation(external, monkeypatch, change):
+    coordinator_until_hand_off(external)
+    host = external["host"]
+    check = operator_tool.vh.check_custody
+
+    def edit(*args):
+        check(*args)
+        if change == "pool":
+            host.config["pools"]["pool-node-1"]["address"] = external["owner"]
+        else:
+            host.config["bindings"]["node-1"] = dict(BINDING)
+
+    monkeypatch.setattr(operator_tool.vh, "check_custody", edit)
+    with pytest.raises(lib.TestnetError, match="changed during onboarding"):
+        operator(external)
+    assert not any("enable-elections.sh" in c for c in host.commands)

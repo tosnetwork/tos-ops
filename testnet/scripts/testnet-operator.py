@@ -185,11 +185,12 @@ Subcommands, in ceremony order:
         3. activates op-NAME (`tosctl wallet activate`: the wallet deploys
            itself from the fee money the coordinator sent; nothing else is
            sent) unless it is active, refusing while it holds no fee money;
-        4. `tosctl config pool add` and `config bind add` for pool-NAME;
+        4. register pool-NAME and verify any existing binding;
         5. the node's latest `post-quantum consensus custody` line must name
            POOL as its validator id;
-        6. enable-elections.sh --name NAME, unless the election task is
-           already running with this binding enabled; refuses unless the
+        6. create a missing binding and run enable-elections.sh --name NAME
+           unless the election task is already running with this binding
+           enabled; refuses unless the
            unit is active at the end.
       Existing disabled bindings require --reenable-elections even after
       interrupted setup. Do not supply it after an intentional exit.
@@ -865,15 +866,16 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     # from the old host's wallet, so tosctl's own derivation check cannot pass. The
     # checks above (active, the pinned code, the owner, this host's wallet as the
     # validator role) stand in for it, before the pool or the binding changes.
-    created = vh.configure_pool(host, name, pool, owner, step, moved=moved)
+    pending = vh.configure_pool(host, name, pool, owner, step, moved=moved)
 
     step("custody: the node signs for the pool")
     vh.check_custody(host, pool)
 
     step("election task")
     unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+    created = vh.finish_binding(host, name, pool, owner, step, pending, moved=moved)
     # A running task may still lack a newly created or repaired binding.
-    if unit == "active" and vh.elections_enabled(host, name):
+    if not created and unit == "active" and vh.elections_enabled(host, name):
         step(f"{ELECTIONS_UNIT} is already running; not restarted")
     else:
         flag = " --standby" if standby else ""

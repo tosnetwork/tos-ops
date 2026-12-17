@@ -2192,3 +2192,24 @@ def test_disable_during_ssh_readiness_survives_onboarding(boarding, monkeypatch)
     with pytest.raises(lib.TestnetError, match="--reenable-elections"):
         onboard(boarding)
     assert host.config["bindings"]["node-1"]["enable"] is False
+
+
+def test_fresh_ssh_binding_waits_for_principal_and_readiness(boarding, monkeypatch):
+    host = boarding["host"]
+    seen = []
+
+    def watch(function):
+        def checked(*args, **kwargs):
+            assert "pool-node-1" in host.config["pools"]
+            assert "node-1" not in host.config["bindings"]
+            result = function(*args, **kwargs)
+            seen.append(function.__name__)
+            return result
+
+        return checked
+
+    for name in ("send_principal", "staking_readiness"):
+        monkeypatch.setattr(elections, name, watch(getattr(elections, name)))
+    onboard(boarding)
+    assert seen == ["send_principal", "staking_readiness"]
+    assert host.config["bindings"]["node-1"]["enable"] is True

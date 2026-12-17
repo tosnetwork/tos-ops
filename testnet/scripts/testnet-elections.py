@@ -107,11 +107,12 @@ ceremony has set elections.external_validators.
       stake money (the pool's principal, pool_owner_reserve_tos and
       pool_deploy_tos) and activate it; deploy the pool (the StateInit derived here
       from the pinned code, the owner and the operator wallet) with
-      pool_deploy_tos from the operator wallet; configure the pool and the
-      binding in tosctl on the host; have the owner send the principal
+      pool_deploy_tos from the operator wallet; register the pool and check
+      any existing binding on the host; have the owner send the principal
       (pool_tos: one stake and the pool's headroom); check that the pool holds
       a stake and that the node reports custody for the pool's id;
-      enable-elections.sh with the pool's stake. The second unit follows
+      create a missing binding and run enable-elections.sh with the pool's stake.
+      The second unit follows
       election 1 (second-unit, below).
 
       Every step that moves value is an operation (testnet_ops.py; ids
@@ -2586,7 +2587,7 @@ def onboard(
         expect=pool_deployed,
         extra={"owner": owner},
     )
-    created = configure_pool(host, name, pool, owner, step)
+    pending = configure_pool(host, name, pool, owner, step)
 
     if role == "standby":
         # No principal until promotion: the election task stays idle.
@@ -2602,6 +2603,7 @@ def onboard(
         f"election task, a fixed stake of {amounts['stake'] // NANO} TOS, "
         f"max factor {amounts['max_factor']}"
     )
+    created = vh.finish_binding(host, name, pool, owner, step, pending)
     enable_command += vh.activation_option(host, name, args, created)
     print(host.run(enable_command), end="")
     # Written only now: custody checked and the election task enabled. A standby

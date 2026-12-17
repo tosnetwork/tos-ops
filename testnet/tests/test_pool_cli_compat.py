@@ -63,7 +63,8 @@ def test_pool_registration_cli(tmp_path, mode):
     host = Host()
 
     def configure():
-        vh.configure_pool(host, "node-1", address, owner, lambda _: None, moved=moved)
+        pending = vh.configure_pool(host, "node-1", address, owner, lambda _: None, moved=moved)
+        vh.finish_binding(host, "node-1", address, owner, lambda _: None, pending, moved=moved)
 
     if mode == "direct":
         before = path.read_bytes()

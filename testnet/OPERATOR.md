@@ -1065,12 +1065,19 @@ result is already there, so a rerun changes nothing:
 3. it activates the operator wallet (`tosctl wallet activate`: the wallet
    deploys itself from the fee money; nothing else is sent), refusing while the
    wallet holds no fee money;
-4. `tosctl config pool add` and `config bind add` for `pool-<NODE_NAME>`;
+4. register `pool-<NODE_NAME>` and check any existing binding;
 5. the node's latest `post-quantum consensus custody` line must name the pool;
-6. `enable-elections.sh --name <NODE_NAME>` installs and starts the election
+6. recheck the pool and binding, create a missing binding with `config bind add`,
+   then run `enable-elections.sh --name <NODE_NAME>` to install and start the election
    task with a fixed stake of `elections.stake_tos` and tosctl's default max factor
    (`elections.external_max_factor`, 3.0), unless the unit is already running
    with this binding enabled. It checks both conditions at the end.
+
+**Do not run `config elections disable` while onboarding is running.** Let
+onboarding finish, then follow §9 to stop bidding. Before a new binding exists,
+a disable command will report that the binding was not found. Creation and
+activation are separate commands. A disable between them cannot be distinguished
+from the initial disabled state and could be overwritten by activation.
 
 If a binding already exists with elections disabled, onboarding stops.
 After an intentional exit, leave it stopped. If setup was interrupted after

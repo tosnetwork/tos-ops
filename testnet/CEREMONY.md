@@ -1281,14 +1281,15 @@ steps, in order:
    is one stake and the pool's headroom (`pool_tos`); the second unit follows
    election 1 (`second-unit`, above);
 3. it deploys the pool with 2 TOS from the operator wallet;
-4. it configures the pool and the binding in tosctl on the host
-   (`config pool add --address --owner`, `config bind add --pool`);
+4. it registers the pool on the host (`config pool add --address --owner`)
+   and checks any existing binding;
 5. the owner sends the stake principal to the pool;
-6. it checks readiness: the pool holds at least two of its stakes above
+6. it checks that the pool holds at least one stake above
    its storage reserve, and the node's latest `post-quantum consensus custody`
    line names the pool as its validator id (the Elector refuses a stake signed
    for another account);
-7. it runs `enable-elections.sh --stake-tos <the pool's stake> --max-factor <F>`
+7. it rechecks the pool and binding, creates a missing binding
+   (`config bind add --pool`), then runs `enable-elections.sh --stake-tos <the pool's stake> --max-factor <F>`
    (3.0, tosctl's default, for every pool; for the team pool after probing the
    host's tosctl for it before step 1), which installs
    `systemd/tos-testnet-elections.service` (`Restart=always`).
@@ -1353,8 +1354,10 @@ history on both validators. It refuses when:
 An operation settles only from the chain, matched by hashes: the wallet's
 transaction for the exact external message, the one message it emitted, and the
 destination's transaction for that message, on both validators. Configuration
-steps (pool, binding) resume from what the host's tosctl
-configuration already holds.
+steps resume from the host configuration. Do not disable elections during
+onboarding. Let it finish and follow OPERATOR.md §9. If interrupted after
+creating the binding, confirm that the seat should bid before repeating the
+command with `--reenable-elections`.
 
 **A rerun never resends value.** When an operation is open, because a run was
 interrupted or its message has not settled yet, the next run refuses and names
