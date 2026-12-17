@@ -378,6 +378,10 @@ def test_an_ssh_standby_interrupted_after_deploy_pool_is_not_ready(boarding):  #
         elections.standby_ready(args, b["ops"], "node-1", operator, clock=lambda: CLOSE)
     # The rerun finishes the onboarding and writes the record: now it is ready.
     b["host"].run = real_run
+    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        te.onboard(b)
+    assert not elections._jsonl(b["ceremony"], elections.ONBOARD_COMPLETE_FILE)
+    b["args"].reenable_elections = True
     te.onboard(b)
     assert elections._jsonl(b["ceremony"], elections.ONBOARD_COMPLETE_FILE)[0]["name"] == "node-1"
     elections.standby_ready(args, b["ops"], "node-1", operator, clock=lambda: CLOSE)

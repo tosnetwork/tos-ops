@@ -38,6 +38,7 @@ NAME=""
 STAKE=""
 FACTOR=""
 STANDBY=0
+KEEP_ENABLED=0
 die() { echo "enable-elections: $*" >&2; exit 1; }
 profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k] for k in sys.argv[2:]]; print(d)' "$PROFILE" "$@"; }
 as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
     --name) NAME=$2; shift 2 ;;
     --stake-tos) STAKE=$2; shift 2 ;;
     --max-factor) FACTOR=$2; shift 2 ;;
+    --keep-enabled) KEEP_ENABLED=1; shift ;;
     --standby) STANDBY=1; shift ;;
     *) die "unknown option $1" ;;
   esac
@@ -92,21 +94,28 @@ as_ctl tosctl config elections max-factor "$FACTOR" >/dev/null \
   || die "tosctl refuses max factor $FACTOR; install a tosctl that accepts it (a team pool staked with a smaller one would count fewer units)"
 python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if abs(float(c["elections"]["max_factor"]) - float(sys.argv[2])) < 1e-6 else 1)' \
   "$CONFIG_PATH" "$FACTOR" || die "tosctl's configuration does not read back max factor $FACTOR"
-as_ctl tosctl config elections enable "$NAME" >/dev/null
+# Existing bindings must not be re-enabled over a stop saved during setup.
+if [ "$KEEP_ENABLED" = 0 ]; then
+  as_ctl tosctl config elections enable "$NAME" >/dev/null
+fi
 # A validator host serves no explorer, and the always-on indexer costs about as
 # much CPU as the validator itself. The service reads the key when it starts.
 # Written as tos-ctl, so the replaced file keeps its owner; the mode is copied.
 as_ctl python3 -c '
-import json, os, sys
-path = sys.argv[1]
+import fcntl, json, os, sys
+path, name = sys.argv[1:]
+directory = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY | os.O_DIRECTORY)
+fcntl.flock(directory, fcntl.LOCK_EX)
 with open(path) as f:
     config = json.load(f)
+if config["bindings"][name].get("enable") is not True:
+    sys.exit("binding is disabled; verify before resuming elections")
 config["indexer_enabled"] = False
 with open(path + ".tmp", "w") as f:
     json.dump(config, f, indent=2)
 os.chmod(path + ".tmp", os.stat(path).st_mode)
 os.replace(path + ".tmp", path)
-' "$CONFIG_PATH"
+' "$CONFIG_PATH" "$NAME"
 
 install -m 0644 -o root -g root "$TESTNET/systemd/$UNIT" "/etc/systemd/system/$UNIT"
 systemctl daemon-reload

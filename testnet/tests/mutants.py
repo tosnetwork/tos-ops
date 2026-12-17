@@ -2828,7 +2828,7 @@ M += [
     (
         "OB5 a rerun restarts the election task",
         OPERATOR,
-        '    if unit == "active" and vh.elections_enabled(host, name):',
+        '    if not created and unit == "active" and vh.elections_enabled(host, name):',
         "    if False:",
     ),
     (
@@ -2848,8 +2848,8 @@ M += [
     (
         "MV1 onboard --moved registers the pool like a new seat's",
         OPERATOR,
-        "    vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
-        "    vh.configure_pool(host, name, pool, owner, step)\n",
+        "    pending = vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
+        "    pending = vh.configure_pool(host, name, pool, owner, step)\n",
     ),
     (
         "MV2 a moved seat's pool is added with its owner",
@@ -2884,8 +2884,8 @@ M += [
     (
         "MV7 the repair runs under a running election task",
         VHOST,
-        '    if unit == "active":\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
-        '    if False:\n        raise lib.TestnetError(\n            f"pool-{name} is registered',
+        '    if unit not in {"inactive", "failed"}:',
+        "    if False:",
     ),
     (
         "MV8 the repair removes a binding that is not idle",
@@ -2902,7 +2902,7 @@ M += [
     (
         "MV10 a running task with its binding disabled is taken for a working one",
         OPERATOR,
-        '    if unit == "active" and vh.elections_enabled(host, name):',
+        '    if not created and unit == "active" and vh.elections_enabled(host, name):',
         '    if unit == "active":',
     ),
     (
@@ -2934,8 +2934,8 @@ M += [
     (
         "MV13 the repaired pool is not registered again",
         VHOST,
-        "        remove_owner_derived_pool(host, name, current, step)\n        entry = None\n",
-        "        remove_owner_derived_pool(host, name, current, step)\n",
+        "        else:\n            entry = None\n    if entry is None:",
+        "    if entry is None:",
     ),
     (
         "PL1 local mode reports untested ingress as passed",

@@ -1065,12 +1065,26 @@ result is already there, so a rerun changes nothing:
 3. it activates the operator wallet (`tosctl wallet activate`: the wallet
    deploys itself from the fee money; nothing else is sent), refusing while the
    wallet holds no fee money;
-4. `tosctl config pool add` and `config bind add` for `pool-<NODE_NAME>`;
+4. register `pool-<NODE_NAME>` and check any existing binding;
 5. the node's latest `post-quantum consensus custody` line must name the pool;
-6. `enable-elections.sh --name <NODE_NAME>` installs and starts the election
+6. recheck the pool and binding, create a missing binding with `config bind add`,
+   then run `enable-elections.sh --name <NODE_NAME>` to install and start the election
    task with a fixed stake of `elections.stake_tos` and tosctl's default max factor
-   (`elections.external_max_factor`, 3.0), unless it is already running (a rerun never restarts it); it refuses
-   unless `tos-testnet-elections` is active at the end.
+   (`elections.external_max_factor`, 3.0), unless the unit is already running
+   with this binding enabled. It checks both conditions at the end.
+
+**Do not run `config elections disable` while onboarding is running.** Let
+onboarding finish, then follow §9 to stop bidding. Before a new binding exists,
+a disable command will report that the binding was not found. Creation and
+activation are separate commands. A disable between them cannot be distinguished
+from the initial disabled state and could be overwritten by activation.
+
+If a binding already exists with elections disabled, onboarding stops.
+After an intentional exit, leave it stopped. If setup was interrupted after
+binding creation, verify the node, wallet and pool and confirm with the
+coordinator that bidding should resume. Only then repeat the same onboarding
+command with `--reenable-elections`. This also applies to direct bindings and
+standby seats. Never add the flag to an unattended retry.
 
 A refusal names what is missing. A pool whose validator role is not your wallet
 means the pool was derived from another wallet: tell the coordinator; do not
@@ -1538,10 +1552,13 @@ election opens.
    since the restart:
 
    ```bash
+   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections show'
    sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep -E 'failed to reopen vault|no active elections|elections are finished|skip elections|participate in elections'
    ```
 
-   What to expect depends on whether an election is open at that moment:
+   Confirm your binding shows **no** for enabled. Check the entries since the
+   restart, ignoring earlier errors. Do not run onboarding with
+   `--reenable-elections` during exit. Then check the election phase.
 
    - **No election open** (the usual case, since the interval lies between two
      elections): `no active elections`, or `elections are finished` shortly
@@ -1561,7 +1578,10 @@ election opens.
    and the task asks for it only while an election is open. With the December
    schedule the last stake therefore returns when the next election opens,
    12 hours after the end of your last term, and the chain has to be running
-   then.
+   then. The log `send recover stake` only means a request was sent.
+   Check each incoming recovery transaction at the pool address in the explorer.
+   Record the transaction hash and amount. Cross-check the pool balance using
+   the step 3 shell command with `config pool ls` in place of `config elections show`.
 
 5. **Wait for the coordinator's confirmation** that your pool is in no current
    or pending set and that every held stake is back in the pool. The pool's
@@ -1665,17 +1685,29 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    refusal means the coordinator's `change-validator` has not settled or named
    another wallet.
 
+   If the node already has a direct wallet binding, use a tosctl build
+   listing `config bind attach-pool`. Disable future bids, finish all duties
+   and recoveries and verify the receipts before stopping the elections
+   service. Keep node control and RPC online. Onboarding checks the existing
+   wallet's chain obligations before saving the pool and binding together.
+   A refusal leaves the registration unchanged. An identical pool entry
+   from an interrupted attempt is reusable. Older tools can still onboard
+   fresh nodes but cannot perform this checked conversion.
+
    **Only if an earlier run of `onboard --moved` on this host stopped with the
    message below; otherwise skip this paragraph.** An earlier version of the script registered a moved pool with its owner and
    then stopped at `enable-elections: the election task did not report a pool or
    an election within 60 s`. Run the same command again with the current
-   scripts: it removes that binding and pool entry (`config bind rm`, `config
-   pool rm`), registers the pool by address, binds it again and runs
-   `enable-elections.sh`, which restarts the task. It does so only for exactly
+   scripts. When tosctl lists `config pool repair-moved`, the script removes
+   only the local deployment owner hint after verifying the on-chain roles
+   and code. It preserves the pool address, binding and election setting.
+   A refusal stops the repair. Only older tools without this command use
+   `config bind rm` and `config pool rm` to recreate the registration by
+   address. Both paths require exactly
    the entry the earlier version wrote, with the binding idle and the election
-   task not running, and it touches no wallet or key. The failing task restarts
-   every half minute; if the script reports it running, run it again, or stop
-   the task first (`sudo systemctl stop tos-testnet-elections`). The two
+   task confirmed stopped (`inactive` or `failed`). Neither path changes a
+   wallet or key. A task in automatic restart is still activating. Stop it
+   first (`sudo systemctl stop tos-testnet-elections`) and rerun. The two
    conditions are separate. tosctl refuses to delete a binding whose
    staking-lifecycle status is not idle; it keeps that status in its
    configuration from set membership, participation and stake to recover, so a
@@ -1683,10 +1715,10 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    non-idle. The script then reports the refusal and changes nothing.
 
    A new binding is disabled until `enable-elections.sh` enables it. The script
-   therefore counts onboarding as done only when the task runs **and** tosctl's
-   configuration has elections enabled for the node; otherwise it runs
-   `enable-elections.sh`. If a run is interrupted, run the same command again:
-   it finishes from what the configuration holds.
+   enables a fresh binding in the same run. If a previous run left a disabled
+   binding, confirm the handover and repeat `onboard --moved` with
+   `--reenable-elections` only when ready to bid. A stopped seat must stay
+   disabled until that decision.
 6. **Retire the old host** only after the coordinator confirms the recovery and
    the new host's stake. Until then keep it stopped, with its database and keys
    in place. Fee money left in the old operator wallet is yours to move to the new

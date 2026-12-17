@@ -209,8 +209,27 @@ def check_custody(host, pool: str) -> None:
 ELECTIONS_UNIT = "tos-testnet-elections.service"
 
 
-def configure_pool(host, name, pool, owner, step, moved=False) -> None:
+def require_stopped_elections(host) -> None:
+    unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+    if unit not in {"inactive", "failed"}:
+        state = "running" if unit == "active" else f"not confirmed stopped ({unit or 'unknown'})"
+        raise lib.TestnetError(
+            f"{ELECTIONS_UNIT} is {state}. Stop the task (systemctl stop {ELECTIONS_UNIT}) "
+            "before changing pool registration, then rerun (nothing was changed)"
+        )
+
+
+def normalized_binding(binding):
+    """Match the defaults applied when tosctl reads an older NodeBinding."""
+    if binding is None:
+        return None
+    return {"enable": False, "status": "idle", **binding}
+
+
+def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
     """The host's tosctl configuration: each step decided by what is there, never nested.
+
+    Return True if a fresh binding is still needed after readiness checks.
 
     tosctl, given a pool's address and owner, recomputes the address from the owner
     and the host's operator wallet and refuses to open the pool when they differ.
@@ -227,23 +246,103 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> None:
     registered = (pool, None) if moved else (pool, owner)
     current = config()
     entry = current.get("pools", {}).get(f"pool-{name}")
+    original = normalized_binding(current.get("bindings", {}).get(name))
+    if original is not None and original.get("pool") is None:
+        if (
+            original.get("wallet") != f"op-{name}"
+            or original["enable"] is not False
+            or original["status"] != "idle"
+        ):
+            raise lib.TestnetError(f"{name} needs a disabled, idle direct binding to op-{name}")
+        require_stopped_elections(host)
+        if "attach-pool" not in host.tosctl("config bind --help").split():
+            raise lib.TestnetError(
+                "upgrade tosctl to verify the direct binding with config bind attach-pool"
+            )
+        step(f"verify direct stake and attach pool-{name}")
+        by_owner = "" if moved else f" --owner {owner}"
+        host.tosctl(
+            f"config bind attach-pool --node {name} --wallet op-{name} --pool pool-{name}"
+            f" --address {pool}{by_owner}"
+        )
+        saved = config()
+        entry = saved.get("pools", {}).get(f"pool-{name}") or {}
+        expected = {**original, "pool": f"pool-{name}"}
+        if (entry.get("address"), entry.get("owner")) != registered or (
+            normalized_binding(saved.get("bindings", {}).get(name)) != expected
+        ):
+            raise lib.TestnetError(
+                "direct binding conversion did not save the expected pool and binding"
+            )
+        return False
     if entry is not None and (entry.get("address"), entry.get("owner")) != registered:
         if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):
             raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
         # Exactly what an onboard without the address-only rule wrote for this seat.
-        remove_owner_derived_pool(host, name, current, step)
-        entry = None
+        if remove_owner_derived_pool(host, name, current, step):
+            repaired = config()
+            entry = repaired.get("pools", {}).get(f"pool-{name}") or {}
+            if (entry.get("address"), entry.get("owner")) != registered or (
+                normalized_binding(repaired.get("bindings", {}).get(name)) != original
+            ):
+                raise lib.TestnetError("moved pool repair did not preserve the expected binding")
+        else:
+            entry = None
     if entry is None:
         step(f"config pool add pool-{name}" + (" (by address: a moved seat)" if moved else ""))
         by_owner = "" if moved else f" --owner {owner}"
         host.tosctl(f"config pool add --name pool-{name} --address {pool}{by_owner}")
     binding = config().get("bindings", {}).get(name)
-    if binding is None or not binding.get("pool"):
-        step(f"config bind add {name}")
-        host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
-        binding = config().get("bindings", {}).get(name) or {}
+    if binding is not None:
+        check_binding(binding, name)
+    return binding is None
+
+
+def check_binding(binding, name):
     if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
         raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+
+
+def finish_binding(host, name, pool, owner, step, pending, moved=False) -> bool:
+    """Create only the binding planned before custody and funding checks."""
+
+    def read():
+        current = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
+        entry = current.get("pools", {}).get(f"pool-{name}") or {}
+        if (entry.get("address"), entry.get("owner")) != (pool, None if moved else owner):
+            raise lib.TestnetError(f"pool-{name} changed during onboarding")
+        return current.get("bindings", {}).get(name)
+
+    binding = read()
+    if (binding is None) != pending:
+        raise lib.TestnetError(f"binding for {name} changed during onboarding")
+    if pending:
+        step(f"config bind add {name}")
+        host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
+        binding = read()
+    check_binding(binding or {}, name)
+    return pending
+
+
+def activation_option(host, name, args, created: bool) -> str:
+    """Recheck after long-running operations and never rewrite an existing enable."""
+    if created or getattr(args, "reenable_elections", False):
+        return ""
+    check_onboard_permission(host, name, args)
+    return " --keep-enabled"
+
+
+def check_onboard_permission(host, name, args) -> None:
+    """An interrupted setup and a deliberate exit can have identical state."""
+    config = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
+    binding = config.get("bindings", {}).get(name)
+    if binding is not None and binding.get("enable") is not True:
+        if not getattr(args, "reenable_elections", False):
+            raise lib.TestnetError(
+                f"{name} already has a disabled binding. Leave it disabled after an exit. "
+                "Only to resume bidding or finish an interrupted setup, verify the binding "
+                "and rerun onboard with --reenable-elections"
+            )
 
 
 def elections_enabled(host, name) -> bool:
@@ -256,18 +355,12 @@ def elections_enabled(host, name) -> bool:
     return (config.get("bindings", {}).get(name) or {}).get("enable") is True
 
 
-def remove_owner_derived_pool(host, name, current: dict, step) -> None:
-    """Undo a moved seat's registration by address and owner, which its election task
-    cannot open: the binding, then the pool entry (tosctl removes no pool a binding
-    names). Only with the binding idle and the election task not running, two
-    separate conditions: tosctl refuses to delete a binding whose staking lifecycle
-    is not idle, a status it keeps in its configuration from set membership,
-    participation and stake to recover, whether or not the task runs; and a
-    registration is never replaced under a running task. No wallet and no key is
-    touched. The caller registers the pool by address and binds it again; the new
-    binding is disabled until enable-elections.sh enables it and restarts the task,
-    which the caller decides from the configuration, so an interrupted repair is
-    finished by a rerun."""
+def remove_owner_derived_pool(host, name, current: dict, step) -> bool:
+    """Return True for an in-place repair and False if registration is needed.
+
+    Require the original idle binding and an inactive task. Older tools can
+    only remove and recreate the registration. Never downgrade a refused repair.
+    """
     binding = current.get("bindings", {}).get(name)
     if binding is not None:
         if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
@@ -280,15 +373,15 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> None:
                 "election, or with a stake to recover); tell the coordinator (nothing was "
                 "changed)"
             )
-    unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
-    if unit == "active":
-        raise lib.TestnetError(
-            f"pool-{name} is registered with its owner, which a moved seat's election task "
-            f"cannot open, and {ELECTIONS_UNIT} is running: the registration is not replaced "
-            "under a running task. A task that fails on 'calculated pool address does not "
-            f"match' restarts every half minute; rerun, or stop it (systemctl stop "
-            f"{ELECTIONS_UNIT}) and rerun (nothing was changed)"
+    require_stopped_elections(host)
+    if binding is not None and "repair-moved" in host.tosctl("config pool --help").split():
+        entry = current["pools"][f"pool-{name}"]
+        step(f"pool-{name}: retaining the binding and removing the deployment owner hint")
+        host.tosctl(
+            f"config pool repair-moved --name pool-{name} --node {name} --wallet op-{name}"
+            f" --address {entry['address']} --owner {entry['owner']}"
         )
+        return True
     step(f"pool-{name} was registered with its owner; registering it again by address")
     if binding is not None:
         try:
@@ -301,3 +394,4 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> None:
                 f"changed): {exc}"
             ) from exc
     host.tosctl(f"config pool rm --name pool-{name}")
+    return False
