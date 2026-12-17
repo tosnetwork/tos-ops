@@ -1533,23 +1533,35 @@ election opens.
    sudo systemctl restart tos-testnet-elections
    ```
 
-3. **Confirm it took effect**, about a minute later:
+3. **Confirm it took effect**, about a minute later. Step 1 printed
+   `Elections disabled for: <NODE_NAME>`. Now read what the task has logged
+   since the restart:
 
    ```bash
-   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep 'skip elections'
+   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep -E 'failed to reopen vault|no active elections|elections are finished|skip elections|participate in elections'
    ```
 
-   Expected: a line for your node with `excluded=true`. If you see
-   `failed to reopen vault` or no such line, tell the coordinator before the
-   next election opens.
+   What to expect depends on whether an election is open at that moment:
+
+   - **No election open** (the usual case, since the interval lies between two
+     elections): `no active elections`, or `elections are finished` shortly
+     after an election has closed. The task prints nothing about your node, so
+     there is no `excluded=true` line yet. This is a successful stop.
+   - **An election is open**: `node [<NODE_NAME>] skip elections: excluded=true, ...`.
+
+   Tell the coordinator before the next election opens if you see
+   `failed to reopen vault` after the restart, `participate in elections` for
+   your node, or none of these lines at all.
 
 4. **Keep both services running.** Do not run `systemctl stop` on
    `tos-testnet-elections` or `tos-testnet-validator`. The validator has duties
    until the end of the last term it staked for. The election task, although
-   disabled for new stakes, is what recovers your stakes to the pool: a stake is
-   held for `stake_held_for` (6 h in the December profile) after its term ends
-   and is recovered after that, so the last one returns some hours after your
-   last term.
+   disabled for new stakes, is what recovers your stakes to the pool. A stake is
+   held for `stake_held_for` (6 h in the December profile) after its term ends,
+   and the task asks for it only while an election is open. With the December
+   schedule the last stake therefore returns when the next election opens,
+   12 hours after the end of your last term, and the chain has to be running
+   then.
 
 5. **Wait for the coordinator's confirmation** that your pool is in no current
    or pending set and that every held stake is back in the pool. The pool's
