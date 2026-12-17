@@ -226,8 +226,10 @@ def normalized_binding(binding):
     return {"enable": False, "status": "idle", **binding}
 
 
-def configure_pool(host, name, pool, owner, step, moved=False) -> None:
+def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
     """The host's tosctl configuration: each step decided by what is there, never nested.
+
+    Return True only if this invocation created a binding.
 
     tosctl, given a pool's address and owner, recomputes the address from the owner
     and the host's operator wallet and refuses to open the pool when they differ.
@@ -272,7 +274,7 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> None:
             raise lib.TestnetError(
                 "direct binding conversion did not save the expected pool and binding"
             )
-        return
+        return False
     if entry is not None and (entry.get("address"), entry.get("owner")) != registered:
         if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):
             raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
@@ -291,12 +293,35 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> None:
         by_owner = "" if moved else f" --owner {owner}"
         host.tosctl(f"config pool add --name pool-{name} --address {pool}{by_owner}")
     binding = config().get("bindings", {}).get(name)
-    if binding is None:
+    created = binding is None
+    if created:
         step(f"config bind add {name}")
         host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
         binding = config().get("bindings", {}).get(name) or {}
     if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
         raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+    return created
+
+
+def activation_option(host, name, args, created: bool) -> str:
+    """Recheck after long-running operations and never rewrite an existing enable."""
+    if created or getattr(args, "reenable_elections", False):
+        return ""
+    check_onboard_permission(host, name, args)
+    return " --keep-enabled"
+
+
+def check_onboard_permission(host, name, args) -> None:
+    """An interrupted setup and a deliberate exit can have identical state."""
+    config = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
+    binding = config.get("bindings", {}).get(name)
+    if binding is not None and binding.get("enable") is not True:
+        if not getattr(args, "reenable_elections", False):
+            raise lib.TestnetError(
+                f"{name} already has a disabled binding. Leave it disabled after an exit. "
+                "Only to resume bidding or finish an interrupted setup, verify the binding "
+                "and rerun onboard with --reenable-elections"
+            )
 
 
 def elections_enabled(host, name) -> bool:

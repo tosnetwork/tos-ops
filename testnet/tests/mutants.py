@@ -2848,8 +2848,8 @@ M += [
     (
         "MV1 onboard --moved registers the pool like a new seat's",
         OPERATOR,
-        "    vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
-        "    vh.configure_pool(host, name, pool, owner, step)\n",
+        "    created = vh.configure_pool(host, name, pool, owner, step, moved=moved)\n",
+        "    created = vh.configure_pool(host, name, pool, owner, step)\n",
     ),
     (
         "MV2 a moved seat's pool is added with its owner",

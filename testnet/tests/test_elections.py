@@ -1114,6 +1114,22 @@ def test_onboard_moves_every_value_once_through_operations(boarding):
     assert "enable-elections.sh" in b["host"].commands[-1]
 
 
+def test_ssh_onboard_preserves_disabled_binding(boarding):
+    onboard(boarding)
+    host = boarding["host"]
+    host.config["bindings"]["node-1"]["enable"] = False
+    done = len(host.commands)
+    sent = list(boarding["chain"].sent)
+    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        onboard(boarding)
+    assert not any("enable-elections.sh" in c for c in host.commands[done:])
+    assert host.config["bindings"]["node-1"]["enable"] is False
+    boarding["args"].reenable_elections = True
+    onboard(boarding)
+    assert host.config["bindings"]["node-1"]["enable"] is True
+    assert sent == boarding["chain"].sent
+
+
 def test_onboard_rerun_sends_nothing(boarding):
     b = boarding
     onboard(b)
@@ -1129,6 +1145,7 @@ def test_the_node_must_sign_for_the_pool_before_elections_are_enabled(boarding):
         onboard(b)
     assert "principal-node-1" in settled_ids(b)
     assert not any("enable-elections" in c for c in b["host"].commands)
+    b["args"].reenable_elections = True
     b["host"].bound = None
     with pytest.raises(lib.TestnetError, match="no post-quantum consensus custody line"):
         onboard(b)
@@ -1225,6 +1242,7 @@ def test_an_interrupted_onboarding_never_sends_value_twice(boarding, monkeypatch
     with pytest.raises(KeyboardInterrupt):
         onboard(b)
     monkeypatch.setattr(elections.ops, "crash_point", lambda i, p: None)
+    b["args"].reenable_elections = True
     b["chain"].settle_all()
     sent = list(b["chain"].sent)
     with pytest.raises(lib.TestnetError, match="open"):
@@ -1856,6 +1874,7 @@ def test_the_pool_is_checked_again_right_before_the_principal(boarding, monkeypa
     with pytest.raises(KeyboardInterrupt):
         onboard(b)
     monkeypatch.setattr(elections.ops, "crash_point", lambda i, p: None)
+    b["args"].reenable_elections = True
     pool = elections.read_pools(b["ceremony"])["node-1"]["pool"]
     data = lib.Slice(b["chain"].account(pool)["data"])
     owner_bits = "".join(str(data.bits(1)) for _ in range(267))
@@ -2158,3 +2177,18 @@ def test_manual_checkpoint_routes_without_signing(boarding, capsys, monkeypatch,
     assert json.loads(capsys.readouterr().out)["dry_run"] is dry_run
     assert boarding["chain"].sent == []
     assert boarding["ops"].journal.all() == []
+
+
+def test_disable_during_ssh_readiness_survives_onboarding(boarding, monkeypatch):
+    onboard(boarding)
+    host = boarding["host"]
+    check = elections.staking_readiness
+
+    def disable(*args):
+        check(*args)
+        host.config["bindings"]["node-1"]["enable"] = False
+
+    monkeypatch.setattr(elections, "staking_readiness", disable)
+    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        onboard(boarding)
+    assert host.config["bindings"]["node-1"]["enable"] is False

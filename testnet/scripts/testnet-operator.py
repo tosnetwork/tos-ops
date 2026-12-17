@@ -189,8 +189,10 @@ Subcommands, in ceremony order:
         5. the node's latest `post-quantum consensus custody` line must name
            POOL as its validator id;
         6. enable-elections.sh --name NAME, unless the election task is
-           already running (a rerun does not restart it); refuses unless the
+           already running with this binding enabled; refuses unless the
            unit is active at the end.
+      Existing disabled bindings require --reenable-elections even after
+      interrupted setup. Do not supply it after an intentional exit.
       Prints a JSON summary of public facts (written to --out too) to send to
       the coordinator, who checks the result on chain.
       --standby (a standby seat): step 2 checks that the pool holds no principal
@@ -836,6 +838,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
             "(a standby pool holds none until promotion and onboards with --standby)"
         )
 
+    vh.check_onboard_permission(host, name, args)
     wallet_state, wallet_balance = reader.account(wallet)
     if wallet_state != "active":
         if wallet_balance < ops.ACTIVATION_FEE_NANOTOS:
@@ -862,22 +865,19 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     # from the old host's wallet, so tosctl's own derivation check cannot pass. The
     # checks above (active, the pinned code, the owner, this host's wallet as the
     # validator role) stand in for it, before the pool or the binding changes.
-    vh.configure_pool(host, name, pool, owner, step, moved=moved)
+    created = vh.configure_pool(host, name, pool, owner, step, moved=moved)
 
     step("custody: the node signs for the pool")
     vh.check_custody(host, pool)
 
     step("election task")
     unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
-    # Done only when the unit runs and tosctl's configuration has the binding
-    # enabled. A new binding is disabled until enable-elections.sh enables it, and
-    # the unit can run without it (a task systemd restarted while a repair had the
-    # binding away, or an onboard interrupted after `config bind add`): read from
-    # the configuration, so a rerun finishes what an earlier run left.
+    # A running task may still lack a newly created or repaired binding.
     if unit == "active" and vh.elections_enabled(host, name):
         step(f"{ELECTIONS_UNIT} is already running; not restarted")
     else:
         flag = " --standby" if standby else ""
+        flag += vh.activation_option(host, name, args, created)
         print(
             host.run(f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}{flag}"), end=""
         )
@@ -1309,6 +1309,11 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_master_wallet)
 
     p = sub.add_parser("onboard")
+    p.add_argument(
+        "--reenable-elections",
+        action="store_true",
+        help="explicitly resume bidding for an existing disabled binding, including interrupted setup",
+    )
     p.add_argument("--name", required=True, help="the node name (op-NAME, pool-NAME)")
     p.add_argument("--pool", required=True, help="the pool (validator id) as -1:<64 hex>")
     p.add_argument(

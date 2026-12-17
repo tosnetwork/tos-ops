@@ -401,7 +401,7 @@ def test_elections_are_enabled_only_once_the_node_signs_for_the_pool(external):
         operator(b)
     assert not any("enable-elections" in c for c in b["host"].commands)
     b["host"].bound = b["pool"].split(":")[1]
-    operator(b)
+    operator(b, reenable_elections=True)
     assert sum("enable-elections.sh" in c for c in b["host"].commands) == 1
 
 
@@ -1046,7 +1046,10 @@ def test_a_repair_interrupted_under_a_restarted_task_ends_with_elections_enabled
     monkeypatch.setattr(host, "tosctl", real)
     assert host.elections_on
     assert host.config["bindings"].get("node-1", {}).get("enable") is not True
-    result = operator(b, moved=True)
+    if stop_after == "config bind add":
+        with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+            operator(b, moved=True)
+    result = operator(b, moved=True, reenable_elections=stop_after == "config bind add")
     assert result["elections_unit"] == "active"
     assert host.config["bindings"] == {"node-1": BINDING}
     assert sum("enable-elections.sh" in c for c in host.commands) == 1
@@ -1055,15 +1058,21 @@ def test_a_repair_interrupted_under_a_restarted_task_ends_with_elections_enabled
     assert configuration_commands(host, done) == []
 
 
-def test_a_running_task_with_its_binding_disabled_is_enabled(external):
+@pytest.mark.parametrize("active", [True, False])
+def test_existing_disable_requires_explicit_reenable(external, active):
     """Any onboard, not only a repair: a unit that runs proves nothing about the node."""
     b = external
     coordinator_until_hand_off(b)
     host = b["host"]
     operator(b)
     host.config["bindings"]["node-1"]["enable"] = False
+    host.elections_on = active
     done = len(host.commands)
-    operator(b)
+    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        operator(b)
+    assert configuration_commands(host, done) == []
+    assert host.config["bindings"]["node-1"]["enable"] is False
+    operator(b, reenable_elections=True)
     assert configuration_commands(host, done) == [
         "/opt/tos-testnet/scripts/enable-elections.sh --name node-1"
     ]
@@ -1340,7 +1349,7 @@ def test_moved_repair_accepts_explicit_defaults(external, monkeypatch, key):
         return out
 
     monkeypatch.setattr(host, "tosctl", serialize)
-    assert operator(external, moved=True)["elections_unit"] == "active"
+    assert operator(external, moved=True, reenable_elections=True)["elections_unit"] == "active"
 
 
 @pytest.mark.parametrize("change", [{"enable": True}, {"status": "draining"}, {"wallet": "other"}])
@@ -1349,7 +1358,7 @@ def test_direct_binding_refused_before_pool_write(external, change):
     host = external["host"]
     wallet_activated(host)
     host.config["bindings"]["node-1"] = {"wallet": "op-node-1", **change}
-    refused_unchanged(external, "direct binding")
+    refused_unchanged(external, "direct binding", reenable_elections=True)
 
 
 @pytest.mark.parametrize("refuse", [True, False])
@@ -1379,11 +1388,27 @@ def test_direct_binding_checked_before_pool_write(external, monkeypatch, refuse)
 
     monkeypatch.setattr(host, "tosctl", checked)
     if refuse:
-        refused_unchanged(external, "outstanding stake")
+        refused_unchanged(external, "outstanding stake", reenable_elections=True)
     else:
-        assert operator(external)["elections_unit"] == "active"
+        assert operator(external, reenable_elections=True)["elections_unit"] == "active"
         operator(external)
     assert calls == [
         "config bind attach-pool --node node-1 --wallet op-node-1 --pool pool-node-1"
         f" --address {external['pool']} --owner {external['owner']}"
     ]
+
+
+def test_disable_during_custody_check_survives_onboarding(external, monkeypatch):
+    coordinator_until_hand_off(external)
+    operator(external)
+    host = external["host"]
+    check = operator_tool.vh.check_custody
+
+    def disable(*args):
+        check(*args)
+        host.config["bindings"]["node-1"]["enable"] = False
+
+    monkeypatch.setattr(operator_tool.vh, "check_custody", disable)
+    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        operator(external)
+    assert host.config["bindings"]["node-1"]["enable"] is False
