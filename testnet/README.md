@@ -193,7 +193,10 @@ scripts refuse or flag it rather than choose silently.
 | D11 faucet funding | nothing in genesis; the faucet wallet is ordinary | decided 2026-10-12: validator-donated rewards, canonical genesis. The first rewards unfreeze about T + 63.7 h, so the faucet opens on day 3 at the earliest |
 | D13 release evidence | capacity and timing reports | decided 2026-10-12: not release evidence; labelled `NON-RELEASE` |
 
-Newly generated genesis must carry basechain CP21 `gas_credit=20000` and
+Newly generated genesis must carry the profile's basechain CP21 `gas_credit`
+(`genesis.basechain_gas_credit`: 32,000 for epoch 10, because the version-17
+quantum wallets verify their signature before accepting; the template's 20,000
+when the profile names none) and
 masterchain CP20 `gas_credit=10000`; the coordinator checks the generated BOC
 before publication. This does not update any running network. The template
 still refuses an explicitly selected `quantum-admission-candidate`: that flag

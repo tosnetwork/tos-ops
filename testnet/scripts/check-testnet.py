@@ -40,7 +40,12 @@ itself proves nothing. The check refuses unless:
     genesis wrote none, present, well formed and critical (ConfigParam 10) when
     it did. A suite mask other than the genesis one is reported
     (unchanged_since_genesis false), not refused: governance may admit or,
-    with the Elector's acknowledgement, retire a suite.
+    with the Elector's acknowledgement, retire a suite;
+  * when genesis.json records gas_credits, the live gas_credit of ConfigParam
+    20 (masterchain) and 21 (basechain) is not below the recorded one: wallets
+    that verify a signature before accepting need the genesis credit. A higher
+    live credit is reported (unchanged_since_genesis false), not refused. A
+    genesis.json from before the record was written is not compared.
 
 Agreement among observers is detection, not a consensus proof: the nodes are
 trusted to report what they hold. Prints a JSON summary; exits 1 on refusal.
@@ -117,6 +122,27 @@ def check_consensus_policy(rpc, url: str, height: int, genesis: dict) -> dict:
     }
 
 
+def check_gas_credits(rpc, url: str, height: int, genesis: dict) -> dict:
+    """Live ConfigParam 20 and 21 gas_credit against genesis.json's gas_credits."""
+    recorded = genesis["gas_credits"]
+    found = {}
+    for number, chain in sorted(lib.GAS_PRICES_PARAMS.items()):
+        expected = recorded.get(chain) if isinstance(recorded, dict) else None
+        if type(expected) is not int:
+            raise lib.TestnetError(f"genesis.json gas_credits names no {chain} credit")
+        live = lib.gas_prices(config_cell(rpc, url, number, height), number)["gas_credit"]
+        if live < expected:
+            raise lib.TestnetError(
+                f"live ConfigParam {number} gas_credit is {live}, below the genesis {expected}"
+            )
+        found[chain] = {
+            "gas_credit": live,
+            "genesis_gas_credit": expected,
+            "unchanged_since_genesis": live == expected,
+        }
+    return found
+
+
 def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_config34) -> dict:
     genesis = json.loads(Path(args.genesis).read_text())
     lib.check_global_id(genesis["global_id"])
@@ -131,6 +157,8 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
         raise lib.TestnetError(
             f"genesis.json is version {genesis['global_version']} but records no auth_policy"
         )
+    if "gas_credits" in genesis:
+        summary["gas_credits"] = check_gas_credits(rpc, args.rpc[0], height, genesis)
     if args.genesis_set:
         records = lib.check_operator_set(json.loads(Path(args.genesis_set).read_text()))
         param = rpc(args.rpc[0], "getConfigParam", param=34, seqno=height)

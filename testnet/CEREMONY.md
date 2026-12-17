@@ -723,6 +723,20 @@ writes for every genesis validator. It reads ConfigParam 49 back: exactly
 absent and not critical when the profile names none, and every ConfigParam 34 descriptor's algorithm admitted (ML-DSA-44
 alone without a policy). `auth_policy` then also records the ConfigParam 49
 cell hash, the mask, that it is critical and the genesis set's algorithms.
+
+The template gives an external message on the basechain 20,000 gas before the
+contract accepts it (the `gas_credit` field of ConfigParam 21). When the
+profile names `genesis.basechain_gas_credit` (20,000 to 2,000,000, the same
+line's per-message `gas_limit`), `genesis` rewrites that one field of the
+template's `config.gas_prices!` line; it refuses a template whose basechain or
+masterchain gas prices line is not the reviewed one. The epoch-10 profile sets
+32,000, because the version-17 quantum wallets verify their signature before
+accepting and that does not fit in 20,000 (tos
+`doc/wallet-quantum-self-pay.md`). `genesis` reads ConfigParam 20 and 21 back
+from the zero state, refuses unless the masterchain credit is the template's
+10,000 and the basechain credit the profile's, and records both in
+`genesis.json` as `gas_credits`; `check-testnet.py` refuses a live credit
+below the recorded one. ConfigParam 20 and 21 are not critical parameters.
 Between
 the two runs it derives the bootstrap wallet's public key from the new
 `main-wallet.pk` and refuses one that an earlier epoch named with

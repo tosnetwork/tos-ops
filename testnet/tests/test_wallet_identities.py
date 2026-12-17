@@ -263,7 +263,13 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
 
     monkeypatch.setattr(coordinator, "create_state", create_state)
     monkeypatch.setattr(coordinator, "tos_revision", lambda root: PROFILE_PIN)
-    monkeypatch.setattr(lib, "patch_template", lambda text, *rest, **kw: text + "patched\n")
+
+    def patch_template(text, *rest, **kw):
+        # The profile's basechain gas credit reaches the template.
+        assert kw["basechain_gas_credit"] == 32000
+        return text + "patched\n"
+
+    monkeypatch.setattr(lib, "patch_template", patch_template)
     monkeypatch.setattr(lib, "patch_genesis_set", lambda text, *rest: text + "genesis set\n")
     monkeypatch.setattr(
         lib,
@@ -277,8 +283,13 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
         return {"network_tag_hex": tag.hex(), "config_param_48_hash_hex": "48" * 32}
 
     monkeypatch.setattr(lib, "zero_state_auth_policy", auth_policy)
+
     # create_state above emits opaque stand-in bytes; real BOC checks have their own tests.
-    monkeypatch.setattr(lib, "zero_state_gas_credits", lambda boc: {20: 10000, 21: 20000})
+    def gas_credits(boc, basechain_gas_credit=None):
+        assert basechain_gas_credit == 32000
+        return {20: 10000, 21: basechain_gas_credit}
+
+    monkeypatch.setattr(lib, "zero_state_gas_credits", gas_credits)
     monkeypatch.setattr(lib, "zero_state_retired_params", lambda boc: None)
     monkeypatch.setattr(
         lib,
@@ -690,15 +701,25 @@ def test_genesis_interrupted_publication_never_overwrites_on_retry(
     assert {name: (ceremony / name).read_bytes() for name in published(ceremony)} == retained
 
 
+def test_genesis_records_the_gas_credits(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x08" * 32)
+    assert coordinator.main(args) == 0
+    genesis = json.loads((ceremony / "genesis.json").read_text())
+    assert genesis["gas_credits"] == {"masterchain": 10000, "basechain": 32000}
+    assert "ConfigParam 21 basechain gas_credit" in genesis["template"]["replaced"]
+
+
 def test_a_refused_gas_credit_publishes_nothing(tmp_path, monkeypatch, capsys):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x07" * 32)
 
-    def refuse(boc):
-        raise lib.TestnetError("ConfigParam 21 gas_credit is 10000, expected 20000")
+    def refuse(boc, basechain_gas_credit=None):
+        raise lib.TestnetError(
+            f"ConfigParam 21 gas_credit is 20000, expected {basechain_gas_credit}"
+        )
 
     monkeypatch.setattr(lib, "zero_state_gas_credits", refuse)
     assert coordinator.main(args) == 1
-    assert "ConfigParam 21 gas_credit" in capsys.readouterr().err
+    assert "ConfigParam 21 gas_credit is 20000, expected 32000" in capsys.readouterr().err
     assert runs == ["run-a", "run-b"]
     assert published(ceremony) == []
 

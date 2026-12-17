@@ -441,3 +441,93 @@ def test_another_rpc_error_for_49_is_not_taken_as_absent(tmp_path):
     nodes = Failing({"a": {"head": 50}, "b": {"head": 50}}, ZERO_STATE_PARAMS)
     with pytest.raises(lib.RpcError, match="INTERNAL"):
         check_testnet.check(a, rpc=nodes, now=lambda: NOW)
+
+
+# ---------------------------------------------------------------- ConfigParam 20 and 21 gas credit
+
+
+def gas_cell(credit, tag=0xDE):
+    """ConfigParam 20 or 21 as the template writes it: a flat prefix, then the prices."""
+    fields = [436907, 2000000] + ([2000000] if tag == 0xDE else [])
+    fields += [credit, 20000000, 100000000, 1000000000]
+    data = bytes([0xD1]) + (100).to_bytes(8, "big") + (667).to_bytes(8, "big")
+    data += bytes([tag]) + b"".join(value.to_bytes(8, "big") for value in fields)
+    return lib.Cell(data, len(data) * 8, [])
+
+
+def run_gas(tmp_path, live, recorded):
+    a = args(tmp_path, ["a", "b"])
+    genesis = json.loads(a.genesis.read_text())
+    genesis["global_version"] = 16
+    genesis["auth_policy"] = {
+        "network_tag_hex": TAG_HEX,
+        "config_param_48_hash_hex": ZERO_STATE_PARAMS[48].hash().hex(),
+    }
+    if recorded is not None:
+        genesis["gas_credits"] = recorded
+    a.genesis.write_text(json.dumps(genesis))
+    nodes = FakeNodesWithParams(
+        {"a": {"head": 50}, "b": {"head": 51}}, {**ZERO_STATE_PARAMS, **live}
+    )
+    return check_testnet.check(a, rpc=nodes, now=lambda: NOW), nodes
+
+
+RECORDED_GAS = {"masterchain": 10000, "basechain": 32000}
+
+
+def test_live_gas_credits_equal_to_the_genesis_ones(tmp_path):
+    summary, nodes = run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(32000)}, RECORDED_GAS)
+    assert summary["gas_credits"] == {
+        "masterchain": {
+            "gas_credit": 10000,
+            "genesis_gas_credit": 10000,
+            "unchanged_since_genesis": True,
+        },
+        "basechain": {
+            "gas_credit": 32000,
+            "genesis_gas_credit": 32000,
+            "unchanged_since_genesis": True,
+        },
+    }
+    assert (20, 50) in nodes.asked and (21, 50) in nodes.asked
+
+
+def test_a_live_basechain_credit_of_the_template_is_refused(tmp_path):
+    with pytest.raises(
+        lib.TestnetError, match="live ConfigParam 21 gas_credit is 20000, below the genesis 32000"
+    ):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(20000)}, RECORDED_GAS)
+
+
+def test_a_live_masterchain_credit_below_the_genesis_one_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="live ConfigParam 20 gas_credit is 9999, below"):
+        run_gas(tmp_path, {20: gas_cell(9999), 21: gas_cell(32000)}, RECORDED_GAS)
+
+
+def test_a_raised_live_credit_is_reported_not_refused(tmp_path):
+    summary, _ = run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(40000)}, RECORDED_GAS)
+    assert summary["gas_credits"]["basechain"] == {
+        "gas_credit": 40000,
+        "genesis_gas_credit": 32000,
+        "unchanged_since_genesis": False,
+    }
+
+
+def test_a_malformed_live_gas_price_record_is_refused(tmp_path):
+    cell = gas_cell(32000)
+    short = lib.Cell(cell.data[:-8], cell.bits - 64, [])
+    with pytest.raises(lib.TestnetError, match="ConfigParam 21 is malformed"):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: short}, RECORDED_GAS)
+
+
+@pytest.mark.parametrize("recorded", [{}, {"masterchain": 10000}, {"basechain": "32000"}, []])
+def test_an_incomplete_gas_credit_record_is_refused(tmp_path, recorded):
+    with pytest.raises(lib.TestnetError, match="gas_credits names no"):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(32000)}, recorded)
+
+
+def test_a_genesis_without_the_gas_credit_record_is_not_compared(tmp_path):
+    # Records from before the ceremony wrote gas_credits: the parameters are not read.
+    summary, nodes = run_gas(tmp_path, {}, None)
+    assert "gas_credits" not in summary
+    assert not {20, 21} & {number for number, _ in nodes.asked}

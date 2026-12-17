@@ -129,6 +129,26 @@ TEMPLATE_CRITICAL_PARAMS_LINE = (
 TEMPLATE_CRITICAL_PARAMS_WITH_POLICY = TEMPLATE_CRITICAL_PARAMS_LINE.replace(
     " 48 84 )", " 48 49 84 )"
 )
+# ConfigParam 21 and 20, the basechain and masterchain gas prices, in the order
+# config.gas_prices! takes them: gas_price gas_limit special_gas_limit gas_credit
+# block_gas_limit freeze_due_limit delete_due_limit flat_gas_limit
+# flat_gas_price. gas_credit is the gas an external message may use before the
+# contract accepts it. A testnet genesis replaces only the basechain credit, with
+# genesis.basechain_gas_credit: not below the template's, and not above the
+# per-message gas_limit of the same line. The masterchain line is never changed.
+TEMPLATE_GAS_CREDIT = 20000
+TEMPLATE_MC_GAS_CREDIT = 10000
+TEMPLATE_GAS_LIMIT = 2_000_000
+TEMPLATE_GAS_PRICES_BEFORE_CREDIT = "436907 2 *M 2 *M"
+TEMPLATE_GAS_PRICES_AFTER_CREDIT = "20 *M TM$0.1 TM$1.0 100 667 config.gas_prices!"
+TEMPLATE_GAS_PRICES_LINE = (
+    f"{TEMPLATE_GAS_PRICES_BEFORE_CREDIT} {TEMPLATE_GAS_CREDIT} {TEMPLATE_GAS_PRICES_AFTER_CREDIT}"
+)
+TEMPLATE_MC_GAS_PRICES_LINE = (
+    f"32768000 1 *M 70 *M {TEMPLATE_MC_GAS_CREDIT} 2500000 TM$0.1 TM$1.0 100 50000 "
+    "config.mc_gas_prices!"
+)
+GAS_PRICES_PARAMS = {20: "masterchain", 21: "basechain"}
 
 # ConfigParam 15, in the order config.election_params! takes it.
 ELECTION_PARAM_NAMES = (
@@ -195,6 +215,7 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     global_id = profile.get("global_id", {}).get("value")
     check_global_id(global_id)
     profile_genesis_consensus(profile)
+    profile_basechain_gas_credit(profile)
     profile_tos_revision(profile)
     validator_schedule(profile)
     # The limits and the stake rule are checked on every load; the ceremony values
@@ -1864,6 +1885,28 @@ def profile_genesis_consensus(profile: dict[str, Any]) -> tuple[int, int | None]
     return version, check_pq_consensus_suites(genesis.get("pq_consensus_suites"), version)
 
 
+def check_basechain_gas_credit(credit: Any) -> int:
+    """The ConfigParam 21 gas_credit a genesis writes, or a refusal.
+
+    None is the template's value. Refused: anything but an integer, a credit
+    below the template's (the credit every earlier genesis carried) and one
+    above the per-message gas_limit the same template line writes, beyond which
+    a message could use more gas before acceptance than it may use at all."""
+    if credit is None:
+        return TEMPLATE_GAS_CREDIT
+    if type(credit) is not int or not TEMPLATE_GAS_CREDIT <= credit <= TEMPLATE_GAS_LIMIT:
+        raise TestnetError(
+            f"the basechain gas credit must be an integer from {TEMPLATE_GAS_CREDIT} to "
+            f"{TEMPLATE_GAS_LIMIT}: {credit!r}"
+        )
+    return credit
+
+
+def profile_basechain_gas_credit(profile: dict[str, Any]) -> int:
+    """genesis.basechain_gas_credit, checked; the template's value when absent."""
+    return check_basechain_gas_credit(profile.get("genesis", {}).get("basechain_gas_credit"))
+
+
 def profile_tos_revision(profile: dict[str, Any]) -> str | None:
     """genesis.tos_revision.value, the tos commit the genesis must run from, or None
     when the profile names none. A named one must be 40 lowercase hex digits."""
@@ -1887,9 +1930,16 @@ def patch_template(
     *,
     global_version: int = TEMPLATE_GLOBAL_VERSION,
     pq_consensus_suites: int | None = None,
+    basechain_gas_credit: int | None = None,
 ) -> str:
     """Return the canonical template with its mainnet pins and schedule replaced
     and the AUTH network tag defined.
+
+    The basechain gas prices line (ConfigParam 21) is rewritten with
+    `basechain_gas_credit` in its gas_credit field and nothing else changed
+    (None or the template's 20000 leaves the line as it is). A template whose
+    basechain or masterchain gas prices line is not the reviewed one is
+    refused, whatever the credit.
 
     The ConfigParam 8 line is rewritten with `global_version` (the template's 16
     leaves it unchanged). With `pq_consensus_suites` the ConfigParam 49 policy
@@ -1909,6 +1959,7 @@ def patch_template(
     check_global_id(global_id)
     version = check_genesis_global_version(global_version)
     suites = check_pq_consensus_suites(pq_consensus_suites, version)
+    gas_credit = check_basechain_gas_credit(basechain_gas_credit)
     tag = check_auth_network_tag(auth_tag.hex() if isinstance(auth_tag, bytes) else auth_tag)
     if text.count(TEMPLATE_AUTH_GUARD_LINE) != 1:
         raise TestnetError("the template's AUTH network tag guard is not there exactly once")
@@ -1971,6 +2022,18 @@ def patch_template(
             raise TestnetError("the template already lists ConfigParam 49 as critical")
         lines[only(TEMPLATE_CRITICAL_PARAMS_LINE)] = TEMPLATE_CRITICAL_PARAMS_WITH_POLICY
         lines.insert(version_index + 1, f"<b x{{a2}} s, {suites} 8 u, b> 49 config!")
+    # ConfigParam 21 and 20 are each written once, by the reviewed lines; only the
+    # basechain gas_credit field is replaced.
+    for word, reviewed in (
+        ("config.gas_prices!", TEMPLATE_GAS_PRICES_LINE),
+        ("config.mc_gas_prices!", TEMPLATE_MC_GAS_PRICES_LINE),
+    ):
+        writers = [line for line in lines if word in line]
+        if writers != [reviewed]:
+            raise TestnetError(f"the template's {word} line is not exactly {reviewed!r}: {writers}")
+    lines[only(TEMPLATE_GAS_PRICES_LINE)] = (
+        f"{TEMPLATE_GAS_PRICES_BEFORE_CREDIT} {gas_credit} {TEMPLATE_GAS_PRICES_AFTER_CREDIT}"
+    )
     if lines[0] != TEMPLATE_FIRST_LINE:
         raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
     lines.insert(
@@ -2528,38 +2591,61 @@ def auth_policy(cell: Cell) -> dict[str, Any]:
     return {"network": network, "sequence": sequence, "retired": retired, "deadline": deadline}
 
 
-def zero_state_gas_credits(boc: bytes) -> dict[int, int]:
-    """Refuse a newly generated genesis with a different admission credit profile."""
+def gas_prices(cell: Cell, number: int) -> dict[str, int]:
+    """ConfigParam 20 or 21 (GasLimitsPrices) decoded, or a refusal.
+
+    gas_prices#dd or gas_prices_ext#de, with or without one gas_flat_pfx#d1 in
+    front; special_gas_limit exists only in #de and flat_gas_limit and
+    flat_gas_price only under the prefix. Anything else, a short cell and data
+    or references after the record are refused."""
+    prices = Slice(cell)
+    fields: dict[str, int] = {}
+    try:
+        tag = prices.bits(8)
+        if tag == 0xD1:  # gas_flat_pfx
+            fields["flat_gas_limit"] = prices.bits(64)
+            fields["flat_gas_price"] = prices.bits(64)
+            tag = prices.bits(8)
+        if tag not in (0xDD, 0xDE):
+            raise TestnetError(f"ConfigParam {number} has an unknown gas price tag")
+        names = ["gas_price", "gas_limit"]
+        if tag == 0xDE:
+            names.append("special_gas_limit")
+        names += ["gas_credit", "block_gas_limit", "freeze_due_limit", "delete_due_limit"]
+        for name in names:
+            fields[name] = prices.bits(64)
+    except TestnetError as error:
+        if "unknown gas price tag" in str(error):
+            raise
+        raise TestnetError(f"ConfigParam {number} is malformed: {error}") from error
+    if not prices.end():
+        raise TestnetError(f"ConfigParam {number} has data after its gas prices")
+    return fields
+
+
+def zero_state_gas_credits(boc: bytes, basechain_gas_credit: int | None = None) -> dict[int, int]:
+    """Refuse a newly generated genesis with a different admission credit profile:
+    the template's masterchain credit (ConfigParam 20) and the profile's
+    basechain credit (ConfigParam 21; the template's when it names none)."""
     params = zero_state_config(boc)[2]
     credits = {}
-    for number, expected in ((20, 10000), (21, 20000)):
+    for number, expected in (
+        (20, TEMPLATE_MC_GAS_CREDIT),
+        (21, check_basechain_gas_credit(basechain_gas_credit)),
+    ):
         if number not in params:
             raise TestnetError(f"the zero state has no ConfigParam {number}")
-        prices = Slice(params[number])
-        try:
-            tag = prices.bits(8)
-            if tag == 0xD1:  # gas_flat_pfx
-                prices.bits(64)
-                prices.bits(64)
-                tag = prices.bits(8)
-            if tag not in (0xDD, 0xDE):
-                raise TestnetError(f"ConfigParam {number} has an unknown gas price tag")
-            for _ in range(3 if tag == 0xDE else 2):  # special_gas_limit exists only in #de
-                prices.bits(64)
-            credits[number] = prices.bits(64)
-            for _ in range(3):  # block_gas_limit, freeze_due_limit, delete_due_limit
-                prices.bits(64)
-        except TestnetError as error:
-            if "unknown gas price tag" in str(error):
-                raise
-            raise TestnetError(f"ConfigParam {number} is malformed: {error}") from error
-        if not prices.end():
-            raise TestnetError(f"ConfigParam {number} has data after its gas prices")
+        credits[number] = gas_prices(params[number], number)["gas_credit"]
         if credits[number] != expected:
             raise TestnetError(
                 f"ConfigParam {number} gas_credit is {credits[number]}, expected {expected}"
             )
     return credits
+
+
+def gas_credits_record(credits: dict[int, int]) -> dict[str, int]:
+    """What genesis.json records of zero_state_gas_credits(): the credit by chain."""
+    return {GAS_PRICES_PARAMS[number]: credits[number] for number in sorted(GAS_PRICES_PARAMS)}
 
 
 # ConfigParam 47 listed the validator controller codes. tos removed it with the

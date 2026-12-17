@@ -165,8 +165,10 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       (tos_revision_profile).
       Copy the canonical template gen-zerostate.fif, replace only its mainnet
       global id and genesis epoch, the profile's validator schedule
-      (ConfigParam 15 and the initial set's lifetime) and global version
-      (ConfigParam 8), write the profile's ConfigParam 49 consensus suite
+      (ConfigParam 15 and the initial set's lifetime), global version
+      (ConfigParam 8) and basechain gas credit (the gas_credit field of
+      ConfigParam 21, when the profile names genesis.basechain_gas_credit),
+      write the profile's ConfigParam 49 consensus suite
       policy if it names one, define the AUTH
       network tag (testnet_lib.patch_template), replace the genesis set size,
       ConfigParam 16 and 17 and the bootstrap balance with the profile's
@@ -190,7 +192,11 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       (mandatory) and 10 (critical), as the node requires from version 16,
       and ConfigParam 49 is exactly the profile's genesis.pq_consensus_suites
       policy and critical (absent and not critical when the profile names
-      none) and admits the algorithm of every genesis validator.
+      none) and admits the algorithm of every genesis validator. It refuses
+      unless the gas_credit of ConfigParam 21 (basechain) is the profile's
+      (the template's 20000 when it names none) and that of ConfigParam 20
+      (masterchain) the template's 10000; genesis.json records both as
+      gas_credits.
       It also refuses unless ConfigParam 5 names the blackhole -1:ff...ff,
       burns no fees (0/1) and is critical; the bootstrap wallet -1:111...1 holds
       exactly elections.bootstrap_wallet_tos and the state exactly
@@ -1313,6 +1319,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     original = template.read_text()
     schedule = lib.validator_schedule(profile)
     global_version, consensus_suites = lib.profile_genesis_consensus(profile)
+    basechain_gas_credit = lib.profile_basechain_gas_credit(profile)
     patched = lib.patch_genesis_set(
         lib.patch_template(
             original,
@@ -1322,6 +1329,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
             auth_tag,
             global_version=global_version,
             pq_consensus_suites=consensus_suites,
+            basechain_gas_credit=basechain_gas_credit,
         ),
         limits,
         plan["bootstrap_wallet_tos"],
@@ -1353,7 +1361,9 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     built = runs[0]
     rhash = (built / "zerostate.rhash").read_bytes()
     fhash = (built / "zerostate.fhash").read_bytes()
-    lib.zero_state_gas_credits((built / "zerostate.boc").read_bytes())
+    gas_credits = lib.gas_credits_record(
+        lib.zero_state_gas_credits((built / "zerostate.boc").read_bytes(), basechain_gas_credit)
+    )
     lib.zero_state_retired_params((built / "zerostate.boc").read_bytes())
     auth = lib.zero_state_auth_policy(
         (built / "zerostate.boc").read_bytes(),
@@ -1393,6 +1403,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         },
         "main_wallet_public_key": main_public.hex(),
         "auth_policy": auth,
+        "gas_credits": gas_credits,
         "bootstrap": bootstrap_check,
         "genesis_set": genesis_set_check,
         "election_plan": plan,
@@ -1426,6 +1437,11 @@ def cmd_genesis(args: argparse.Namespace) -> None:
                     []
                     if global_version == lib.TEMPLATE_GLOBAL_VERSION
                     else ["ConfigParam 8 global version"]
+                ),
+                *(
+                    []
+                    if basechain_gas_credit == lib.TEMPLATE_GAS_CREDIT
+                    else ["ConfigParam 21 basechain gas_credit"]
                 ),
                 *(
                     []

@@ -46,6 +46,8 @@ TEMPLATE = "\n".join(
         "<b globalid@ 32 i, b> 19 config!",
         lib.TEMPLATE_GENESIS_DESCRIPTOR_LINE,
         lib.TEMPLATE_CRITICAL_PARAMS_LINE,
+        lib.TEMPLATE_GAS_PRICES_LINE,
+        lib.TEMPLATE_MC_GAS_PRICES_LINE,
     ]
 )
 POLICY_LINE = "<b x{a2} s, 1 8 u, b> 49 config!"
