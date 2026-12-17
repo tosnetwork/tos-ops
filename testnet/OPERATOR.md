@@ -23,11 +23,46 @@ coordinator never logs in to your host.
 
 ## Start here
 
+**New to this testnet?** You need no knowledge of earlier rounds. Each round
+(an *epoch*) is a new chain from a new genesis, and every participant, new or
+returning, generates new keys for it. The words this guide uses without
+explaining them each time (seat, pool, unit, term, handover and others) are
+listed under [Terms](#terms). Three things to know before you read on:
+
+- **Not admitted yet?** This guide starts once you hold a seat. To get one,
+  follow [How to apply](APPLY.md) while a round's intake is open; the
+  [invitation](ANNOUNCEMENT-20261205.md) gives the conditions and dates. The
+  dates and seat counts in this guide are those of the December 5, 2026 round,
+  whose intake is closed. A later round publishes its own invitation and seat
+  list.
+- **The coordinator** is the team member who runs genesis, funds the pools and
+  checks reports. You reach the coordinator by Discord direct message, using
+  the handle you gave in your application; the coordinator contacts you the
+  same way. Send application packages, bundles and anything about your host
+  only by direct message, never in a public channel. The coordinator also
+  announces what concerns every operator (windows, upgrades, the end of the
+  round) on Discord.
+- **Took part in an earlier round?** Nothing from it may be reused: not the
+  consensus key or seed, not the operator wallet or vault, not the node
+  database. A reset shares the earlier round's replay domain, and the
+  coordinator's intake refuses any validator id, consensus key id, ADNL id or
+  wallet an earlier round recorded. Before you prepare the host again, clear it
+  with the coordinator's approval as
+  [CEREMONY §9](CEREMONY.md#9-resetting-the-testnet) and
+  [After the last term: retire the host](#after-the-last-term-retire-the-host)
+  describe. Do not delete the old state by hand. If this is your first round,
+  skip this step.
+
+During a round you send one short [report per term](#per-term-report), and at
+its end you [stop staking and wait for your last stake](#stop-staking-and-leave-at-the-end-of-a-round)
+before the host is retired.
+
 For the December 5, 2026 public testnet the seats are published in
 [`network/seats-20261205.json`](network/seats-20261205.json) (owner decision
 2026-12-02): find your entry by your operator label. It gives your node name
 and pool owner address; the file gives the `tos` and `tos-ops` commits to build
-and the deadlines. There is no seat notification and no confirmation to send.
+and the deadlines. There is no individual seat notification and no confirmation
+to send: the published file is how you learn your seat.
 There are no standby seats (S = 0) and no waiting list; the December 4 final
 intake accepted E = 19 external validators.
 
@@ -43,12 +78,28 @@ One person or organization may hold only one seat under
 are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
 already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
 
-1. **Ask for the onboarding packet.** Get the epoch and launch time in UTC,
+1. **Collect the packet.** *The packet* is the set of values the coordinator
+   fixes for a round; "your packet" in this guide means these values, wherever
+   they reached you. It holds the epoch and launch time in UTC,
    the full `tos` and `tos-ops` commits, the approved hardware and build path,
    your node name and operator label, the staking and fee funding arrangement,
-   and a coordinator contact. Before activation, get the public genesis files
+   and a coordinator contact. Before activation it also holds the public genesis files
    and global config, its SHA-256 over a separate authenticated channel, and
-   the expected zero-state root and file hashes.
+   the expected zero-state root and file hashes. Each value has one source.
+   For December 5, 2026, nothing is sent to you individually before the
+   bundle:
+
+   | Value | Where it is |
+   | --- | --- |
+   | Node name, operator label, pool owner address, the `tos` commit, the `tos-ops` preparation commit, the bundle deadlines | Your entry and the `revisions` and `deadlines` fields of the [seat list](network/seats-20261205.json) |
+   | Epoch number, launch time, the election and term times | [Packet §3.1 and §3.2](COORDINATION-PACKET-20261205.md#31-network-and-pinned-commits) |
+   | Hardware and build path | The [invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) and [§2](#2-host-requirements-clock-and-preflight) |
+   | Staking and fee funding | The coordinator funds both ([§6](#6-onboard-for-elections)); you buy and send nothing |
+   | Genesis files and global config, the global config's SHA-256, the zero-state root and file hashes, the final `tos-ops` revision and its `profile.json` SHA-256 | On December 4 from the coordinator, as [§5](#5-activate-and-verify-custody-and-synchronization) describes |
+   | Your pool address and the command for election onboarding | From the coordinator by direct message after genesis ([§6](#6-onboard-for-elections)) |
+
+   If a value you need is in none of these places, ask the coordinator by
+   direct message; do not take it from an older message or another operator.
 2. **Confirm your route.** For a new genesis, reserve a seat with the
    coordinator and follow sections 1–7 in order. For an epoch already running,
    ask whether your pool is in its genesis records (`genesis-records.json`; an
@@ -72,11 +123,99 @@ If a command refuses or a transaction times out, retain the error and
 coordinate read-only diagnosis before retrying. See [custody and operation
 rules](../AGENTS.md#hard-safety-rules).
 
+### Terms
+
+- **Epoch**: one round of the testnet, a new chain from a new genesis, with a
+  number (the December 5, 2026 round is epoch 9). In §5 and in CEREMONY.md
+  "the epoch" also means that chain's genesis time: until the clocks reach it,
+  nodes wait at height 0.
+- **Ceremony**: the coordinated procedure of [CEREMONY.md](CEREMONY.md) that
+  produces a round's genesis files and brings its validators up.
+- **Zero state**: the initial state of a chain, made at genesis and identified
+  by a root hash and a file hash. A node on another zero state is on another
+  network.
+- **Global config**: the public file `global-config.json` the coordinator
+  publishes for an epoch, installed as `/etc/tos/global-config.json`. It names
+  the zero state.
+- **Coordinator**: the team member who runs genesis, funds the pools and
+  checks reports. "Authorized offline signer" is the coordinator's offline
+  signing with the pool owner keys, which never reach a validator host.
+- **Seat**: one external validator's place in a round: an entry in the seat
+  list with a seat number, a node name, an operator label and a pool owner
+  address.
+- **Node name**, **operator label**: the name the seat list gives your
+  validator, for example `ext-05` (`<NODE_NAME>`), and the short label you
+  chose in your application (`<OPERATOR_LABEL>`).
+- **Operator wallet**: the wallet on your host that orders stakes and
+  recoveries and pays their fees. Its key stays in the operator tool's vault on
+  the host. It cannot withdraw the stake.
+- **Pool**, **staking account**, **validator id**: the single-nominator pool
+  contract that holds your validator's stake. Its address, `-1:<64 hex digits>`,
+  is `<POOL_ADDRESS>`; the 64 hex digits alone are `<VALIDATOR_ID>`, the name
+  the chain knows your validator by.
+- **Pool owner**: the offline wallet that owns your pool. The coordinator
+  holds its key; only it can withdraw the pool's principal.
+- **Owner decision**: a citation such as "owner decision 69" names a ruling of
+  the project owner, who directs the project. It says where a rule comes from
+  and is nothing you act on. It is not the pool owner.
+- **Approval**: where a step says "with approval" and names nobody, it means
+  the explicit go of the person who administers the host, which is you; it is
+  written for anyone running commands on your behalf
+  ([safety rules](../AGENTS.md#hard-safety-rules)). Where the coordinator must
+  agree first, the step names the coordinator.
+- **Unit**: one stake, `elections.stake_tos` in
+  [`network/profile.json`](network/profile.json): 10,002 TOS.
+- **Elector**: the election contract of the chain. It takes stakes while an
+  election is open, chooses the next validator set, and holds each stake until
+  its term has ended and the hold period has passed.
+- **Election**, **term**, **handover**: an election is the window in which
+  pools stake for the next term (it opens 12 h and closes 2 h before that
+  term); a term is the 24 h an elected set serves; the handover is the moment
+  a new set takes office. The invitation's "cycle" is one election with its
+  term.
+- **ConfigParam 34, 36, 15**: chain configuration entries: 34 is the validator
+  set in office, 36 the next set once an election result is installed, 15 the
+  election schedule. "Active set" is the set in ConfigParam 34.
+- **Key block**: here, the block that installs an election result or starts a
+  term.
+- **Consensus key**, **seed**: the key your node signs with, generated on the
+  host by `install-node.sh prepare`; its secret is the seed file
+  `/var/lib/tos/validator/keys/pq-consensus.seed`.
+- **Custody line**: the node's log line containing `post-quantum consensus
+  custody`, which names the validator id and consensus key the node holds.
+- **AUTH policy**: ConfigParam 48, which carries the epoch's network tag. The
+  tag changes every epoch, so one epoch's wallets and signed messages do not
+  carry over to the next.
+- **Bootstrap wallet**: the coordinator's one-time wallet, created at genesis,
+  that funds the operator wallets and pool owners for the first elections.
+- **Standby**, **vacate**: a standby is a reserve seat without stake that
+  takes a vacated seat; to vacate a seat is for the coordinator to withdraw its
+  principal. Neither is used in December (S = 0, and `vacate` is not run).
+- **Observer**: a full node that follows the chain and does not validate.
+- **Operations bundle**, **your bundle**, **application package**: the
+  operations bundle is the copy of the tos-ops `testnet/` directory installed
+  at `/opt/tos-testnet`; your bundle is the file `bundle-<NODE_NAME>.tar` you
+  send before genesis (§4); the application package is the file
+  `testnet-operator.py apply` makes ([How to apply](APPLY.md)).
+- **Packet**: the set of values the coordinator fixes for a round (step 1
+  above).
+- **Load window**, **load guard**: a load test the coordinator runs in an
+  announced window, and its stop rule, which among other things stops the load
+  when a validator's data path has less than 20 GiB free.
+- **A1–A5, R1–R8, X1–X6**: item numbers in the
+  [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md): requirements,
+  requested tests and exceptions.
+- **The gate**: a check in the coordinator's tools that refuses to move value
+  from a wallet while its transaction history holds a transfer it cannot
+  explain. It runs on the coordinator's side only.
+
 ### Node types
 
 tos-ops supports three node types; the general standby mechanism combines all
 three on one host, but no standby is allocated this campaign. Ports, retention and floors follow `network/profile.json` (`ports`,
 `retention`, `host_requirements.roles`).
+**A validator seat uses only the first row, Validator.** The other rows are
+for a full node or a standby host and can be skipped.
 
 | Node type | What it is | Commands | Public ports | Retention | Free disk |
 |---|---|---|---|---|---|
@@ -121,7 +260,8 @@ Use the revisions from the packet on every host.
   the onboarding summary. A
   request for a seed, vault key or mnemonic is not part of onboarding.
 
-Verify commands against this installed bundle, not an older guide:
+Once the operations bundle is installed ([§2, step 1](#2-host-requirements-clock-and-preflight)),
+verify commands against it, not an older guide:
 
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-operator.py --help
@@ -133,7 +273,11 @@ The shell installers have no `--help` handler; their usage is in their opening
 comments. `onboard`, `activate` and retirement have no dry run. Obtain explicit
 human approval after read-only checks; `fund` and `withdraw` support
 `--dry-run` and need its review before the live command. `fund --dry-run` signs and saves a private BOC;
-it is not a no-signing check and requires signing permission.
+it is not a no-signing check and requires signing permission. `fund` and
+`withdraw` are the coordinator's commands; you never run them. The "human
+approval" is the go of whoever administers the host: on your host, yours
+([Terms](#terms), "Approval"); retirement also needs the coordinator's
+([§9](#after-the-last-term-retire-the-host)).
 
 ## 2. Host requirements, clock and preflight
 
@@ -159,8 +303,11 @@ has compared your checksums you may remove `/var/lib/tos-build` to free space. T
 production capacity guarantee. See [profile](network/profile.json) and
 [hardware proposal](../production/Hardware-and-Hosting.md).
 
-1. On a fresh host, install the pinned operations bundle. Ask the coordinator
-   to review any existing installation before replacing it.
+1. On a fresh host, install the pinned operations bundle. If
+   `/opt/tos-testnet` already exists, do not copy over it here: an
+   installation from an earlier round is cleared first (Start here, "Took part
+   in an earlier round?"), and one from this round changes only as
+   [Update the operations bundle](#update-the-operations-bundle) describes.
 
    ```bash
    sudo apt-get update
@@ -311,7 +458,43 @@ production capacity guarantee. See [profile](network/profile.json) and
 4. Open provider **and host** ingress UDP 30001/31001 for a validator. RPC 8081 and
    exporter 9100 listen on loopback; the console 30002 listens on every address, so
    the host firewall must not admit it (preflight's `ufw` check refuses an allow rule). DHT uses 30300/udp; lite 30003/tcp
-   belongs to a full node, or to a standby seat's validator ([node types](#node-types)), never to a seat's validator. Verify the actual bindings:
+   belongs to a full node, or to a standby seat's validator ([node types](#node-types)), never to a seat's validator.
+
+   **Host firewall.** What must hold on a validator host: inbound UDP 30001
+   and 31001 are admitted, inbound TCP 30002 is not, and your own SSH access
+   stays open. The bundle ships one inbound policy as an example,
+   [`firewall/tos-testnet.nft`](firewall/tos-testnet.nft) (nftables). Its
+   default is to drop, it admits UDP 30001 and 31001, loopback, ICMP and
+   replies to connections the host opened, and it admits SSH (TCP 22) only from
+   the placeholder range `192.0.2.0/24`. Copy it, replace that range with the
+   addresses you administer the host from, leave the full-node, rpc and DHT
+   lines commented, and load your copy:
+
+   ```bash
+   sudo cp /opt/tos-testnet/firewall/tos-testnet.nft /root/tos-testnet.nft
+   # edit /root/tos-testnet.nft: the "tcp dport 22 ip saddr ..." line
+   sudo nft -f /root/tos-testnet.nft
+   ```
+
+   Loaded with the placeholder range unchanged, it refuses every new SSH
+   connection; keep the provider console at hand and open a second SSH session
+   to test before you close the first. The repository has no step that keeps
+   the ruleset across a reboot: arrange that with your system's own means and
+   check the firewall again after every reboot. If you use `ufw` or another
+   firewall instead, give it the same three properties.
+
+   **What the preflight checks.** Its `ufw` line reads only `ufw status`. With
+   ufw active it is PASS when the status lists an ALLOW rule for `30001/udp`
+   and for `31001/udp` and none for TCP 30002, and FAIL otherwise. With ufw
+   inactive or absent it is a WARN, `no host firewall; apply
+   firewall/tos-testnet.nft`, and it stays a WARN after you load the nftables
+   file, because the preflight does not read nftables. A WARN does not stop
+   the bundle. Its `ports` line checks only that no other program holds UDP
+   30001 or 31001. Neither line proves that packets arrive from outside. The
+   UDP probe in step 3 proves the provider's side only: its listener captures
+   packets before the host firewall sees them.
+
+   Verify the actual bindings:
 
    ```bash
    sudo ss -lntup
@@ -331,8 +514,13 @@ production capacity guarantee. See [profile](network/profile.json) and
    `install-node.sh prepare`, `binaries` and `activate` do this for you: they
    write `/etc/sysctl.d/90-udp-buffer.conf` and apply it, unless both limits
    are already at least 33554432 (they never lower a limit, and refuse rather
-   than overwrite a different `90-udp-buffer.conf`). A host prepared before
-   that needs the commands below once, or gets them at its next `binaries`
+   than overwrite a different `90-udp-buffer.conf`). So on a host you prepare
+   now with this guide there is nothing to type: after §3's `prepare`, run only
+   the last command below (`sysctl net.core.rmem_max net.core.wmem_max`) and
+   expect `33554432` twice.
+
+   **Only for a host prepared with an older bundle, whose node already
+   runs:** such a host needs the commands below once, or gets them at its next `binaries`
    upgrade; either way the running node needs the restart described below.
 
    ```bash
@@ -364,8 +552,11 @@ production capacity guarantee. See [profile](network/profile.json) and
 6. **Check that QUIC reaches other validators.** The UDP probes in step 3 prove
    that plain UDP arrives; some paths still drop QUIC on 31001, and the node's
    handshakes then time out while 30001 works. From this host, probe every
-   current validator. The coordinator sends the list of names and IPv4
-   addresses by private message; the list is not published. Put one
+   current validator. The probe needs running nodes at the other end, so do
+   it once the other validators are activated and before you onboard for
+   elections (§6), not during host preparation. The coordinator sends the list of names and IPv4
+   addresses by private message; the list is not published. If you have
+   reached this point without it, ask the coordinator by direct message. Put one
    `<NAME> <VALIDATOR_IPV4>` pair per line in a file and run:
 
    ```bash
@@ -468,6 +659,34 @@ its contents. Arrange the human-only encrypted offline backup; see
 [custody](../production/Production-Node.md#31-consensus-key). Never run a second
 node from a backup while the first can still sign.
 
+The `show` command above prints only the public identity, the consensus
+`key_id` and public key, which `record.json` later carries. It prints nothing
+secret.
+
+**What to back up, and what never to copy.**
+
+- **The consensus seed**
+  (`/var/lib/tos/validator/keys/pq-consensus.seed`) is the one thing the
+  backup above is for. You make it yourself, encrypted and offline: the
+  repository supplies no encryption or backup tool, and an unencrypted file or
+  a log is not an acceptable intermediate copy. A restored seed must never run
+  beside the original.
+- **The operator wallet** is not backed up. Its key is in the vault under
+  `/var/lib/tos-ctl`, protected by the master key in `/etc/tos/tosctl.env`,
+  and that master key never leaves the host. The wallet holds only fee money
+  and cannot withdraw the pool's principal, so losing the host loses at most
+  that fee money.
+- **The node database** (`/var/lib/tos/validator`) is never copied to another
+  host and never restored from an older copy: it holds the signing ledger, and
+  a copied ledger is detected and distrusted.
+- **If the host is lost**, tell the coordinator before you rebuild anything.
+  The documented way to continue a seat on another host is
+  [Move a validator to a new host](#move-a-validator-to-a-new-host): the new
+  host gets a new consensus key and a new operator wallet, and the pool and
+  its principal stay as they are.
+- A testnet key, seed or wallet is never reused in a later round or on
+  mainnet.
+
 ## 4. Staking account and public record
 
 The validator is named by its **staking account**: a single-nominator pool whose
@@ -500,6 +719,7 @@ prepare`) and `init-operator.sh --wallet-only` above, with `/var/lib/tos-build`
 still in place:
 
 ```bash
+TOS_COMMIT='<FULL_40_CHARACTER_COMMIT>'   # the same commit as in §3; a new shell has lost it
 sudo install -d -m 0700 /root/tos-bundle
 sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <NODE_NAME> \
   --role validator --public-ip <PUBLIC_IPV4> --out /root/tos-bundle/preflight.json
@@ -569,7 +789,8 @@ a best-effort safety net over free text, not a proof; the fixed file list is
 the guarantee, and your own look inside the tar is the last check.
 
 **December 4:** after updating to the final ceremony revision
-([packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines)),
+([Update the operations bundle](#update-the-operations-bundle); the commands
+are in [packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines)),
 run `bundle --final` and send `bundle-<NODE_NAME>-final.tar`. It checks the
 revision, the changed files, the installed `profile.json` SHA-256 and the
 global config SHA-256, and holds only a manifest, the wallet address and those
@@ -668,7 +889,49 @@ id that is not a recorded pool.
 **Prerequisites:** coordinator published complete ceremony artifacts, authenticated
 global-config SHA-256 and epoch, and verified your record. Use the directory
 containing `genesis.json`, `zerostate.boc`, `basestate0.boc` and their published
-file hashes. For a fresh genesis identity whose key has never signed, verify
+file hashes.
+
+**Where the files and hashes come from.** After genesis is made, the
+coordinator publishes the public genesis files as one archive
+(`global-config.json`, `genesis.json`, `genesis-records.json`,
+`zerostate.boc` and `basestate0.boc` with their `.fhash` and `.rhash` files).
+The archive's address is not recorded in this repository; you get it from the
+coordinator. The checksums come separately from the files, and twice: in the
+announcement post of the official channel, from the coordinator's account,
+and in a direct message to you. They
+are the SHA-256 of `global-config.json`, the zero state's root hash and file
+hash, the final `tos-ops` revision and the SHA-256 of its
+`testnet/network/profile.json`
+([packet §3.3](COORDINATION-PACKET-20261205.md#33-global-config-and-checksum-delivery);
+the December 5 schedule set this for December 4). Check that the two copies of
+each checksum agree with each other and with the file you downloaded. On any
+mismatch, stop and tell the coordinator; do not activate.
+
+**The placeholders.** `<GLOBAL_CONFIG_JSON>` is the path of the downloaded
+`global-config.json`. `<PUBLISHED_SHA256>` is its announced SHA-256.
+`<PUBLISHED_GENESIS_DIRECTORY>` is the directory you unpacked the archive
+into. `<VALIDATOR_ID>` is your pool's address without the leading `-1:`, 64
+hex digits: the `pool -1:<64 hex>` line your `bundle` command printed, also in
+the bundle's `pool.json`.
+
+**`--genesis-ceremony`: read this before you copy the block.** The option
+creates the node's signing ledger as that of an identity that has never
+signed, starting at this zero state. It is for exactly one case: a consensus
+key generated for this epoch (§3's `prepare`) that has never signed anything,
+on a seat registered before genesis and activated with this epoch's genesis
+files. That is the case of every seat in the December 5 round, and the block
+below is written for it. **Never pass it for a key that has signed before, on
+any network:** the ledger would then record a signing key as one that never
+signed. Leave it out on a host you move a seat to
+([§9](#move-a-validator-to-a-new-host)) and whenever the coordinator's
+instructions for your case do not name it. Without it the node is safe but
+starts signing later: a validator without a signing ledger signs nothing until
+a masterchain block generated at least 91 s after it took custody of its key.
+Running `activate` a second time does not repeat
+the step: an existing ledger is left as it is. If you are not sure which case
+you are in, ask the coordinator before activating.
+
+For a fresh genesis identity whose key has never signed, verify
 the config digest and activate with explicit approval:
 
 ```bash
@@ -686,7 +949,10 @@ sudo sh -c 'grep "post-quantum consensus custody" /var/log/tos/validator/node.lo
 ```
 
 Expected: active unit; the custody line names your pool's validator id and the
-exact key id/window.
+exact key id/window. The line contains
+`post-quantum consensus custody: validator_id <64 hex digits>`, followed by
+the key details; the 64 hex digits must be your `$VALIDATOR_ID`, in lower
+case. If several lines are printed, the last one counts.
 The installer binds the seed while stopped, configures the console (30002/tcp, closed by the host firewall), installs
 and verifies the template, and starts the node. It refuses different installed
 config content or a mismatched digest. Investigate rather than replace it silently.
@@ -699,7 +965,32 @@ zero state, a common recent block ID and AUTH policy before elections. Use `--ge
 coordinator's instructions call for initializing a fresh genesis signing
 ledger.
 
+**Am I synchronized, and on the right chain?** Three things you can check
+alone, with commands from [§7](#7-daily-checks-and-fee-top-ups):
+
+1. **Right chain.** In the answer of the `getMasterchainInfo` request,
+   `result.init` is the zero state your node runs on. Its root hash and file
+   hash must be the two zero-state hashes the coordinator sent. The published
+   `genesis.json` gives them in both encodings (`zero_state` in base64,
+   `zero_state_hex` in hex), in case the two you compare are written
+   differently.
+2. **Advancing.** Send the request twice, a few seconds apart, after the
+   genesis time: `result.last.seqno` must be higher the second time.
+3. **Not behind.** `check-host-disk.py` prints one JSON line. Its
+   `unit_active` must read `active`, and its `head_age_seconds` must stay
+   under 120, the age at which the coordinator's own watch reports a node as
+   behind. A value of `null` means it could not be observed, not zero.
+
+These show that your node follows a chain with the published zero state. They
+do not show that it agrees with the other nodes on a recent block: that is
+the coordinator's two-node check above. Before your first election, send the
+coordinator the `result.last` block ID your node returned, with the UTC time
+you read it, and ask for a comparison with its reference nodes.
+
 ### A new full node from a published snapshot
+
+**Not needed for a validator seat.** A validator never joins from a snapshot;
+this subsection is for a full node (an observer or a lite server host).
 
 A new full node can start from a signed snapshot generation instead of syncing
 from genesis. Activate it with `--no-start`, then install the generation with
@@ -736,6 +1027,18 @@ deployment.
 | 3 | Operator | `testnet-operator.py onboard` on your host (below) | the pool active with the pinned code, its owner and validator roles as given, a stake in it, fee money in your wallet | — |
 | 4 | Operator | sends the printed JSON summary | — | the coordinator reads the chain, not the summary |
 | 5 | Coordinator | the same `onboard --no-host` again | your operator wallet active with fee money, the pool unchanged | its own steps are done; your node's binding and election task stay **unverified** until the pool's stake appears in the Elector at the next election |
+
+**Why the pool holds two units.** Terms overlap with the time a stake is
+held. The stake for a term that starts at S is sent in the election that opens
+at S − 12 h, and after the term ends at S + 24 h the Elector holds it for
+`stake_held_for` (21,600 s, 6 h, in [`network/profile.json`](network/profile.json)):
+it can be recovered to the pool from S + 30 h. The election for the next term
+opens at S + 12 h, while that stake is still at the Elector, so the pool needs
+a second unit for it. The first stake is back before the election after that
+opens at S + 36 h, so two units are enough. Onboarding funds one unit; the
+coordinator sends the second after election 1's result and before election 2
+opens, and you do nothing for it. A pool without its second unit misses
+election 2.
 
 **Operator, on your host**, after the coordinator's hand-off (step 3):
 
@@ -843,9 +1146,14 @@ check. Keep RPC on loopback. Use this table at each election and handover:
 | Duty started | The coordinator confirms your pool in current ConfigParam 34 with the expected term and an expiry in the future. ConfigParam 36 describes the next set when published. |
 | Duty ended or renewed | Confirm the new term and the old stake's recovery when due. Report a stale term even if blocks keep advancing. |
 
-Agree with the coordinator who watches head freshness, set expiry, missed
-stakes, balance, disk and service failures between your manual checks.
-Confirm the alert channel reaches a person. To follow both services while
+Between your manual checks, know who sees what. Your host's head, restarts,
+disk, memory, services and clock are visible only to you: the coordinator
+never logs in, and chain data does not show them. The coordinator sees your
+pool's stakes, its membership of a set and its signatures on chain, and
+contacts you by direct message when your seat has not staked. This guide
+installs one alarm on your host, the clock check of §2; anything else you want
+to be woken for (a stopped service, low disk) you set up yourself, and if you
+forward alerts, confirm that they reach a person. To follow both services while
 diagnosing a problem, run the command below and press Ctrl+C to exit the log
 viewer.
 
@@ -863,6 +1171,41 @@ below a floor. It is not a full peer-count or transaction audit. Persistent peer
 timeouts need coordinator cross-node/UDP checks; this bundle has no dedicated
 peer-health command. Coordinator watching/alerts: [testnet README](README.md#watching-the-network).
 
+### Per-term report
+
+You file one report for each term your validator serves, as a pull request to
+the public repository
+[`tosnetwork/testnet-reports`](https://github.com/tosnetwork/testnet-reports).
+Its README gives the file name (`epoch<N>/<NODE_NAME>/<NODE_NAME>-R<n>-report.md`,
+where `n` is the term), how to submit from the browser without git, and what
+must never appear in a public report (IP addresses, host names, keys). Copy its
+`TEMPLATE.md`, keep every line, and write a value on the same line after each
+colon. An automatic check refuses a report with a missing or empty template
+line or without your pool address. The coordinator then compares the report
+with the chain and merges it.
+
+Where each line comes from:
+
+| Template line | What to write and where to get it |
+| --- | --- |
+| Epoch and node name | The epoch number and your node name, for example `epoch 9, ext-05`. |
+| Public pool address | Your pool address in the form `-1:<64 hex digits>`, from your seat entry or your bundle. |
+| Election ID and observed UTC interval | The election ID is the UTC start of the term as a Unix time. The elections journal prints it as `election_id=` when it builds the stake. Give the UTC interval you observed. |
+| Pre-election head, wallet balance, free disk, memory and restarts | The daily checks above, taken before the election window opens: `result.last.seqno`, the operator wallet balance, `df -h /var/lib/tos`, and `NRestarts` with `MemoryCurrent`. |
+| Stake acceptance | `PASS` with the elections journal line `stake found in elector` for that `election_id`, the logical time or hash of your pool's stake transaction, or the coordinator's confirmation. The stake for a term is sent in the election window the day before that term. |
+| Handover | `PASS` once your pool is in the set that took office at the start of the term. Cite the coordinator's handover confirmation or the key block it names. |
+| Previous stake recovery | The transaction in which an earlier stake returned to your pool, when one was due. In your first term write `NOT RUN: none due`. |
+| Read check | The result of the short read check in the [invitation's test plan](ANNOUNCEMENT-20261205.md#send-one-report-per-observed-cycle). |
+| Coordinated load window | Your host observations before and after a load window the coordinator announced. Otherwise `NOT RUN: no window this term`. |
+| Incident or unresolved item | One sentence on the same line; `none` if there was none. Details may follow in a list. |
+| Clock | The line `check-clock.py` printed and its UTC time. |
+
+Use `PASS`, `FAIL`, `PENDING` or `NOT RUN`, and give the reason for a pending
+or skipped check. Write `NOT RUN` with a reason for something you did not
+record; do not leave a line empty and do not guess. A report states what you
+observed for that term only: a stake sent on the day of a term belongs to the
+next term's report.
+
 The operator wallet pays only fees: 1.2 TOS with every stake order and 0.2 TOS
 with every recovery, plus its own gas. Onboarding gives it 10 TOS, about two
 elections past the first returned stake, and staking rewards never reach it (they
@@ -872,7 +1215,23 @@ your pool's owner (`top-up`, after the owner withdrew rewards), or before the
 bootstrap wallet is swept a `fund` out of its margin. The principal stays in the
 pool.
 
-The gate explains only fully matched election-task pool messages from their
+**The arithmetic.** One term costs the wallet about 1.45 TOS: the stake order
+and the later recovery, measured at 1.442 TOS together
+(`elections.operator_funding_note` in [`network/profile.json`](network/profile.json)).
+The 10 TOS of onboarding were sized to leave about 2.6 TOS, about two more
+terms, after the measured cost up to the first stake recovery and an allowance
+for one failed submission. A round of about 13 terms costs about 13 × 1.45,
+some 19 TOS, so the 10 TOS do not last the round and top-ups are part of
+normal operation. The wallet does not announce a low balance: read it with the
+`tosctl wallet ls` command of [§6](#6-onboard-for-elections) in every daily
+check. The repository sets no balance at which the coordinator tops up by
+itself. A workable rule from the figures above: ask by direct message when the
+balance is under 4.5 TOS, which is three terms, and say your node name, the
+balance and its UTC time. The top-up is the coordinator's transfer; you run
+nothing, and you see it as a higher balance.
+
+**Coordinator note; nothing here is for you to run.** "The gate" is a check in
+the coordinator's tools ([Terms](#terms)). The gate explains only fully matched election-task pool messages from their
 transaction BOCs. New-stake also requires a genesis-unchanged ConfigParam 15 on
 both validators; recovery and maintenance have their own body/value limits. See
 [election task history](CEREMONY.md#election-task-history). Other unexplained
@@ -895,7 +1254,9 @@ does not cover user services (`systemctl --user`): needrestart groups those
 under the user's session and reports them as `NEEDRESTART-SESS`, not by unit
 name.
 
-A host prepared before this file existed installs it once, with the node
+**Only for a host prepared with an older bundle.** A host you prepare now
+already has the file; confirm it with the `--check` command below and skip
+the rest of this paragraph. A host prepared before this file existed installs it once, with the node
 running. The step writes that one file and restarts nothing:
 
 ```bash
@@ -916,7 +1277,7 @@ otherwise. The check covers that one file. needrestart also reads
 names those files and does not judge them. If you have added needrestart
 rules of your own, make sure none of them matches a `tos-` service. An operations bundle older than this step does not know it: run it
 from a newer checkout as the coordinator's message says, without replacing
-the installed bundle.
+the installed bundle ([Update the operations bundle](#update-the-operations-bundle), case 2).
 
 In the daily check, list the TOS system services still running an old library
 (user services do not appear here):
@@ -931,9 +1292,23 @@ the checks above.
 
 ## 8. Upgrade, rollback and key rotation
 
-**Prerequisites:** owner-approved revision/window, healthy quorum, no pending
+**Prerequisites:** a revision the coordinator announced and a slot the
+coordinator scheduled for your host, healthy quorum, no pending
 ambiguous transaction, current custody and backups, release notes reviewed.
-Build new binaries before stopping anything. Upgrade one validator at a time:
+Build new binaries before stopping anything. Upgrade one validator at a time.
+
+**Who decides, and when.** The coordinator announces an upgrade in the
+official channel, with the new pinned commit, the deadline and whether the
+upgrade is mandatory, and schedules a slot for each validator so that they
+upgrade one at a time. You do not pick a revision or a time yourself. A
+mandatory upgrade is applied by the announced deadline, in your slot (reward
+rules R6); missed samples inside a scheduled slot and the hour after it are
+excused (X3). Whether quorum is healthy is the coordinator's judgment, because
+only it knows which other validators are down or upgrading at that moment.
+This guide's rule for any planned restart also applies here: outside an
+election window (12:00 to 22:00 UTC in the December round) and away from the
+00:00 UTC handover ([§2, step 5](#2-host-requirements-clock-and-preflight)).
+If your slot falls inside either, ask the coordinator before you start.
 
 ```bash
 sudo /opt/tos-testnet/scripts/build-node-binaries.sh --rev <NEW_COMMIT> --role validator
@@ -945,6 +1320,13 @@ sudo systemctl start tos-testnet-validator
 # Verify custody, sync and two-node identity before starting elections.
 sudo systemctl start tos-testnet-elections
 ```
+
+Of the three checks in the comment, custody and sync are yours: the custody
+line and "Am I synchronized, and on the right chain?" in
+[§5](#5-activate-and-verify-custody-and-synchronization). The two-node
+identity check is the coordinator's, run on its own nodes; you cannot run it.
+Send the coordinator the head block ID your node returns and start the
+election task when it has confirmed that your node agrees with its reference.
 
 `binaries` and `prepare` refuse, before they write anything, if **any** node or
 rpc service on the host is active (validator, full node, DHT, wallet index, public RPC);
@@ -963,7 +1345,9 @@ coordinator to verify protocol and database compatibility before reinstalling a
 previous verified release. Never restore an older DB or truncate it under the
 same signing identity as a routine rollback; retain forensic evidence first.
 
-**Rotation:** the pinned node supports multiple consensus keys, but this bundle
+**Rotation** (only when the coordinator plans a key rotation with you; a seat
+that is not asked to rotate skips from here to
+[Update the operations bundle](#update-the-operations-bundle))**:** the pinned node supports multiple consensus keys, but this bundle
 has no journaled rotation command. A human coordinates the key schedule, the
 retained current/previous/next signing duties and the election proof; the staking
 account does not change. Use the exact tos checkout's
@@ -1009,7 +1393,38 @@ record. Keep the current key available until its signing duties end.
 Confirm the running node's loaded key through the rotation procedure.
 Initial enrollment and genesis continue to use the ML-DSA-44 default.
 
+### Update the operations bundle
+
+The operations bundle at `/opt/tos-testnet` is installed once, at the pinned
+`tos-ops` commit ([§2, step 1](#2-host-requirements-clock-and-preflight)).
+It is separate from the node binaries: updating it rebuilds nothing and
+restarts nothing. There are two cases, and they are handled differently.
+
+1. **The coordinator names a new revision for every operator** (for December
+   5, the final ceremony revision sent on December 4). Then you replace the
+   installed bundle: in the checkout from §2 step 1, fetch, list the changed
+   files between the old and the new revision, check out the new revision,
+   confirm the printed commit, and copy `testnet/` over `/opt/tos-testnet`
+   again. The exact commands and the three checks to make are in
+   [packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines).
+   For the final ceremony revision the changed files must be only
+   `testnet/network/profile.json` and Markdown, and `bundle --final` refuses
+   anything else.
+2. **A coordinator message asks you to run one newer script** (for example
+   the `needrestart` step of [§7](#operating-system-updates) on a host whose
+   bundle predates it). Then you do not replace the installed bundle: check
+   out the commit the message names in your `tos-ops` checkout and run the
+   script from that checkout, with the path the message gives.
+
+Without one of these two messages, leave `/opt/tos-testnet` as it is, even
+when `main` of `tos-ops` has moved on: the pinned commits are what you run.
+If you are not sure which case a message is, ask the coordinator before you
+copy anything.
+
 ### External-message pool option migration
+
+**Not needed on a host that runs the supplied units unchanged.** It concerns
+only service overrides or launch wrappers you added yourself.
 
 Builds containing the external-admission release port remove `-m` and
 `--mempool-num`. The supplied local and testnet unit templates do not pass
@@ -1031,6 +1446,9 @@ configuration decision. It also leaves HTTP and liteserver ingress limits in
 place.
 
 ### Submission priority on full nodes (owner decision, 2026-11-09)
+
+**Not needed for a validator seat:** this is for a full node that serves
+clients.
 
 A full node that serves clients sets local submission priority **1**; validators keep **0**.
 A full node checks the externals its own lite server receives and every external the network
@@ -1061,20 +1479,101 @@ It changes only `local_ls_message_priority` through the node's console, which pe
 
 ## 9. Incidents, leaving and retirement
 
-| Symptom | Verify / response |
-| --- | --- |
-| Node down | Inspect `systemctl status` and journal; exit 2 is a refusal, not a retry instruction. Check clock, disk, config identity and custody. Ask before a restart. |
-| Head stuck / peers timing out | Compare fresh full block IDs on two team nodes; check UDP mesh, head versus shard-client lag and memory. Keep logs. Do not reset to cure lag. |
-| Disk filling | Inspect GC progress, key-block/election progress, consensus deletion logs and growth. Escalate before exhaustion; never delete live DB/consensus directories. |
-| Wrong network / zero state | Stop and ask; preserve DB/config. Never overwrite config and reuse keys as a shortcut to another genesis. |
-| Stake refused or not confirmed | Retain the query/transaction evidence; inspect the Elector result, the pool balance, the operator wallet's fee balance and the node's custody line (validator id = the pool). Do not resend or clear journals to force acceptance. |
-| Open operation | Coordinator runs read-only `reconcile`; human chooses verified `record`, original-message `resubmit`, or terminal-failure `retry`. See [recovery](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections). |
+For every row: report at once, by direct message to the coordinator, and for
+an urgent problem (the node is down, a stake looks wrong, a key may be
+exposed) also in the official channel, with the items listed at the end of
+this section. If you suspect that a key is exposed, stop the validator first.
 
-**Leaving:** coordinate disabling new stakes, keep the node signing through all
-current and pending duties, wait for held funds to unfreeze and be recovered,
-then have the offline owner withdraw in a quiet window. Removing a host while
-its key remains in a set can halt the network. Permanent departure is not itself
-permission to run the ended-epoch reset script.
+| Symptom | You, on your host | The coordinator, from its own nodes |
+| --- | --- | --- |
+| Node down | Inspect `systemctl status` and journal; exit 2 is a refusal, not a retry instruction. Check clock, disk, config identity and custody. Ask before a restart (see below the table). | Checks quorum and your pool's place in the current and next set; schedules a restart slot when one is needed. |
+| Head stuck / peers timing out | Read your local head twice (§7) and note head age, shard-client lag and memory (`check-host-disk.py`). Keep logs. Do not reset to cure lag. | Compares fresh full block IDs on two team nodes and checks the UDP mesh between hosts; you cannot run either. |
+| Disk filling | Inspect GC progress, key-block/election progress, consensus deletion logs and growth. Escalate before exhaustion, at the latest before free space falls below 20 GiB; never delete live DB/consensus directories. | Says whether an election or key block is overdue, which is what stops cleanup. |
+| Wrong network / zero state | Stop and ask; preserve DB/config. Never overwrite config and reuse keys as a shortcut to another genesis. | Confirms the published zero state and what to do next. |
+| Stake refused or not confirmed | Retain the query/transaction evidence; inspect the Elector result, the pool balance, the operator wallet's fee balance and the node's custody line (validator id = the pool). Do not resend or clear journals to force acceptance. | Confirms from its own nodes whether the Elector holds your pool's stake for that election ID. |
+| Open operation | Nothing: this is a coordinator payment that has not settled. Do not resend anything from your wallet. | Coordinator runs read-only `reconcile`; human chooses verified `record`, original-message `resubmit`, or terminal-failure `retry`. See [recovery](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections). |
+
+**Restarts.** "Ask before a restart" is about a node that is **running**:
+restarting it is maintenance, and telling the coordinator first lets it check
+quorum, so wait for its answer. A node that has **crashed** is different. The
+unit restarts it by itself after 10 seconds (`Restart=on-failure`), except
+after exit status 2, which is a refusal that a restart cannot fix. If the
+node is down and stays down, the rule is to bring it back fast and report at
+once: a failed validator stays in the elected set for up to about 36 hours as
+offline weight. Find the cause in the journal first; do not start a node that
+exited with status 2, that reports another zero state, or whose key may be
+exposed, until the coordinator has answered. The repository sets no time
+within which the coordinator answers.
+
+### Stop staking and leave at the end of a round
+
+Leaving has two separate parts: stop sending **new** stakes, then keep
+everything running until the stakes already at the Elector have come back.
+Stopping a host while its key is still in a set can halt the network, and
+stopping the election task early leaves your last stake at the Elector.
+
+Do this when the coordinator announces the end of the round, or after you have
+told the coordinator that you are leaving, in the interval the coordinator
+gives: after the election for your last term has closed and before the next
+election opens.
+
+1. **Disable new stakes** for your node:
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections disable <NODE_NAME>'
+   ```
+
+2. **Restart the election task.** The command above only changes the
+   configuration file. With the file vault the running task cannot apply the
+   change by itself (its journal shows `failed to reopen vault`) and would stake
+   again in the next election. The restart is required and does not touch the
+   validator:
+
+   ```bash
+   sudo systemctl restart tos-testnet-elections
+   ```
+
+3. **Confirm it took effect**, about a minute later. Step 1 printed
+   `Elections disabled for: <NODE_NAME>`. Now read what the task has logged
+   since the restart:
+
+   ```bash
+   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep -E 'failed to reopen vault|no active elections|elections are finished|skip elections|participate in elections'
+   ```
+
+   What to expect depends on whether an election is open at that moment:
+
+   - **No election open** (the usual case, since the interval lies between two
+     elections): `no active elections`, or `elections are finished` shortly
+     after an election has closed. The task prints nothing about your node, so
+     there is no `excluded=true` line yet. This is a successful stop.
+   - **An election is open**: `node [<NODE_NAME>] skip elections: excluded=true, ...`.
+
+   Tell the coordinator before the next election opens if you see
+   `failed to reopen vault` after the restart, `participate in elections` for
+   your node, or none of these lines at all.
+
+4. **Keep both services running.** Do not run `systemctl stop` on
+   `tos-testnet-elections` or `tos-testnet-validator`. The validator has duties
+   until the end of the last term it staked for. The election task, although
+   disabled for new stakes, is what recovers your stakes to the pool. A stake is
+   held for `stake_held_for` (6 h in the December profile) after its term ends,
+   and the task asks for it only while an election is open. With the December
+   schedule the last stake therefore returns when the next election opens,
+   12 hours after the end of your last term, and the chain has to be running
+   then.
+
+5. **Wait for the coordinator's confirmation** that your pool is in no current
+   or pending set and that every held stake is back in the pool. The pool's
+   principal belongs to the coordinator's pool owner wallet, which withdraws it;
+   you send nothing.
+
+6. **Retire the host** only then, and only with the coordinator's approval, as
+   [After the last term: retire the host](#after-the-last-term-retire-the-host) below
+   describes. Leaving a round is not itself permission to run the reset script.
+
+The `systemctl stop tos-testnet-elections` step in the host move below belongs
+to that procedure only, where the new host takes over the recovery.
 
 ### Move a validator to a new host
 
@@ -1123,7 +1622,10 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    sudo systemctl stop tos-testnet-validator
    ```
 4. **Activate the new host** with the pool as its validator id, without
-   `--genesis-ceremony` (the new key has never signed):
+   `--genesis-ceremony` (the new key has never signed). Set `GLOBAL_CONFIG`,
+   `CONFIG_SHA256` and `VALIDATOR_ID` first, as in
+   [§5](#5-activate-and-verify-custody-and-synchronization); the validator id
+   is unchanged, the pool's:
 
    ```bash
    sudo /opt/tos-testnet/scripts/install-node.sh activate --role validator \
@@ -1172,7 +1674,8 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    from an interrupted attempt is reusable. Older tools can still onboard
    fresh nodes but cannot perform this checked conversion.
 
-   An earlier version of the script registered a moved pool with its owner and
+   **Only if an earlier run of `onboard --moved` on this host stopped with the
+   message below; otherwise skip this paragraph.** An earlier version of the script registered a moved pool with its owner and
    then stopped at `enable-elections: the election task did not report a pool or
    an election within 60 s`. Run the same command again with the current
    scripts. When tosctl lists `config pool repair-moved`, the script removes
@@ -1201,6 +1704,8 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    in place. Fee money left in the old operator wallet is yours to move to the new
    one before you retire the host (`tosctl config wallet send`).
 
+### After the last term: retire the host
+
 **Ended-epoch retirement/reset**, only on explicit approval: follow
 [CEREMONY §9](CEREMONY.md#9-resetting-the-testnet). The coordinator confirms the
 installed old zero-state root, arranges evidence archive collection and fresh
@@ -1208,11 +1713,67 @@ identities for the next epoch. `retire-host.sh` has no dry run: it archives firs
 stops/deletes node and operator state, and retains the cross-epoch alert peer.
 A nonzero exit means stop and investigate; never remove data by hand.
 
+The approval is the coordinator's, and it is given per host. The December 5
+round ends on 2026-12-19 00:00 UTC; the sequence from there is:
+
+1. **Send your last term report** and any unresolved items.
+2. **Stop new staking when the coordinator says so**, and keep both services
+   running, as [Stop staking and leave](#stop-staking-and-leave-at-the-end-of-a-round)
+   describes.
+3. **Wait for the coordinator's message to your host** that your pool is in no
+   current or pending set and that every held stake is back in the pool, and
+   that you may retire. That message is the approval; an announcement that the
+   round has ended is not. It also gives the ended epoch's zero-state root
+   hash.
+4. **Compare the root hash** with the one your host runs. This prints it, in
+   base64, from the installed global config:
+
+   ```bash
+   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["validator"]["zero_state"]["root_hash"])' /etc/tos/global-config.json
+   ```
+
+   If it differs from the coordinator's value, stop and ask: the script
+   refuses a mismatch anyway.
+5. **Run the script**, as root, with that value:
+
+   ```bash
+   sudo /opt/tos-testnet/scripts/retire-host.sh --confirm-zerostate <ROOT_HASH_BASE64>
+   ```
+
+   It takes this one option and nothing else. It needs free space for the
+   archive: the size of `/var/log/tos` plus 1 GiB. In order, it writes the
+   evidence archive, stops and disables every testnet unit, and only then
+   deletes the node database with the consensus seed and keys, the node logs,
+   the installed global config, the operator tool's vault with
+   `/etc/tos/tosctl.env`, and the user `tos-ctl`. If the archive cannot be
+   written or read back, or a unit does not stop, it exits before deleting
+   anything and says so. The last lines name the archive and the next step.
+6. **Keep the evidence archive**,
+   `/var/lib/tos-retired/<first 16 hex digits of the root hash>/<host name>-<UTC time>.tar.gz`
+   with its `.sha256`, for 7 days in case the coordinator asks for it, then
+   delete it. It holds logs, unit journals, kernel logs, the retired global
+   config and `BUILD-INFO`, and no database and no key. Its file name carries
+   your host name and it holds the node's logs, so send it only privately. The
+   coordinator does not fetch it from your host.
+
+What is left on the host afterwards: the installed binaries,
+`/var/lib/tos-build`, the time setup, the user `tos` and the operations
+bundle. Nothing else of the round survives, and nothing of it may be reused:
+a later round starts again from the clock check of §2 with a new consensus
+key, a new operator wallet and that round's pinned commits. Whether to keep
+the VPS between rounds is your decision; the repository sets no rule. Send
+the final feedback the reward rules ask for
+([section 5](REWARD-ACCEPTANCE-20261205.md#5-evidence-and-feedback); for
+December, by 2026-12-22 23:59 UTC).
+
 Report sanitized UTC times, revision, public identity, service state, operation
 IDs/transaction hashes, checks and refusals to the coordinator. No seed, token,
 wallet secret or environment dump belongs in an incident report.
 
 ## 10. Run the public RPC role
+
+**Not needed for a validator seat.** This section is for a full node host
+that serves the public wallet JSON-RPC.
 
 The `rpc` role serves the public wallet JSON-RPC from the standalone services
 `tos-wallet-index` and `tos-rpc`, outside every validator process. It is a
