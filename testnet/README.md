@@ -3,7 +3,7 @@
 [Settlement monitoring and funded refusal recovery](settlement-monitor.md)
 describes the per-actor and per-asset USDC/USDT alarms and incident runbook.
 
-[2026-12-05 public testnet genesis and validator invitation](ANNOUNCEMENT-20261205.md) · [How to apply](APPLY.md) · [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md) (draft)
+[Epoch 10 validator invitation, genesis 2026-12-21](ANNOUNCEMENT-20261221.md) · [How to apply](APPLY.md) · [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) · [coordination packet](COORDINATION-PACKET-20261221.md) · earlier round: [2026-12-05 invitation](ANNOUNCEMENT-20261205.md) · · [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md) (draft)
 
 Settings, scripts and units for the TOS public testnet: a multi-host network
 run by independent operators, between the single-host local network
@@ -128,9 +128,9 @@ open election.
 
 | Role | Count at launch | Runs | Public inbound |
 | --- | --- | --- | --- |
-| Genesis validator | 1 on December 5 (the team's), one per host; accepted external seats join from the first election, one per operator; E is confirmed on Dec 4 after the Dec 3 intake | `tos-testnet-validator` | ADNL 30001/udp, QUIC 31001/udp |
+| Genesis validator | 1 at genesis (the team's), one per host; accepted external seats join from the first election, one per operator; for Epoch 10, E is fixed from the bundles accepted on Dec 20 | `tos-testnet-validator` | ADNL 30001/udp, QUIC 31001/udp |
 | DHT bootstrap | at least 2, on separate hosts | `tos-testnet-dht` | 30300/udp |
-| Full node | at least 1, team-run: on December 5 the team's second host, read with the team validator by `signer-tally.py` and `check-handover.py`, and the reference build host | `tos-testnet-fullnode` | ADNL, QUIC, lite server 30003/tcp |
+| Full node | at least 1, team-run: the team's second host, read with the team validator by `signer-tally.py` and `check-handover.py`, and the reference build host | `tos-testnet-fullnode` | ADNL, QUIC, lite server 30003/tcp |
 | Public RPC (`rpc` role) | planned, on full node hosts | `tos-testnet-fullnode`, `tos-testnet-wallet-index`, `tos-testnet-rpc` ([OPERATOR.md §10](OPERATOR.md#10-run-the-public-rpc-role)) | as full node, plus `tos-rpc` only through the operator's TLS proxy; the index and operator RPC never |
 | Observer | at least 2 independent (G0, planned) | a full node another party runs | as full node |
 
@@ -147,7 +147,7 @@ control ports by number, so the host firewall keeps it closed and it needs its c
 key. Reach all three over SSH.
 QUIC always uses the ADNL port plus 1000; open both.
 
-The validator preflight floors are 6 CPUs (the December 2026 recruitment requirement), 11 GiB MemTotal and 160 GiB free,
+The validator preflight floors are 6 CPUs (the recruitment requirement of the December 2026 rounds), 11 GiB MemTotal and 160 GiB free,
 the free space measured after the build with `/var/lib/tos-build` kept
 (a 250 GB NVMe recommended, 200 GB at least; the estimate for N = 20 validators is in
 `network/profile.json` `retention` and `host_requirements`); the disk must be NVMe with adequate endurance, and the address a static IPv4. These are minimum admission
@@ -181,10 +181,10 @@ scripts refuse or flag it rather than choose silently.
 | --- | --- | --- |
 | D03 global id | `network/profile.json` `global_id` | 2, `CONFIRMED` 2026-10-12 (mainnet 1). The scripts refuse 1 and 3, and `genesis` refuses any global id not marked `CONFIRMED` |
 | D03 genesis epoch | `testnet-coordinator.py genesis --epoch` | chosen at the ceremony; refused if older than one hour or more than 14 days ahead |
-| D03 validator schedule | `network/profile.json` `genesis.initial_set_valid_for_seconds` and `genesis.election_params`; `genesis` replaces the two template lines and records them in `genesis.json` | December 5 (2026-11-25, owner requirement: at least 24 h between election cycles): initial set 86,400 s, ConfigParam 15 = 86,400 / 43,200 / 7,200 / 21,600 (first election T + 12 h to T + 22 h, a new set every 24 h, about 13 terms in 14 days; key blocks at most 22 h apart, so `state_ttl` still bounds GC, CEREMONY.md section 8). Epochs 5 to 8 ran 2 h terms (7,200 / 3,600 / 900 / 3,600). The longest key-block gap is max(`elected_for` - `elections_end_before`, `elections_end_before`); 48 h terms closing 24 h before the term (172,800 / 122,400 / 86,400 / 43,200) need no extra disk and are an owner-selectable alternative, at the cost of a set fixed 24 h ahead, about 72-82 h of exposure to a failed validator and about 7 terms. `genesis` reads ConfigParam 15 back from the state. `network/profile-production-timing.json` keeps the canonical schedule for a production-timing rehearsal. The canonical 131,072 s / 65,536 s schedule left the first epoch without GC for 34 h |
-| Genesis set and external validators | `network/profile.json` `genesis.validators`, `elections.external_validators`, `elections.max_external_validators`; `manifest` writes `genesis-set.json` and `genesis-records.json` | December 5 (owner decision 65, 2026-11-30): the genesis set is the team's 1 validator, with ordinary weight; accepted external validators register a record and a pool before genesis and stand from the first election. E is expected to be 19, confirmed on December 4; S = 0, no standby seats or waiting list. The published seat list replaces individual confirmations. E (`external_validators`) is set once the bundles close (December 3, 23:59 UTC; `intake.json`); until then it is `null` and `manifest`, `genesis` and team onboarding refuse (CEREMONY.md, "Stake, weight and funding") |
+| D03 validator schedule | `network/profile.json` `genesis.initial_set_valid_for_seconds` and `genesis.election_params`; `genesis` replaces the two template lines and records them in `genesis.json` | Since the December 5 round, Epoch 10 included (2026-11-25, owner requirement: at least 24 h between election cycles): initial set 86,400 s, ConfigParam 15 = 86,400 / 43,200 / 7,200 / 21,600 (first election T + 12 h to T + 22 h, a new set every 24 h, 13 terms in the 14 days of the December 5 round and 6 terms in the 7 days of Epoch 10; key blocks at most 22 h apart, so `state_ttl` still bounds GC, CEREMONY.md section 8). Epochs 5 to 8 ran 2 h terms (7,200 / 3,600 / 900 / 3,600). The longest key-block gap is max(`elected_for` - `elections_end_before`, `elections_end_before`); 48 h terms closing 24 h before the term (172,800 / 122,400 / 86,400 / 43,200) need no extra disk and are an owner-selectable alternative, at the cost of a set fixed 24 h ahead, about 72-82 h of exposure to a failed validator and about 7 terms. `genesis` reads ConfigParam 15 back from the state. `network/profile-production-timing.json` keeps the canonical schedule for a production-timing rehearsal. The canonical 131,072 s / 65,536 s schedule left the first epoch without GC for 34 h |
+| Genesis set and external validators | `network/profile.json` `genesis.validators`, `elections.external_validators`, `elections.max_external_validators`; `manifest` writes `genesis-set.json` and `genesis-records.json` | Since the December 5 round (owner decision 65, 2026-11-30): the genesis set is the team's 1 validator, with ordinary weight; accepted external validators register a record and a pool before genesis and stand from the first election. S = 0, no standby seats or waiting list. The published seat list replaces individual confirmations. E (`external_validators`) is set once the bundles close (Epoch 10: December 20, 12:00 UTC; `intake.json`; the December 5 round closed with E = 19); until then it is `null` and `manifest`, `genesis` and team onboarding refuse (CEREMONY.md, "Stake, weight and funding") |
 | Election limits (ConfigParam 16 and 17) and weights | `network/profile.json` `genesis.validator_num`, `genesis.stake_limits`, `elections.stake_tos`, `elections.max_factor`; `genesis` replaces the template lines and reads them back | Preparation ConfigParam 16 capacity = 21 / 21 / 1 (not the final elected population), ConfigParam 17 = 10,000 / 10,003 / 10,000 / 1 (the template's 40,000 minimum total would stall a team-only election; a max stake of one credited unit gives every pool exactly one equal seat, so pooled stakes cannot be elected alone). Every pool, the team's included, stakes 10,002 with tosctl's default max factor 3.0; ConfigParam 17's max factor 1 counts every equal stake in full, so every elected validator weighs the same and the external validators finalize without the team from E = 2. For N = 1 + E, ceil(2N/3) must be online (N = 20: 14 online, 7 offline halt). In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. See CEREMONY.md, "Liveness" |
-| Genesis supply and burning (ConfigParam 5) | `network/profile.json` `elections.bootstrap_wallet_tos`, `genesis.total_supply_tos`; derived and checked by `testnet_lib.election_plan` (`testnet-coordinator.py plan`), written into the template by `genesis` | the funding of 1 + E pools plus a 13 TOS margin per pool and the transfer fees (20,041 TOS for E = 0; provisionally 400,801 TOS for E = 19, S = 0, to be confirmed Dec 4), total 1,000 TOS more; ConfigParam 5 = blackhole `-1:ff…ff`, fees burned 0/1, critical. `genesis` refuses any other state; the bootstrap wallet is swept to the blackhole once the team pool and every funded external pool stood in two elected sets; never-onboarded externals' allocations are burned, and a funded external that never stood is excluded by name (`sweep --exclude NAME --reason TEXT`, CEREMONY.md, "Sweeping the bootstrap wallet") |
+| Genesis supply and burning (ConfigParam 5) | `network/profile.json` `elections.bootstrap_wallet_tos`, `genesis.total_supply_tos`; derived and checked by `testnet_lib.election_plan` (`testnet-coordinator.py plan`), written into the template by `genesis` | the funding of 1 + E pools plus a 13 TOS margin per pool and the transfer fees (20,041 TOS for E = 0; 400,801 TOS for E = 19, S = 0, the December 5 round's figures; Epoch 10's follow from its E), total 1,000 TOS more; ConfigParam 5 = blackhole `-1:ff…ff`, fees burned 0/1, critical. `genesis` refuses any other state; the bootstrap wallet is swept to the blackhole once the team pool and every funded external pool stood in two elected sets; never-onboarded externals' allocations are burned, and a funded external that never stood is excluded by name (`sweep --exclude NAME --reason TEXT`, CEREMONY.md, "Sweeping the bootstrap wallet") |
 | Validator retention | `network/profile.json` `retention`, `systemd/tos-testnet-validator.service` | `state_ttl` 86,400 s, `archive_ttl` 86,400 s, as upstream TON's validator settings (mytonctrl validator mode, upstream docker); full node `archive_ttl` 2,592,000 s, as mytonctrl's liteserver mode. A test keeps the units and the profile equal |
 | D05 privacy | the template deploys no pool; `network/profile.json` `features.shielded_pool` and `shielded_pool_record` | epochs 7 and 8: `disabled`, no record. Epoch 6 carried `restricted-epoch-6-test` (memo STATUS 13.250, 13.267–13.269): one bounded PRI-01..03 test from three fresh test wallets, 150 TOS budget, with a record bound to the epoch-6 AUTH tag and zero state (its last copy is in git history before this change). A restricted status needs such a record; it is metadata that deploys and protects nothing, and `load_profile` refuses a record bound to another global id, epoch or AUTH tag, or an address that is not the StateInit hash. The pool is not part of Gate C or D, so a later test needs a new record bound to its epoch and a new approval. Version 16 without `quantum-admission-candidate` |
 | AUTH network tag (ConfigParam 48) | `network/profile.json` `genesis.auth_network_tag`, given to `genesis` as `TOS_AUTH_NETWORK_TAG` | epoch 8 (2026-11-22; the owner may replace the rule): SHA-256 of `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=8` = `b7d72ce5…2011`, a new tag every epoch. Version 16 makes ConfigParam 48 mandatory and critical; tos assigns no tag (CEREMONY.md section 5) |
@@ -401,7 +401,7 @@ chain from an authenticated anchor.
 
 `seat-selection.py` applies the general hardware and application-order seat
 rule to the CSV generated from the filed application packages by `intake-apply`,
-kept outside the repository. December has no standby or waiting list: the public
+kept outside the repository, or, for a round that takes applications by message as Epoch 10 does, to a CSV the coordinator fills by hand. Neither December round has a standby or waiting list: the public
 seat list identifies the allocated seats. One row is one **complete application**
 package; use its coordinator-recorded receipt time. Its `registered_at` is that
 message's time, not the time of an earlier question or partial message. When
@@ -409,8 +409,8 @@ one operator sent several complete applications (for example to correct a
 detail), the rows are linked with `duplicate_of` and the **latest complete
 application before the deadline** is judged, ranked by its own time; the
 operator's other rows are not eligible. The script's docstring lists the
-columns; [COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)
-section 1 is the procedure.
+columns; [COORDINATION-PACKET-20261221.md](COORDINATION-PACKET-20261221.md)
+section 1 is the procedure ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md) for the application-package intake).
 
 ### Tallying signers per validator (uptime samples)
 
@@ -426,7 +426,7 @@ reuses `check-handover.py`'s request path, read-only allow-list, spacing,
 journal and certificate verification.
 
 ```bash
-testnet/scripts/signer-tally.py schedule --from 2026-12-06T00:00:00Z --to 2026-12-19T00:00:00Z \
+testnet/scripts/signer-tally.py schedule --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
     --handover UTIME_SINCE_TERM_2 ...
 testnet/scripts/signer-tally.py collect --from ... --to ... [--handover ...] \
     --rpc URL1 --rpc URL2 --genesis-config global.config.json --root epoch/samples
@@ -516,7 +516,7 @@ sample that is not collected in time can never be judged. Therefore:
    range, from both team nodes) and keep them as evidence; then write, per
    stalled sample, an X1 entry naming the validators that signed in that hour
    and an X1 entry with `"effect": "missed"` for each one that did not
-   (REWARD-ACCEPTANCE-20261205.md, section 4).
+   (REWARD-ACCEPTANCE-20261221.md, section 4).
 4. **Re-collect only inside the retention window**, and only a sample that has
    no ledger record (its collection failed or was unjudgeable): use a new
    `--root`, since `collect` refuses a non-empty sample directory, and keep the
@@ -1218,7 +1218,7 @@ not assessed. The public page refuses publications older than six hours.
 python3 testnet/scripts/signer-tally.py publish \
   --ledger <ledger.jsonl> --roster <tally-roster.json> \
   --ceremony <ceremony-directory> --genesis-config <global.config.json> \
-  --from 2026-12-06T00:00:00Z --to 2026-12-19T00:00:00Z \
+  --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
   --standby-probes <standby-probes.jsonl> --excuses <excuses.json> \
   --out <public-directory>/validators-uptime.v1.json
 ```

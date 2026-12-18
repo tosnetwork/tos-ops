@@ -73,15 +73,14 @@ shared operator wallet, pool, ADNL id, consensus key or public IPv4.
 
 To see the work before you apply, read ["Start here"](OPERATOR.md#start-here)
 and ["Terms"](OPERATOR.md#terms) in the [operator guide](OPERATOR.md). The
-dates, seat counts and reward figures printed in that guide and in the
-[Validator Reward Terms](VALIDATOR-REWARD-TERMS.md) are those of the December 5
-round; for Epoch 10 the dates and the reward on this page and in your setup
-instructions apply.
+full conditions are in the [invitation](ANNOUNCEMENT-20261221.md), the
+[reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) and the
+[Validator Reward Terms](VALIDATOR-REWARD-TERMS.md).
 
 ## After you are accepted
 
 The setup instructions name the full `tos` and `tos-ops` commits and the seat
-list file under [`network/`](network/). Find your entry in the seat list by your
+list file, `network/seats-20261221.json`. Find your entry in the seat list by your
 operator label; it gives your node name and public pool owner address. Then
 follow the operator guide at the named `tos-ops` commit, in order: host
 requirements and preflight, the build, the operator wallet, and

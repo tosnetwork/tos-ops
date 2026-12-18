@@ -1,12 +1,12 @@
 # Testnet validator operator guide
 
-[2026-12-05 public testnet genesis and validator invitation](ANNOUNCEMENT-20261205.md)
+[Epoch 10 public testnet validator invitation, genesis 2026-12-21](ANNOUNCEMENT-20261221.md) · earlier round: [2026-12-05 invitation](ANNOUNCEMENT-20261205.md)
 
 Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
-seat: on December 5, 2026 the genesis validator set is the team's one
+seat: at genesis (Epoch 10: December 21, 2026, 00:00 UTC) the genesis validator set is the team's one
 validator, and an external validator on the published seat list registers its public record and pool
-before genesis (application packages close on December 1, 23:59 UTC), is written to the
+before genesis (Epoch 10 applications closed on December 19, 00:00 UTC), is written to the
 ceremony's `genesis-records.json` but not to the zero state, and stands from the
 first election (open from T + 12 h to T + 22 h; the elected set takes office at
 T + 24 h). Each elected set then serves 24 h, and each election is open for 10 h
@@ -14,7 +14,7 @@ ending 2 h before its term (all times UTC). Your
 pool stakes one unit (`elections.stake_tos`, 10,002 TOS), funded by the
 coordinator. The team's one pool stakes the same unit, so every elected
 validator carries the same weight. A block is final with at least two thirds
-of the weight: with N = 1 + E, ceil(2N/3) validators must be online; at N = 20,
+of the weight: with N = 1 + E, ceil(2N/3) validators must be online; for example, at N = 20,
 14 are needed and 7 offline halt the chain. In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. See
 [Liveness](CEREMONY.md#liveness-what-keeps-blocks-final). The coordinator handles genesis, staking
 funds and its side of election onboarding. You administer the host alone, run
@@ -31,10 +31,10 @@ listed under [Terms](#terms). Three things to know before you read on:
 
 - **Not admitted yet?** This guide starts once you hold a seat. To get one,
   follow [How to apply](APPLY.md) while a round's intake is open; the
-  [invitation](ANNOUNCEMENT-20261205.md) gives the conditions and dates. The
-  dates and seat counts in this guide are those of the December 5, 2026 round,
-  whose intake is closed. A later round publishes its own invitation and seat
-  list.
+  [invitation](ANNOUNCEMENT-20261221.md) gives the conditions and dates. The
+  dates in this guide are those of Epoch 10 (genesis December 21, 2026, end
+  December 28, 2026), unless a sentence names an earlier round. A later round
+  publishes its own invitation and seat list.
 - **The coordinator** is the team member who runs genesis, funds the pools and
   checks reports. You reach the coordinator by Discord direct message, using
   the handle you gave in your application; the coordinator contacts you the
@@ -57,18 +57,21 @@ During a round you send one short [report per term](#per-term-report), and at
 its end you [stop staking and wait for your last stake](#stop-staking-and-leave-at-the-end-of-a-round)
 before the host is retired.
 
-For the December 5, 2026 public testnet the seats are published in
-[`network/seats-20261205.json`](network/seats-20261205.json) (owner decision
-2026-12-02): find your entry by your operator label. It gives your node name
-and pool owner address; the file gives the `tos` and `tos-ops` commits to build
-and the deadlines. There is no individual seat notification and no confirmation
-to send: the published file is how you learn your seat.
-There are no standby seats (S = 0) and no waiting list; the December 4 final
-intake accepted E = 19 external validators.
+For Epoch 10 the seats are published in
+[`network/seats-20261221.json`](network/seats-20261221.json) with the setup
+instructions, after applications close: find your entry by your operator label.
+It gives your node name and pool owner address; the setup instructions give the
+`tos` and `tos-ops` commits to build and the deadlines. There is no individual
+seat notification and no confirmation to send: the published file is how you
+learn your seat. There are no standby seats (S = 0) and no waiting list; E, the
+number of external validators, is fixed from the bundles accepted on December
+20. (The December 5 round published
+[`network/seats-20261205.json`](network/seats-20261205.json), and its final
+intake accepted E = 19.)
 
-A missed December election does not vacate your seat. The coordinator does not
-run `vacate` this campaign: your pool keeps its principal and you stake again in
-the next election. Missed samples count under the normal 85 % availability rule,
+A missed election does not vacate your seat. The coordinator does not
+run `vacate` in this round: your pool keeps its principal and you stake again in
+the next election. Missed samples count under the round's normal availability rule,
 subject to the existing exceptions, rather than an automatic pro-rata reward
 reduction. A "seat without stake" alert prompts the coordinator to contact you.
 Voluntary withdrawal under reward terms section 8 is unchanged.
@@ -86,16 +89,17 @@ already refuses a shared operator wallet, pool, ADNL id, consensus key or public
    and a coordinator contact. Before activation it also holds the public genesis files
    and global config, its SHA-256 over a separate authenticated channel, and
    the expected zero-state root and file hashes. Each value has one source.
-   For December 5, 2026, nothing is sent to you individually before the
-   bundle:
+   For Epoch 10 the setup instructions reach you by direct message after
+   applications close:
 
    | Value | Where it is |
    | --- | --- |
-   | Node name, operator label, pool owner address, the `tos` commit, the `tos-ops` preparation commit, the bundle deadlines | Your entry and the `revisions` and `deadlines` fields of the [seat list](network/seats-20261205.json) |
-   | Epoch number, launch time, the election and term times | [Packet §3.1 and §3.2](COORDINATION-PACKET-20261205.md#31-network-and-pinned-commits) |
-   | Hardware and build path | The [invitation](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) and [§2](#2-host-requirements-clock-and-preflight) |
+   | Node name, operator label, pool owner address | Your entry in the [seat list](network/seats-20261221.json) |
+   | The `tos` commit, the `tos-ops` preparation commit, the bundle deadlines | The setup instructions (the seat list's `revisions` and `deadlines` fields repeat them when it carries them) |
+   | Epoch number, launch time, the election and term times | [Packet §3.1 and §3.2](COORDINATION-PACKET-20261221.md#31-network-and-pinned-commits) |
+   | Hardware and build path | The [invitation](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) and [§2](#2-host-requirements-clock-and-preflight) |
    | Staking and fee funding | The coordinator funds both ([§6](#6-onboard-for-elections)); you buy and send nothing |
-   | Genesis files and global config, the global config's SHA-256, the zero-state root and file hashes, the final `tos-ops` revision and its `profile.json` SHA-256 | On December 4 from the coordinator, as [§5](#5-activate-and-verify-custody-and-synchronization) describes |
+   | Genesis files and global config, the global config's SHA-256, the zero-state root and file hashes, the final `tos-ops` revision and its `profile.json` SHA-256 | On December 20 (12:00–18:00 UTC) from the coordinator, as [§5](#5-activate-and-verify-custody-and-synchronization) describes |
    | Your pool address and the command for election onboarding | From the coordinator by direct message after genesis ([§6](#6-onboard-for-elections)) |
 
    If a value you need is in none of these places, ask the coordinator by
@@ -126,7 +130,7 @@ rules](../AGENTS.md#hard-safety-rules).
 ### Terms
 
 - **Epoch**: one round of the testnet, a new chain from a new genesis, with a
-  number (the December 5, 2026 round is epoch 9). In §5 and in CEREMONY.md
+  number (the December 5, 2026 round was epoch 9; the December 21, 2026 round is epoch 10). In §5 and in CEREMONY.md
   "the epoch" also means that chain's genesis time: until the clocks reach it,
   nodes wait at height 0.
 - **Ceremony**: the coordinated procedure of [CEREMONY.md](CEREMONY.md) that
@@ -203,7 +207,7 @@ rules](../AGENTS.md#hard-safety-rules).
   announced window, and its stop rule, which among other things stops the load
   when a validator's data path has less than 20 GiB free.
 - **A1–A5, R1–R8, X1–X6**: item numbers in the
-  [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md): requirements,
+  [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md): requirements,
   requested tests and exceptions.
 - **The gate**: a check in the coordinator's tools that refuses to move value
   from a wallet while its transaction history holds a transfer it cannot
@@ -221,7 +225,7 @@ for a full node or a standby host and can be skipped.
 |---|---|---|---|---|---|
 | Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `testnet-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
 | Lite server | a full node serving a lite server on TCP 30003 on every address (`testnet-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
-| Archive node | a lite server node that holds the archive of the whole 14-day test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test estimate at N = 20) |
+| Archive node | a lite server node that holds the archive of the whole test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test estimate at N = 20) |
 | Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `testnet-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
 
 The console (TCP 30002) is never public on any node type. The public RPC role
@@ -283,14 +287,14 @@ approval" is the go of whoever administers the host: on your host, yours
 
 **Operator prerequisites:** dedicated host, static public IPv4 or verified UDP
 forwarding/hairpin NAT, provider console access, root administration and enough
-NVMe endurance. For the December 2026 public testnet the
-[invitation's](ANNOUNCEMENT-20261205.md#register-and-prepare-your-vps) recruitment
+NVMe endurance. For Epoch 10 the
+[invitation's](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) recruitment
 requirement governs: **6 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
 validator preflight checks the same CPU count: **6 CPUs, 11 GiB MemTotal, 160
 GiB free** on Ubuntu 24.04 or 26.04 LTS. **The disk must be NVMe** for any
-host prepared from 2026-12-10 on, a replacement host included; the invitation
-accepted any SSD, and the seats admitted under it keep their hosts (the reason
+host prepared from 2026-12-10 on, so for every Epoch 10 host; the December 5
+invitation accepted any SSD (the reason
 is in [README.md](README.md#why-nvme)). Use a recommended **250 GB NVMe**
 (200 GB at least): a 20-validator set is estimated to hold up to
 about 128 GB on disk at once, about 116 GB of it consensus, state and archive data (consensus and states
@@ -423,7 +427,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    The `udp` line is a WARN until provider ingress is proven, because a host
    cannot prove it from the inside. If your application answered `forwarding`
    (no public IPv4 on the host's interfaces), you **must prove it yourself after
-   the build and include it in the December 3 bundle**. The coordinator does not
+   the build and include it in your first bundle**. The coordinator does not
    send these probes. Non-forwarding applicants may keep the UDP WARN.
    Install tcpdump (`sudo apt-get install -y tcpdump`), start a listener here,
    and send probes **from a different machine you control with a public IPv4**. Probes sent from this host itself never count: the listener
@@ -564,7 +568,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    ```
 
    Probe all of them, not a sample: whether a path cuts QUIC can depend on
-   the destination network. From one host in December 2026, new flows passed
+   the destination network. From one host in the December 5 round, new flows passed
    to every validator on two hosting networks and were cut after about a
    dozen packets to every validator on three others, so a probe of a few
    validators could pass while the node could not reach most of the set. Use
@@ -709,8 +713,8 @@ the bundle below carries it.
 
 ### The one-file submission
 
-For the December 2026 public testnet you send the coordinator **one file** after
-the build (owner decision 69): `bundle-<NODE_NAME>.tar`, by 2026-12-03 12:00 UTC.
+You send the coordinator **one file** after
+the build (owner decision 69): `bundle-<NODE_NAME>.tar`, for Epoch 10 by 2026-12-20 06:00 UTC.
 It is made on your host from public information only, and it derives your
 staking pool locally: no round-trip with the coordinator.
 
@@ -731,7 +735,7 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
 ```
 
 `<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are your entry in
-[`network/seats-20261205.json`](network/seats-20261205.json). Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
+[`network/seats-20261221.json`](network/seats-20261221.json). Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
 here): `bundle` refuses a directory inside it, and so does `bundle --final`.
 If your application said `forwarding`, replace the command's `--preflight` file
 with `/tmp/preflight-udp-<NODE_NAME>.json` from the post-build UDP listener step
@@ -754,7 +758,7 @@ Check that the operator wallet printed is the one `init-operator.sh` printed,
 inspect the tar, and send it with its sha256 to your coordinator privately by
 Discord direct message. Running `bundle` again with the same inputs gives the
 same file. If the coordinator replies that something is wrong, the reply says
-what and how to fix it; fix it and send the new bundle by 2026-12-03 23:59 UTC.
+what and how to fix it; fix it and send the new bundle by 2026-12-20 12:00 UTC.
 
 **What it does:** checks the preflight report (no FAIL; `sha256`,
 `sha256-backend` and `disk` PASS) and the clock line (`clock ok:`); checks each
@@ -788,9 +792,9 @@ run of words, or this host's actual consensus seed or vault key. That scan is
 a best-effort safety net over free text, not a proof; the fixed file list is
 the guarantee, and your own look inside the tar is the last check.
 
-**December 4:** after updating to the final ceremony revision
+**The final bundle (Epoch 10: by 2026-12-20 22:00 UTC):** after updating to the final ceremony revision
 ([Update the operations bundle](#update-the-operations-bundle); the commands
-are in [packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines)),
+are in [packet §3.5, step 7](COORDINATION-PACKET-20261221.md#35-operator-steps-and-deadlines)),
 run `bundle --final` and send `bundle-<NODE_NAME>-final.tar`. It checks the
 revision, the changed files, the installed `profile.json` SHA-256 and the
 global config SHA-256, and holds only a manifest, the wallet address and those
@@ -847,7 +851,7 @@ and onboarding), with these differences:
    and the lite server; nothing is reinstalled or restarted, and its disk
    floor already holds the whole test.
 4. **Before genesis, too, a vacated seat goes to standby #1.** Until
-   2026-12-03 12:00 UTC a seat that is vacated goes to the first standby in
+   the first bundle deadline of a round that allocates standbys a seat that is vacated goes to the first standby in
    order, who keeps the node name,
    label and pool owner and onboards as a seat (without `--standby`; the host
    keeps its lite server and archive). The freed standby slot goes to the next
@@ -856,7 +860,7 @@ and onboarding), with these differences:
 
 The coordinator measures an unpromoted standby seat through its public
 lite server, read-only (`testnet-coordinator.py standby-probe`), at the same
-sample times as the validators ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md),
+sample times as the validators ([reward acceptance rules](REWARD-ACCEPTANCE-20261221.md),
 section 8). Nothing else about the bundle changes: it holds the same files.
 
 ### Manual fallback: separate submissions
@@ -902,8 +906,8 @@ and in a direct message to you. They
 are the SHA-256 of `global-config.json`, the zero state's root hash and file
 hash, the final `tos-ops` revision and the SHA-256 of its
 `testnet/network/profile.json`
-([packet §3.3](COORDINATION-PACKET-20261205.md#33-global-config-and-checksum-delivery);
-the December 5 schedule set this for December 4). Check that the two copies of
+([packet §3.3](COORDINATION-PACKET-20261221.md#33-global-config-and-checksum-delivery);
+the Epoch 10 schedule sets this for December 20, 12:00–18:00 UTC). Check that the two copies of
 each checksum agree with each other and with the file you downloaded. On any
 mismatch, stop and tell the coordinator; do not activate.
 
@@ -919,7 +923,7 @@ creates the node's signing ledger as that of an identity that has never
 signed, starting at this zero state. It is for exactly one case: a consensus
 key generated for this epoch (§3's `prepare`) that has never signed anything,
 on a seat registered before genesis and activated with this epoch's genesis
-files. That is the case of every seat in the December 5 round, and the block
+files. That is the case of every seat in a round with a new genesis, Epoch 10 included, and the block
 below is written for it. **Never pass it for a key that has signed before, on
 any network:** the ledger would then record a signing key as one that never
 signed. Leave it out on a host you move a seat to
@@ -1202,14 +1206,14 @@ Where each line comes from:
 
 | Template line | What to write and where to get it |
 | --- | --- |
-| Epoch and node name | The epoch number and your node name, for example `epoch 9, ext-05`. |
+| Epoch and node name | The epoch number and your node name, for example `epoch 10, ext-05`. |
 | Public pool address | Your pool address in the form `-1:<64 hex digits>`, from your seat entry or your bundle. |
 | Election ID and observed UTC interval | The election ID is the UTC start of the term as a Unix time. The elections journal prints it as `election_id=` when it builds the stake. Give the UTC interval you observed. |
 | Pre-election head, wallet balance, free disk, memory and restarts | The daily checks above, taken before the election window opens: `result.last.seqno`, the operator wallet balance, `df -h /var/lib/tos`, and `NRestarts` with `MemoryCurrent`. |
 | Stake acceptance | `PASS` with the elections journal line `stake found in elector` for that `election_id`, the logical time or hash of your pool's stake transaction, or the coordinator's confirmation. The stake for a term is sent in the election window the day before that term. |
 | Handover | `PASS` once your pool is in the set that took office at the start of the term. Cite the coordinator's handover confirmation or the key block it names. |
 | Previous stake recovery | The transaction in which an earlier stake returned to your pool, when one was due. In your first term write `NOT RUN: none due`. |
-| Read check | The result of the short read check in the [invitation's test plan](ANNOUNCEMENT-20261205.md#send-one-report-per-observed-cycle). |
+| Read check | The result of the short read check in the [invitation's test plan](ANNOUNCEMENT-20261221.md#send-one-report-per-observed-cycle). |
 | Coordinated load window | Your host observations before and after a load window the coordinator announced. Otherwise `NOT RUN: no window this term`. |
 | Incident or unresolved item | One sentence on the same line; `none` if there was none. Details may follow in a list. |
 | Clock | The line `check-clock.py` printed and its UTC time. |
@@ -1234,8 +1238,8 @@ and the later recovery, measured at 1.442 TOS together
 (`elections.operator_funding_note` in [`network/profile.json`](network/profile.json)).
 The 10 TOS of onboarding were sized to leave about 2.6 TOS, about two more
 terms, after the measured cost up to the first stake recovery and an allowance
-for one failed submission. A round of about 13 terms costs about 13 × 1.45,
-some 19 TOS, so the 10 TOS do not last the round and top-ups are part of
+for one failed submission. A round of 6 terms costs about 6 × 1.45,
+some 9 TOS, and a round of 13 terms some 19 TOS, so the 10 TOS may not last a round and top-ups are part of
 normal operation. The wallet does not announce a low balance: read it with the
 `tosctl wallet ls` command of [§6](#6-onboard-for-elections) in every daily
 check. The repository sets no balance at which the coordinator tops up by
@@ -1258,7 +1262,7 @@ On Ubuntu 24.04, `needrestart` restarts the services that use an updated
 library right after the package update, also when `unattended-upgrades`
 installs a security update (by default daily between 06:00 and 07:00 host
 time). A restart of the node is maintenance the coordinator must know about
-first (§9, "Ask before a restart"; [reward terms](REWARD-ACCEPTANCE-20261205.md)
+first (§9, "Ask before a restart"; [reward terms](REWARD-ACCEPTANCE-20261221.md)
 R7), and hosts on the same time zone update in the same hour. `install-node.sh
 prepare` and `binaries` therefore install
 `/etc/needrestart/conf.d/50-tos-jobs.conf`, which defers every `tos-` system
@@ -1414,13 +1418,13 @@ The operations bundle at `/opt/tos-testnet` is installed once, at the pinned
 It is separate from the node binaries: updating it rebuilds nothing and
 restarts nothing. There are two cases, and they are handled differently.
 
-1. **The coordinator names a new revision for every operator** (for December
-   5, the final ceremony revision sent on December 4). Then you replace the
+1. **The coordinator names a new revision for every operator** (for Epoch
+   10, the final ceremony revision sent on December 20). Then you replace the
    installed bundle: in the checkout from §2 step 1, fetch, list the changed
    files between the old and the new revision, check out the new revision,
    confirm the printed commit, and copy `testnet/` over `/opt/tos-testnet`
    again. The exact commands and the three checks to make are in
-   [packet §3.5, step 7](COORDINATION-PACKET-20261205.md#35-operator-steps-and-deadlines).
+   [packet §3.5, step 7](COORDINATION-PACKET-20261221.md#35-operator-steps-and-deadlines).
    For the final ceremony revision the changed files must be only
    `testnet/network/profile.json` and Markdown, and `bundle --final` refuses
    anything else.
@@ -1733,8 +1737,8 @@ identities for the next epoch. `retire-host.sh` has no dry run: it archives firs
 stops/deletes node and operator state, and retains the cross-epoch alert peer.
 A nonzero exit means stop and investigate; never remove data by hand.
 
-The approval is the coordinator's, and it is given per host. The December 5
-round ends on 2026-12-19 00:00 UTC; the sequence from there is:
+The approval is the coordinator's, and it is given per host. Epoch 10
+ends on 2026-12-28 00:00 UTC (the December 5 round ended on 2026-12-19 00:00 UTC); the sequence from there is:
 
 1. **Send your last term report** and any unresolved items.
 2. **Stop new staking when the coordinator says so**, and keep both services
@@ -1783,8 +1787,8 @@ a later round starts again from the clock check of §2 with a new consensus
 key, a new operator wallet and that round's pinned commits. Whether to keep
 the VPS between rounds is your decision; the repository sets no rule. Send
 the final feedback the reward rules ask for
-([section 5](REWARD-ACCEPTANCE-20261205.md#5-evidence-and-feedback); for
-December, by 2026-12-22 23:59 UTC).
+([section 5](REWARD-ACCEPTANCE-20261221.md#5-evidence-and-feedback); for
+Epoch 10, by 2026-12-31 23:59 UTC).
 
 Report sanitized UTC times, revision, public identity, service state, operation
 IDs/transaction hashes, checks and refusals to the coordinator. No seed, token,

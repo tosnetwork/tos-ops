@@ -4,27 +4,27 @@ The order of work for the genesis operators, the external validator operators,
 the DHT hosts and the coordinator (C). Every artifact that crosses between
 parties is public; each party keeps its own secrets on its own machines.
 
-The December 5, 2026 network has two kinds of registered validator:
+The network (the December 5, 2026 round and Epoch 10, genesis December 21, 2026, alike) has two kinds of registered validator:
 
 - **The genesis set** (`genesis.validators` = 1): the team's one validator
   host (O1). It is the zero state's validator set (ConfigParam 34) and
   validates alone until the first election's set takes office at T + 24 h.
   A separate team host runs the non-signing full node and RPC: the
   second team node that `signer-tally.py` and `check-handover.py` read (they
-  need two agreeing team nodes), and the reference build host for the Dec 3
-  checksum comparison. It registers no record and no pool.
+  need two agreeing team nodes), and the reference build host for the
+  checksum comparison at bundle intake. It registers no record and no pool.
 - **External validators** (E of them, at most `elections.max_external_validators`
   = 20, the protocol capacity rather than the campaign allocation): operators who register a
-  record and a pool before genesis (application packages close on December 1, 23:59 UTC)
+  record and a pool before genesis (Epoch 10 applications closed on December 19, 00:00 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
   `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
   ([Onboarding an operator-run host](#81-onboarding-a-genesis-validator-for-elections)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
 
-**December campaign allocation:** no standby seats (`S = 0`) and no waiting list.
-The published seat list replaces individual seat confirmations. E is expected to
-be 19 external validators; confirm E on December 4 from the final December 3
-23:59 UTC intake before setting the profile. N = 1 + E includes the team validator.
+**Epoch 10 allocation:** no standby seats (`S = 0`) and no waiting list.
+The published seat list replaces individual seat confirmations. Confirm E on
+December 20 from the final 12:00 UTC intake before setting the profile (the
+December 5 round closed with E = 19). N = 1 + E includes the team validator.
 
 `manifest` writes both: `genesis-set.json` (the zero state's set) and
 `genesis-records.json` (every registered record, the genesis set first).
@@ -53,7 +53,7 @@ In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as 
 E is known only when registration closes, so the profile ships with
 `elections.external_validators`, `elections.bootstrap_wallet_tos` and
 `genesis.total_supply_tos` set to `null`, and `manifest`, `genesis` and team
-onboarding refuse until they are set. Once the bundles close (December 3, 23:59 UTC) the coordinator runs
+onboarding refuse until they are set. Once the bundles close (Epoch 10: December 20, 12:00 UTC) the coordinator runs
 
 ```bash
 python3 $S/testnet-coordinator.py plan --external-validators <E>
@@ -72,7 +72,7 @@ section 8:
   level.
 
 The 160 GiB default also covers N = 20 (14 signatures per certificate). Never set the floor below what this
-arithmetic gives, and publish the final floor in the December 1–4 packet. The
+arithmetic gives, and publish the final floor in the coordination packet. The
 invitation tells participants that the packet's floor is the binding one.
 
 The plan is `testnet_lib.election_plan`: it simulates the Elector's choice
@@ -102,7 +102,7 @@ rounded up.
 | 2 | 3 | 60,121 | 33.3 % | 2 | 1 | 1 / 2 |
 | 5 | 6 | 120,241 | 16.7 % | 4 | 2 | 3 / 4 |
 | 10 | 11 | 220,441 | 9.1 % | 8 | 3 | 7 / 8 |
-| 19 (expected; confirm Dec 4) | 20 | 400,801 | 5.0 % | 14 | 6 | 13 / 14 |
+| 19 (the December 5 round) | 20 | 400,801 | 5.0 % | 14 | 6 | 13 / 14 |
 
 Every stake order carries tosctl's default max factor 3.0 (`elections.max_factor`
 for the team pool, `elections.external_max_factor` for external pools), and the
@@ -165,7 +165,7 @@ For host tasks and failure handling, use [OPERATOR.md](OPERATOR.md). Follow the
 standing testnet fee authority and other live-operation approval boundaries in
 [AGENTS.md](../AGENTS.md); delegated operational fee top-ups need no per-payment approval.
 Commands here are templates, not permission to execute. The reference tos build
-is `dbbe385b5d8db79ad3556521f1ff17571505c22b` for December 5; use that pinned commit.
+is `36126bf18bffe93ff892749833298bb172984bf2` for Epoch 10 (it was `dbbe385b5d8db79ad3556521f1ff17571505c22b` for December 5); use the pinned commit of the round.
 
 Paths below assume `testnet/` is installed at `/opt/tos-testnet` (root-owned,
 world-readable) and release binaries in `/usr/local/bin`.
@@ -413,12 +413,12 @@ file or log as an intermediate backup.
 
 ## 2. Coordinator: staking pools
 
-**External operators of the December 2026 public testnet** (owner decisions 69
-and 70) take a shorter path with the same derivation: the coordinator creates
+**External operators of the public testnet** (owner decisions 69
+and 70, since the December 5 round) take a shorter path with the same derivation: the coordinator creates
 every seat's pool owner before any operator wallet exists
 (`testnet-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
 step's `ensure_pool_owner`), and the published seat list carries the public owner
-address (for December 5, 2026:
+address (for Epoch 10: `network/seats-20261221.json`; for December 5, 2026:
 [`network/seats-20261205.json`](network/seats-20261205.json), owner decision
 2026-12-02). The operator derives the pool on the host (`testnet-operator.py
 bundle`, from the profile's `elections.pool_code_hash`, the owner and the
@@ -465,7 +465,7 @@ that tells a seat from a standby refuses a ceremony without it.
   refuses a profile in which it reaches `min_stake`); every pool owner key,
   the bootstrap wallet and the load-test wallets are the coordinator's; a seat
   pool's stake and rewards stay in a pool only its coordinator-held owner can
-  withdraw; the 1,000 TOS reward is paid only after the test; and tos-ops
+  withdraw; the reward (600 TOS for Epoch 10, 1,000 TOS for the December 5 round) is paid only after the test; and tos-ops
   runs no faucet (README D11: a faucet would be an ordinary wallet funded from
   validator-donated rewards, opening on day 3 at the earliest; its total
   payout to participants must stay far below `min_stake`, and it is the
@@ -543,7 +543,7 @@ that tells a seat from a standby refuses a ceremony without it.
   `second-unit` first; only with `--test-ended` is it excluded); a vacated seat
   is excluded by its vacancy; an unfinished, uncancelled promotion stops the
   sweep.
-- **Vacancies (before Dec 3 12:00 UTC).** A vacated seat goes to standby #1:
+- **Vacancies (before the first bundle deadline of a round that allocates standbys).** A vacated seat goes to standby #1:
   `roster --vacate <seat node> --promote <standby #1's applicant>` keeps the
   standby's node, label and pool owner and makes it a seat (its pool is then
   funded and onboarded as a seat; the host keeps its lite server and archive and
@@ -596,7 +596,7 @@ and no node is asked. Return the validator id to the operator.
 
 ## 3. Operator: the public record
 
-External operators of the December 2026 public testnet do not run this
+External operators of the public testnet do not run this
 separately: `testnet-operator.py bundle` builds the same record with the
 locally derived pool and packs it into their one bundle
 ([OPERATOR.md](OPERATOR.md#the-one-file-submission)). The command below is the
@@ -895,13 +895,13 @@ checks and keepalives; no remote command, root action or public RPC port is need
 The local listeners use distinct configurable unprivileged ports on `localhost`.
 No credentials, addresses or host-specific configuration belong in the repository.
 
-**Enable before the first election opens (December 5 12:00 UTC), and prove
-collection before December 6 00:00 UTC.** Install templates once the public
+**Enable before the first election opens (T + 12 h; Epoch 10: December 21 12:00 UTC), and prove
+collection before term 1 (T + 24 h; Epoch 10: December 22 00:00 UTC).** Install templates once the public
 genesis files are available; start the timers after genesis is live, during the
-morning of December 5. First fill a private copy of
+day of genesis. First fill a private copy of
 [`coordinator-monitor.example.json`](network/coordinator-monitor.example.json),
-outside the checkout, with absolute paths. Its first-term and end timestamps are
-December 6 and December 19 00:00 UTC. Set the exact ceremony, public genesis
+outside the checkout, with absolute paths. Its first-term and end timestamps are those of the round: for Epoch 10,
+December 22 and December 28 00:00 UTC (the example file carries the December 5 round's values). Set the exact ceremony, public genesis
 config, preparation profile and pinned tool Python/fift; use the same uptime
 ledger the publisher reads. `state_dir` must be outside the checkout and private
 (mode 0700); the JSON must be mode 0600. `alert` refers to the **existing** private
@@ -1100,7 +1100,7 @@ seqno that stops moving, and the alert relay forwards it; `check-testnet.py`
 across independent nodes refuses with the lag of each node. An election that
 does not conclude keeps blocks going but makes no key block: the next set's
 `utime_since` does not arrive and the database grows. The recovery plan is the
-announcement's [stall section](ANNOUNCEMENT-20261205.md#if-elections-or-block-production-stall):
+announcement's [stall section](ANNOUNCEMENT-20261221.md#if-elections-or-block-production-stall):
 operators keep their nodes and election services running and report free disk,
 and the coordinator announces whether the network continues, restarts from a new
 genesis or ends: within 12 hours of a halt, or of an election close with no
@@ -1121,7 +1121,7 @@ and a stake is held 6 h after its term ends. The genesis set is valid for
 | about T + 22 h | election result installed (ConfigParam 36): a key block |
 | T + 24 h | first elected set takes office: a key block |
 | T + 36 h to T + 46 h | second election, for the set of T + 48 h |
-| T + 24 h + 24 h k | every later set; a 14-day test has about 13 elected terms |
+| T + 24 h + 24 h k | every later set; a 14-day test has 13 elected terms and the 7-day Epoch 10 has 6 |
 
 Every registered validator, the team's one and each external one, must be
 onboarded (operator wallets and pool owners funded, pools deployed and holding
@@ -1164,9 +1164,9 @@ is the same as with 24 h terms; `validator_schedule` accepts it. Its costs: the
 set is fixed 24 h before it takes office, a validator that fails after staking
 stays elected for up to about 72-82 h instead of about 36 h, and a 14-day test
 has about 7 terms instead of 13. Liveness matters more for this external test,
-so December runs 24 h terms.
+so the December rounds run 24 h terms.
 
-**Before December 5, rehearse the rotation scaled down** on the local net, at
+**Before genesis, rehearse the rotation scaled down** on the local net, at
 1/12 of the December schedule: 7,200 / 3,600 / 600 / 1,800 with an initial set
 of 7,200 s (`validator_schedule` accepts it: the first election opens 1 h after
 genesis, and two stakes per pool still suffice). Run it through at least three
@@ -1902,7 +1902,7 @@ local network too, which also clears `/data/usdc`.
 
 #### Public testnet: not planned
 
-Test USDC is not part of the December 5 public testnet, at genesis or later. Owner
+Test USDC is not part of the public testnet (the December 5 round or Epoch 10), at genesis or later. Owner
 decision of 2026-11-28: stablecoin acceptance is completed on the local PQ network
 (the run above), including the canary at a low cap with governance approval and an
 observation period, the emergency disable (`voteForDisableToken`) and pause drills,

@@ -218,7 +218,7 @@ def fill(command: str) -> str:
 
 @pytest.mark.parametrize(
     "path",
-    ["OPERATOR.md", "CEREMONY.md", "ANNOUNCEMENT-20261205.md"],
+    ["OPERATOR.md", "CEREMONY.md", "ANNOUNCEMENT-20261205.md", "ANNOUNCEMENT-20261221.md"],
 )
 def test_documented_record_and_onboard_commands_parse(path, monkeypatch):
     lines = documented(path, "testnet-operator.py", "record") + documented(
