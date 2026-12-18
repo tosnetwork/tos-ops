@@ -989,7 +989,9 @@ def cmd_intake(args: argparse.Namespace) -> int:
         raise lib.TestnetError("--register needs the --reference builds")
     references = [tb.load_reference(p) for p in args.reference]
     reply_by = args.reply_by or (
-        "your activation (T + 6 h at the latest)" if args.final else "2026-12-03 12:00 UTC"
+        "your activation (T + 6 h at the latest)"
+        if args.final
+        else "the bundle deadline in your setup instructions"
     )
     result = tb.run_intake(
         args.bundles,
@@ -1609,8 +1611,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ceremony", type=Path)
     p.add_argument("--fift", type=Path)
     p.add_argument("--previous-ceremony", action="append", default=[])
-    p.add_argument("--final", action="store_true", help="December 4 bundles")
-    p.add_argument("--accepted", type=Path, help="--final: the December 3 intake.json")
+    p.add_argument("--final", action="store_true", help="final bundles")
+    p.add_argument("--accepted", type=Path, help="--final: the intake.json of the first bundles")
     p.add_argument("--prep-revision")
     p.add_argument("--final-revision")
     p.add_argument("--profile-sha256")

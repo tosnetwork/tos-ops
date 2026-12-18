@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a genesis validator operator runs on their own hosts.
 
-FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
+FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
 
   sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \\
     --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \\
@@ -23,7 +23,7 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before December 5
     7. scans every file for private material and refuses to package on a hit;
     8. writes bundle-<NODE_NAME>.tar (deterministic: same inputs, same sha256)
        and prints its sha256.
-  With --final (December 4) it checks your tos-ops checkout is the final
+  With --final (the final bundle) it checks your tos-ops checkout is the final
   ceremony revision (rev-parse; diff --name-only limited to profile.json and
   Markdown), the installed profile.json SHA-256 and the global-config.json
   SHA-256, and writes bundle-<NODE_NAME>-final.tar.
@@ -1363,7 +1363,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=Path, help="default <db>/keys/pq-consensus.seed")
     p.add_argument("--tosctl-env", type=Path, default=TOSCTL_ENV)
     p.add_argument("--out-dir", type=Path, default=Path("."))
-    p.add_argument("--final", action="store_true", help="December 4: the final-revision bundle")
+    p.add_argument("--final", action="store_true", help="the final-revision bundle")
     p.add_argument(
         "--standby",
         action="store_true",
