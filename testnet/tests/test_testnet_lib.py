@@ -59,6 +59,9 @@ def _restricted():
     profile = copy.deepcopy(lib.load_profile())
     profile["genesis"]["auth_network_tag"] = copy.deepcopy(EPOCH6_POOL["auth_network_tag"])
     profile["features"] = copy.deepcopy(EPOCH6_POOL["features"])
+    # Epoch 6 ran at global version 16, without a consensus suite policy.
+    profile["genesis"]["global_version"] = 16
+    profile["genesis"].pop("pq_consensus_suites", None)
     return profile
 
 
@@ -442,6 +445,11 @@ TEMPLATE = "\n".join(
         lib.TEMPLATE_ELECTION_PARAMS_LINE,
         "1 1 9 config.validator_num!",
         "now dup orig_vset_valid_for + 0 config.validators!",
+        lib.TEMPLATE_VERSION_LINE,
+        lib.TEMPLATE_GENESIS_DESCRIPTOR_LINE,
+        lib.TEMPLATE_CRITICAL_PARAMS_LINE,
+        lib.TEMPLATE_GAS_PRICES_LINE,
+        lib.TEMPLATE_MC_GAS_PRICES_LINE,
     ]
 )
 SCHEDULE = {
@@ -1123,10 +1131,10 @@ def test_rpc_never_branches_on_an_ok_field():
 def test_profile_tag_is_sha256_of_its_rule():
     profile = lib.load_profile()
     entry = lib.profile_auth_network_tag(profile)
-    rule = "TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=9"
+    rule = "TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=10"
     assert entry["rule"] == rule
     assert entry["tag"] == hashlib.sha256(rule.encode()).digest()
-    assert entry["tag"].hex() == "99556af086d422bbcdec8d40f0bafee0fe5330ac8858f5ae319c470d4f8c74f3"
+    assert entry["tag"].hex() == "39b4481b190549fc6f9f83f37ca3a8590e35b6af8a877dc0880754ae7640bee3"
 
 
 @pytest.mark.parametrize(

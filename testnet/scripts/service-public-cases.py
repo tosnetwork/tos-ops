@@ -19,7 +19,7 @@ Guarantees the tests pin:
   * a CLI refusal is only recorded as "nothing was sent" after a bounded observation window on
     the payer, and such a control carries no on-chain receipt, which the case result says;
   * preflight refuses a wrong CLI binary, a different genesis on any source, a global version
-    other than the pinned one, the window around a validator-set rotation (ConfigParam 34
+    other than the pinned one (--global-version, like the genesis hashes), the window around a validator-set rotation (ConfigParam 34
     bounds), an over-temperature package, a group-readable private directory and a cumulative
     funding total above the ceiling; the rotation and thermal guards run again before every
     value step;
@@ -63,7 +63,6 @@ REFUSAL_OBSERVE_S = 45
 # the margin for a slow source, not a different quantity than the live window.
 NOTHING_SENT_SETTLE_S = 120
 POLL_S = 2.0
-CP8_VERSION = 16
 WALLETS = ("sc-owner", "sc-client", "sc-verifier", "sc-respondent", "sc-outsider")
 KEYS = ("sc-attestor-key", "sc-rotated-attestor-key", "sc-wrong-key")
 FUNDING_PLAN_TOS = {
@@ -1554,8 +1553,10 @@ class Runner:
             "funded_total_nanotos": self.funded_total(),
             "stop_ceiling_nanotos": self.ceiling,
         }
-        if record["global_version"] != CP8_VERSION:
-            raise Refusal(f"global version {record['global_version']} != {CP8_VERSION}")
+        if record["global_version"] != self.args.global_version:
+            raise Refusal(
+                f"global version {record['global_version']} != {self.args.global_version}"
+            )
         if value_action:
             record.update(self.guards())
         self.check_private_dir()
@@ -7354,6 +7355,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--confirm-rpc", action="append", default=[])
     p.add_argument("--genesis-root", required=True)
     p.add_argument("--genesis-file", required=True)
+    p.add_argument(
+        "--global-version",
+        type=int,
+        required=True,
+        help="ConfigParam 8 version the pinned network runs (the genesis.json global_version)",
+    )
     p.add_argument("--stop-ceiling", default="20", help="hard cumulative funding ceiling, TOS")
     p.add_argument(
         "--flag-fixture",

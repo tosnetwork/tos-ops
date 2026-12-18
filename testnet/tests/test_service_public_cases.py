@@ -29,6 +29,8 @@ sys.modules["service_public_cases"] = spc
 spec.loader.exec_module(spc)
 
 GENESIS = {"root_hash": "R" * 44, "file_hash": "F" * 44}
+# The pinned ConfigParam 8 version (--global-version); not the old hard-coded 16.
+GLOBAL_VERSION = 17
 PAYER = "0:" + "11" * 32
 CONTRACT = "0:" + "22" * 32
 SOURCE = "-1:" + "33" * 32
@@ -72,7 +74,7 @@ class FakeRpc(spc.Rpc):
         self.balances = {}
         self.states = {}
         self.genesis_by_url = {PRIMARY: dict(GENESIS), CONFIRM: dict(GENESIS)}
-        self.version = spc.CP8_VERSION
+        self.version = GLOBAL_VERSION
         self.bounds = (SINCE, UNTIL)
         self.calls = []
 
@@ -182,6 +184,8 @@ class RunnerCase(unittest.TestCase):
                 GENESIS["root_hash"],
                 "--genesis-file",
                 GENESIS["file_hash"],
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "--stop-ceiling",
                 "20",
                 "--skip-thermal",
@@ -619,7 +623,7 @@ class ClientSideRefusal(RunnerCase):
 class PreflightControls(RunnerCase):
     def test_green(self):
         rec = self.runner.preflight()
-        self.assertEqual(rec["global_version"], spc.CP8_VERSION)
+        self.assertEqual(rec["global_version"], GLOBAL_VERSION)
         self.assertEqual(rec["quiet_window"]["seconds_to_boundary"], 3600)
 
     def test_genesis_mismatch_on_a_confirmation_source_refuses(self):
@@ -629,9 +633,39 @@ class PreflightControls(RunnerCase):
         self.assertIn("genesis", str(cm.exception))
 
     def test_other_global_version_refuses(self):
-        self.rpc.version = spc.CP8_VERSION + 1
-        with self.assertRaises(spc.Refusal):
-            self.runner.preflight()
+        for version in (GLOBAL_VERSION + 1, GLOBAL_VERSION - 1):
+            self.rpc.version = version
+            with self.assertRaises(spc.Refusal) as cm:
+                self.runner.preflight()
+            self.assertIn(f"global version {version} != {GLOBAL_VERSION}", str(cm.exception))
+
+    def test_the_pinned_version_comes_from_the_command_line(self):
+        self.runner.args.global_version = 16
+        self.rpc.version = 16
+        self.assertEqual(self.runner.preflight()["global_version"], 16)
+
+    def test_the_global_version_is_required(self):
+        argv = [
+            "--private-dir",
+            "p",
+            "--evidence-dir",
+            "e",
+            "--cli",
+            "c",
+            "--cli-sha256",
+            "s",
+            "--rpc",
+            PRIMARY,
+            "--genesis-root",
+            "r",
+            "--genesis-file",
+            "f",
+            "status",
+        ]
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            spc.build_parser().parse_args(argv)
+        args = spc.build_parser().parse_args(argv[:-1] + ["--global-version", "17", "status"])
+        self.assertEqual(args.global_version, 17)
 
     def test_quiet_window_refuses_near_either_boundary_and_past_until(self):
         for ts in (SINCE, SINCE + 120, UNTIL - 300, UNTIL, UNTIL + 500):
@@ -2289,6 +2323,8 @@ class CasePlans(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "status",
             ]
         )
@@ -3180,6 +3216,8 @@ class Sc03eFlagFixture(unittest.TestCase):
         "r",
         "--genesis-file",
         "f",
+        "--global-version",
+        str(GLOBAL_VERSION),
     ]
 
     @classmethod
@@ -3201,6 +3239,8 @@ class Sc03eFlagFixture(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "status",
             ]
         )
@@ -3259,6 +3299,8 @@ class Sc03eFlagFixture(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "status",
             ]
         )
@@ -3410,6 +3452,8 @@ class FlagFixtureDefault(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "status",
             ]
         )
@@ -3441,6 +3485,8 @@ class RefusalRedaction(unittest.TestCase):
                         "r",
                         "--genesis-file",
                         "f",
+                        "--global-version",
+                        str(GLOBAL_VERSION),
                         "preflight",
                     ]
                 )
@@ -3466,6 +3512,8 @@ class RefusalRedaction(unittest.TestCase):
                         "r",
                         "--genesis-file",
                         "f",
+                        "--global-version",
+                        str(GLOBAL_VERSION),
                         "preflight",
                     ]
                 )
@@ -3769,6 +3817,8 @@ class NativeRegistryPlan(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "status",
             ]
         )
@@ -5409,6 +5459,8 @@ class SaPlan(unittest.TestCase):
                 "r",
                 "--genesis-file",
                 "f",
+                "--global-version",
+                str(GLOBAL_VERSION),
                 "--allow-service-actor-deploy",
                 "status",
             ]
