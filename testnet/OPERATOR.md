@@ -1531,34 +1531,26 @@ told the coordinator that you are leaving, in the interval the coordinator
 gives: after the election for your last term has closed and before the next
 election opens.
 
-1. **Disable new stakes** for your node:
+1. **Disable new stakes, restart the election task and confirm it took
+   effect**, with one command:
 
    ```bash
-   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections disable <NODE_NAME>'
+   sudo /opt/tos-testnet/scripts/disable-elections.sh --name <NODE_NAME>
    ```
 
-2. **Restart the election task.** The command above only changes the
-   configuration file. With the file vault the running task cannot apply the
-   change by itself (its journal shows `failed to reopen vault`) and would stake
-   again in the next election. The restart is required and does not touch the
-   validator:
+   It runs `tosctl config elections disable <NODE_NAME>` as `tos-ctl`, refuses
+   unless the configuration reads the binding back as disabled, and restarts
+   `tos-testnet-elections`. The restart is required: with the file vault the
+   running task cannot apply the change by itself (its journal shows
+   `failed to reopen vault`) and would stake again in the next election. The
+   restart does not touch the validator, and the script never stops either
+   service. It then reads what the restarted task logs, for up to 90 seconds.
+   Running it again is safe.
 
-   ```bash
-   sudo systemctl restart tos-testnet-elections
-   ```
-
-3. **Confirm it took effect**, about a minute later. Step 1 printed
-   `Elections disabled for: <NODE_NAME>`. Now read what the task has logged
-   since the restart:
-
-   ```bash
-   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections show'
-   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep -E 'failed to reopen vault|no active elections|elections are finished|skip elections|participate in elections'
-   ```
-
-   Confirm your binding shows **no** for enabled. Check the entries since the
-   restart, ignoring earlier errors. Do not run onboarding with
-   `--reenable-elections` during exit. Then check the election phase.
+2. **Read its result.** On success it prints the matching log line, your
+   binding from `tosctl config elections show` (your node shows **no** for
+   enabled) and a reminder of steps 4 to 6. Success depends on the election
+   phase:
 
    - **No election open** (the usual case, since the interval lies between two
      elections): `no active elections`, or `elections are finished` shortly
@@ -1566,9 +1558,36 @@ election opens.
      there is no `excluded=true` line yet. This is a successful stop.
    - **An election is open**: `node [<NODE_NAME>] skip elections: excluded=true, ...`.
 
-   Tell the coordinator before the next election opens if you see
-   `failed to reopen vault` after the restart, `participate in elections` for
-   your node, or none of these lines at all.
+   It exits with an error, and you tell the coordinator before the next
+   election opens, if the task logs `failed to reopen vault` after the restart,
+   `participate in elections` or `skip elections: excluded=false` for your
+   node, none of these lines within 90 seconds, or the unit is not active.
+   Do not run onboarding with `--reenable-elections` during exit.
+
+3. **If the script is not available** (an older copy of `/opt/tos-testnet`), do
+   the same by hand. Disable new stakes:
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections disable <NODE_NAME>'
+   ```
+
+   It prints `Elections disabled for: <NODE_NAME>`. Restart the election task
+   (required, for the reason in step 1):
+
+   ```bash
+   sudo systemctl restart tos-testnet-elections
+   ```
+
+   About a minute later, read the binding and what the task has logged since
+   the restart:
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl config elections show'
+   sudo journalctl -u tos-testnet-elections --since '-5 min' --no-pager | grep -E 'failed to reopen vault|no active elections|elections are finished|skip elections|participate in elections'
+   ```
+
+   Confirm your binding shows **no** for enabled, check only the entries since
+   the restart (ignore earlier errors), and judge them as in step 2.
 
 4. **Keep both services running.** Do not run `systemctl stop` on
    `tos-testnet-elections` or `tos-testnet-validator`. The validator has duties

@@ -749,7 +749,7 @@ def test_host_scripts_never_run_tosctl_as_root():
     import re
 
     command = re.compile(r"(?<![\w-])tosctl (?:key|config|wallet|deploy|service)\b")
-    for name in ("init-operator.sh", "enable-elections.sh"):
+    for name in ("init-operator.sh", "enable-elections.sh", "disable-elections.sh"):
         for number, line in enumerate((SCRIPTS / name).read_text().splitlines(), 1):
             if line.lstrip().startswith("#"):
                 continue
@@ -772,6 +772,7 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
         for name in (
             "init-operator.sh",
             "enable-elections.sh",
+            "disable-elections.sh",
             "retire-host.sh",
             "migrate-nonroot-services.sh",
         )
