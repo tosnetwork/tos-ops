@@ -227,18 +227,29 @@ class FakeNodesWithParams(FakeNodes):
     def __call__(self, url, method, **params):
         if method == "getConfigParam":
             self.asked.append((params["param"], params["seqno"]))
+            if params["param"] not in self.params:
+                # The node's typed answer for an absent parameter.
+                raise lib.RpcError(
+                    url,
+                    method,
+                    -32004,
+                    "CONFIG_PARAM_ABSENT",
+                    f"config param {params['param']} not found",
+                    False,
+                )
             boc = serialize_boc(self.params[params["param"]])
             return {"@type": "configInfo", "config": {"bytes": base64.b64encode(boc).decode()}}
         return super().__call__(url, method, **params)
 
 
-def run_auth(tmp_path, params, recorded_hash=None):
+def run_auth(tmp_path, params, recorded_hash=None, policy=None):
     a = args(tmp_path, ["a", "b"])
     genesis = json.loads(a.genesis.read_text())
     genesis["global_version"] = 16
     genesis["auth_policy"] = {
         "network_tag_hex": TAG_HEX,
         "config_param_48_hash_hex": recorded_hash or ZERO_STATE_PARAMS[48].hash().hex(),
+        **(policy or {}),
     }
     a.genesis.write_text(json.dumps(genesis))
     nodes = FakeNodesWithParams({"a": {"head": 50}, "b": {"head": 51}}, params)
@@ -255,7 +266,9 @@ def test_live_auth_policy_is_checked_at_the_common_block(tmp_path):
         "unchanged_since_genesis": True,
         "mandatory_and_critical": True,
     }
-    assert sorted(nodes.asked) == [(8, 50), (9, 50), (10, 50), (48, 50)]
+    assert sorted(nodes.asked) == [(8, 50), (9, 50), (10, 50), (10, 50), (48, 50), (49, 50)]
+    # A version-16 genesis wrote no consensus policy; the live chain has none.
+    assert summary["config49"] == {"present": False, "critical": False}
 
 
 def test_live_auth_policy_reports_a_replaced_record(tmp_path):
@@ -307,3 +320,214 @@ def test_an_older_genesis_is_checked_without_config48(tmp_path):
         a, rpc=FakeNodes({"a": {"head": 50}, "b": {"head": 50}}), now=lambda: NOW
     )
     assert "config48" not in summary
+
+
+# ---------------------------------------------------------------- ConfigParam 49 (version 17)
+
+POLICY_1 = lib.cell_from_bits("1010001000000001")
+POLICY_3 = lib.cell_from_bits("1010001000000011")
+
+
+def critical_with_49():
+    """ConfigParam 10 with 48 and 49, for the ConfigParam 48 and 49 checks."""
+    return hashmap_of([48, 49])
+
+
+def hashmap_of(keys):
+    """A Hashmap 32 True of `keys` (each leaf an empty value), built edge by edge."""
+
+    # Every edge uses hml_long: 1 0, the label length in ceil(log2(left + 1))
+    # bits, then the label.
+    def build(prefix_keys, left):
+        if len(prefix_keys) == 1:
+            k = prefix_keys[0]
+            width = left.bit_length()
+            bits = "10" + format(left, f"0{width}b") + (format(k, f"0{left}b") if left else "")
+            return lib.cell_from_bits(bits)
+        # Common prefix of the remaining keys.
+        strings = [format(k, f"0{left}b") for k in prefix_keys]
+        common = 0
+        while all(s[common] == strings[0][common] for s in strings):
+            common += 1
+        width = left.bit_length()
+        head = "10" + format(common, f"0{width}b") + strings[0][:common]
+        rest = left - common - 1
+        zero = [int(s[common + 1 :] or "0", 2) for s in strings if s[common] == "0"]
+        one = [int(s[common + 1 :] or "0", 2) for s in strings if s[common] == "1"]
+        return lib.cell_from_bits(head, [build(zero, rest), build(one, rest)])
+
+    return build(sorted(keys), 32)
+
+
+def run_policy(tmp_path, live, recorded):
+    return run_auth(tmp_path, {**ZERO_STATE_PARAMS, **live}, policy=recorded)
+
+
+RECORDED_1 = {
+    "pq_consensus_suites": 1,
+    "config_param_49_critical": True,
+    "config_param_49_hash_hex": POLICY_1.hash().hex(),
+}
+
+
+def test_hashmap_builder_lists_exactly_its_keys():
+    assert sorted(lib.hashmap_items(hashmap_of([48, 49]), 32)) == [48, 49]
+    assert sorted(lib.hashmap_items(hashmap_of([9, 10, 48, 49, 84]), 32)) == [9, 10, 48, 49, 84]
+
+
+def test_live_policy_equal_to_the_genesis_one(tmp_path):
+    summary, _ = run_policy(tmp_path, {49: POLICY_1, 10: critical_with_49()}, RECORDED_1)
+    assert summary["config49"] == {
+        "present": True,
+        "suites": 1,
+        "genesis_suites": 1,
+        "hash_hex": POLICY_1.hash().hex(),
+        "unchanged_since_genesis": True,
+        "critical": True,
+    }
+
+
+def test_a_changed_live_mask_is_reported_not_refused(tmp_path):
+    summary, _ = run_policy(tmp_path, {49: POLICY_3, 10: critical_with_49()}, RECORDED_1)
+    assert summary["config49"]["suites"] == 3
+    assert summary["config49"]["unchanged_since_genesis"] is False
+
+
+def test_a_recorded_policy_absent_live_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="49 is absent, but genesis.json records"):
+        run_policy(tmp_path, {10: critical_with_49()}, RECORDED_1)
+
+
+def test_a_recorded_policy_not_critical_live_is_refused(tmp_path):
+    # The fixture's ConfigParam 10 lists 48 but not 49.
+    with pytest.raises(lib.TestnetError, match="49 is not critical"):
+        run_policy(tmp_path, {49: POLICY_1}, RECORDED_1)
+
+
+def test_a_malformed_live_policy_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="pq_consensus_policy_v1"):
+        run_policy(
+            tmp_path,
+            {49: lib.cell_from_bits("10100010000000010"), 10: critical_with_49()},
+            RECORDED_1,
+        )
+
+
+def test_a_live_policy_genesis_did_not_write_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="49 is present, but genesis.json records no"):
+        run_policy(tmp_path, {49: POLICY_1}, None)
+
+
+def test_49_critical_without_a_genesis_policy_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="49 is critical .ConfigParam 10., but"):
+        run_policy(tmp_path, {10: critical_with_49()}, None)
+
+
+def test_another_rpc_error_for_49_is_not_taken_as_absent(tmp_path):
+    class Failing(FakeNodesWithParams):
+        def __call__(self, url, method, **params):
+            if method == "getConfigParam" and params["param"] == 49:
+                raise lib.RpcError(url, method, -32603, "INTERNAL", "boom", True)
+            return super().__call__(url, method, **params)
+
+    a = args(tmp_path, ["a", "b"])
+    genesis = json.loads(a.genesis.read_text())
+    genesis["global_version"] = 16
+    genesis["auth_policy"] = {
+        "network_tag_hex": TAG_HEX,
+        "config_param_48_hash_hex": ZERO_STATE_PARAMS[48].hash().hex(),
+    }
+    a.genesis.write_text(json.dumps(genesis))
+    nodes = Failing({"a": {"head": 50}, "b": {"head": 50}}, ZERO_STATE_PARAMS)
+    with pytest.raises(lib.RpcError, match="INTERNAL"):
+        check_testnet.check(a, rpc=nodes, now=lambda: NOW)
+
+
+# ---------------------------------------------------------------- ConfigParam 20 and 21 gas credit
+
+
+def gas_cell(credit, tag=0xDE):
+    """ConfigParam 20 or 21 as the template writes it: a flat prefix, then the prices."""
+    fields = [436907, 2000000] + ([2000000] if tag == 0xDE else [])
+    fields += [credit, 20000000, 100000000, 1000000000]
+    data = bytes([0xD1]) + (100).to_bytes(8, "big") + (667).to_bytes(8, "big")
+    data += bytes([tag]) + b"".join(value.to_bytes(8, "big") for value in fields)
+    return lib.Cell(data, len(data) * 8, [])
+
+
+def run_gas(tmp_path, live, recorded):
+    a = args(tmp_path, ["a", "b"])
+    genesis = json.loads(a.genesis.read_text())
+    genesis["global_version"] = 16
+    genesis["auth_policy"] = {
+        "network_tag_hex": TAG_HEX,
+        "config_param_48_hash_hex": ZERO_STATE_PARAMS[48].hash().hex(),
+    }
+    if recorded is not None:
+        genesis["gas_credits"] = recorded
+    a.genesis.write_text(json.dumps(genesis))
+    nodes = FakeNodesWithParams(
+        {"a": {"head": 50}, "b": {"head": 51}}, {**ZERO_STATE_PARAMS, **live}
+    )
+    return check_testnet.check(a, rpc=nodes, now=lambda: NOW), nodes
+
+
+RECORDED_GAS = {"masterchain": 10000, "basechain": 32000}
+
+
+def test_live_gas_credits_equal_to_the_genesis_ones(tmp_path):
+    summary, nodes = run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(32000)}, RECORDED_GAS)
+    assert summary["gas_credits"] == {
+        "masterchain": {
+            "gas_credit": 10000,
+            "genesis_gas_credit": 10000,
+            "unchanged_since_genesis": True,
+        },
+        "basechain": {
+            "gas_credit": 32000,
+            "genesis_gas_credit": 32000,
+            "unchanged_since_genesis": True,
+        },
+    }
+    assert (20, 50) in nodes.asked and (21, 50) in nodes.asked
+
+
+def test_a_live_basechain_credit_of_the_template_is_refused(tmp_path):
+    with pytest.raises(
+        lib.TestnetError, match="live ConfigParam 21 gas_credit is 20000, below the genesis 32000"
+    ):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(20000)}, RECORDED_GAS)
+
+
+def test_a_live_masterchain_credit_below_the_genesis_one_is_refused(tmp_path):
+    with pytest.raises(lib.TestnetError, match="live ConfigParam 20 gas_credit is 9999, below"):
+        run_gas(tmp_path, {20: gas_cell(9999), 21: gas_cell(32000)}, RECORDED_GAS)
+
+
+def test_a_raised_live_credit_is_reported_not_refused(tmp_path):
+    summary, _ = run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(40000)}, RECORDED_GAS)
+    assert summary["gas_credits"]["basechain"] == {
+        "gas_credit": 40000,
+        "genesis_gas_credit": 32000,
+        "unchanged_since_genesis": False,
+    }
+
+
+def test_a_malformed_live_gas_price_record_is_refused(tmp_path):
+    cell = gas_cell(32000)
+    short = lib.Cell(cell.data[:-8], cell.bits - 64, [])
+    with pytest.raises(lib.TestnetError, match="ConfigParam 21 is malformed"):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: short}, RECORDED_GAS)
+
+
+@pytest.mark.parametrize("recorded", [{}, {"masterchain": 10000}, {"basechain": "32000"}, []])
+def test_an_incomplete_gas_credit_record_is_refused(tmp_path, recorded):
+    with pytest.raises(lib.TestnetError, match="gas_credits names no"):
+        run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(32000)}, recorded)
+
+
+def test_a_genesis_without_the_gas_credit_record_is_not_compared(tmp_path):
+    # Records from before the ceremony wrote gas_credits: the parameters are not read.
+    summary, nodes = run_gas(tmp_path, {}, None)
+    assert "gas_credits" not in summary
+    assert not {20, 21} & {number for number, _ in nodes.asked}

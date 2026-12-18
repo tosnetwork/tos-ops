@@ -671,15 +671,18 @@ tos test namespace or the mainnet candidate's `0x42…`, and no earlier epoch
 named with `--previous-ceremony` recorded it. It defines the tag on the line
 after the template's first, as tos expects of a wrapper.
 
-`genesis` refuses a dirty tos checkout and a template whose mainnet lines
-changed. Besides the mainnet pins and the schedule it replaces the genesis set
+`genesis` refuses a dirty tos checkout, a checkout whose HEAD is not the
+profile's `genesis.tos_revision` when the profile names one (`genesis.json`
+records both as `tos_revision` and `tos_revision_profile`), and a template
+whose mainnet lines changed. Besides the mainnet pins and the schedule it replaces the genesis set
 size (the manifest loader's length check and loop), ConfigParam 16, ConfigParam
 17 and the bootstrap balance (`testnet_lib.patch_genesis_set`), and it reads
 ConfigParam 16 and 17 and the validator set back from the zero state: the
 profile's limits, and exactly the genesis set in order, all main validators of
 equal weight (`genesis.json` `genesis_set`, with the plan as `election_plan`). It generates the zero state twice and compares the outputs. Then it
 reads the zero state back (its cell parser checked against create-state's root
-hash first) and refuses unless ConfigParam 8 is version 16, ConfigParam 48 is
+hash first) and refuses unless ConfigParam 8 is the profile's
+`genesis.global_version`, ConfigParam 48 is
 the initial policy for this tag (sequence 0, nothing retired, no deadline, the
 v1 policy identity `5e4380ae…`) and 48 is in both ConfigParam 9 and 10. It
 also refuses a zero state that still defines ConfigParam 47, or lists it in
@@ -701,6 +704,39 @@ create-state itself runs the node's configuration check (`valid_config_data`,
 which includes `validate_auth_policy_config`) before it writes a zero state,
 and every node checks it again when it starts. `genesis.json` records the
 result as `auth_policy`: the tag, its rule and the ConfigParam 48 cell hash.
+
+The template writes global version 16; `genesis` rewrites that one line with
+`genesis.global_version` (16 or 17; any other writer of ConfigParam 8 is
+refused). When the profile names `genesis.pq_consensus_suites` it writes
+ConfigParam 49, the validator consensus signature policy
+`pq_consensus_policy_v1#a2 suites:uint8` (bits 1 ML-DSA-44, 2 ML-DSA-87,
+4 ML-DSA-65), on the line after it, and adds 49 to the ConfigParam 10
+(critical) list the template writes once the AUTH tag is defined, so a policy
+change needs a critical vote; ConfigParam 9 (mandatory) is left alone. It
+refuses a template whose critical list is not there exactly once or already
+names 49. It refuses a mask that is not a positive
+value of known bits, a policy below version 17 (tos refuses it, and once
+installed the Config contract refuses to remove it or to lower ConfigParam 8
+below 17) and a mask without ML-DSA-44, the algorithm the template's loader
+writes for every genesis validator. It reads ConfigParam 49 back: exactly
+`0xA2` then the mask with no extra bits or references and in ConfigParam 10,
+absent and not critical when the profile names none, and every ConfigParam 34 descriptor's algorithm admitted (ML-DSA-44
+alone without a policy). `auth_policy` then also records the ConfigParam 49
+cell hash, the mask, that it is critical and the genesis set's algorithms.
+
+The template gives an external message on the basechain 20,000 gas before the
+contract accepts it (the `gas_credit` field of ConfigParam 21). When the
+profile names `genesis.basechain_gas_credit` (20,000 to 2,000,000, the same
+line's per-message `gas_limit`), `genesis` rewrites that one field of the
+template's `config.gas_prices!` line; it refuses a template whose basechain or
+masterchain gas prices line is not the reviewed one. The epoch-10 profile sets
+32,000, because the version-17 quantum wallets verify their signature before
+accepting and that does not fit in 20,000 (tos
+`doc/wallet-quantum-self-pay.md`). `genesis` reads ConfigParam 20 and 21 back
+from the zero state, refuses unless the masterchain credit is the template's
+10,000 and the basechain credit the profile's, and records both in
+`genesis.json` as `gas_credits`; `check-testnet.py` refuses a live credit
+below the recorded one. ConfigParam 20 and 21 are not critical parameters.
 Between
 the two runs it derives the bootstrap wallet's public key from the new
 `main-wallet.pk` and refuses one that an earlier epoch named with

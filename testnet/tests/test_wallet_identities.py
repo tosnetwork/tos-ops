@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def load_script(name: str, module: str):
 
 elections = load_script("testnet-elections.py", "testnet_elections_wallets")
 coordinator = load_script("testnet-coordinator.py", "testnet_coordinator_wallets")
+REAL_TOS_REVISION = coordinator.tos_revision
 REAL_BOOTSTRAP_CHECK = lib.zero_state_bootstrap
 REAL_LIMITS = lib.genesis_limits
 
@@ -216,6 +218,7 @@ def test_public_key_matches_an_independent_ed25519_derivation(tmp_path):
 
 
 PROFILE_TAG = profile_fixture()["genesis"]["auth_network_tag"]["value"]
+PROFILE_PIN = profile_fixture()["genesis"]["tos_revision"]["value"]
 # The ceremony's profile once registration closed: three external validators
 # beside the team's one, the four records manifest_records() writes.
 PLANNED_EXTERNAL = 3
@@ -259,8 +262,14 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
         return "ok\n"
 
     monkeypatch.setattr(coordinator, "create_state", create_state)
-    monkeypatch.setattr(coordinator, "tos_revision", lambda root: "0" * 40)
-    monkeypatch.setattr(lib, "patch_template", lambda text, *rest: text + "patched\n")
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: PROFILE_PIN)
+
+    def patch_template(text, *rest, **kw):
+        # The profile's basechain gas credit reaches the template.
+        assert kw["basechain_gas_credit"] == 32000
+        return text + "patched\n"
+
+    monkeypatch.setattr(lib, "patch_template", patch_template)
     monkeypatch.setattr(lib, "patch_genesis_set", lambda text, *rest: text + "genesis set\n")
     monkeypatch.setattr(
         lib,
@@ -269,13 +278,18 @@ def genesis_setup(tmp_path, monkeypatch, wallet_key: bytes):
     )
     monkeypatch.setenv(lib.AUTH_NETWORK_TAG_ENV, PROFILE_TAG)
 
-    def auth_policy(boc, root_hash, global_id, version, tag):
-        assert (global_id, version, tag.hex()) == (2, 16, PROFILE_TAG)
+    def auth_policy(boc, root_hash, global_id, version, tag, suites=None):
+        assert (global_id, version, tag.hex(), suites) == (2, 17, PROFILE_TAG, 1)
         return {"network_tag_hex": tag.hex(), "config_param_48_hash_hex": "48" * 32}
 
     monkeypatch.setattr(lib, "zero_state_auth_policy", auth_policy)
+
     # create_state above emits opaque stand-in bytes; real BOC checks have their own tests.
-    monkeypatch.setattr(lib, "zero_state_gas_credits", lambda boc: {20: 10000, 21: 20000})
+    def gas_credits(boc, basechain_gas_credit=None):
+        assert basechain_gas_credit == 32000
+        return {20: 10000, 21: basechain_gas_credit}
+
+    monkeypatch.setattr(lib, "zero_state_gas_credits", gas_credits)
     monkeypatch.setattr(lib, "zero_state_retired_params", lambda boc: None)
     monkeypatch.setattr(
         lib,
@@ -495,6 +509,67 @@ def test_load_refuses_an_empty_previous_ceremony(tmp_path):
 # ---------------------------------------------------------------- AUTH network tag
 
 
+def test_genesis_runs_from_the_pinned_tos_commit_and_records_both(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0a" * 32)
+    assert coordinator.main(args) == 0
+    summary = json.loads((ceremony / "genesis.json").read_text())
+    assert summary["tos_revision"] == summary["tos_revision_profile"] == PROFILE_PIN
+
+
+def test_genesis_refuses_another_tos_commit_before_create_state(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0b" * 32)
+    other = "1" * 40
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: other)
+    assert coordinator.main(args) == 1
+    err = capsys.readouterr().err
+    assert other in err and PROFILE_PIN in err and "genesis.tos_revision" in err
+    assert runs == []
+    assert not (ceremony / "genesis.json").exists()
+
+
+def test_genesis_without_a_pinned_commit_takes_any_clean_checkout(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0c" * 32)
+    path = planned_profile(tmp_path)
+    profile = json.loads(path.read_text())
+    del profile["genesis"]["tos_revision"]
+    path.write_text(json.dumps(profile))
+    monkeypatch.setattr(coordinator, "tos_revision", lambda root: "2" * 40)
+    assert coordinator.main(args) == 0
+    summary = json.loads((ceremony / "genesis.json").read_text())
+    assert summary["tos_revision"] == "2" * 40
+    assert "tos_revision_profile" not in summary
+
+
+def test_genesis_keeps_refusing_a_dirty_checkout(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0d" * 32)
+    real = coordinator.subprocess.run
+
+    def fake_git(argv, **kw):
+        if argv[:1] == ["git"] and "rev-parse" in argv:
+            return subprocess.CompletedProcess(argv, 0, PROFILE_PIN + "\n", "")
+        if argv[:1] == ["git"] and "status" in argv:
+            return subprocess.CompletedProcess(argv, 0, " M crypto/smartcont/x.fif\n", "")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(coordinator, "tos_revision", REAL_TOS_REVISION)
+    monkeypatch.setattr(coordinator.subprocess, "run", fake_git)
+    assert coordinator.main(args) == 1
+    assert "uncommitted changes" in capsys.readouterr().err
+    assert runs == []
+
+
+@pytest.mark.parametrize(
+    "value", ["5e1418b6", "G" * 40, "5E1418B62A5663E28269BF7139FBA97F408789D2", 7]
+)
+def test_a_malformed_pinned_commit_is_refused(tmp_path, value):
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["genesis"]["tos_revision"]["value"] = value
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile))
+    with pytest.raises(lib.TestnetError, match="40-digit lowercase commit"):
+        lib.load_profile(path)
+
+
 def test_genesis_records_the_auth_policy(tmp_path, monkeypatch):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x04" * 32)
     assert coordinator.main(args) == 0
@@ -626,15 +701,25 @@ def test_genesis_interrupted_publication_never_overwrites_on_retry(
     assert {name: (ceremony / name).read_bytes() for name in published(ceremony)} == retained
 
 
+def test_genesis_records_the_gas_credits(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x08" * 32)
+    assert coordinator.main(args) == 0
+    genesis = json.loads((ceremony / "genesis.json").read_text())
+    assert genesis["gas_credits"] == {"masterchain": 10000, "basechain": 32000}
+    assert "ConfigParam 21 basechain gas_credit" in genesis["template"]["replaced"]
+
+
 def test_a_refused_gas_credit_publishes_nothing(tmp_path, monkeypatch, capsys):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x07" * 32)
 
-    def refuse(boc):
-        raise lib.TestnetError("ConfigParam 21 gas_credit is 10000, expected 20000")
+    def refuse(boc, basechain_gas_credit=None):
+        raise lib.TestnetError(
+            f"ConfigParam 21 gas_credit is 20000, expected {basechain_gas_credit}"
+        )
 
     monkeypatch.setattr(lib, "zero_state_gas_credits", refuse)
     assert coordinator.main(args) == 1
-    assert "ConfigParam 21 gas_credit" in capsys.readouterr().err
+    assert "ConfigParam 21 gas_credit is 20000, expected 32000" in capsys.readouterr().err
     assert runs == ["run-a", "run-b"]
     assert published(ceremony) == []
 

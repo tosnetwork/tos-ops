@@ -91,6 +91,64 @@ TEMPLATE_AUTH_GUARD_LINE = (
     'def? quantum-network-tag not abort"Version 16 Genesis requires an explicit AUTH network tag"'
 )
 AUTH_TAG_CONSTANT = "quantum-network-tag"
+# ConfigParam 8. The canonical template writes global version 16; a testnet
+# genesis replaces the number with genesis.global_version and keeps the
+# capabilities. Only the versions this tooling has been reviewed for are taken.
+TEMPLATE_GLOBAL_VERSION = 16
+TEMPLATE_VERSION_CAPABILITIES = (
+    "capCreateStats capBounceMsgBody or capReportVersion or capShortDequeue or "
+    "capStoreOutMsgQueueSize or capMsgMetadata or capDeferMessages or config.version!"
+)
+TEMPLATE_VERSION_LINE = f"{TEMPLATE_GLOBAL_VERSION} {TEMPLATE_VERSION_CAPABILITIES}"
+GENESIS_GLOBAL_VERSIONS = (16, 17)
+# ConfigParam 49, the validator consensus signature policy
+# (pq_consensus_policy_v1#a2 suites:uint8, tos crypto/block/pq-consensus-config.tlb).
+# Bits 1, 2 and 4 admit ML-DSA-44, ML-DSA-87 and ML-DSA-65; an absent parameter
+# admits ML-DSA-44 only. An explicit policy needs global version 17, and once
+# installed it can be neither removed nor kept with a lower version.
+PQ_CONSENSUS_POLICY_TAG = 0xA2
+PQ_CONSENSUS_POLICY_MIN_VERSION = 17
+# Validator descriptor algorithm id -> suite bit (tos pq_initial_validator).
+CONSENSUS_SUITE_BITS = {1: 1, 6: 2, 5: 4}
+CONSENSUS_SUITE_NAMES = {1: "ML-DSA-44", 2: "ML-DSA-87", 4: "ML-DSA-65"}
+KNOWN_CONSENSUS_SUITES = 7
+MLDSA44_SUITE = 1
+# The template's manifest loader writes every genesis validator as an ML-DSA-44
+# descriptor (algorithm 1); the manifest carries 1,312-byte ML-DSA-44 keys only.
+TEMPLATE_GENESIS_DESCRIPTOR_LINE = (
+    "    <b x{b3} s, genesis-id @ 256 u, 1 16 u, genesis-key-id @ 256 u,"
+)
+# ConfigParam 10 (critical parameters) as the template writes it once the AUTH
+# tag is defined, which a testnet genesis always does; this line is the one in
+# force. With a consensus policy, 49 joins it, so changing the policy needs a
+# critical vote. ConfigParam 9 (mandatory) is left as it is.
+TEMPLATE_CRITICAL_PARAMS_LINE = (
+    "  ( -999 -1000 -1001 0 1 3 4 5 8 9 10 12 14 15 16 17 19 32 34 36 48 84 ) "
+    "config.critical_params!"
+)
+TEMPLATE_CRITICAL_PARAMS_WITH_POLICY = TEMPLATE_CRITICAL_PARAMS_LINE.replace(
+    " 48 84 )", " 48 49 84 )"
+)
+# ConfigParam 21 and 20, the basechain and masterchain gas prices, in the order
+# config.gas_prices! takes them: gas_price gas_limit special_gas_limit gas_credit
+# block_gas_limit freeze_due_limit delete_due_limit flat_gas_limit
+# flat_gas_price. gas_credit is the gas an external message may use before the
+# contract accepts it. A testnet genesis replaces only the basechain credit, with
+# genesis.basechain_gas_credit: not below the template's, and not above the
+# per-message gas_limit of the same line. The masterchain line is never changed.
+TEMPLATE_GAS_CREDIT = 20000
+TEMPLATE_MC_GAS_CREDIT = 10000
+TEMPLATE_GAS_LIMIT = 2_000_000
+TEMPLATE_GAS_PRICES_BEFORE_CREDIT = "436907 2 *M 2 *M"
+TEMPLATE_GAS_PRICES_AFTER_CREDIT = "20 *M TM$0.1 TM$1.0 100 667 config.gas_prices!"
+TEMPLATE_GAS_PRICES_LINE = (
+    f"{TEMPLATE_GAS_PRICES_BEFORE_CREDIT} {TEMPLATE_GAS_CREDIT} {TEMPLATE_GAS_PRICES_AFTER_CREDIT}"
+)
+TEMPLATE_MC_GAS_PRICES_LINE = (
+    f"32768000 1 *M 70 *M {TEMPLATE_MC_GAS_CREDIT} 2500000 TM$0.1 TM$1.0 100 50000 "
+    "config.mc_gas_prices!"
+)
+GAS_PRICES_PARAMS = {20: "masterchain", 21: "basechain"}
 
 # ConfigParam 15, in the order config.election_params! takes it.
 ELECTION_PARAM_NAMES = (
@@ -156,6 +214,9 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
         raise TestnetError(f"{path}: unsupported schema_version")
     global_id = profile.get("global_id", {}).get("value")
     check_global_id(global_id)
+    profile_genesis_consensus(profile)
+    profile_basechain_gas_credit(profile)
+    profile_tos_revision(profile)
     validator_schedule(profile)
     # The limits and the stake rule are checked on every load; the ceremony values
     # (the external count and what follows from it) once they are set.
@@ -1781,11 +1842,110 @@ def pack_manifest(records: list[dict[str, Any]]) -> bytes:
 # ---------------------------------------------------------------- genesis template
 
 
+def check_genesis_global_version(version: Any) -> int:
+    """A ConfigParam 8 version this tooling writes at genesis, or a refusal."""
+    if type(version) is not int or version not in GENESIS_GLOBAL_VERSIONS:
+        raise TestnetError(
+            f"genesis global version {version!r} is not one of {list(GENESIS_GLOBAL_VERSIONS)}"
+        )
+    return version
+
+
+def check_pq_consensus_suites(suites: Any, global_version: int) -> int | None:
+    """The ConfigParam 49 suite mask a genesis writes, None for no explicit policy.
+
+    Refused: a mask that is not a positive value of known bits, an explicit
+    policy below global version 17 (the node refuses it), and a mask that does
+    not admit ML-DSA-44, the only algorithm the template's genesis set loader
+    writes, so the genesis set would be outside the policy."""
+    if suites is None:
+        return None
+    if type(suites) is not int or suites <= 0 or suites & ~KNOWN_CONSENSUS_SUITES:
+        raise TestnetError(
+            f"the consensus suite mask must be a positive value of the known bits "
+            f"{KNOWN_CONSENSUS_SUITES:#x}: {suites!r}"
+        )
+    if global_version < PQ_CONSENSUS_POLICY_MIN_VERSION:
+        raise TestnetError(
+            f"a consensus suite policy (ConfigParam 49) needs global version "
+            f"{PQ_CONSENSUS_POLICY_MIN_VERSION}, not {global_version}"
+        )
+    if not suites & MLDSA44_SUITE:
+        raise TestnetError(
+            f"the consensus suite mask {suites:#x} does not admit ML-DSA-44, the algorithm "
+            "of every genesis validator"
+        )
+    return suites
+
+
+def profile_genesis_consensus(profile: dict[str, Any]) -> tuple[int, int | None]:
+    """(genesis.global_version, genesis.pq_consensus_suites or None), both checked."""
+    genesis = profile.get("genesis", {})
+    version = check_genesis_global_version(genesis.get("global_version"))
+    return version, check_pq_consensus_suites(genesis.get("pq_consensus_suites"), version)
+
+
+def check_basechain_gas_credit(credit: Any) -> int:
+    """The ConfigParam 21 gas_credit a genesis writes, or a refusal.
+
+    None is the template's value. Refused: anything but an integer, a credit
+    below the template's (the credit every earlier genesis carried) and one
+    above the per-message gas_limit the same template line writes, beyond which
+    a message could use more gas before acceptance than it may use at all."""
+    if credit is None:
+        return TEMPLATE_GAS_CREDIT
+    if type(credit) is not int or not TEMPLATE_GAS_CREDIT <= credit <= TEMPLATE_GAS_LIMIT:
+        raise TestnetError(
+            f"the basechain gas credit must be an integer from {TEMPLATE_GAS_CREDIT} to "
+            f"{TEMPLATE_GAS_LIMIT}: {credit!r}"
+        )
+    return credit
+
+
+def profile_basechain_gas_credit(profile: dict[str, Any]) -> int:
+    """genesis.basechain_gas_credit, checked; the template's value when absent."""
+    return check_basechain_gas_credit(profile.get("genesis", {}).get("basechain_gas_credit"))
+
+
+def profile_tos_revision(profile: dict[str, Any]) -> str | None:
+    """genesis.tos_revision.value, the tos commit the genesis must run from, or None
+    when the profile names none. A named one must be 40 lowercase hex digits."""
+    entry = profile.get("genesis", {}).get("tos_revision")
+    if entry is None:
+        return None
+    value = entry.get("value") if isinstance(entry, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise TestnetError(
+            f"genesis.tos_revision.value must be a full 40-digit lowercase commit: {value!r}"
+        )
+    return value
+
+
 def patch_template(
-    text: str, global_id: int, epoch: int, schedule: dict[str, int], auth_tag: bytes
+    text: str,
+    global_id: int,
+    epoch: int,
+    schedule: dict[str, int],
+    auth_tag: bytes,
+    *,
+    global_version: int = TEMPLATE_GLOBAL_VERSION,
+    pq_consensus_suites: int | None = None,
+    basechain_gas_credit: int | None = None,
 ) -> str:
     """Return the canonical template with its mainnet pins and schedule replaced
     and the AUTH network tag defined.
+
+    The basechain gas prices line (ConfigParam 21) is rewritten with
+    `basechain_gas_credit` in its gas_credit field and nothing else changed
+    (None or the template's 20000 leaves the line as it is). A template whose
+    basechain or masterchain gas prices line is not the reviewed one is
+    refused, whatever the credit.
+
+    The ConfigParam 8 line is rewritten with `global_version` (the template's 16
+    leaves it unchanged). With `pq_consensus_suites` the ConfigParam 49 policy
+    line is written right after it and 49 is added to the ConfigParam 10
+    (critical) list in force; without, the template writes none and the node
+    admits ML-DSA-44 only.
 
     `schedule` is what validator_schedule() returns, `auth_tag` what
     supplied_auth_network_tag() returns. Each replaced line must occur exactly
@@ -1797,6 +1957,9 @@ def patch_template(
     admission candidate.
     """
     check_global_id(global_id)
+    version = check_genesis_global_version(global_version)
+    suites = check_pq_consensus_suites(pq_consensus_suites, version)
+    gas_credit = check_basechain_gas_credit(basechain_gas_credit)
     tag = check_auth_network_tag(auth_tag.hex() if isinstance(auth_tag, bytes) else auth_tag)
     if text.count(TEMPLATE_AUTH_GUARD_LINE) != 1:
         raise TestnetError("the template's AUTH network tag guard is not there exactly once")
@@ -1837,6 +2000,40 @@ def patch_template(
         if any(binding.search(line) for i, line in enumerate(lines) if i != index):
             raise TestnetError(f"the template binds {name} more than once")
         lines[index] = f"{value} constant {name}"
+    # ConfigParam 8 is written once, by this line; nothing else may write it.
+    writers = [line for line in lines if "config.version!" in line]
+    if writers != [TEMPLATE_VERSION_LINE]:
+        raise TestnetError(
+            f"the template writes ConfigParam 8 other than on {TEMPLATE_VERSION_LINE!r}: {writers}"
+        )
+    version_index = only(TEMPLATE_VERSION_LINE)
+    lines[version_index] = f"{version} {TEMPLATE_VERSION_CAPABILITIES}"
+    if suites is not None:
+        if any(re.search(r"\b49\s+config!", line) for line in lines):
+            raise TestnetError("the template already writes ConfigParam 49")
+        if [line for line in lines if " 16 u, genesis-key-id" in line] != [
+            TEMPLATE_GENESIS_DESCRIPTOR_LINE
+        ]:
+            raise TestnetError(
+                "the template's genesis set loader does not write ML-DSA-44 descriptors only"
+            )
+        critical = [line for line in lines if "config.critical_params!" in line]
+        if any(re.search(r"(\(|\s)49(\s|\))", line) for line in critical):
+            raise TestnetError("the template already lists ConfigParam 49 as critical")
+        lines[only(TEMPLATE_CRITICAL_PARAMS_LINE)] = TEMPLATE_CRITICAL_PARAMS_WITH_POLICY
+        lines.insert(version_index + 1, f"<b x{{a2}} s, {suites} 8 u, b> 49 config!")
+    # ConfigParam 21 and 20 are each written once, by the reviewed lines; only the
+    # basechain gas_credit field is replaced.
+    for word, reviewed in (
+        ("config.gas_prices!", TEMPLATE_GAS_PRICES_LINE),
+        ("config.mc_gas_prices!", TEMPLATE_MC_GAS_PRICES_LINE),
+    ):
+        writers = [line for line in lines if word in line]
+        if writers != [reviewed]:
+            raise TestnetError(f"the template's {word} line is not exactly {reviewed!r}: {writers}")
+    lines[only(TEMPLATE_GAS_PRICES_LINE)] = (
+        f"{TEMPLATE_GAS_PRICES_BEFORE_CREDIT} {gas_credit} {TEMPLATE_GAS_PRICES_AFTER_CREDIT}"
+    )
     if lines[0] != TEMPLATE_FIRST_LINE:
         raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
     lines.insert(
@@ -1963,13 +2160,14 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
         if v.bits(8) != VALIDATOR_PQ_TAG:
             raise TestnetError(f"validator {index} is not a post-quantum descriptor")
         validator_id = v.bits(256)
-        v.bits(16)  # algorithm
+        algorithm = v.bits(16)
         key_id = v.bits(256)
         v.take_ref()  # public key
         weight, adnl = v.bits(64), v.bits(256)
         validators.append(
             {
                 "validator_id": f"{validator_id:064x}",
+                "algorithm": algorithm,
                 "key_id": f"{key_id:064x}",
                 "adnl_id": f"{adnl:064x}",
                 "weight": weight,
@@ -2393,38 +2591,61 @@ def auth_policy(cell: Cell) -> dict[str, Any]:
     return {"network": network, "sequence": sequence, "retired": retired, "deadline": deadline}
 
 
-def zero_state_gas_credits(boc: bytes) -> dict[int, int]:
-    """Refuse a newly generated genesis with a different admission credit profile."""
+def gas_prices(cell: Cell, number: int) -> dict[str, int]:
+    """ConfigParam 20 or 21 (GasLimitsPrices) decoded, or a refusal.
+
+    gas_prices#dd or gas_prices_ext#de, with or without one gas_flat_pfx#d1 in
+    front; special_gas_limit exists only in #de and flat_gas_limit and
+    flat_gas_price only under the prefix. Anything else, a short cell and data
+    or references after the record are refused."""
+    prices = Slice(cell)
+    fields: dict[str, int] = {}
+    try:
+        tag = prices.bits(8)
+        if tag == 0xD1:  # gas_flat_pfx
+            fields["flat_gas_limit"] = prices.bits(64)
+            fields["flat_gas_price"] = prices.bits(64)
+            tag = prices.bits(8)
+        if tag not in (0xDD, 0xDE):
+            raise TestnetError(f"ConfigParam {number} has an unknown gas price tag")
+        names = ["gas_price", "gas_limit"]
+        if tag == 0xDE:
+            names.append("special_gas_limit")
+        names += ["gas_credit", "block_gas_limit", "freeze_due_limit", "delete_due_limit"]
+        for name in names:
+            fields[name] = prices.bits(64)
+    except TestnetError as error:
+        if "unknown gas price tag" in str(error):
+            raise
+        raise TestnetError(f"ConfigParam {number} is malformed: {error}") from error
+    if not prices.end():
+        raise TestnetError(f"ConfigParam {number} has data after its gas prices")
+    return fields
+
+
+def zero_state_gas_credits(boc: bytes, basechain_gas_credit: int | None = None) -> dict[int, int]:
+    """Refuse a newly generated genesis with a different admission credit profile:
+    the template's masterchain credit (ConfigParam 20) and the profile's
+    basechain credit (ConfigParam 21; the template's when it names none)."""
     params = zero_state_config(boc)[2]
     credits = {}
-    for number, expected in ((20, 10000), (21, 20000)):
+    for number, expected in (
+        (20, TEMPLATE_MC_GAS_CREDIT),
+        (21, check_basechain_gas_credit(basechain_gas_credit)),
+    ):
         if number not in params:
             raise TestnetError(f"the zero state has no ConfigParam {number}")
-        prices = Slice(params[number])
-        try:
-            tag = prices.bits(8)
-            if tag == 0xD1:  # gas_flat_pfx
-                prices.bits(64)
-                prices.bits(64)
-                tag = prices.bits(8)
-            if tag not in (0xDD, 0xDE):
-                raise TestnetError(f"ConfigParam {number} has an unknown gas price tag")
-            for _ in range(3 if tag == 0xDE else 2):  # special_gas_limit exists only in #de
-                prices.bits(64)
-            credits[number] = prices.bits(64)
-            for _ in range(3):  # block_gas_limit, freeze_due_limit, delete_due_limit
-                prices.bits(64)
-        except TestnetError as error:
-            if "unknown gas price tag" in str(error):
-                raise
-            raise TestnetError(f"ConfigParam {number} is malformed: {error}") from error
-        if not prices.end():
-            raise TestnetError(f"ConfigParam {number} has data after its gas prices")
+        credits[number] = gas_prices(params[number], number)["gas_credit"]
         if credits[number] != expected:
             raise TestnetError(
                 f"ConfigParam {number} gas_credit is {credits[number]}, expected {expected}"
             )
     return credits
+
+
+def gas_credits_record(credits: dict[int, int]) -> dict[str, int]:
+    """What genesis.json records of zero_state_gas_credits(): the credit by chain."""
+    return {GAS_PRICES_PARAMS[number]: credits[number] for number in sorted(GAS_PRICES_PARAMS)}
 
 
 # ConfigParam 47 listed the validator controller codes. tos removed it with the
@@ -2452,8 +2673,79 @@ def zero_state_retired_params(boc: bytes) -> None:
                 )
 
 
+def pq_consensus_policy(cell: Cell) -> int:
+    """ConfigParam 49 (pq_consensus_policy_v1#a2 suites:uint8): its suite mask, or a
+    refusal for another tag, extra bits or references, or an unknown or empty mask."""
+    s = Slice(cell)
+    if cell.bits != 16 or cell.refs or s.bits(8) != PQ_CONSENSUS_POLICY_TAG:
+        raise TestnetError("ConfigParam 49 is not exactly a pq_consensus_policy_v1#a2 record")
+    suites = s.bits(8)
+    if not suites or suites & ~KNOWN_CONSENSUS_SUITES:
+        raise TestnetError(f"ConfigParam 49 admits no known suite set ({suites:#x})")
+    return suites
+
+
+def zero_state_consensus_policy(
+    boc: bytes, global_version: int, suites: int | None
+) -> dict[str, Any]:
+    """Refuse a zero state whose ConfigParam 49 is not the profile's policy, or whose
+    genesis set (ConfigParam 34) holds an algorithm the policy does not admit.
+
+    With a policy, ConfigParam 49 must be exactly 0xA2 then the mask and be in
+    ConfigParam 10 (critical); without, it must be absent and not critical (the
+    node then admits ML-DSA-44 only). Returns what
+    genesis.json records beside the AUTH policy: nothing for no policy."""
+    expected = check_pq_consensus_suites(suites, check_genesis_global_version(global_version))
+    params = zero_state_config(boc)[2]
+    if expected is None:
+        if 49 in params:
+            raise TestnetError("the zero state defines ConfigParam 49, which the profile does not")
+        admitted = MLDSA44_SUITE
+    else:
+        if 49 not in params:
+            raise TestnetError("the zero state has no ConfigParam 49")
+        actual = pq_consensus_policy(params[49])
+        if actual != expected:
+            raise TestnetError(f"ConfigParam 49 admits {actual:#x}, expected {expected:#x}")
+        admitted = expected
+    if 10 not in params:
+        raise TestnetError("the zero state has no ConfigParam 10")
+    critical = 49 in hashmap_items(params[10], 32)
+    if critical != (expected is not None):
+        raise TestnetError(
+            "ConfigParam 49 is critical (ConfigParam 10) without a consensus policy"
+            if critical
+            else "the consensus policy ConfigParam 49 is not critical (ConfigParam 10)"
+        )
+    algorithms = []
+    for index, validator in enumerate(zero_state_genesis_set(boc)["validators"]):
+        bit = CONSENSUS_SUITE_BITS.get(validator["algorithm"])
+        if bit is None or not bit & admitted:
+            raise TestnetError(
+                f"genesis validator {index} uses algorithm {validator['algorithm']}, "
+                f"which the consensus policy ({admitted:#x}) does not admit"
+            )
+        algorithms.append(CONSENSUS_SUITE_NAMES[bit])
+    if expected is None:
+        return {}
+    return {
+        "config_param_49_hash_hex": params[49].hash().hex(),
+        "pq_consensus_suites": expected,
+        "config_param_49_critical": True,
+        "pq_consensus_suite_names": [
+            name for bit, name in sorted(CONSENSUS_SUITE_NAMES.items()) if bit & expected
+        ],
+        "genesis_set_algorithms": algorithms,
+    }
+
+
 def zero_state_auth_policy(
-    boc: bytes, root_hash: bytes, global_id: int, global_version: int, tag: bytes
+    boc: bytes,
+    root_hash: bytes,
+    global_id: int,
+    global_version: int,
+    tag: bytes,
+    pq_consensus_suites: int | None = None,
 ) -> dict[str, Any]:
     """Check a version-16 zero state's AUTH policy and return what the ceremony records.
 
@@ -2484,9 +2776,11 @@ def zero_state_auth_policy(
     for number, name in ((9, "mandatory"), (10, "critical")):
         if 48 not in hashmap_items(params[number], 32):
             raise TestnetError(f"ConfigParam 48 is not {name} (ConfigParam {number})")
+    consensus = zero_state_consensus_policy(boc, global_version, pq_consensus_suites)
     return {
         "network_tag_hex": tag.hex(),
         "config_param_48_hash_hex": params[48].hash().hex(),
+        **consensus,
         "policy_identity_sha256": AUTH_POLICY_SPEC_HASH.hex(),
         "sequence": 0,
         "retired": 0,
