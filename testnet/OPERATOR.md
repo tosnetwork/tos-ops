@@ -548,7 +548,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    growing when you read it again a few minutes later. The host-wide
    `RcvbufErrors` in `/proc/net/snmp` counts every UDP socket on the host, so
    it does not by itself show that the node drops packets. See also
-   [production node §4.1](../production/Production-Node.md#41-kernel-udp-receive-buffer).
+   [production node §4.1](../production/Production-Node.md#41-kernel-udp-buffers).
 6. **Check that QUIC reaches other validators.** The UDP probes in step 3 prove
    that plain UDP arrives; some paths still drop QUIC on 31001, and the node's
    handshakes then time out while 30001 works. From this host, probe every
