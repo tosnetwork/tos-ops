@@ -130,20 +130,23 @@ sysctl net.core.rmem_max net.core.wmem_max
 
 Expected: both print `33554432`.
 
-A node asks for a 16 MiB receive buffer and a 16 MiB send buffer on its UDP sockets
-and is granted at most `net.core.rmem_max` and `net.core.wmem_max`. The Linux default
-for each is 212,992 bytes, about two hundred datagrams.
+A node asks for a 16 MiB receive buffer on each of its UDP sockets, and its QUIC
+socket on UDP 31001 also asks for a 16 MiB send buffer. It is granted at most
+`net.core.rmem_max` and `net.core.wmem_max`. The Linux default for each is 212,992
+bytes, about two hundred datagrams.
 At that default a local 21-validator test at 300 transfers per second dropped several
 million datagrams in the kernel per run; at 32 MiB three runs dropped 0, 633 and 9,532.
 Latency did not change, so this guards against silent loss; it is not a performance
-setting. The send limit is raised to the same value so that the node gets the send
-buffer it asks for. A socket keeps the buffers it was created with, so restart the
-node after changing a limit.
+setting. The send limit is raised to the same value so that the QUIC socket gets the
+send buffer it asks for. A socket keeps the buffers it was created with, so restart
+the node after changing a limit.
 
 Check it on a running host: the receive and send buffers of the node's UDP sockets
 are `rb` and `tb` in `ss -u -l -n -m -p` (the kernel reports double the granted
-size), and `RcvbufErrors` on the second `Udp:` line of `/proc/net/snmp` should not
-grow.
+size). `rb` should be near 33554432 on both UDP 30001 and UDP 31001, and `tb` as well
+on 31001. The ADNL socket on 30001 enlarges only its receive buffer, so its `tb`
+stays at the default; that is expected. `RcvbufErrors` on the second `Udp:` line of
+`/proc/net/snmp` should not grow.
 
 ## 5. First start and binding the validator
 
