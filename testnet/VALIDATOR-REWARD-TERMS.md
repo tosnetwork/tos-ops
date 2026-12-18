@@ -1,19 +1,26 @@
 # Validator Reward Terms and Eligibility Policy
 
-**Public testnet validator campaign, December 5–19, 2026.**
+**Public testnet validator campaigns: December 5–19, 2026, and Epoch 10, December 21–28, 2026.**
 
-**Status: draft.** This policy is the single set of rules for every participant, in every country. It will be finalised and published before testing begins on December 5, 2026. Until then, any part of it may change. No conclusion has yet been reached that the campaign, the reward or the TOS token complies with the law of any particular jurisdiction. The following matters are not yet settled:
+| Campaign | Test | Reward per qualified participant | Invitation | Reward acceptance rules |
+| --- | --- | --- | --- | --- |
+| December 5–19, 2026 (epoch 9) | 14 days, 13 terms | 1,000 mainnet TOS | [ANNOUNCEMENT-20261205.md](ANNOUNCEMENT-20261205.md) | [REWARD-ACCEPTANCE-20261205.md](REWARD-ACCEPTANCE-20261205.md) |
+| December 21–28, 2026 (Epoch 10) | 7 days, 6 terms | 600 mainnet TOS | [ANNOUNCEMENT-20261221.md](ANNOUNCEMENT-20261221.md) | [REWARD-ACCEPTANCE-20261221.md](REWARD-ACCEPTANCE-20261221.md) |
+
+Each campaign is judged and rewarded separately, under its own acceptance rules. "One reward per individual or organization" is per campaign: a participant who qualifies in both campaigns receives both rewards. Everything else in this policy applies to both campaigns alike; "the campaign" and "the test" below mean the one a participant took part in.
+
+**Status: draft.** This policy is the single set of rules for every participant, in every country. It was to be finalised and published before testing began on December 5, 2026; it has not been finalised and remains a draft. Until it is final, any part of it may change. No conclusion has yet been reached that the campaign, the reward or the TOS token complies with the law of any particular jurisdiction. The following matters are not yet settled:
 
 - the legal classification of the TOS token;
 - the structure of the reward source;
 - the entity that makes the payment;
 - the services agreement between that entity and each participant.
 
-If settling them requires it, the team may change the eligibility, documentation or payment terms for any jurisdiction, and will announce the change. After December 5, 2026, section 8 limits such changes.
+If settling them requires it, the team may change the eligibility, documentation or payment terms for any jurisdiction, and will announce the change. From the start of a campaign's testing (December 5, 2026; for Epoch 10, December 21, 2026), section 8 limits such changes for that campaign.
 
 **This policy is not legal, tax or financial advice.** Ask your own advisers about your situation.
 
-The campaign itself is described in the [validator invitation](ANNOUNCEMENT-20261205.md). If the two documents differ on any matter this policy covers, this policy prevails.
+Each campaign is described in its validator invitation (table above). If the two documents differ on any matter this policy covers, this policy prevails.
 
 ## 1. Definitions
 
@@ -21,7 +28,7 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 - **Participant:** an individual, or an organization (a company or other legal entity), whose registration the coordinator has accepted. An organization registers and takes part through one individual who is authorised to act for it.
 - **Operator:** the individual who actually controls a validator host and its consensus key, for themselves or for the organization they act for. One operator is one participant, however many hosts, wallets, pools or validators they run.
 - **Paying entity:** the legal entity that will pay the reward and sign the services terms with each participant. It will be named in the final version of this policy.
-- **Reward:** 1,000 mainnet TOS per qualified participant, on the conditions below.
+- **Reward:** 1,000 mainnet TOS per qualified participant for the December 5–19 campaign and 600 mainnet TOS per qualified participant for Epoch 10, on the conditions below.
 - **Team:** the core contributors who run the campaign, together with the paying entity and its affiliates.
 - **Coordinator:** the team member who handles a participant's registration and onboarding.
 - **Official channels:** the channels named in the invitation, together with the repository this policy is published in.
@@ -38,19 +45,19 @@ The campaign itself is described in the [validator invitation](ANNOUNCEMENT-2026
 - The team makes no statement about the present or future price, market or liquidity of TOS. A TOS reward may have no market value when it is paid, or afterwards.
 
 **Where it comes from.**
-- The reward is a fixed 1,000 TOS. The paying entity intends to fund it from the staking rewards that validators operated by the TOS team earn on mainnet. It is not new issuance or an allocation from the genesis supply.
+- The reward is a fixed amount: 1,000 TOS for the December 5–19 campaign and 600 TOS for Epoch 10. The paying entity intends to fund it from the staking rewards that validators operated by the TOS team earn on mainnet. It is not new issuance or an allocation from the genesis supply.
 - The amount does not depend on how much those validators earn. Their earnings determine only when the instalments are paid.
 - Payment can therefore start only after mainnet launches, and may come in instalments.
 - Mainnet has no fixed launch date. If mainnet has not launched by December 31, 2027, or the paying entity announces before then that it will not launch, no reward is payable under this campaign.
 
 **Who can receive it.**
-- Every qualified participant receives the reward: the operator of an external **validator seat** and the operator of a **standby seat** alike, 1,000 TOS each (owner ruling 2026-12-01). There is no fixed number of rewards. For December there are no standby seats (S = 0) or waiting list; the published seat list replaces individual confirmations. The final external seat count E is confirmed on December 4 from the accepted December 3 23:59 UTC intake, and only qualified seated operators can receive a reward in this campaign.
-- The general standby mechanism, not allocated this campaign, runs the same validator node with a public lite server and the archive of the whole test. It holds no stake until the coordinator promotes it, in order, into a validator seat whose operator did not stake in an election; from then on it is a validator seat. The [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8, say how a standby seat qualifies.
+- Every qualified participant receives the reward: the operator of an external **validator seat** and the operator of a **standby seat** alike: 1,000 TOS each in the December 5–19 campaign and 600 TOS each in Epoch 10 (owner ruling 2026-12-01). There is no fixed number of rewards. Neither campaign has standby seats (S = 0) or a waiting list; the published seat list replaces individual confirmations. The final external seat count E comes from the accepted bundle intake (December 3 23:59 UTC for the December 5–19 campaign, December 20 12:00 UTC for Epoch 10), and only qualified seated operators can receive a reward in a campaign.
+- The general standby mechanism, allocated in neither campaign, runs the same validator node with a public lite server and the archive of the whole test. It holds no stake until the coordinator promotes it, in order, into a validator seat whose operator did not stake in an election; from then on it is a validator seat. Section 8 of the campaign's reward acceptance rules says how a standby seat qualifies.
 - The reward source is unchanged. With more participants, paying every instalment can take longer.
 
 **Losing a seat.**
-- **December (S = 0): a missed election does not vacate the seat.** The coordinator does not run `vacate` this campaign; the pool keeps its principal and the operator stakes again in the next election. Samples missed because the validator was not elected count as missed under the normal 85 % availability rule, unless an existing exception excuses them. A missed election does not itself reduce the reward to a pro-rata payment. Voluntary withdrawal under section 8 is unchanged.
-- **General mechanism for campaigns that allocate standbys only:** a validator seat whose pool has no stake at the coordinator's check before an election closes is vacated permanently and goes to standby #1, unless an exception for that election is recorded under the [reward acceptance rules](REWARD-ACCEPTANCE-20261205.md) (X1 to X6). In such a campaign, the vacated operator is paid pro rata for verified days before the vacancy, by the section 8 withdrawal formula and section 6 payment terms. These vacancy and pro-rata rules do not apply to a missed December election.
+- **Both campaigns (S = 0): a missed election does not vacate the seat.** The coordinator does not run `vacate`; the pool keeps its principal and the operator stakes again in the next election. Samples missed because the validator was not elected count as missed under the campaign's normal availability rule (85 % for the December 5–19 campaign, 80 % for Epoch 10), unless an existing exception excuses them. A missed election does not itself reduce the reward to a pro-rata payment. Voluntary withdrawal under section 8 is unchanged.
+- **General mechanism for campaigns that allocate standbys only:** a validator seat whose pool has no stake at the coordinator's check before an election closes is vacated permanently and goes to standby #1, unless an exception for that election is recorded under the campaign's reward acceptance rules (X1 to X6). In such a campaign, the vacated operator is paid pro rata for verified days before the vacancy, by the section 8 withdrawal formula and section 6 payment terms. These vacancy and pro-rata rules do not apply to a missed election in either campaign.
 
 **Limits.**
 - A participant can receive the reward only once, however many validators they operate.
@@ -134,10 +141,10 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 
 ## 8. Changes and cancellation
 
-- **Before December 5, 2026:** the team may change or cancel the campaign and this policy by announcing it in the official channels.
-- **After December 5, 2026:** the team changes the published rules only to correct errors or where the law requires it. Every change is announced.
+- **Before a campaign's genesis (December 5, 2026; for Epoch 10, December 21, 2026):** the team may change or cancel the campaign and this policy by announcing it in the official channels.
+- **After that campaign's genesis:** the team changes the published rules only to correct errors or where the law requires it. Every change is announced.
   - A change that reduces a participant's reward or adds conditions applies only if the law requires it.
-  - A participant who does not accept such a change may withdraw. They are then paid a pro-rata share of the reward, in proportion to the verified days of the 14-day test they completed, on the payment terms of section 6, unless the law forbids that payment.
+  - A participant who does not accept such a change may withdraw. They are then paid a pro-rata share of the reward, in proportion to the verified days of the test they completed (14 days in the December 5–19 campaign, 7 days in Epoch 10), on the payment terms of section 6, unless the law forbids that payment.
 - If the campaign does not proceed, for example because fewer than five qualified external applicants register by the deadline, no reward is owed under it.
 
 ## 9. Personal data
@@ -171,13 +178,13 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 - **Relationship.** Participants act as independent contractors. Nothing in this policy creates employment, agency, partnership or a joint venture, and participants cannot bind the team or the paying entity.
 - **Mandatory law.** Nothing in this policy removes rights you have under mandatory law, including consumer law, that cannot be excluded by agreement.
 - **Withdrawal.** You may withdraw at any time by telling the coordinator. A participant who withdraws before qualifying receives no reward, except as section 8 provides.
-- **The draft and the final policy.** If the final policy published before December 5 differs materially from this draft, you may withdraw without penalty.
+- **The draft and the final policy.** If the final policy differs materially from this draft, you may withdraw without penalty.
 - **Language.** The English version is binding. Translations are for convenience.
 - **Severability.** If a provision is invalid, the rest remains in force.
 
 ## 12. Before this policy becomes final
 
-The following will be settled and stated here before December 5, 2026:
+The following were to be settled and stated here before December 5, 2026, and are still open:
 
 - the paying entity's legal name and jurisdiction;
 - the governing law and the way disputes are resolved;
@@ -188,4 +195,4 @@ The following will be settled and stated here before December 5, 2026:
 
 ## 13. Contact
 
-Questions about this policy go through the official channel named in the [invitation](ANNOUNCEMENT-20261205.md). The team will never ask you for a private key, mnemonic, seed or payment.
+Questions about this policy go through the official channel named in the campaign's invitation. The team will never ask you for a private key, mnemonic, seed or payment.
