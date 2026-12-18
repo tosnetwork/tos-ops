@@ -105,7 +105,7 @@ binding and a new account, not an in-place edit.
 | `tos-ctl` | Non-login elections account; owns `/var/lib/tos-ctl` (0700) |
 | `/etc/tos/global-config.json` | Public authenticated network config |
 | `/etc/tos/tosctl.env` | Root-only (0600) vault environment; never display |
-| `/etc/sysctl.d/90-udp-receive-buffer.conf` | Kernel UDP receive buffer limit, see below |
+| `/etc/sysctl.d/90-udp-buffer.conf` | Kernel UDP receive and send buffer limits, see below |
 | `/usr/local/bin` | Verified executables |
 
 Every host `tosctl` command runs as `tos-ctl`, including configuration writes.
@@ -116,27 +116,34 @@ safe invocation wrapper. Production installation must preserve these boundaries.
 `/usr/local/bin/tosctl` itself comes from the release, not from a Rust
 toolchain on the host: see [section 10.2](#102-tosctl).
 
-### 4.1 Kernel UDP receive buffer
+### 4.1 Kernel UDP buffers
 
-Every host that runs a node raises the kernel's UDP receive buffer limit before the
-node first starts:
+Every host that runs a node raises the kernel's UDP receive and send buffer limits
+before the node first starts:
 
 ```bash
-printf 'net.core.rmem_max = 33554432\n' | sudo tee /etc/sysctl.d/90-udp-receive-buffer.conf
+printf 'net.core.rmem_max = 33554432\nnet.core.wmem_max = 33554432\n' \
+  | sudo tee /etc/sysctl.d/90-udp-buffer.conf
 sudo sysctl --system
+sysctl net.core.rmem_max net.core.wmem_max
 ```
 
-A node asks for a 16 MiB receive buffer on its UDP sockets and is granted at most
-`net.core.rmem_max`. The Linux default is 212,992 bytes, about two hundred datagrams.
+Expected: both print `33554432`.
+
+A node asks for a 16 MiB receive buffer and a 16 MiB send buffer on its UDP sockets
+and is granted at most `net.core.rmem_max` and `net.core.wmem_max`. The Linux default
+for each is 212,992 bytes, about two hundred datagrams.
 At that default a local 21-validator test at 300 transfers per second dropped several
 million datagrams in the kernel per run; at 32 MiB three runs dropped 0, 633 and 9,532.
 Latency did not change, so this guards against silent loss; it is not a performance
-setting. A socket keeps the
-buffer it was created with, so restart the node after changing the limit.
+setting. The send limit is raised to the same value so that the node gets the send
+buffer it asks for. A socket keeps the buffers it was created with, so restart the
+node after changing a limit.
 
-Check it on a running host: the receive buffer of the node's UDP sockets is `rb` in
-`ss -u -l -n -m -p`, and `RcvbufErrors` on the second `Udp:` line of `/proc/net/snmp`
-should not grow.
+Check it on a running host: the receive and send buffers of the node's UDP sockets
+are `rb` and `tb` in `ss -u -l -n -m -p` (the kernel reports double the granted
+size), and `RcvbufErrors` on the second `Udp:` line of `/proc/net/snmp` should not
+grow.
 
 ## 5. First start and binding the validator
 
