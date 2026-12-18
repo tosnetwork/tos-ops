@@ -23,7 +23,7 @@
     "basechain_gas_credit": 32000,
     "basechain_gas_credit_note": "DRAFT for epoch 10 (decided 2026-12-17). The gas_credit field of ConfigParam 21, the basechain gas prices: the gas an external message may use before the contract accepts it. The template writes 20,000; the coordinator rewrites that one field of the template's config.gas_prices! line and reads it back from the zero state. 32,000 because the version-17 quantum wallets verify their signature before accepting: an ML-DSA-87 PRIMARY payment needs about 28,603 gas of credit and an SLH-DSA RESCUE operation more than 20,000 (tos doc/wallet-quantum-self-pay.md). Accepted values are 20,000 (the template's) to 2,000,000 (the line's per-message gas_limit); a profile without the key keeps the template's 20,000. The masterchain credit (ConfigParam 20, 10,000) and every other gas price field stay the template's. ConfigParam 21 is not a critical parameter, so a later change needs an ordinary configuration vote.",
     "tos_revision": {
-      "value": "f58bf0729742074fda1e13c20d191a40a3b633b3",
+      "value": "36126bf18bffe93ff892749833298bb172984bf2",
       "status": "DRAFT",
       "note": "The tos commit decided for the epoch-10 genesis and node builds. The genesis step refuses a tos checkout whose HEAD is another commit (and, as before, one with uncommitted changes) and records both the checkout (genesis.json tos_revision) and this pin (tos_revision_profile). Remove the field to lift the pin. Confirm against the release before the ceremony."
     },
