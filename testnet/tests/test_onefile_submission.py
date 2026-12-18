@@ -1324,7 +1324,7 @@ def test_final_intake_checks_every_announced_value(tmp_path):
     assert rows["ext-01"]["status"] == "accepted"
     assert (
         rows["ext-02"]["status"] == "failed"
-        and "no accepted December 3 bundle" in rows["ext-02"]["reply"]
+        and "no accepted first bundle" in rows["ext-02"]["reply"]
     )
     stale = dict(expect, global_config_sha256="9" * 64)
     result = tb.run_intake(folder, {}, PROFILE, None, REV, [], {}, "T + 6 h", stale, accepted)

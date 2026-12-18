@@ -63,7 +63,7 @@ def test_only_forwarding_notices_include_self_probe_commands(kind, mode):
             "same tos-ops commit",
             "public IPv4",
             "--preflight",
-            "December 3",
+            "first bundle",
             "udp:30001",
             "udp:31001",
         ):

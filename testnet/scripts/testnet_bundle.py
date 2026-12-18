@@ -28,7 +28,7 @@ WHAT `testnet-operator.py bundle` DOES, STEP BY STEP
      found (see below).
   9. Writes bundle-<node>.tar: sorted entries, fixed time stamps and owners, so
      the same inputs always give the same bytes and the same sha256.
-  With --final (December 4) it instead checks that your tos-ops checkout is the
+  With --final (the final bundle) it instead checks that your tos-ops checkout is the
   final ceremony revision, that it differs from the preparation revision only in
   testnet/network/profile.json and Markdown, that the installed profile.json has
   the announced SHA-256, and that global-config.json has the announced SHA-256,
@@ -103,7 +103,7 @@ WHAT YOU SEE, AND WHAT THE COORDINATOR SEES
     accepted yet:
      - <what is wrong> Fix: <what to do>
     Please fix the items above, run testnet-operator.py bundle again and send
-    the new bundle-ext-02.tar with its sha256 before 2026-12-03 12:00 UTC.
+    the new bundle-ext-02.tar with its sha256 before <the round's bundle deadline>.
 
 WHERE IT GOES
   Send the tar and its sha256 privately to your coordinator (the person named in
@@ -347,7 +347,7 @@ def forwarding_instructions(node: str, standby: bool = False) -> str:
         "Both udp:30001 and udp:31001 must be PASS. Use this complete post-build report "
         f"with testnet-operator.py bundle{' --standby' if standby else ''} "
         f"--preflight {report} (alongside the other bundle arguments). "
-        "It must be in the December 3 bundle; the coordinator does not send these probes."
+        "It must be in the first bundle; the coordinator does not send these probes."
     )
 
 
@@ -559,7 +559,7 @@ def build_preparation(
     secrets: list[bytes] = (),
     standby: bool = False,
 ) -> bytes:
-    """Check every input, then pack the December 3 bundle. Refuses on any problem.
+    """Check every input, then pack the first bundle. Refuses on any problem.
     A standby host (`standby`) must bring a preflight run against the archive floor."""
     check_node(node)
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -654,7 +654,7 @@ def build_final(
     global_config_sha256: str,
     announced_global_config_sha256: str,
 ) -> bytes:
-    """Check the final ceremony revision and the global config, then pack the December 4 bundle."""
+    """Check the final ceremony revision and the global config, then pack the final bundle."""
     check_node(node)
     problems = []
     for what, value in (
@@ -827,7 +827,7 @@ def check_preparation_bundle(
     tos_commit: str,
     waivers: dict,
 ) -> tuple[list[Problem], dict]:
-    """The per-bundle checks of a December 3 bundle. Returns problems and the parsed facts."""
+    """The per-bundle checks of a first bundle. Returns problems and the parsed facts."""
     problems: list[Problem] = []
     facts: dict = {}
     meta = json.loads(files[MANIFEST])
@@ -1086,7 +1086,7 @@ def check_final_bundle(
         return [
             Problem(
                 "seat",
-                f"{node} has no accepted December 3 bundle, so it is not a registered validator",
+                f"{node} has no accepted first bundle, so it is not a registered validator",
                 FIX_SEAT,
             )
         ]
