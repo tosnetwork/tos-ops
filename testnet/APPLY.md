@@ -28,7 +28,8 @@ How to apply for the TOS public testnet, Epoch 10 (December 21-28, 2026)
 
    - the name you want to operate under (your operator label)
    - individual or organization
-   - your server: provider, location, CPU model and vCPUs, RAM, disk type and size
+   - your server: provider, location, CPU model and vCPUs, RAM, disk type and size,
+     free disk space, the installed OS release and the CPU architecture
    - whether the host has a public IPv4 address, or your provider forwards one
    - whether you have run a validator before, and on which network
    - your time zone

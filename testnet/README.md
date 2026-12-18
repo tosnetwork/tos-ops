@@ -1223,6 +1223,12 @@ python3 testnet/scripts/signer-tally.py publish \
   --out <public-directory>/validators-uptime.v1.json
 ```
 
+`publish` marks each validator against a fixed 85 % line, the threshold of the
+December 5 round; the publication format and the explorer page pin that figure.
+The projection is not the reward decision. For Epoch 10, whose threshold is
+80 %, judge A2 with `signer-tally.py summary --threshold-percent 80`, and read
+the published PASS or FAIL as the 85 % line only.
+
 Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
 actual end time approved by the coordinator. The roster uses the same
 `tos-signer-tally-roster/1` format as `summary`: `validators` entries with `name`
