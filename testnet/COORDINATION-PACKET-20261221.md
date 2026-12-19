@@ -166,7 +166,7 @@ requires the pool in `genesis-records.json`.
 
 ### 3.5 Operator steps and deadlines
 
-Before December 21 you send **one bundle** (Dec 20, 06:00), then the final bundle (Dec 20, 22:00). The published seat list replaces individual seat confirmations. Everything else is done on your host.
+Before December 21 you submit **one bundle** (Dec 20, 06:00), then the final bundle (Dec 20, 22:00), each by pull request to [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles) as `epoch10/<node>/bundle-<node>.tar` (`-final.tar`), from the GitHub account on record for your seat. A submitted bundle is public; it holds your host's public IPv4 address and no secret. The published seat list replaces individual seat confirmations. Everything else is done on your host.
 
 | # | Step | Guide | Deadline |
 | --- | --- | --- | --- |
@@ -174,7 +174,7 @@ Before December 21 you send **one bundle** (Dec 20, 06:00), then the final bundl
 | 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Before the bundle |
 | 3 | Install the tos-ops bundle at the preparation revision; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Before the bundle |
 | 4 | Build the pinned `tos` commit and `tosctl`, `install-node.sh prepare`, operator wallet (`init-operator.sh --wallet-only`); keep `/var/lib/tos-build` until the coordinator accepts the bundle | [OPERATOR.md §3–§4](OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Before the bundle |
-| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in the published seat list, builds `record.json` and packs the checksums); send `bundle-<node>.tar` and its sha256 | [OPERATOR.md](OPERATOR.md#the-one-file-submission) | Dec 20 06:00 |
+| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in the published seat list, builds `record.json` and packs the checksums); submit `bundle-<node>.tar` by pull request, its sha256 in the description | [OPERATOR.md](OPERATOR.md#the-one-file-submission) | Dec 20 06:00 |
 | 6 | Verify the global config checksum from both channels | Section 3.3 | Before activation |
 | 7 | Update the bundle to the final ceremony revision and verify it (below). Do not rebuild. Send `bundle-<node>-final.tar` (`bundle --final`), which repeats these checks | Section 3, below | Dec 20 22:00; at the latest before activation (T + 6 h) |
 | 8 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
@@ -218,7 +218,7 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle --final \
   --out-dir /root/tos-bundle
 ```
 
-`--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](OPERATOR.md#the-one-file-submission)). Send `bundle-<NODE_NAME>-final.tar` and its sha256. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
+`--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](OPERATOR.md#the-one-file-submission)). Submit `bundle-<NODE_NAME>-final.tar` by pull request, its sha256 in the description. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
 
 ## 4. Published seats and applicant replies
 
@@ -282,7 +282,7 @@ reply with exactly this line, using the node name from their notice:
 
 These follow [CEREMONY.md](CEREMONY.md), "Stake, weight and funding" and section 5.
 
-0. **Bundle intake and replies (Dec 20).** File each received bundle as `bundle-<node>.tar` in one directory, under the seat that sent it (the node name from the roster, whatever the sender called the file). After each arrival, run the intake into a new output directory:
+0. **Bundle intake and replies (Dec 20).** Bundles arrive as pull requests in [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles). Before taking a file, confirm the pull request's author is the account recorded for the seat in that repository's `epoch10/seats.json` (its check refuses any other) and that the pull request changes only `epoch10/<node>/`. Fetch the file at the pull request's head commit, compare its sha256 with the description, and file it as `bundle-<node>.tar` in one directory, under the seat that sent it. Post each reply as a comment on the pull request and merge it once the bundle is accepted; the head commit's time is the submission time. After each arrival, run the intake into a new output directory:
 
    ```bash
    python3 testnet/scripts/testnet-coordinator.py intake <BUNDLES_DIR> --roster <SELECTION_DIR>/roster.json \

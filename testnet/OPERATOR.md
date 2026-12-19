@@ -38,8 +38,9 @@ listed under [Terms](#terms). Three things to know before you read on:
 - **The coordinator** is the team member who runs genesis, funds the pools and
   checks reports. You reach the coordinator by Discord direct message, using
   the handle you gave in your application; the coordinator contacts you the
-  same way. Send application packages, bundles and anything about your host
-  only by direct message, never in a public channel. The coordinator also
+  same way. For Epoch 10 the registration bundle is submitted by pull request
+  to [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles); it is public from then on. Anything else about your host goes only
+  by direct message, never in a public channel. The coordinator also
   announces what concerns every operator (windows, upgrades, the end of the
   round) on Discord.
 - **Took part in an earlier round?** Nothing from it may be reused: not the
@@ -755,10 +756,15 @@ send bundle-<NODE_NAME>.tar and this sha256 privately to your coordinator
 ```
 
 Check that the operator wallet printed is the one `init-operator.sh` printed,
-inspect the tar, and send it with its sha256 to your coordinator privately by
-Discord direct message. Running `bundle` again with the same inputs gives the
-same file. If the coordinator replies that something is wrong, the reply says
-what and how to fix it; fix it and send the new bundle by 2026-12-20 12:00 UTC.
+inspect the tar, and submit it by pull request to [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles), as
+`epoch10/<NODE_NAME>/bundle-<NODE_NAME>.tar` with its sha256 in the pull request
+description. The tool's last line still says "privately": for Epoch 10 the pull
+request replaces the direct message, and the bundle is public once submitted
+(it holds your host's public IPv4 address). The pull request must come from the
+GitHub account on record for your seat. Running `bundle` again with the same
+inputs gives the same file. If the coordinator replies in the pull request that
+something is wrong, the reply says what and how to fix it; fix it and add the
+new bundle to the same pull request by 2026-12-20 12:00 UTC.
 
 **What it does:** checks the preflight report (no FAIL; `sha256`,
 `sha256-backend` and `disk` PASS) and the clock line (`clock ok:`); checks each

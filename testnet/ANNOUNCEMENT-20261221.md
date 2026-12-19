@@ -97,7 +97,7 @@ sudo /opt/tos-testnet/scripts/init-operator.sh --name "$NODE_NAME" --wallet-only
 
 Wait for the command to finish. The final line prints `op-<YOUR_NODE_NAME> <WALLET_ADDRESS>`. The wallet key stays in the operator vault on your VPS. Keep the vault, `/etc/tos/tosctl.env`, wallet keys and consensus seed private.
 
-**Then send one file.** `testnet-operator.py bundle` derives your staking pool (your **validator ID**) on your VPS from your public wallet address and your pool owner address from the [seat list](network/seats-20261221.json), creates your public validator record, and packs it with the post-build preflight report, the clock line and the build checksums into `bundle-<YOUR_NODE_NAME>.tar`. Inspect it with `tar -tvf` and send it with its sha256 to your coordinator by **December 20, 06:00 UTC**. It holds no mnemonic, seed, private key, vault credential or password, and the tool refuses to package anything that looks like one. The commands, and exactly what the file holds: [the one-file submission](OPERATOR.md#the-one-file-submission). After the final ceremony revision arrives on December 20, send the final bundle (`bundle --final`) by 22:00 UTC.
+**Then send one file.** `testnet-operator.py bundle` derives your staking pool (your **validator ID**) on your VPS from your public wallet address and your pool owner address from the [seat list](network/seats-20261221.json), creates your public validator record, and packs it with the post-build preflight report, the clock line and the build checksums into `bundle-<YOUR_NODE_NAME>.tar`. Inspect it with `tar -tvf` and submit it by pull request to [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles), with its sha256 in the description, by **December 20, 06:00 UTC**. A submitted bundle is public. It holds no mnemonic, seed, private key, vault credential or password, and the tool refuses to package anything that looks like one. The commands, and exactly what the file holds: [the one-file submission](OPERATOR.md#the-one-file-submission). After the final ceremony revision arrives on December 20, send the final bundle (`bundle --final`) by 22:00 UTC.
 
 If the coordinator asks you to use the manual fallback instead, the coordinator derives the pool from your public wallet address and sends you the pool address; confirm that it used your wallet address, then create your public validator record on the same VPS. Replace the three placeholders before running the commands.
 
@@ -284,8 +284,8 @@ After the coordinator announces the end of the test on December 28:
 - Plan to be reachable for the first election window, and at genesis, if you can. Your node must be activated and synchronised before the window opens; being online when the window closes is less important.
 
 **Where do I send my preflight report, public wallet address and public record?**
-- Send them **privately to your coordinator**, by direct message or the channel the coordinator names. Do not post them in a group chat.
-- The preflight report shows your host's public IP and its configuration.
+- They travel in one file, the bundle, which you submit by pull request to [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles). Do not post them in a group chat.
+- The bundle is public once submitted. The preflight report in it shows your host's public IP and its configuration.
 - Your wallet address and `record.json` are public data, but the coordinator needs them in one place to build genesis and to check what you sent.
 - Never send anything secret, in any channel: no mnemonic, consensus seed, wallet key, vault credential or password. Nobody from the team will ever ask for one.
 
