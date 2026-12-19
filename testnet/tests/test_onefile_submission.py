@@ -450,6 +450,147 @@ def test_notice_file_names_never_collide(tmp_path):
     assert greeted == sorted(f"Hello {h}," for h in handles)
 
 
+def roster_args(tmp_path, monkeypatch, applicants, **kw):
+    owners = iter(addr(f"owner-{i}") for i in range(40))
+
+    class FakeElections:
+        @staticmethod
+        def previous_wallets(args):
+            return []
+
+        @staticmethod
+        def ensure_pool_owner(args, node, global_id, previous):
+            return next(owners)
+
+    monkeypatch.setattr(coordinator, "elections_module", lambda: FakeElections)
+    seats = {"seats": [{"seat": i + 1, "name": n} for i, n in enumerate(applicants)]}
+    (tmp_path / "seats.json").write_text(json.dumps(seats))
+    values = dict(
+        profile=lib.PROFILE_PATH,
+        seats=tmp_path / "seats.json",
+        labels=None,
+        names=None,
+        out=tmp_path / "roster.json",
+        ceremony=str(tmp_path / "ceremony"),
+        tos_root="unused",
+        fift="unused",
+        prefix="ext",
+        vacate=[],
+        promote=[],
+        previous_ceremony=[],
+    )
+    for key in ("labels", "names"):
+        if key in kw:
+            (tmp_path / f"{key}.json").write_text(json.dumps(kw.pop(key)))
+            values[key] = tmp_path / f"{key}.json"
+    return argparse.Namespace(**{**values, **kw})
+
+
+def test_roster_names_keep_chosen_node_names(tmp_path, monkeypatch):
+    # Returning operators keep their node names and a newcomer is numbered after
+    # them, so the names have gaps and do not follow the selection order.
+    names = {"anna": "ext-07", "bert": "ext-02", "cleo": "ext-21"}
+    labels = {"anna": "anna-ops", "cleo": "cleo-node"}
+    args = roster_args(tmp_path, monkeypatch, ["anna", "bert", "cleo"], names=names, labels=labels)
+    coordinator.cmd_roster(args)
+    nodes = tb.load_roster(tmp_path / "roster.json")
+    assert {n: (e["applicant"], e["operator_label"]) for n, e in nodes.items()} == {
+        "ext-07": ("anna", "anna-ops"),
+        "ext-02": ("bert", "ext-02"),
+        "ext-21": ("cleo", "cleo-node"),
+    }
+    assert all(e["status"] == "seated" and e["pool_owner"] for e in nodes.values())
+    # The names are fixed when the roster is created; a later run cannot rename.
+    with pytest.raises(lib.TestnetError, match="only when the roster is created"):
+        coordinator.cmd_roster(args)
+    # Without --names a rerun keeps what was written.
+    coordinator.cmd_roster(argparse.Namespace(**{**vars(args), "names": None}))
+    assert set(tb.load_roster(tmp_path / "roster.json")) == {"ext-07", "ext-02", "ext-21"}
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        ({"anna": "ext-07"}, "no node name for bert"),
+        ({"anna": "ext-07", "bert": "ext-02", "dora": "ext-03"}, "dora is not a seated applicant"),
+        ({"anna": "ext-07", "bert": "ext-7"}, "ext-7 is not a ext-NN node name"),
+        ({"anna": "ext-07", "bert": "sb-02"}, "sb-02 is not a ext-NN node name"),
+        ({"anna": "ext-07", "bert": "ext-07"}, "node name ext-07 is given twice"),
+        (["ext-07", "ext-02"], "is a JSON object"),
+        ({"anna": 7, "bert": "ext-02"}, "is a JSON object"),
+    ],
+)
+def test_roster_names_are_refused_when_wrong(tmp_path, monkeypatch, names, message):
+    args = roster_args(tmp_path, monkeypatch, ["anna", "bert"], names=names)
+    with pytest.raises(lib.TestnetError, match=message):
+        coordinator.cmd_roster(args)
+    assert not (tmp_path / "roster.json").exists()
+
+
+def test_roster_without_names_numbers_the_seats_in_order(tmp_path, monkeypatch):
+    coordinator.cmd_roster(roster_args(tmp_path, monkeypatch, ["anna", "bert"]))
+    assert set(tb.load_roster(tmp_path / "roster.json")) == {"ext-01", "ext-02"}
+
+
+def test_a_successful_roster_command_exits_zero(tmp_path, monkeypatch, capsys):
+    # cmd_roster returns its nodes to intake-apply; the command line must not
+    # turn that result into a failure status.
+    args = roster_args(tmp_path, monkeypatch, ["anna"])
+    argv = ["roster", "--seats", str(args.seats), "--out", str(args.out)]
+    argv += ["--ceremony", args.ceremony, "--tos-root", "unused", "--fift", "unused"]
+    assert coordinator.main(argv) == 0
+    assert "wrote" in capsys.readouterr().out
+
+
+def test_seat_list_holds_public_values_only(tmp_path, monkeypatch, capsys):
+    names = {"anna": "ext-07", "bert": "ext-02", "cleo": "ext-21"}
+    labels = {"anna": "anna-ops"}
+    args = roster_args(tmp_path, monkeypatch, ["anna", "bert", "cleo"], names=names, labels=labels)
+    coordinator.cmd_roster(args)
+    out = tmp_path / "seats-public.json"
+    argv = ["seat-list", "--roster", str(args.out), "--out", str(out)]
+    argv += ["--selected-utc", "2026-12-19", "--note", "Published seats of a round."]
+    assert coordinator.main(argv) == 0
+    data = json.loads(out.read_text())
+    nodes = tb.load_roster(args.out)
+    assert data == {
+        "format": "tos-testnet.seat-list.v1",
+        "network": PROFILE["network"],
+        "note": "Published seats of a round.",
+        "selected_utc": "2026-12-19",
+        "external_validators": 3,
+        "standby": [],
+        "seats": [
+            {
+                "seat": i + 1,
+                "node": n,
+                "operator_label": label,
+                "pool_owner": nodes[n]["pool_owner"],
+            }
+            for i, (n, label) in enumerate(
+                [("ext-02", "ext-02"), ("ext-07", "anna-ops"), ("ext-21", "ext-21")]
+            )
+        ],
+    }
+    # No applicant name reaches the public file.
+    assert not any(name in out.read_text() for name in ('anna"', "bert", "cleo"))
+    # It never overwrites a published list, and a vacated seat is left out.
+    assert coordinator.main(argv) == 1
+    assert "refused" in capsys.readouterr().err
+    coordinator.cmd_roster(
+        argparse.Namespace(**{**vars(args), "names": None, "vacate": ["ext-07"]})
+    )
+    again = tmp_path / "seats-again.json"
+    assert coordinator.main([*argv[:4], str(again), *argv[5:]]) == 0
+    assert [s["node"] for s in json.loads(again.read_text())["seats"]] == ["ext-02", "ext-21"]
+    assert (
+        coordinator.main(
+            [*argv[:4], str(tmp_path / "x.json"), "--selected-utc", "Dec 19", "--note", "n"]
+        )
+        == 1
+    )
+
+
 def test_roster_labels_are_unique_even_when_requests_collide(tmp_path, monkeypatch):
     owners = iter(addr(f"owner-{i}") for i in range(10))
 

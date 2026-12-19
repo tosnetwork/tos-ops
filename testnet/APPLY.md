@@ -90,8 +90,8 @@ requirements and preflight, the build, the operator wallet, and
 If you ran a validator in the previous round on the same host, clear that host
 only after the coordinator's approval for it
 ([OPERATOR.md, "After the last term: retire the host"](OPERATOR.md#after-the-last-term-retire-the-host)).
-Nothing from an earlier round may be reused: bundle intake refuses any id it has
-seen before.
+Nothing from an earlier round may be reused: the coordinator's checks before
+genesis refuse any id or wallet an earlier round recorded.
 
 ## Earlier rounds
 

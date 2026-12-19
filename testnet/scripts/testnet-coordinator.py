@@ -70,7 +70,7 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       outside the repository.
 
   roster --seats RESULT.json --out ROSTER.json --ceremony DIR --tos-root DIR --fift PATH
-         [--labels FILE] [--vacate NODE]... [--promote APPLICANT]...
+         [--labels FILE] [--names FILE] [--vacate NODE]... [--promote APPLICANT]...
       Node names (ext-NN), operator labels and one pool owner per seat
       (testnet-elections.py's offline owner wallet, made before any bundle so
       the owner address goes into the seat notification). Rerun with --vacate
@@ -78,7 +78,16 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       becomes a seat), and to an overflow applicant only once no standby is
       left; every freed standby slot is refilled from the overflow list, in
       order, with an applicant who stated the archive disk floor free. A node
-      name is never reused.
+      name is never reused. --names FILE (JSON, applicant name -> node name)
+      sets the node name of every seat when the roster is created, for a round
+      whose returning operators keep their names and whose newcomers are
+      numbered after them; without it seat N is ext-NN.
+
+  seat-list --roster ROSTER.json --out SEATS.json --selected-utc YYYY-MM-DD --note TEXT
+      The public seat list of the round (tos-testnet.seat-list.v1): for every
+      seated node its name, operator label and pool owner address, in node
+      order, and the same for standby nodes. Nothing else of the roster is
+      copied; applicant names stay private. SEATS.json must not exist.
 
   reference --release DIR [--tosctl-build-info FILE] --out REF.json
       A team reference build (release SHA256SUMS, BUILD-INFO, tosctl digest)
@@ -353,6 +362,76 @@ def save_roster(path: Path, nodes: dict) -> None:
     os.replace(tmp, path)
 
 
+def seat_names(path: Path, applicants: list[str], prefix: str) -> dict[str, str]:
+    """The node name chosen for every seated applicant (roster --names).
+
+    A round may keep the node names of an earlier round for returning operators
+    and number newcomers after them, so the names are not always consecutive.
+    Every seated applicant must be named, no other applicant may be, and each
+    name is PREFIX-NN, given once."""
+    names = json.loads(path.read_text())
+    if not isinstance(names, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in names.items()
+    ):
+        raise lib.TestnetError(f"{path}: --names is a JSON object, applicant name -> node name")
+    missing = sorted(set(applicants) - set(names))
+    extra = sorted(set(names) - set(applicants))
+    if missing:
+        raise lib.TestnetError(f"{path}: no node name for {', '.join(missing)}")
+    if extra:
+        raise lib.TestnetError(f"{path}: {', '.join(extra)} is not a seated applicant")
+    pattern = re.compile(rf"{re.escape(prefix)}-[0-9]{{2}}")
+    bad = sorted(v for v in names.values() if not pattern.fullmatch(v))
+    if bad:
+        raise lib.TestnetError(f"{path}: {', '.join(bad)} is not a {prefix}-NN node name")
+    repeated = sorted({v for v in names.values() if list(names.values()).count(v) > 1})
+    if repeated:
+        raise lib.TestnetError(f"{path}: node name {', '.join(repeated)} is given twice")
+    return names
+
+
+SEAT_LIST_FORMAT = "tos-testnet.seat-list.v1"
+
+
+def cmd_seat_list(args: argparse.Namespace) -> None:
+    """The public seat list of a round, from the roster: node names, operator labels
+    and pool owner addresses. Applicant names and every other roster field stay out."""
+    profile = lib.load_profile(args.profile)
+    nodes = tb.load_roster(args.roster)
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args.selected_utc):
+        raise lib.TestnetError("--selected-utc is a date, YYYY-MM-DD")
+
+    def public(node: str, entry: dict) -> dict:
+        if not entry.get("pool_owner"):
+            raise lib.TestnetError(f"{node} has no pool owner in {args.roster}")
+        return {
+            "node": node,
+            "operator_label": entry["operator_label"],
+            "pool_owner": entry["pool_owner"],
+        }
+
+    seated = sorted(n for n, e in nodes.items() if e["status"] == "seated")
+    standby = sorted(
+        (n for n, e in nodes.items() if e["status"] == "standby"),
+        key=lambda n: (int(nodes[n].get("standby") or 0), n),
+    )
+    if not seated:
+        raise lib.TestnetError(f"{args.roster} has no seated node")
+    lib.write_new_json(
+        args.out,
+        {
+            "format": SEAT_LIST_FORMAT,
+            "network": profile["network"],
+            "note": args.note,
+            "selected_utc": args.selected_utc,
+            "external_validators": len(seated),
+            "standby": [dict(standby=i + 1, **public(n, nodes[n])) for i, n in enumerate(standby)],
+            "seats": [dict(seat=i + 1, **public(n, nodes[n])) for i, n in enumerate(seated)],
+        },
+    )
+    print(f"wrote {args.out}: {len(seated)} seats, {len(standby)} standby (public values only)")
+
+
 def cmd_roster(args: argparse.Namespace) -> None:
     """Node names, labels and pool owners for the seats; the owners exist before any bundle."""
     profile = lib.load_profile(args.profile)
@@ -360,6 +439,11 @@ def cmd_roster(args: argparse.Namespace) -> None:
     seats = json.loads(Path(args.seats).read_text())
     labels = json.loads(Path(args.labels).read_text()) if getattr(args, "labels", None) else {}
     nodes = tb.load_roster(args.out) if Path(args.out).is_file() else {}
+    names = None
+    if getattr(args, "names", None):
+        if nodes:
+            raise lib.TestnetError("--names applies only when the roster is created")
+        names = seat_names(Path(args.names), [s["name"] for s in seats["seats"]], args.prefix)
 
     def label_for(applicant: str, node: str) -> str:
         """The applicant's own label, else the node name, else the node name with a
@@ -373,7 +457,7 @@ def cmd_roster(args: argparse.Namespace) -> None:
     standby_prefix = getattr(args, "standby_prefix", None) or "sb"
     if not nodes:
         for seat in seats["seats"]:
-            node = f"{args.prefix}-{int(seat['seat']):02d}"
+            node = names[seat["name"]] if names else f"{args.prefix}-{int(seat['seat']):02d}"
             nodes[node] = {
                 "seat": seat["seat"],
                 "applicant": seat["name"],
@@ -1534,6 +1618,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fift", required=True)
     p.add_argument("--prefix", default="ext")
     p.add_argument("--labels", type=Path, help="JSON: applicant name -> chosen operator label")
+    p.add_argument(
+        "--names",
+        type=Path,
+        help="JSON: applicant name -> node name, for every seat; only when the roster is created",
+    )
     p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
     p.add_argument(
         "--promote",
@@ -1543,6 +1632,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--previous-ceremony", action="append", default=[])
     p.set_defaults(func=cmd_roster)
+
+    p = sub.add_parser("seat-list")
+    p.add_argument("--roster", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True, help="the public seat list (must not exist)")
+    p.add_argument("--selected-utc", required=True, help="the date the seats were decided")
+    p.add_argument("--note", required=True, help="one public sentence naming the round")
+    p.set_defaults(func=cmd_seat_list)
 
     p = sub.add_parser("apply-file")
     p.add_argument("package", type=Path, help="a received apply-<discord handle>.tar")
@@ -1681,7 +1777,8 @@ def main(argv: list[str] | None = None) -> int:
     except lib.TestnetError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    return status or 0
+    # A command that returns its result to internal callers has succeeded.
+    return status if isinstance(status, int) else 0
 
 
 if __name__ == "__main__":
