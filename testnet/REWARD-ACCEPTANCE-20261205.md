@@ -1,6 +1,6 @@
 # Individual reward acceptance rules · December 5–19, 2026 public testnet
 
-**Status: confirmed by the team on 2026-11-30.** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
+**Status: confirmed by the team on 2026-11-30; amended on 2026-12-19 in the participants' favor: the final feedback is no longer required (section 5).** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
 
 These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat and standby seat) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
 
@@ -21,7 +21,7 @@ A seated operator qualifies when **all** of the following are PASS (a standby se
 | A2 | Uptime | **At least 85 %** of the assessed samples (section 2) show the validator elected **and** signing | 15 % of about 91 samples is 13: one outage of up to about a day, including a missed election and so one term out of the set (7 samples), fits; a second such outage or chronic absence does not. |
 | A3 | No early stop | The validator keeps signing until the coordinator confirms the release. New staking stops only when the coordinator says so, following the leaving procedure in [OPERATOR.md §9](OPERATOR.md#9-incidents-leaving-and-retirement) (section 3, R8). | Stopping a validator that is still in a set can halt the network, and every new stake renews its duties, so release needs a coordinated stop of new staking first. |
 | A4 | Requested tests | R1–R8 in section 3 are PASS | Ties the reward to the [per-cycle test plan](ANNOUNCEMENT-20261205.md#test-plan-for-each-election-cycle). |
-| A5 | Evidence and feedback | At least **4** cycle reports and the final feedback (section 5) | Enough reports to cover the first term, the first stake recovery and the last week. |
+| A5 | Evidence and feedback | At least **4** cycle reports (section 5). The final feedback is no longer required (amended 2026-12-19) | Enough reports to cover the first term, the first stake recovery and the last week. |
 
 Each requirement is recorded as PASS, FAIL or PENDING. Missing evidence stays PENDING, never PASS. A participant is QUALIFIED only when A1–A5 are all PASS.
 
@@ -94,7 +94,7 @@ A validator whose operator reports show its services active and its head agreein
 ## 5. Evidence and feedback
 
 - **Cycle reports:** the [report template](ANNOUNCEMENT-20261205.md#send-one-report-per-observed-cycle), plus the `check-clock.py` line (R5). **At least 4 reports**, of which one covers the first cycle (R1), one the first stake recovery (R2), and one a term that starts on or after 2026-12-15. Send each within 24 h of the end of the cycle it describes.
-- **Final feedback:** by **2026-12-22 23:59 UTC** (three days after the end), a short written note: what failed or was unclear, which documentation step needed help, time spent preparing and operating, and anything that should change before mainnet. Any format; plain text is fine.
+- **Final feedback: no longer required** (amended 2026-12-19). The cycle reports in the [reports repository](https://github.com/tosnetwork/testnet-reports) are the evidence the team reads, and A5 is judged on them alone. A note on what failed, what was unclear or what should change before mainnet is still welcome, in a report's "Incident or unresolved item" line or as an issue in tos-ops; it does not affect qualification.
 - **Send privately** to your coordinator, as for the other records. Never include a mnemonic, consensus seed, wallet key, vault credential or password.
 - Evidence is judged against chain records: a report that contradicts the chain is corrected by the chain, and fabricated or altered evidence disqualifies (policy section 7).
 
@@ -115,7 +115,7 @@ A validator whose operator reports show its services active and its head agreein
 | Sample window and schedule (2.2) | 600 blocks, every 4 h at 00/04/08/12/16/20 UTC, plus each handover |
 | Not elected counts as missed unless excused (2.2) | Yes |
 | Minimum cycle reports (A5) | 4, including first cycle, first recovery and one term from 2026-12-15 |
-| Final feedback deadline | 2026-12-22 23:59 UTC |
+| Final feedback deadline | none: no longer required (amended 2026-12-19) |
 | Result notification | by 2027-01-05 |
 | Dispute period | 14 days after notification |
 | Exceptions X1–X6 and the not-excused list | As in section 4 |
