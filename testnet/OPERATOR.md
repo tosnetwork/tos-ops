@@ -270,10 +270,10 @@ verify commands against it, not an older guide:
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-operator.py --help
 python3 /opt/tos-testnet/scripts/check-testnet.py --help
-python3 /opt/tos-testnet/scripts/testnet-elections.py --help
 ```
 
-The shell installers have no `--help` handler; their usage is in their opening
+`testnet-elections.py` is the coordinator's script and needs the coordinator's
+Python environment; you never run it. The shell installers have no `--help` handler; their usage is in their opening
 comments. `onboard`, `activate` and retirement have no dry run. Obtain explicit
 human approval after read-only checks; `fund` and `withdraw` support
 `--dry-run` and need its review before the live command. `fund --dry-run` signs and saves a private BOC;
