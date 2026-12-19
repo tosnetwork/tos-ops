@@ -486,12 +486,13 @@ def test_half_up_percent_and_missing_signatures_do_not_become_healthy():
     assert pub.totals(cells)["percent"] == 3.13
 
 
-def judged_ledger(tmp_path, signed, total=42):
-    """One validator, `total` judged scheduled samples, the first `signed` signed."""
+def judged_ledger(tmp_path, signed, total=42, handovers=()):
+    """One validator, `total` judged scheduled samples (plus any handover
+    samples), the first `signed` signed."""
     vid = "7" * 64
     roster = {"schema": st.ROSTER_SCHEMA, "validators": [{"name": "ext-07", "pool": "-1:" + vid}]}
-    samples = st.schedule(START, START + total * st.GRID_SECONDS, [])
-    assert len(samples) == total
+    samples = st.schedule(START, START + total * st.GRID_SECONDS, list(handovers))
+    assert len(samples) == total + len(handovers)
     records = [
         {
             "schema": st.RECORD_SCHEMA,
@@ -525,8 +526,8 @@ def judged_ledger(tmp_path, signed, total=42):
     )
 
 
-def published(tmp_path, signed, total=42, **kw):
-    args = judged_ledger(tmp_path, signed, total)
+def published(tmp_path, signed, total=42, handovers=(), **kw):
+    args = judged_ledger(tmp_path, signed, total, handovers)
     args.update(kw)
     value = pub.project(**args)
     summary = st.summarize(
@@ -665,3 +666,26 @@ def test_cli_publish_threshold_option(tmp_path, monkeypatch, capsys):
         assert not output.exists()
     with pytest.raises(SystemExit):
         cli_publish(tmp_path, "--threshold-percent", "eighty")
+
+
+def test_per_term_verdicts_follow_the_threshold(tmp_path):
+    # Two terms, each a handover sample plus 21 scheduled samples (22). The
+    # validator signs the first 40 samples: term 1 has 22/22, term 2 has 18/22.
+    second = START + 21 * st.GRID_SECONDS
+    verdicts = {}
+    for threshold in (80, 85):
+        value, overall = published(
+            tmp_path, 40, handovers=(START, second), threshold_percent=threshold
+        )
+        terms = value["validators"][0]["term_history"]
+        assert [t["term_id"] for t in terms] == [1, 2]
+        for term in terms:
+            uptime = term["uptime"]
+            required = -(-threshold * uptime["assessed"] // 100)
+            assert uptime["result"] == ("PASS" if uptime["signed"] >= required else "FAIL")
+        verdicts[threshold] = (overall["result"], [t["uptime"] for t in terms])
+    term2_80, term2_85 = verdicts[80][1][1], verdicts[85][1][1]
+    assert (term2_80["signed"], term2_80["assessed"]) == (18, 22)
+    assert term2_80["result"] == "PASS"  # ceil(0.80 * 22) = 18
+    assert term2_85["result"] == "FAIL"  # ceil(0.85 * 22) = 19
+    assert verdicts[80][1][0]["result"] == verdicts[85][1][0]["result"] == "PASS"
