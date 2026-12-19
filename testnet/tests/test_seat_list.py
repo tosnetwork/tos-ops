@@ -108,7 +108,7 @@ def test_epoch10_seat_list_has_the_expected_shape():
     assert data["format"] == "tos-testnet.seat-list.v1"
     assert data["network"] == "tos-public-testnet"
     seats = data["seats"]
-    assert data["external_validators"] == len(seats) == 16
+    assert data["external_validators"] == len(seats) == 17
     assert data["standby"] == []
     assert [s["seat"] for s in seats] == list(range(1, len(seats) + 1))
     assert [s["node"] for s in seats] == sorted(s["node"] for s in seats)
