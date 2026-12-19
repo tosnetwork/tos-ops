@@ -4,7 +4,8 @@
   preflight.py --inventory hosts.json [--json] [--accept-new-host-keys] [--install-tools]
   preflight.py --local --name NAME --role ROLE [--role ROLE] --public-ip IPV4
                [--waive CHECK=REASON]...
-               [--listen-seconds N --expect-from SENDER[@IPV4]...] [--out FILE] [--json]
+               [--listen-seconds N --expect-from SENDER[@IPV4]... [--listen-interface DEV]]
+               [--out FILE] [--json]
   preflight.py --send-probes --name SENDER --to IPV4 --role ROLE [--role ROLE]
 
 The inventory mode runs on the coordinator's machine for hosts the team operates.
@@ -34,6 +35,11 @@ check is therefore one of:
                        can be any machine the operator controls, or the
                        coordinator's own machine: sending packets to a public
                        port needs no access to the host.
+                       --listen-interface DEV captures on DEV instead, for a
+                       host whose forwarded UDP arrives through a tunnel and
+                       not on the default-route interface. `any` and the
+                       loopback interface are refused; the result line names
+                       the interface, so the coordinator sees which one it was.
   (neither)            a WARN saying ingress is unproven. It then stays unproven
                        until the node validates: syncing shows that the node
                        reaches the network, not that the network reaches it (a
@@ -808,6 +814,20 @@ def probe_refusal(source: str | None, local: set[str], expected: str | None) -> 
     return None
 
 
+def check_listen_interface(value: str | None, listen_seconds: int) -> str | None:
+    """--listen-interface DEV: a real interface name, never `any` or loopback, whose
+    captures would count this host's own traffic as provider ingress."""
+    if value is None:
+        return None
+    if not listen_seconds:
+        raise lib.TestnetError("--listen-interface needs --listen-seconds")
+    if not INTERFACE.fullmatch(value):
+        raise lib.TestnetError(f"--listen-interface {value!r}: not an interface name")
+    if value in ("any", "lo"):
+        raise lib.TestnetError(f"--listen-interface {value}: captures this host's own traffic")
+    return value
+
+
 def check_listen(
     host: Host,
     profile: dict,
@@ -815,15 +835,20 @@ def check_listen(
     expect_from: list[tuple[str, str | None]],
     run: Runner,
     facts: dict[str, str],
+    listen_interface: str | None = None,
 ) -> list[Result]:
-    """Capture probes on every role port, on the default-route interface (never `any`,
-    which also sees this host's own loopback traffic); each expected sender must
-    reach each port from another machine's address."""
+    """Capture probes on every role port, on the default-route interface or on the
+    one the operator names (never `any`, which also sees this host's own loopback
+    traffic); each expected sender must reach each port from another machine's address."""
     ports = role_udp_ports(host.roles, profile)
-    interface = facts.get("default_dev", "")
+    interface = listen_interface or facts.get("default_dev", "")
     if not interface:
         return [Result(host.name, "udp", "FAIL", "no IPv4 default route to capture on")]
     proc = run(host, capture_command(ports, seconds, interface), seconds + 20)
+    if listen_interface and "No such device" in (proc.stderr or ""):
+        return [
+            Result(host.name, "udp", "FAIL", f"--listen-interface {interface}: no such interface")
+        ]
     local = {host.address, *facts.get("ipv4", "").split(), *facts.get("ipv4_all", "").split()}
     expected_ip = dict(expect_from)
     accepted: set[tuple[str, int]] = set()
@@ -859,6 +884,7 @@ def run_local(
     run: Runner,
     listen_seconds: int = 0,
     expect_from: list[tuple[str, str | None]] | None = None,
+    listen_interface: str | None = None,
 ) -> list[Result]:
     """Every per-host check, read on this machine; nothing is changed or installed."""
     expect_from = list(expect_from or [])
@@ -886,7 +912,9 @@ def run_local(
             Result(host.name, "udp", "FAIL", "tcpdump is missing: apt-get install tcpdump")
         )
     else:
-        results.extend(check_listen(host, profile, listen_seconds, expect_from, run, facts))
+        results.extend(
+            check_listen(host, profile, listen_seconds, expect_from, run, facts, listen_interface)
+        )
     return results
 
 
@@ -968,6 +996,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expect-from", action="append", default=[], help="--local: a sender that must reach us"
     )
+    parser.add_argument(
+        "--listen-interface", help="--local: capture on this interface, not the default route's"
+    )
     parser.add_argument("--out", type=Path, help="--local: write the JSON report here (new file)")
     parser.add_argument("--to", help="--send-probes: the target's public IPv4 address")
     parser.add_argument("--seconds", type=int, default=SEND_SECONDS, help="--send-probes")
@@ -1004,12 +1035,13 @@ def main_local(args: argparse.Namespace, profile: dict, run: Runner | None = Non
         raise lib.TestnetError("--listen-seconds needs at least one --expect-from SENDER")
     if expect_from and not args.listen_seconds:
         raise lib.TestnetError("--expect-from needs --listen-seconds")
+    listen_interface = check_listen_interface(args.listen_interface, args.listen_seconds)
     host = local_host(
         args.name or "", args.role, args.public_ip or "", parse_waive_flags(args.waive, args.name)
     )
     if args.out is not None and (args.out.exists() or args.out.is_symlink()):
         raise lib.TestnetError(f"{args.out} already exists; reports are never overwritten")
-    results = run_local(host, profile, run, args.listen_seconds, expect_from)
+    results = run_local(host, profile, run, args.listen_seconds, expect_from, listen_interface)
     document = local_report(host, profile, results)
     if args.out is not None:
         lib.write_new_json(args.out, document)

@@ -434,7 +434,12 @@ production capacity guarantee. See [profile](network/profile.json) and
    and send probes **from a different machine you control with a public IPv4**. Probes sent from this host itself never count: the listener
    captures on the default-route interface and ignores loopback and this
    host's own addresses. Name the sender's public address with
-   `--expect-from <SENDER_NAME>@<SENDER_IPV4>` to count only its probes:
+   `--expect-from <SENDER_NAME>@<SENDER_IPV4>` to count only its probes. If the forwarded UDP reaches this host
+   through a tunnel (WireGuard, for example) and not on the default-route interface, the
+   preflight at the pinned commit cannot see it: ask the coordinator, who names a newer
+   commit whose `preflight.py` takes `--listen-interface <DEV>`; you run that one script
+   from your checkout ([Update the operations bundle](#update-the-operations-bundle), case 2)
+   and leave `/opt/tos-testnet` as it is. Otherwise:
 
    ```bash
    # On this host (captures for 120 s):

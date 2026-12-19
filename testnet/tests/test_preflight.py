@@ -767,9 +767,14 @@ class LocalMachine:
                 # On `any` tcpdump also sees loopback; on eth0 only what arrives there,
                 # which a probe to the host's own address does not.
                 via = "lo" if source.startswith("127.") or source == "203.0.113.10" else "eth0"
+                via = "wg0" if source.startswith("10.66.") else via
                 if p in ports and interface in (via, "any"):
                     lines.append(f"06:10:01.1 IP {source}.40123 > 203.0.113.10.{p}: UDP, length 20")
                     lines.append(f"E..0..@.@.....PROB:{s}:{p}")
+            if interface == "nosuch0":
+                return subprocess.CompletedProcess(
+                    [], 1, "", "tcpdump: nosuch0: No such device exists"
+                )
             return subprocess.CompletedProcess([], 0, "\n".join(lines), "")
         raise AssertionError(command)
 
@@ -1031,3 +1036,66 @@ def test_send_probes_mode_targets_the_role_ports(monkeypatch):
     assert preflight.main(argv + ["--seconds", "3"]) == 0
     assert calls == [("probe-a", [("203.0.113.10", 30001), ("203.0.113.10", 31001)], 3)]
     assert preflight.main(argv[:-2] + ["--role", "miner"]) == 2
+
+
+TUNNEL_PEER = "10.66.0.1"
+
+
+def udp_results(capsys):
+    return [
+        r for r in json.loads(capsys.readouterr().out)["results"] if r["check"].startswith("udp")
+    ]
+
+
+def test_local_listen_on_a_named_interface_counts_what_arrives_there(as_root, monkeypatch, capsys):
+    """A forwarding host whose UDP arrives through a tunnel: nothing on the default
+    route's interface, everything on the tunnel's."""
+    probes = [("probe-a", 30001, TUNNEL_PEER), ("probe-a", 31001, TUNNEL_PEER)]
+    base = ("--listen-seconds", "5", "--expect-from", "probe-a", "--json")
+    assert run_local_main(local_argv(*base), LocalMachine(probes=probes), monkeypatch) == 1
+    udp = udp_results(capsys)
+    assert {r["status"] for r in udp} == {"FAIL"}
+    assert all("on eth0" in r["detail"] for r in udp)
+    machine = LocalMachine(probes=probes)
+    run_local_main(local_argv(*base, "--listen-interface", "wg0"), machine, monkeypatch)
+    udp = udp_results(capsys)
+    assert [r["check"] for r in udp] == ["udp:30001", "udp:31001"]
+    assert {r["status"] for r in udp} == {"PASS"}
+    assert all("on wg0" in r["detail"] for r in udp)
+    assert any(" -i wg0 " in c for c in machine.commands)
+
+
+def test_local_listen_on_a_named_interface_still_refuses_this_hosts_own_probes(
+    as_root, monkeypatch, capsys
+):
+    probes = [("probe-a", 30001, "203.0.113.10"), ("probe-a", 31001, "127.0.0.1")]
+    argv = local_argv(
+        "--listen-seconds", "5", "--expect-from", "probe-a", "--listen-interface", "wg0", "--json"
+    )
+    assert run_local_main(argv, LocalMachine(probes=probes), monkeypatch) == 1
+    assert {r["status"] for r in udp_results(capsys)} == {"FAIL"}
+
+
+LISTEN = ("--listen-seconds", "5", "--expect-from", "probe-a", "--listen-interface")
+
+
+@pytest.mark.parametrize(
+    "extra,message",
+    [
+        (("--listen-interface", "wg0"), "--listen-interface needs --listen-seconds"),
+        ((*LISTEN, "any"), "captures this host's own traffic"),
+        ((*LISTEN, "lo"), "captures this host's own traffic"),
+        ((*LISTEN, "wg0;id"), "not an interface name"),
+    ],
+)
+def test_local_listen_interface_refuses_bad_values(as_root, monkeypatch, capsys, extra, message):
+    assert run_local_main(local_argv(*extra), LocalMachine(), monkeypatch) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_local_listen_on_a_missing_interface_fails_with_its_name(as_root, monkeypatch, capsys):
+    argv = local_argv(*LISTEN, "nosuch0", "--json")
+    assert run_local_main(argv, LocalMachine(), monkeypatch) == 1
+    assert [(r["status"], r["detail"]) for r in udp_results(capsys)] == [
+        ("FAIL", "--listen-interface nosuch0: no such interface")
+    ]
