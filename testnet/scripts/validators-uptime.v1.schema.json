@@ -65,8 +65,9 @@
       "minimum": 0
     },
     "threshold_percent": {
-      "const": 85,
-      "type": "integer"
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
     },
     "samples": {
       "type": "array",

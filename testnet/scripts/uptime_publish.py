@@ -75,7 +75,7 @@ def jsonl(path):
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def totals(cells):
+def totals(cells, threshold_percent=85):
     counts = {key: 0 for key in ("signed", "missed", "pending", "excused")}
     for cell in cells:
         state = cell["state"]
@@ -84,7 +84,7 @@ def totals(cells):
         elif cell["assessed"]:
             counts["missed" if state == "not-elected" else state] += 1
     assessed = counts["signed"] + counts["missed"] + counts["pending"]
-    required = -(-85 * assessed // 100)
+    required = -(-threshold_percent * assessed // 100)
     result = "PENDING"
     if assessed and counts["signed"] + counts["pending"] < required:
         result = "FAIL"
@@ -101,9 +101,24 @@ def totals(cells):
 
 
 def project(
-    st, records, expected, roster, excuses, ceremony, probes, zero, global_id, now, period_end=None
+    st,
+    records,
+    expected,
+    roster,
+    excuses,
+    ceremony,
+    probes,
+    zero,
+    global_id,
+    now,
+    period_end=None,
+    threshold_percent=None,
 ):
     """Use the tally's summary decisions; project journals through an allow-list."""
+    if threshold_percent is None:
+        threshold_percent = st.DEFAULT_THRESHOLD
+    if not st.is_int(threshold_percent) or not 1 <= threshold_percent <= 100:
+        raise st.TallyError("--threshold-percent must be an integer from 1 to 100")
     names = st.parse_roster(roster)
     if any(not NODE.fullmatch(name) for name in names):
         raise ValueError("public node names must be machine aliases")
@@ -115,7 +130,7 @@ def project(
         r["sample"] != st.make_sample(r["sample"]["kind"], r["sample"]["start"]) for r in records
     ):
         raise ValueError("ledger sample identity differs")
-    summary = st.summarize(records, expected, roster, excuses)
+    summary = st.summarize(records, expected, roster, excuses, threshold_percent)
     if set(summary["validators"]) != set(names.values()):
         raise ValueError("public roster omits ledger validators")
     by_id = {r["sample"]["id"]: r for r in records}
@@ -291,7 +306,8 @@ def project(
                                 cell
                                 for cell, sample in zip(cells, samples, strict=True)
                                 if term["since"] <= sample["start"] < term["until"]
-                            ]
+                            ],
+                            threshold_percent,
                         ),
                     }
                     for term in terms
@@ -311,7 +327,7 @@ def project(
                 else "seat",
                 "events": mine,
                 "samples": cells,
-                "uptime": totals(cells),
+                "uptime": totals(cells, threshold_percent),
             }
         )
     best = max((row["signing"]["credits"] for row in public), default=0)
@@ -344,7 +360,7 @@ def project(
             ),
         },
         "generated_at": now,
-        "threshold_percent": 85,
+        "threshold_percent": threshold_percent,
         "samples": [
             {
                 "id": s["id"],
@@ -435,7 +451,7 @@ def terminal(value, role="all", order="uptime", chain=None):
     rows.sort(key=key)
     live = [v for v in value["validators"] if v["funding_state"] != "vacated"]
     lines = [
-        f"Global ID {value['network']['global_id']} | publication {value['generated_at']} | threshold 85%",
+        f"Global ID {value['network']['global_id']} | publication {value['generated_at']} | threshold {value['threshold_percent']}%",
         f"Seats/team {sum(v['role'] != 'standby' for v in live)} | standby {sum(v['role'] == 'standby' for v in live)} | vacated {len(value['validators']) - len(live)}",
         "Source: coordinator projection; not chain authority or reward qualification.",
         "NODE          ROLE      UPTIME   CREDITS BEST%   DELINQUENT LAST_SIGNED  FUNDING",

@@ -1220,14 +1220,15 @@ python3 testnet/scripts/signer-tally.py publish \
   --ceremony <ceremony-directory> --genesis-config <global.config.json> \
   --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
   --standby-probes <standby-probes.jsonl> --excuses <excuses.json> \
+  --threshold-percent 80 \
   --out <public-directory>/validators-uptime.v1.json
 ```
 
-`publish` marks each validator against a fixed 85 % line, the threshold of the
-December 5 round; the publication format and the explorer page pin that figure.
-The projection is not the reward decision. For Epoch 10, whose threshold is
-80 %, judge A2 with `signer-tally.py summary --threshold-percent 80`, and read
-the published PASS or FAIL as the 85 % line only.
+`publish` marks each validator against `--threshold-percent` (an integer from 1
+to 100; default 85, the December 5 round's figure) and writes it to the file's
+`threshold_percent`. Give it the campaign's threshold: 80 for Epoch 10, the same
+value as `summary --threshold-percent 80`. The projection is not the reward
+decision; A2 is judged with `summary`.
 
 Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
 actual end time approved by the coordinator. The roster uses the same

@@ -16,7 +16,8 @@ certificates in each uptime sample, and the per-validator uptime summary.
 
   signer-tally.py publish --ledger FILE --roster FILE --ceremony DIR
                            --genesis-config FILE --from TIME --to TIME
-                           [--standby-probes FILE] [--excuses FILE] --out FILE
+                           [--standby-probes FILE] [--excuses FILE]
+                           [--threshold-percent 85] --out FILE
 
 TIME is a unix time or an ISO 8601 UTC time (2026-12-06T00:00:00Z).
 
@@ -1101,6 +1102,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
     p.add_argument("--global-id", type=int)
     p.add_argument("--standby-probes", type=Path)
     p.add_argument("--excuses", type=Path)
+    p.add_argument("--threshold-percent", type=int, default=DEFAULT_THRESHOLD)
     p.add_argument("--out", type=Path, required=True)
     add_schedule_args(p, True)
     v = sub.add_parser("view", help="render the public uptime JSON offline")
@@ -1143,6 +1145,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
                 default_global_id(args),
                 int(time.time()),
                 period_end=args.to,
+                threshold_percent=args.threshold_percent,
             )
             public.write_public(args.out, report)
             print(json.dumps({"ok": True, "published": str(args.out)}))
