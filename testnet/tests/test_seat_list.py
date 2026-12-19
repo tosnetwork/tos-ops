@@ -24,8 +24,15 @@ def test_seat_list_has_the_expected_shape():
         assert COMMIT.fullmatch(data["revisions"][name]), name
     seats = data["seats"]
     assert set(data) == {
-        "format", "network", "note", "selected_utc", "revisions",
-        "deadlines", "external_validators", "standby", "seats",
+        "format",
+        "network",
+        "note",
+        "selected_utc",
+        "revisions",
+        "deadlines",
+        "external_validators",
+        "standby",
+        "seats",
     }
     assert len(seats) == 20, "20 external seats (owner decision 2026-12-02)"
     assert data["external_validators"] == len(seats)
@@ -81,3 +88,50 @@ def test_the_dated_documents_of_each_round_exist():
     for stem in ("ANNOUNCEMENT", "COORDINATION-PACKET", "REWARD-ACCEPTANCE"):
         for date in ("20261205", "20261221"):
             assert (TESTNET / f"{stem}-{date}.md").is_file(), (stem, date)
+
+
+def load_epoch10():
+    return json.loads((TESTNET / EPOCH10_SEAT_LIST).read_text())
+
+
+def test_epoch10_seat_list_has_the_expected_shape():
+    data = load_epoch10()
+    assert set(data) == {
+        "format",
+        "network",
+        "note",
+        "selected_utc",
+        "external_validators",
+        "standby",
+        "seats",
+    }
+    assert data["format"] == "tos-testnet.seat-list.v1"
+    assert data["network"] == "tos-public-testnet"
+    seats = data["seats"]
+    assert data["external_validators"] == len(seats) == 15
+    assert data["standby"] == []
+    assert [s["seat"] for s in seats] == list(range(1, len(seats) + 1))
+    assert [s["node"] for s in seats] == sorted(s["node"] for s in seats)
+    for s in seats:
+        assert set(s) == {"seat", "node", "operator_label", "pool_owner"}, s
+        assert re.fullmatch(r"ext-[0-9]{2}", s["node"]), s["node"]
+        assert apply.LABEL.fullmatch(s["operator_label"]), s["operator_label"]
+        assert ADDRESS.fullmatch(s["pool_owner"]), s["pool_owner"]
+    for field in ("node", "operator_label", "pool_owner"):
+        values = [s[field] for s in seats]
+        assert len(values) == len(set(values)), f"duplicate {field}"
+
+
+def test_epoch10_returning_operators_keep_their_node_names():
+    # A label of the earlier round sits on the same node name; a new label is
+    # numbered after that round's last name. Only the name carries over: every
+    # pool owner address is new.
+    earlier = {s["operator_label"]: s for s in load()["seats"]}
+    last = max(int(s["node"][4:]) for s in earlier.values())
+    for s in load_epoch10()["seats"]:
+        if s["operator_label"] in earlier:
+            assert s["node"] == earlier[s["operator_label"]]["node"], s
+        else:
+            assert int(s["node"][4:]) > last, s
+    owners = {s["pool_owner"] for s in load_epoch10()["seats"]}
+    assert not owners & {s["pool_owner"] for s in earlier.values()}
