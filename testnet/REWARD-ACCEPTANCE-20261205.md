@@ -1,6 +1,6 @@
 # Individual reward acceptance rules · December 5–19, 2026 public testnet
 
-**Status: confirmed by the team on 2026-11-30; amended on 2026-12-19 in the participants' favor: the final feedback is no longer required (section 5).** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
+**Status: confirmed by the team on 2026-11-30; amended on 2026-12-19 in the participants' favor: the final feedback is no longer required (section 5), and the read check R3 is waived for every seat (section 3).** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
 
 These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat and standby seat) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
 
@@ -63,7 +63,7 @@ Each item cites the [test plan for each election cycle](ANNOUNCEMENT-20261205.md
 | --- | --- | --- | --- |
 | R1 | **First cycle**: onboarding, stake acceptance and the first handover | A cycle report for term 1 (or term 2 under an excused A1) with stake acceptance, the handover result and the active-set membership | First cycle, as the plan says |
 | R2 | **First stake recovery**: the cycle after the first, without reconfiguring the wallet | A cycle report that records the recovery of the term-1 stake (due at the start of term 2 + 6 h) as PASS, or the coordinator's on-chain reason it is still held | Second cycle, as the plan says |
-| R3 | **Read check before and after a handover**, as separate runs | Both runs reported with UTC time, successes/20, median and p95, first and last heads | At least once during the test |
+| R3 | **Read check before and after a handover**, as separate runs | Both runs reported with UTC time, successes/20, median and p95, first and last heads | **Waived for every seat** (amended 2026-12-19): a seat without the two runs still passes A4. Originally: at least once during the test |
 | R4 | **Coordinated performance window**, when the coordinator schedules one while the validator is elected | Local snapshot just before and after the window, and the read check when requested, in a report | Every window scheduled for an elected validator; not applicable otherwise |
 | R5 | **Clock** | Every cycle report includes the `check-clock.py` line from the report's UTC time; any `clock NOT OK` was reported to the coordinator when seen | Every report |
 | R6 | **Mandatory upgrades** announced in the official channel | Applied by the announced deadline, in the slot the coordinator scheduled | Every mandatory upgrade |
@@ -132,7 +132,7 @@ remain documented so the mechanism is not lost. A **standby seat** runs the vali
 | S1 | Onboarded in time | The onboarding summary (`testnet-operator.py onboard --standby`, with the lite server's public key) by T + 20 h, with the election task active on the unfunded pool |
 | S2 | Availability | **At least 85 %** of the assessed samples count. The samples are those of section 2.2 (00/04/08/12/16/20 UTC and each handover), from the start of term 1 to the end of the test. While a standby, a sample counts when the coordinator's `standby-probe` found its lite server answering with a newest masterchain block at most 60 s old. From the first term after its promotion, a sample counts exactly by the validator rule of section 2.2; the samples between the promotion and that term count by the lite server rule |
 | S3 | No early stop | The node and its lite server stay up until the coordinator's release; once promoted, as A3 |
-| S4 | Requested tests | Once promoted, R1, R2, R4 and R8 for the terms it was elected to (NOT APPLICABLE otherwise); R5, R6 and R7 always; R3 is run against the standby's own lite server |
+| S4 | Requested tests | Once promoted, R1, R2, R4 and R8 for the terms it was elected to (NOT APPLICABLE otherwise); R5, R6 and R7 always; R3 is waived as for validators (amended 2026-12-19) |
 | S5 | Evidence and feedback | As A5 |
 
 - **Promotion.** A promoted standby is judged from its promotion on by the seat criteria (section 2); its standby days before then count under S2's lite server rule.
