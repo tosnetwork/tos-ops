@@ -7,7 +7,7 @@ We invite external operators to run a validator in Epoch 10 of the TOS public te
 | Date (UTC) | JST | Activity |
 | --- | --- | --- |
 | December 19, 2026, 00:00 | December 19, 09:00 | Applications close ([How to apply](APPLY.md)) |
-| After applications close | | Setup instructions to accepted operators; seats published in the [seat list](network/seats-20261221.json); nothing to confirm |
+| After applications close | | [Setup instructions](SETUP-20261221.md) to accepted operators; seats published in the [seat list](network/seats-20261221.json); nothing to confirm |
 | December 20, 2026, 06:00 | December 20, 15:00 | One bundle after the build (corrections until 12:00 UTC, 21:00 JST) |
 | December 20, 2026, 12:00–18:00 | December 20, 21:00 – December 21, 03:00 | Genesis files and the final ceremony revision published |
 | December 20, 2026, 22:00 | December 21, 07:00 | Final bundle |
