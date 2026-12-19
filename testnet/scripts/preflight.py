@@ -582,6 +582,13 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
 INTERFACE = re.compile(r"[A-Za-z0-9_.:@-]{1,32}")
 
 
+def interface_exists_command(interface: str) -> str:
+    """Prints `present` when the kernel has a network interface of this name."""
+    if not INTERFACE.fullmatch(interface):
+        raise lib.TestnetError(f"not an interface name: {interface!r}")
+    return f"test -e /sys/class/net/{interface} && echo present; true"
+
+
 def capture_command(ports: list[int], seconds: int, interface: str = "any") -> str:
     if not INTERFACE.fullmatch(interface):
         raise lib.TestnetError(f"not an interface name: {interface!r}")
@@ -844,11 +851,17 @@ def check_listen(
     interface = listen_interface or facts.get("default_dev", "")
     if not interface:
         return [Result(host.name, "udp", "FAIL", "no IPv4 default route to capture on")]
+    if listen_interface:
+        # The capture command discards tcpdump's diagnostics and always succeeds, so a
+        # missing interface would read as probes that never arrived.
+        found = run(host, interface_exists_command(interface), 20)
+        if found.stdout.strip() != "present":
+            return [
+                Result(
+                    host.name, "udp", "FAIL", f"--listen-interface {interface}: no such interface"
+                )
+            ]
     proc = run(host, capture_command(ports, seconds, interface), seconds + 20)
-    if listen_interface and "No such device" in (proc.stderr or ""):
-        return [
-            Result(host.name, "udp", "FAIL", f"--listen-interface {interface}: no such interface")
-        ]
     local = {host.address, *facts.get("ipv4", "").split(), *facts.get("ipv4_all", "").split()}
     expected_ip = dict(expect_from)
     accepted: set[tuple[str, int]] = set()

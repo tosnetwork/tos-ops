@@ -759,6 +759,10 @@ class LocalMachine:
             return subprocess.CompletedProcess(
                 [], 0, "\n".join(f"{k}={v}" for k, v in self.facts.items()), ""
             )
+        if command.startswith("test -e /sys/class/net/"):
+            name = command.split("/sys/class/net/")[1].split()[0]
+            out = "present\n" if name in ("eth0", "wg0") else ""
+            return subprocess.CompletedProcess([], 0, out, "")
         if command.startswith("timeout"):
             ports = [int(p) for p in re.findall(r"dst port (\d+)", command)]
             interface = re.search(r" -i (\S+) ", command).group(1)
@@ -771,10 +775,6 @@ class LocalMachine:
                 if p in ports and interface in (via, "any"):
                     lines.append(f"06:10:01.1 IP {source}.40123 > 203.0.113.10.{p}: UDP, length 20")
                     lines.append(f"E..0..@.@.....PROB:{s}:{p}")
-            if interface == "nosuch0":
-                return subprocess.CompletedProcess(
-                    [], 1, "", "tcpdump: nosuch0: No such device exists"
-                )
             return subprocess.CompletedProcess([], 0, "\n".join(lines), "")
         raise AssertionError(command)
 
@@ -1099,3 +1099,24 @@ def test_local_listen_on_a_missing_interface_fails_with_its_name(as_root, monkey
     assert [(r["status"], r["detail"]) for r in udp_results(capsys)] == [
         ("FAIL", "--listen-interface nosuch0: no such interface")
     ]
+
+
+def test_the_interface_check_runs_as_real_shell_and_finds_only_real_interfaces():
+    """The fake machine above never runs the shell: this runs the generated command."""
+
+    def shell(command):
+        return subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=False)
+
+    assert shell(preflight.interface_exists_command("lo")).stdout.strip() == "present"
+    missing = shell(preflight.interface_exists_command("nosuch0"))
+    assert missing.returncode == 0
+    assert missing.stdout.strip() == ""
+    with pytest.raises(lib.TestnetError, match="not an interface name"):
+        preflight.interface_exists_command("wg0;id")
+
+
+def test_local_listen_on_a_missing_interface_never_starts_the_capture(as_root, monkeypatch, capsys):
+    machine = LocalMachine(probes=[("probe-a", 30001), ("probe-a", 31001)])
+    assert run_local_main(local_argv(*LISTEN, "nosuch0", "--json"), machine, monkeypatch) == 1
+    capsys.readouterr()
+    assert not any(c.startswith("timeout") for c in machine.commands)
