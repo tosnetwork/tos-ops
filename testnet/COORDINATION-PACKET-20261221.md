@@ -28,11 +28,23 @@ Epoch 10 takes applications by Discord direct message until **2026-12-19 00:00 U
 
    ```bash
    python3 testnet/scripts/testnet-coordinator.py roster --seats <RESULT.json> --out <SELECTION_DIR>/roster.json \
+     --names <SELECTION_DIR>/names.json --labels <SELECTION_DIR>/labels.json \
      --ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift"
    ```
 
+   **Node names.** An operator who took part in the December 5 round keeps the node name of that round; a new operator gets the next free name from `ext-21`. A name whose operator did not apply stays unused. Only the name is kept: keys, wallets, vault, pool and node database are all new (section 4). `names.json` maps every seated applicant's worksheet name to its node name, and `labels.json` maps it to the operator label the applicant gave (a returning operator's label of the December 5 round unless they asked for another); both are JSON objects, written by hand from the application record and kept with the worksheet, outside the repository. The command refuses a missing, unknown, malformed or repeated node name.
+
    `roster.json` holds, per seat, the node name `ext-NN`, the applicant's operator label, the `public_ipv4` answer and the pool owner address. Intake uses the roster's `public_ipv4` answer: a forwarding seat must submit exactly one PASS for each of `udp:30001` and `udp:31001`. The operator runs the listener and sends probes from another machine with a public IPv4, at the same preparation commit ([OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight)); the coordinator does not probe for them. Never fill the answer from a submitted bundle.
-4. Publish the seat list, `network/seats-20261221.json`, and send the setup instructions with this packet's sections 3.1 and 3.2. Do not send individual seat-confirmation requests or treat a missing reply as a vacancy.
+4. Write the public seat list from the roster and commit it:
+
+   ```bash
+   python3 testnet/scripts/testnet-coordinator.py seat-list --roster <SELECTION_DIR>/roster.json \
+     --out testnet/network/seats-20261221.json --selected-utc 2026-12-19 \
+     --note "Published seats of the December 21, 2026 public testnet (Epoch 10). Find your entry by the operator label you applied with. Public values only."
+   ```
+
+   It copies the node name, the operator label and the pool owner address of every seat and nothing else; read the file once before committing to confirm no applicant name, address or contact is in it. The commits to build and the deadlines are in the setup instructions, not in this file.
+5. Publish the seat list, `network/seats-20261221.json`, and send the setup instructions with this packet's sections 3.1 and 3.2. Do not send individual seat-confirmation requests or treat a missing reply as a vacancy.
 
 The public pool owner address in the published seat list lets each seated operator derive their own staking pool on their host; the owner's key stays in `ceremony/secret/`.
 
@@ -189,7 +201,7 @@ sha256sum /opt/tos-testnet/network/profile.json
 
 Check three things:
 
-- The `diff --name-only` output lists only `testnet/network/profile.json`, apart from Markdown files. If it lists anything else, the December 20 message must say what to do about it; if it does not, stop and ask the coordinator.
+- The `diff --name-only` output lists only `testnet/network/profile.json`, apart from Markdown files. If it lists anything else, stop and ask the coordinator: no message can waive this, and the final bundle is refused when a script changed (section 3).
 - `rev-parse` prints the final ceremony revision.
 - The `profile.json` SHA-256 equals the one sent over both channels (section 3.3).
 

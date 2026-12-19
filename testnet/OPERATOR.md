@@ -45,8 +45,8 @@ listed under [Terms](#terms). Three things to know before you read on:
 - **Took part in an earlier round?** Nothing from it may be reused: not the
   consensus key or seed, not the operator wallet or vault, not the node
   database. A reset shares the earlier round's replay domain, and the
-  coordinator's intake refuses any validator id, consensus key id, ADNL id or
-  wallet an earlier round recorded. Before you prepare the host again, clear it
+  coordinator's checks before genesis refuse any validator id, consensus key
+  id, ADNL id or wallet an earlier round recorded. Before you prepare the host again, clear it
   with the coordinator's approval as
   [CEREMONY §9](CEREMONY.md#9-resetting-the-testnet) and
   [After the last term: retire the host](#after-the-last-term-retire-the-host)
