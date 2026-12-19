@@ -1,0 +1,100 @@
+{
+  "format": "tos-testnet.seat-list.v1",
+  "network": "tos-public-testnet",
+  "note": "Published seats of the December 21, 2026 public testnet (Epoch 10). Find your entry by the operator label you applied with. Public values only.",
+  "selected_utc": "2026-12-19",
+  "external_validators": 15,
+  "standby": [],
+  "seats": [
+    {
+      "seat": 1,
+      "node": "ext-01",
+      "operator_label": "2nh",
+      "pool_owner": "-1:838a7dbd925f6a6c68b7537c382a0a59b7cfb513e271c39f02bd5208dddd77e3"
+    },
+    {
+      "seat": 2,
+      "node": "ext-02",
+      "operator_label": "jackieluong",
+      "pool_owner": "-1:b82610b30ea8c9945e776831ef51cc00356ffff1cc21d441fc6c913aa97d1e32"
+    },
+    {
+      "seat": 3,
+      "node": "ext-03",
+      "operator_label": "luctatio",
+      "pool_owner": "-1:2eb07cc500f81cf9a8744f3013d432224d2136cc649b235ce5f2368c69a5f65e"
+    },
+    {
+      "seat": 4,
+      "node": "ext-04",
+      "operator_label": "utsa",
+      "pool_owner": "-1:c8c77699d1d080e72a7e83e59783ae0f8df6647fc54979208d3419c715c41144"
+    },
+    {
+      "seat": 5,
+      "node": "ext-05",
+      "operator_label": "anode-team",
+      "pool_owner": "-1:8b58fa58c13a4769d84a969092952b6ace5794139643e1055d429bfde3fc9a6a"
+    },
+    {
+      "seat": 6,
+      "node": "ext-06",
+      "operator_label": "stingray",
+      "pool_owner": "-1:35326f1f526fc29125baeac25097c50ca83cf5d2813b058a31761543af384039"
+    },
+    {
+      "seat": 7,
+      "node": "ext-07",
+      "operator_label": "incentivedorg",
+      "pool_owner": "-1:fd9b2b1c0d479fd8450fe12b0eaab32214919bfd8cc07399c55c9f624e52d8da"
+    },
+    {
+      "seat": 8,
+      "node": "ext-09",
+      "operator_label": "heronodevietnamese",
+      "pool_owner": "-1:fe76effe4dc376cacd47294371d7a9cb2bd38479546b7491c751a625301f27e1"
+    },
+    {
+      "seat": 9,
+      "node": "ext-10",
+      "operator_label": "meduza",
+      "pool_owner": "-1:384557f989c43f18390daecfa36713d74a66454aabefcf57912ef0b42cbb26f8"
+    },
+    {
+      "seat": 10,
+      "node": "ext-11",
+      "operator_label": "nodeinvite",
+      "pool_owner": "-1:b3be6a9c898ac8eac4a56a13bff28e5ea7bbdef5ede87ea3b6c109d1cf002061"
+    },
+    {
+      "seat": 11,
+      "node": "ext-12",
+      "operator_label": "lazypenguin",
+      "pool_owner": "-1:d8312513b604e6007db3c9524da58daae821866c93e8c0f904ed933ff2482552"
+    },
+    {
+      "seat": 12,
+      "node": "ext-13",
+      "operator_label": "encipher",
+      "pool_owner": "-1:ea696f4de586b1a16409f2d3462a82598c7dab5b82bdc20bb975b32ccc430a46"
+    },
+    {
+      "seat": 13,
+      "node": "ext-16",
+      "operator_label": "khunchan",
+      "pool_owner": "-1:1f16c4c6f6237d08b5f4c9f408408a4328a3937905357d1854ded2060b54a5ae"
+    },
+    {
+      "seat": 14,
+      "node": "ext-18",
+      "operator_label": "beehiveteam",
+      "pool_owner": "-1:f8c45ae6e8ccffa13b690402410a182b35362f607eac60c4edca5c00666d6957"
+    },
+    {
+      "seat": 15,
+      "node": "ext-21",
+      "operator_label": "nodesafe",
+      "pool_owner": "-1:d26fbe8db6899c106b0e34432eacfb3eb06986c42fc01f08c86136f7b3f3b81c"
+    }
+  ]
+}
