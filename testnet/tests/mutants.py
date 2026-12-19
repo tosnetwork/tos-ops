@@ -1512,6 +1512,25 @@ M += [
         'python3 "$HERE/check-clock.py" \\\n',
         'true "$HERE/check-clock.py" \\\n',
     ),
+    # Stopping new stakes at the end of a round.
+    (
+        "DE1 disable-elections accepts a binding that is still enabled",
+        W / "scripts/disable-elections.sh",
+        '.get("enable") is False else 1)',
+        '.get("enable") is not None else 1)',
+    ),
+    (
+        "DE2 disable-elections ignores a task that did not apply the change",
+        W / "scripts/disable-elections.sh",
+        '  found=$(grep -E "$failure" <<<"$log"',
+        '  found=$(grep -E "^$" <<<"$log"',
+    ),
+    (
+        "DE3 disable-elections leaves the running task unrestarted",
+        W / "scripts/disable-elections.sh",
+        'systemctl restart "$UNIT" || tell',
+        'true "$UNIT" || tell',
+    ),
     (
         "C6 a validator is activated on any clock",
         INSTALL,
