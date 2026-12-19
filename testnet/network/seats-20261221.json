@@ -3,7 +3,7 @@
   "network": "tos-public-testnet",
   "note": "Published seats of the December 21, 2026 public testnet (Epoch 10). Find your entry by the operator label you applied with. Public values only.",
   "selected_utc": "2026-12-19",
-  "external_validators": 16,
+  "external_validators": 17,
   "standby": [],
   "seats": [
     {
@@ -98,6 +98,12 @@
     },
     {
       "seat": 16,
+      "node": "ext-20",
+      "operator_label": "valiy87-validator",
+      "pool_owner": "-1:4f5945a7fb1c1ecfc5c8d135c646b64c5e81b60a587a9fb36e46850c9c0f0a95"
+    },
+    {
+      "seat": 17,
       "node": "ext-21",
       "operator_label": "nodesafe",
       "pool_owner": "-1:d26fbe8db6899c106b0e34432eacfb3eb06986c42fc01f08c86136f7b3f3b81c"
