@@ -92,13 +92,13 @@ def test_the_repository_profile_is_the_decided_configuration():
     assert e["stake_tos"] == 10002 and e["bootstrap_margin_tos_per_pool"] == 13
     for key in lib.REMOVED_ELECTION_KEYS:
         assert key not in e
-    # The December 4 ceremony set these once registration closed: E = 19
+    # The December 20 ceremony set these once registration closed: E = 16
     # external validators, no standby seats, and what `plan` derives for E.
-    assert e["external_validators"] == 19 and e["standby_validators"] == 0
-    assert e["bootstrap_wallet_tos"] == 400801 and g["total_supply_tos"] == 401801
-    assert g["source_date_epoch"] == 1796428800  # T = 2026-12-05 00:00:00 UTC
-    assert lib.election_plan(p) == lib.election_plan(unplanned_profile(), external=19)
-    assert lib.genesis_supply_targets(p) == (400801 * NANO, 401801 * NANO)
+    assert e["external_validators"] == 16 and e["standby_validators"] == 0
+    assert e["bootstrap_wallet_tos"] == 340681 and g["total_supply_tos"] == 341681
+    assert g["source_date_epoch"] == 1797811200  # T = 2026-12-21 00:00:00 UTC
+    assert lib.election_plan(p) == lib.election_plan(unplanned_profile(), external=16)
+    assert lib.genesis_supply_targets(p) == (340681 * NANO, 341681 * NANO)
     # Before a ceremony sets them, the plan and the genesis refuse.
     before = unplanned_profile()
     assert lib.election_plan(before, required=False) is None
