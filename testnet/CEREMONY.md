@@ -1291,6 +1291,14 @@ is caught the same way.
 **A host the team operates: `onboard --host --ssh-key`.** From the coordinator's
 machine, once per such validator whose pool step 2 recorded:
 
+When the coordinator's machine may not log in to the team's validator host, use
+`onboard --no-host --team-operator-run` for the team pool instead: the coordinator
+does its own steps as for an external pool, and whoever administers that host runs
+the printed `testnet-operator.py onboard` command on it. The option is refused for
+a pool outside the genesis set, without `--no-host`, before the ceremony's plan is
+set, and unless `elections.max_factor` equals `elections.external_max_factor` (the
+host-side step sets the election task to an external pool's factor). Otherwise:
+
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
   --name node-1 --host <HOST> --ssh-key <KEY> --ceremony ./ceremony \
