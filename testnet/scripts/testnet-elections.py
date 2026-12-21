@@ -136,7 +136,11 @@ ceremony has set elections.external_validators.
       For a validator whose host only its operator touches: nothing here logs
       in to it. It takes an external pool, one genesis-records.json names that
       is not in the genesis set (the team pool is onboarded over SSH, on the
-      team's own host). The coordinator's steps, as the same
+      team's own host; add --team-operator-run to take the team pool this way
+      when no coordinator may log in to that host, and run
+      testnet-operator.py onboard there: refused for any other pool, and unless
+      elections.max_factor equals elections.external_max_factor). The
+      coordinator's steps, as the same
       journaled operations:
       fund-op- (fee money to the recorded operator wallet, which may still be
       undeployed), fund-owner-, activate-owner-, deploy-pool- (kind
@@ -2663,6 +2667,8 @@ def onboard_mode(args: argparse.Namespace) -> str:
         if host or key:
             raise lib.TestnetError("--no-host takes no --host or --ssh-key: nothing logs in")
         return "no-host"
+    if getattr(args, "team_operator_run", False):
+        raise lib.TestnetError("--team-operator-run goes with --no-host: nothing logs in")
     if not (host and key):
         raise lib.TestnetError(
             "onboard needs --host and --ssh-key (a team-operated host) or --no-host "
@@ -2801,12 +2807,31 @@ def onboard_external(
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)
-    if role == "team":
+    team = role == "team"
+    team_operator_run = getattr(args, "team_operator_run", False)
+    if team and not team_operator_run:
         raise lib.TestnetError(
             f"{name}'s pool {pool} is in the genesis set: the team pool runs on a team host "
-            "and is onboarded with --host and --ssh-key, not by testnet-operator.py onboard"
+            "and is onboarded with --host and --ssh-key, not by testnet-operator.py onboard "
+            "(--team-operator-run, when no coordinator may log in to that host)"
         )
-    amounts = lib.pool_amounts(profile, team=False, standby=role == "standby")
+    if team_operator_run and not team:
+        raise lib.TestnetError(
+            f"--team-operator-run is for the team pool only: {name}'s pool {pool} is not in "
+            "the genesis set, so plain --no-host onboards it"
+        )
+    if team:
+        # The host runs testnet-operator.py onboard, which stakes with an external
+        # pool's factor; the team pool is taken this way only while the two agree.
+        own = lib.tosctl_max_factor(profile)
+        external = lib.tosctl_max_factor(profile, "external_max_factor")
+        if own != external:
+            raise lib.TestnetError(
+                f"--team-operator-run needs elections.max_factor ({own}) to equal "
+                f"elections.external_max_factor ({external}): the host-side step sets the "
+                "election task to an external pool's factor"
+            )
+    amounts = lib.pool_amounts(profile, team=team, standby=role == "standby")
     steps = journal_steps(operations, name)
     step = steps[0]
     step(f"operator wallet {operator}, staking pool {pool} (operator-run host, no access)")
@@ -5855,6 +5880,12 @@ def main(argv: list[str] | None = None) -> int:
         "--no-host",
         action="store_true",
         help="an operator-run host: only the coordinator's steps, checked on chain; no SSH",
+    )
+    p_onboard.add_argument(
+        "--team-operator-run",
+        action="store_true",
+        help="with --no-host: take the team pool (in the genesis set) too, for a team host no "
+        "coordinator may log in to; testnet-operator.py onboard is run on that host",
     )
     p_onboard.add_argument("--previous-ceremony", action="append", default=[])
     p_withdraw = sub.add_parser("withdraw", parents=[common])

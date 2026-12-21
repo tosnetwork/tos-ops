@@ -1358,7 +1358,7 @@ M += [
     (
         "P7 a team pool is onboarded without its host",
         EL,
-        '    if role == "team":\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
+        '    if team and not team_operator_run:\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
         '    if False:\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
     ),
     (

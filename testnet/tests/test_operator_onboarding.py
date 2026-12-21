@@ -768,6 +768,65 @@ def test_a_team_pool_is_not_onboarded_without_its_host(external):
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
 
+def team_operator_run_args(b):
+    return argparse.Namespace(**dict(vars(no_host_args(b)), team_operator_run=True))
+
+
+def test_a_team_pool_is_onboarded_without_its_host_only_when_asked(external):
+    b = external
+    name_in_genesis_set(b)
+    profile = planned_profile(4)
+    with pytest.raises(elections.WaitingForOperator) as info:
+        elections.onboard_external(team_operator_run_args(b), b["ops"], 2, profile)
+    # The coordinator's steps ran with a seat's amounts and the operator's command is named.
+    assert "testnet-operator.py onboard --name node-1" in str(info.value)
+    funded = b["ops"].journal.record("fund-owner-node-1")
+    assert (
+        funded["value"]
+        == (E["pool_tos"] + E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]) * NANO
+    )
+    assert b["ops"].journal.record("fund-op-node-1")["value"] == E["operator_funding_tos"] * NANO
+    # The host-side step is the operator's; then the same command reports the result.
+    operator(b)
+    done = elections.onboard_external(team_operator_run_args(b), b["ops"], 2, profile)
+    assert done["pool_nanotos"] == (E["pool_deploy_tos"] + E["pool_tos"]) * NANO
+
+
+def test_the_team_pool_without_its_host_needs_the_plan(external):
+    b = external
+    name_in_genesis_set(b)
+    with pytest.raises(lib.TestnetError):
+        elections.onboard_external(team_operator_run_args(b), b["ops"], 2, unplanned_profile())
+    assert b["chain"].sent == [] and b["ops"].journal.all() == []
+
+
+def test_team_operator_run_is_refused_for_an_external_pool(external):
+    b = external
+    with pytest.raises(lib.TestnetError, match="is for the team pool only"):
+        elections.onboard_external(team_operator_run_args(b), b["ops"], 2, unplanned_profile())
+    assert b["chain"].sent == [] and b["ops"].journal.all() == []
+
+
+def test_team_operator_run_needs_equal_max_factors(external):
+    b = external
+    name_in_genesis_set(b)
+    profile = planned_profile(4)
+    profile["elections"]["external_max_factor"] = "2.0"
+    with pytest.raises(lib.TestnetError, match="to equal"):
+        elections.onboard_external(team_operator_run_args(b), b["ops"], 2, profile)
+    assert b["chain"].sent == [] and b["ops"].journal.all() == []
+
+
+def test_team_operator_run_goes_with_no_host(external, monkeypatch, capsys):
+    b = external
+    monkeypatch.setattr(elections, "operations_for", lambda args, global_id: b["ops"])
+    argv = ["onboard", "--name", "node-1", "--ceremony", str(b["ceremony"])]
+    argv += ["--tos-root", str(b["tos"]), "--fift", "fift", "--rpc", "http://a"]
+    argv += ["--team-operator-run", "--host", "h", "--ssh-key", "k"]
+    assert elections.main(argv) == 1
+    assert "goes with --no-host" in capsys.readouterr().err
+
+
 def test_a_team_pool_stakes_one_unit_like_an_external_pool(boarding):  # noqa: F811
     b = boarding
     name_in_genesis_set(b)
