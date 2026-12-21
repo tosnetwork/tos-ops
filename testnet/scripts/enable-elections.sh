@@ -125,11 +125,14 @@ systemctl restart "$UNIT"
 
 for _ in $(seq 1 12); do
   sleep 5
-  if journalctl -u "$UNIT" --since "-2min" --no-pager -o cat | sed 's/\x1b\[[0-9;]*m//g' \
-      | grep -qE 'opened nominator pool|no active elections|submitted|stake'; then
+  # Read the journal into a variable first. Under pipefail, `journalctl | grep -q`
+  # fails when grep exits at its first match while the journal is still being
+  # written into the pipe (SIGPIPE, status 141): with an election open the task
+  # logs enough for that, and a successful start was reported as a timeout.
+  recent=$(journalctl -u "$UNIT" --since "-2min" --no-pager -o cat | sed 's/\x1b\[[0-9;]*m//g')
+  if grep -E 'opened nominator pool|no active elections|submitted|stake' <<< "$recent" >/dev/null; then
     systemctl is-active "$UNIT"
-    journalctl -u "$UNIT" --since "-2min" --no-pager -o cat | sed 's/\x1b\[[0-9;]*m//g' \
-      | grep -E 'opened (wallet|nominator pool)|no active elections|stake' | tail -5 | cut -c1-160
+    grep -E 'opened (wallet|nominator pool)|no active elections|stake' <<< "$recent" | tail -5 | cut -c1-160
     exit 0
   fi
 done
