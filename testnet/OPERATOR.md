@@ -1513,6 +1513,15 @@ an urgent problem (the node is down, a stake looks wrong, a key may be
 exposed) also in the official channel, with the items listed at the end of
 this section. If you suspect that a key is exposed, stop the validator first.
 
+**Where to post.** For a report, the official channel is GitHub: a comment
+in the round's coordination issue in
+[`tosnetwork/testnet-reports`](https://github.com/tosnetwork/testnet-reports)
+(the coordinator names it when the round starts), or a new issue there for a
+separate problem. It is watched continuously and is read first. The chat
+channel carries the team's announcements and general questions; it is not
+watched continuously, so an urgent report posted only there may wait. Never
+post a key, a seed or a token in either place.
+
 | Symptom | You, on your host | The coordinator, from its own nodes |
 | --- | --- | --- |
 | Node down | Inspect `systemctl status` and journal; exit 2 is a refusal, not a retry instruction. Check clock, disk, config identity and custody. Ask before a restart (see below the table). | Checks quorum and your pool's place in the current and next set; schedules a restart slot when one is needed. |
