@@ -43,6 +43,7 @@ decides nothing about seats and stores nothing.
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import urllib.error
@@ -58,6 +59,8 @@ MASTERCHAIN = -1
 MASTERCHAIN_SHARD = "-9223372036854775808"
 GETTER = "participant_list_extended"
 RPC_TIMEOUT_SECONDS = 10.0
+# Far above a full participant list; a longer reply is not read to its end.
+MAX_REPLY_BYTES = 8 * 1024 * 1024
 # A newest block this far ahead of the read time means a clock is wrong somewhere.
 MAX_AHEAD_SECONDS = 60
 MAX_MEMBERS = 4096
@@ -91,8 +94,12 @@ def http_rpc(url: str, method: str, /, **params: Any) -> Any:
     request = urllib.request.Request(url, body, {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=RPC_TIMEOUT_SECONDS) as reply:
-            answer = json.loads(reply.read())
-    except (OSError, ValueError, urllib.error.URLError) as exc:
+            raw = reply.read(MAX_REPLY_BYTES + 1)
+        if len(raw) > MAX_REPLY_BYTES:
+            raise ReadError(f"{method}: reply too long")
+        answer = json.loads(raw)
+    # A reply cut short is an HTTPException, a reply nested too deep a RecursionError.
+    except (OSError, ValueError, http.client.HTTPException, RecursionError) as exc:
         raise ReadError(f"{method}: {type(exc).__name__}") from exc
     if not isinstance(answer, dict) or "result" not in answer or answer.get("error") is not None:
         raise ReadError(f"{method}: no result")
@@ -225,15 +232,26 @@ def load_roster(
     return watch.check_roster({"commit": commit, "seats": seats})
 
 
+def _ask(rpc: Rpc, url: str, method: str, /, **params: Any) -> Any:
+    """One request through whatever transport was given: its failures, of any
+    kind, are a failed request and nothing more."""
+    try:
+        return rpc(url, method, **params)
+    except ReadError:
+        raise
+    except Exception as exc:
+        raise ReadError(f"{method}: {type(exc).__name__}") from exc
+
+
 def _head(rpc: Rpc, url: str) -> Json:
-    info = rpc(url, "getMasterchainInfo")
+    info = _ask(rpc, url, "getMasterchainInfo")
     if not isinstance(info, dict):
         raise ReadError("getMasterchainInfo: not an object")
     last, init = block_id(info.get("last")), block_id(info.get("init"))
     if last[:2] != (MASTERCHAIN, MASTERCHAIN_SHARD):
         raise ReadError("the newest block is not a masterchain block")
-    header = rpc(
-        url, "getBlockHeader", workchain=MASTERCHAIN, shard=MASTERCHAIN_SHARD, seqno=last[2]
+    header = _ask(
+        rpc, url, "getBlockHeader", workchain=MASTERCHAIN, shard=MASTERCHAIN_SHARD, seqno=last[2]
     )
     if not isinstance(header, dict) or block_id(header.get("id")) != last:
         raise ReadError("getBlockHeader: another block than the newest")
@@ -244,7 +262,7 @@ def _head(rpc: Rpc, url: str) -> Json:
 
 
 def _record_at(rpc: Rpc, url: str, elector: str, b: tuple[int, str, int, str, str]) -> Json:
-    reply = rpc(url, "runGetMethod", address=elector, method=GETTER, stack=[], seqno=b[2])
+    reply = _ask(rpc, url, "runGetMethod", address=elector, method=GETTER, stack=[], seqno=b[2])
     if not isinstance(reply, dict) or reply.get("exit_code") != 0:
         raise ReadError("runGetMethod: no successful run")
     if isinstance(reply.get("exit_code"), bool) or block_id(reply.get("block_id")) != b:

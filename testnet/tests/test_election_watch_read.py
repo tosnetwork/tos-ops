@@ -700,8 +700,10 @@ class _Reply:
     def __exit__(self, *exc):
         return False
 
-    def read(self):
-        return self.body
+    def read(self, limit):
+        if isinstance(self.body, Exception):
+            raise self.body
+        return self.body[:limit]
 
 
 def test_http_rpc_sends_one_request_and_returns_the_result(monkeypatch):
@@ -750,6 +752,62 @@ def test_http_rpc_turns_every_bad_reply_into_one_error_without_retrying(monkeypa
     with pytest.raises(read.ReadError):
         read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")
     assert calls == [1]
+
+
+def test_http_rpc_refuses_a_reply_cut_short_too_long_or_too_deep(monkeypatch):
+    import http.client
+
+    for body in (
+        http.client.IncompleteRead(b'{"result":', 100),
+        http.client.RemoteDisconnected("closed"),
+        b'{"result": "' + b"x" * read.MAX_REPLY_BYTES + b'"}',
+        # One byte over the limit and still valid JSON in the part that is read.
+        b'{"result": 1}' + b" " * (read.MAX_REPLY_BYTES - 12),
+        b'{"result": ' + b"[" * 200000 + b"]" * 200000 + b"}",
+    ):
+        calls = []
+
+        def urlopen(request, timeout, body=body, calls=calls):
+            calls.append(1)
+            return _Reply(body)
+
+        monkeypatch.setattr(read.urllib.request, "urlopen", urlopen)
+        with pytest.raises(read.ReadError):
+            read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")
+        assert calls == [1]
+
+
+def test_http_rpc_reads_a_reply_of_exactly_the_limit(monkeypatch):
+    body = b'{"result": "' + b"x" * (read.MAX_REPLY_BYTES - 14) + b'"}'
+    assert len(body) == read.MAX_REPLY_BYTES
+    monkeypatch.setattr(read.urllib.request, "urlopen", lambda request, timeout: _Reply(body))
+    assert (
+        len(read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")) == read.MAX_REPLY_BYTES - 14
+    )
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("getMasterchainInfo", "source unreachable (S2)"),
+        ("getBlockHeader", "source unreachable (S2)"),
+        ("runGetMethod", "read failed or sources disagree"),
+    ],
+)
+@pytest.mark.parametrize(
+    "error", [RuntimeError("x"), KeyError("result"), ValueError("pacer"), OSError(5)]
+)
+def test_any_failure_of_the_given_transport_is_a_failed_request(method, expected, error):
+    net = Net()
+    original = net.two.answer
+
+    def answer(asked, params):
+        if asked == method:
+            raise error
+        return original(asked, params)
+
+    net.two.answer = answer
+    assert reason(net.observe()) == expected
 
 
 @pytest.mark.parametrize(
