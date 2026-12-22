@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -33,6 +34,8 @@ GOOD_FACTS = {
     "mem_kib": str(int(11.6 * 1048576)),
     # A 250 GB disk after the build, with the build tree kept: above the 160 GiB floor.
     "disk_free_kib": str(220 * 1048576),
+    # The disk-speed probe on a local NVMe disk: median, p95 (ms) and writes.
+    "disk_sync_ms": "0.512:0.981:200",
     "ipv4": "203.0.113.10 ",
     "ntp": "yes",
     "ntp_source": "ntpd:1",
@@ -808,7 +811,18 @@ def test_local_mode_runs_every_host_check_without_ssh(as_root, monkeypatch, tmp_
     assert report["passed"] is True and report["name"] == "node-x"
     assert report["floor"] == {"min_cpus": 6, "min_memory_gib": 11, "min_disk_free_gib": 160}
     found = {r["check"]: r["status"] for r in report["results"]}
-    for check in ("os", "arch", "cpu", "memory", "disk", "address", "time", "ufw", "ports"):
+    for check in (
+        "os",
+        "arch",
+        "cpu",
+        "memory",
+        "disk",
+        "disk-speed",
+        "address",
+        "time",
+        "ufw",
+        "ports",
+    ):
         assert found[check] == "PASS", check
     # Ingress is not provable from inside the host: a warning, not a pass.
     assert found["udp"] == "WARN"
@@ -1120,3 +1134,111 @@ def test_local_listen_on_a_missing_interface_never_starts_the_capture(as_root, m
     assert run_local_main(local_argv(*LISTEN, "nosuch0", "--json"), machine, monkeypatch) == 1
     capsys.readouterr()
     assert not any(c.startswith("timeout") for c in machine.commands)
+
+
+def disk_speed(value):
+    facts = dict(GOOD_FACTS)
+    if value is None:
+        del facts["disk_sync_ms"]
+    else:
+        facts["disk_sync_ms"] = value
+    results = preflight.evaluate_host(host(), facts, PROFILE)
+    found = [r for r in results if r.check == "disk-speed"]
+    assert len(found) == 1
+    assert statuses(results) | {"disk-speed": "PASS"} == statuses(
+        preflight.evaluate_host(host(), dict(GOOD_FACTS), PROFILE)
+    ), "the disk-speed value changes no other check"
+    return found[0]
+
+
+def test_disk_speed_passes_at_the_limit_and_warns_above_it():
+    """A disk whose synchronous writes are slow passes the free-space floor and
+    still cannot keep a validator in step; the check reports the measured time."""
+    limit = PROFILE["host_requirements"]["max_sync_write_p95_ms"]
+    assert limit == 10
+    fast = disk_speed("0.512:0.981:200")
+    assert fast.status == "PASS" and "median 0.5 ms, p95 1.0 ms over 200 writes" in fast.detail
+    assert disk_speed(f"3.000:{limit:.3f}:200").status == "PASS"
+    slow = disk_speed(f"3.000:{limit + 0.001:.3f}:200")
+    assert slow.status == "WARN" and "p95 at most 10 ms" in slow.detail
+    rotating = disk_speed("41.674:42.074:200")
+    assert rotating.status == "WARN" and "p95 42.1 ms" in rotating.detail
+    # A disk so slow that the probe stopped at its time limit is still a measurement.
+    assert disk_speed("480.000:512.000:21").status == "WARN"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "0.5",
+        "0.5:0.9",
+        "0.5:0.9:200:1",
+        "a:b:c",
+        "nan:0.9:200",
+        "0.5:inf:200",
+        "-0.1:0.9:200",
+        "0.9:0.5:200",
+        "0.5:0.9:19",
+        "0.5:0.9:201",
+        "0.5:0.9:2.5",
+    ],
+)
+def test_disk_speed_that_is_not_a_measurement_is_a_warning_never_a_pass(value):
+    result = disk_speed(value)
+    assert result.status == "WARN" and result.detail == "synchronous write time not measured"
+
+
+def test_disk_speed_is_not_waivable_and_never_fails_the_run():
+    assert "disk-speed" not in preflight.WAIVABLE
+    facts = dict(GOOD_FACTS, disk_sync_ms="41.674:42.074:200")
+    results = preflight.evaluate_host(host(), facts, PROFILE)
+    assert "FAIL" not in statuses(results).values()
+
+
+def test_the_sync_probe_measures_a_real_directory_and_leaves_nothing_behind(tmp_path):
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", preflight.SYNC_PROBE, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    parsed = preflight.parse_sync_probe(done.stdout)
+    assert parsed is not None, done.stdout
+    median, p95, count = parsed
+    assert 0 < median <= p95 and count <= preflight.SYNC_PROBE_WRITES
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_sync_probe_removes_its_file_when_it_cannot_write(tmp_path):
+    """A full or failing disk must not leave the temporary file in the data directory."""
+    broken = preflight.SYNC_PROBE.replace("os.fdatasync(fd)", "raise OSError(28, 'full')")
+    assert broken != preflight.SYNC_PROBE
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", broken, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode != 0 and done.stdout == ""
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_facts_script_runs_the_probe_in_the_data_directory(tmp_path):
+    """The script as the hosts run it: the probe's text survives the shell quoting
+    and the line it prints is a measurement."""
+    script = preflight.FACTS_SCRIPT
+    assert script.count('python3 -I -c "$SYNC_PROBE" "$d"') == 1
+    head, _, _ = script.partition("\n. /etc/os-release")
+    probe_only = (
+        head
+        + f'\nd={shlex.quote(str(tmp_path))}\necho "disk_sync_ms=$(python3 -I -c "$SYNC_PROBE" "$d")"\n'
+    )
+    done = subprocess.run(
+        ["bash", "-c", probe_only], capture_output=True, text=True, timeout=60, check=True
+    )
+    facts = preflight.parse_facts(done.stdout)
+    assert preflight.parse_sync_probe(facts["disk_sync_ms"]) is not None, done.stdout
+    assert list(tmp_path.iterdir()) == []

@@ -394,7 +394,9 @@ production capacity guarantee. See [profile](network/profile.json) and
    hosts.
 3. **Run the preflight on this host yourself.** It reads the same facts and
    applies the same floors as the coordinator's preflight of team hosts
-   ([§0.5](CEREMONY.md#05-preflight-every-host)), locally, and changes nothing:
+   ([§0.5](CEREMONY.md#05-preflight-every-host)), locally, and changes nothing
+   (its disk-speed check writes one small temporary file in the data directory and
+   removes it):
 
    ```bash
    sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <NODE_NAME> \
@@ -409,7 +411,12 @@ production capacity guarantee. See [profile](network/profile.json) and
    done, `sha256-backend`: the built `test-pq-slhdsa-vectors` must select the hardware backend
    with `TOS_REQUIRE_SHA_NI=1` or `TOS_REQUIRE_ARMV8_SHA2=1`, and before the build it reads
    "not yet verifiable, re-run after build"), CPUs,
-   memory and free disk against the validator floors, whether the public address
+   memory and free disk against the validator floors, how fast the disk completes a
+   small synchronous write (`disk-speed`: 200 writes of 4 KiB, each synced, at most
+   10 seconds; a WARN when the 95th percentile is above 10 ms or could not be
+   measured. A local NVMe disk shows about 1 ms. A WARN here does not fail the run, but
+   the coordinator reads the value, and a disk that slow is the usual reason a node
+   falls behind while its free space looks fine), whether the public address
    is on an interface (a WARN behind NAT), NTP (ntpsec's ntpd with a selected
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program
