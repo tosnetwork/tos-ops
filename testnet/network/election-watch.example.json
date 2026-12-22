@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "state_dir": "<ABSOLUTE_PRIVATE_DIRECTORY_FOR_THIS_NETWORK>/election-watch",
+  "elector": "-1:3333333333333333333333333333333333333333333333333333333333333333",
+  "roster": {
+    "repo": "<ABSOLUTE_PATH_OF_THE_REPOSITORY_HOLDING_THE_ROSTER>",
+    "commit": "<FULL_40_DIGIT_COMMIT_ID>",
+    "path": "<PATH_OF_THE_ROSTER_FILE_INSIDE_THE_REPOSITORY>"
+  },
+  "receipts": "<ABSOLUTE_PRIVATE_DIRECTORY_FOR_THIS_NETWORK>/election-watch-receipts",
+  "send": false,
+  "alive_hour_utc": 0
+}

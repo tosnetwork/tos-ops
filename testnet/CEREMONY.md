@@ -1008,6 +1008,97 @@ To stop only this automation, use `systemctl --user disable --now
 any running sample jobs first and retain their evidence. Never restart a node or
 edit operation journals to repair a monitoring refusal.
 
+### Election watch (addition to the coordinator automation)
+
+The monitor above does not say when an external seat's stake is missing from an
+open election. The election watch does, and nothing else. It answers two
+questions every 300 seconds, on the same two team nodes:
+
+- **W0, is the chain visible?** Both nodes answer, serve the approved zero state,
+  have a fresh newest block and hold the same block at the height that is read.
+- **W1, is every rostered seat in the open election?** While the Elector holds an
+  election record, the pool of each seat on the roster is among its members. A
+  seat is reported once it has been absent for more than 900 seconds of chain
+  time after the record was first seen, on two consecutive readable slots.
+
+It sends at most **six read-only requests per 300 seconds**, never retries one,
+and treats any error as "this slot cannot be read", never as a statement about a
+seat. It does not sign, fund, stake or change a host, and no message from it is a
+reason to restart a validator.
+
+What it does **not** cover, by design:
+
+- **A failure of the whole coordinator host.** Poll and watcher stop together.
+  The only sign is that the daily `ELECTION-WATCH running` message does not
+  arrive. Whoever reads the alert chat must treat a missing daily message as an
+  incident.
+- **Delivery to a person.** "Sent" means the alert relay took the message.
+- **Whether a seat was in the election at its close.** When the record
+  disappears, the last readable observation is reported and nothing is claimed
+  about the close.
+
+**The roster** is one JSON file in a repository, read at a pinned commit and
+from nowhere else. A roster that cannot be read makes the slot unreadable; there
+is no fallback to the ceremony's seat registry, whose vacancies and promotions
+change during a round.
+
+```json
+{"seats": {"<SEAT_NAME>": "-1:<64_LOWERCASE_HEX_DIGITS_OF_THE_POOL>"}}
+```
+
+Commit the file, then put the repository path, the **full** commit id and the
+file's path into a private copy of
+[`election-watch.example.json`](network/election-watch.example.json), mode 0600,
+outside the checkout. Its `state_dir` is a new private directory for **this
+network only**: the watch binds it to the zero state and refuses a directory
+that belongs to another network. A new genesis needs a new monitor
+configuration, a new monitor `state_dir` and a new watch `state_dir`. Changing
+the roster means committing a new file and changing the commit id; an election
+already seen keeps the roster it was first seen with.
+
+**Install with `send` false first.** In that mode every message is written to
+`shadow.log` in the watch's directory and nothing reaches the relay. Run one
+complete election cycle that way and compare the log, line by line, with the
+participant list read by hand, before setting `send` to true.
+
+```bash
+WATCH_CONFIG=<PRIVATE_ELECTION_WATCH_JSON>
+# Changes the monitor's unit (adds the poll before its own checks) and adds the
+# watcher's timer: it needs --replace, and the coordinator's approval.
+python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG" --election-watch "$WATCH_CONFIG" --replace --start
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/election_watch_run.py" \
+  --config "$MONITOR_CONFIG" --watch "$WATCH_CONFIG" status
+systemctl --user list-timers 'tos-coordinator-*'
+journalctl --user -u tos-coordinator-election-watch -u tos-coordinator-monitor --since today
+```
+
+`status` prints the open alerts, the acknowledged ones, the messages waiting
+and the newest slots. A slot is `usable`, `unusable` with its reason, or
+`missing` (nothing recorded it within 120 seconds; the watcher wrote that).
+
+**Messages.** Each carries its event id in square brackets in the first line; a
+repeated delivery has the same id. A text too long for one message arrives as
+numbered parts under the same first line.
+
+| First line | Meaning |
+| --- | --- |
+| `ELECTION-WATCH ALERT` | W0 or W1 opened; several seats at once come as one message |
+| `ELECTION-WATCH REMINDER (not acknowledged)` | still open, every 1800 seconds until acknowledged |
+| `ELECTION-WATCH RECOVERED` | the seat was present, or the chain readable, on two consecutive slots |
+| `ELECTION-WATCH ENDED` | the election record is gone; last observation only |
+| `ELECTION-WATCH running` | the daily message |
+
+**Acknowledging** stops the reminders of one alert and changes nothing else.
+Only the person responsible for the round acknowledges, by adding the alert id
+(for example `W1:<ELECTION_ID>:<SEAT>:<SLOT>`, as printed in the message) on a
+line of its own to the `receipts` file. No automation writes that file.
+
+To turn sending on after the comparison, set `send` to true in the private
+JSON; no reinstall is needed. To stop the watch alone, use `systemctl --user
+disable --now tos-coordinator-election-watch.timer` and reinstall the monitor's
+units without `--election-watch` (with `--replace`). Keep the watch's directory.
+
 ### Liveness: what keeps blocks final
 
 A block is final with at least two thirds of the elected set's weight. The plan

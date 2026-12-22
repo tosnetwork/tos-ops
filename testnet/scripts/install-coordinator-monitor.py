@@ -2,10 +2,16 @@
 """Install only coordinator USER units. Never changes node services or root units.
 
   python3 testnet/scripts/install-coordinator-monitor.py --config FILE [--start]
+  python3 testnet/scripts/install-coordinator-monitor.py --config FILE \
+      --election-watch WATCH.json [--replace] [--start]
 
 Without --start, writes/verifies templates but does not call systemctl. Configure
 private paths and SSH aliases first; the pinned tool Python validates the config.
 Existing units are changed only with --replace; no files are removed.
+
+With --election-watch the monitor's minute run first polls the election watch,
+and a second minute timer runs its watcher. Without it the units are exactly
+what they were, and no election watch unit is written.
 """
 
 import argparse
@@ -35,19 +41,32 @@ def quote(value):
     )
 
 
-def render(c, config):
+def render(c, config, watch=None):
     values = {
         "PYTHON": quote(c["python"]),
         "SCRIPT": quote(HERE / "coordinator-monitor.py"),
         "CONFIG": quote(config),
+        # The poll runs first in the minute, so a slow check cannot make it
+        # late; "-" keeps its failure from stopping the monitor's own checks.
+        # A slot it fails to record is marked missing by the watcher.
+        "WATCH_POLL": "",
     }
-    units = {}
-    for name in (
+    names = [
         "tos-coordinator-monitor.service",
         "tos-coordinator-scheduler.service",
         "tos-coordinator-sample@.service",
         "tos-coordinator-failed@.service",
-    ):
+    ]
+    if watch is not None:
+        values["WATCH_SCRIPT"] = quote(HERE / "election_watch_run.py")
+        values["WATCH"] = quote(watch)
+        values["WATCH_POLL"] = (
+            f"ExecStart=-{values['PYTHON']} {values['WATCH_SCRIPT']} "
+            f"--config {values['CONFIG']} --watch {values['WATCH']} poll\n"
+        )
+        names.append("tos-coordinator-election-watch.service")
+    units = {}
+    for name in names:
         text = (TEMPLATES / (name + ".in")).read_text()
         for key, value in values.items():
             text = text.replace("@" + key + "@", value)
@@ -58,6 +77,10 @@ def render(c, config):
     units["tos-coordinator-scheduler.timer"] = (
         TEMPLATES / "tos-coordinator-scheduler.timer"
     ).read_text()
+    if watch is not None:
+        units["tos-coordinator-election-watch.timer"] = (
+            TEMPLATES / "tos-coordinator-election-watch.timer"
+        ).read_text()
     for i, node in enumerate(c["team_nodes"], 1):
         text = (TEMPLATES / "tos-coordinator-tunnel.service.in").read_text()
         for key, value in {
@@ -75,6 +98,7 @@ def main(argv=None):
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("--config", type=Path, required=True)
+    p.add_argument("--election-watch", type=Path, help="the election watch's configuration")
     p.add_argument("--replace", action="store_true")
     p.add_argument("--start", action="store_true")
     args = p.parse_args(argv)
@@ -94,7 +118,17 @@ def main(argv=None):
             if info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError("alert credential must belong to this user and be private")
         # No credential is read or copied. The existing relay alone consumes it.
-        units = render(c, config)
+        watch = None
+        if args.election_watch is not None:
+            watch = args.election_watch.resolve()
+            info = watch.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError("the watch configuration must belong to this user, mode 0600")
+            sys.path.insert(0, str(HERE))
+            import election_watch_run
+
+            election_watch_run.watch_config(watch)
+        units = render(c, config, watch)
         directory = (
             Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd" / "user"
         )
@@ -133,6 +167,7 @@ def main(argv=None):
                     "tos-coordinator-tunnel-2.service",
                     "tos-coordinator-monitor.timer",
                     "tos-coordinator-scheduler.timer",
+                    *(["tos-coordinator-election-watch.timer"] if watch is not None else []),
                 ],
             ):
                 subprocess.run(command, check=True)
