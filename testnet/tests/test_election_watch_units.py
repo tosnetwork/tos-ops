@@ -15,6 +15,15 @@ import pytest
 from test_coordinator_monitor import cfg, install, m  # noqa: F401  (cfg is a fixture)
 
 ROOT = Path(run.__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def keep_the_environment(monkeypatch):
+    """A real build sets TOS_ROOT for the tools it loads. Left set, every later
+    test in the run would look for the node sources in a temporary directory."""
+    monkeypatch.setenv("TOS_ROOT", os.environ.get("TOS_ROOT", ""))
+
+
 EXAMPLE = ROOT / "testnet/network/election-watch.example.json"
 
 
