@@ -10,7 +10,8 @@
 
 The inventory mode runs on the coordinator's machine for hosts the team operates.
 It logs in to every host over SSH and changes nothing there (unless
---install-tools installs a missing tcpdump).
+--install-tools installs a missing tcpdump), apart from the disk-speed check's
+temporary file, which it removes.
 
 --local is the same per-host check run by an operator, as root, on their own
 host: nobody else logs in to it. It reads the same facts with the same script and
@@ -66,6 +67,16 @@ Per host, against network/profile.json `host_requirements`:
   memory    MemTotal at or above the role's floor
   disk      free space for /var/lib at or above the role's floor, measured after
             the build with the build tree kept under /var/lib/tos-build
+  disk-speed
+            how long a small synchronous write takes on that disk: 200 writes of
+            4 KiB, each followed by fdatasync, to a temporary file in the same
+            directory, removed afterwards (at most 10 seconds). The 95th
+            percentile must not exceed host_requirements.max_sync_write_p95_ms.
+            A WARN, not a FAIL: the limit separates a local NVMe disk (about
+            1 ms) from a rotating or heavily shared one (tens of ms), and the
+            coordinator reads the measured value before admitting the host. A
+            node's database syncs its write-ahead log this way; free space says
+            nothing about it. Also a WARN when the value could not be measured.
   address   the inventory address is on an interface (WARN if not: NAT then
             needs UDP forwarding and, for two nodes behind one NAT, hairpinning)
   time      the clock is NTP-synchronised
@@ -108,8 +119,10 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -165,7 +178,38 @@ PROBE_MAGIC_BPF = "udp[8:4] = 0x50524f42"  # "PROB" at the start of the UDP payl
 MAX_CLOCK_OFFSET_MS = 100.0
 CLOCK_DAEMONS = ("ntpd",)
 
-# Read-only facts, one key=value per line.
+# The disk-speed probe: synchronous 4 KiB writes to a temporary file in the
+# directory given as its argument. Prints "median_ms:p95_ms:count". It stops
+# after SYNC_PROBE_WRITES writes or SYNC_PROBE_SECONDS, whichever comes first,
+# and removes its file also when it fails.
+SYNC_PROBE_WRITES = 200
+SYNC_PROBE_SECONDS = 10
+# Fewer completed writes than this is not a measurement.
+SYNC_PROBE_MIN_WRITES = 20
+SYNC_PROBE = f"""
+import os, sys, tempfile, time
+fd, path = tempfile.mkstemp(prefix=".preflight-sync-", dir=sys.argv[1])
+times = []
+try:
+    block = os.urandom(4096)
+    stop = time.monotonic() + {SYNC_PROBE_SECONDS}
+    for _ in range({SYNC_PROBE_WRITES}):
+        start = time.perf_counter()
+        os.write(fd, block)
+        os.fdatasync(fd)
+        times.append(time.perf_counter() - start)
+        if time.monotonic() > stop:
+            break
+finally:
+    os.close(fd)
+    os.unlink(path)
+times.sort()
+p95 = times[min(len(times) - 1, len(times) * 95 // 100)]
+print("%.3f:%.3f:%d" % (times[len(times) // 2] * 1000, p95 * 1000, len(times)))
+"""
+
+# Facts, one key=value per line. Read-only except for the disk-speed probe's
+# temporary file.
 FACTS_SCRIPT = r"""
 # The checks parse command output (ufw status, timedatectl, ntpq), which a localized
 # host prints in its own language: "Состояние: активен" is not "Status: active".
@@ -197,6 +241,9 @@ fi
 echo "mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 d=/var/lib; [ -d /var/lib/tos ] && d=/var/lib/tos
 echo "disk_free_kib=$(df -Pk "$d" | awk 'NR==2 {print $4}')"
+if command -v python3 >/dev/null; then
+  echo "disk_sync_ms=$(timeout 30 python3 -I -c "$SYNC_PROBE" "$d" 2>/dev/null)"
+fi
 echo "ipv4=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "ipv4_all=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
@@ -221,6 +268,8 @@ echo "udp_listen=$(ss -H -lunp 2>/dev/null | awk '{print $4 "@" $NF}' | tr '\n' 
 echo "tcpdump=$(command -v tcpdump || true)"
 echo "python3=$(command -v python3 || true)"
 """
+# The probe reaches the script as a shell variable, so that its text needs no quoting.
+FACTS_SCRIPT = "SYNC_PROBE=" + shlex.quote(SYNC_PROBE) + FACTS_SCRIPT
 
 
 @dataclass
@@ -372,6 +421,25 @@ def ufw_allows(rules: list[str], port: int, proto: str) -> bool:
 # ---------------------------------------------------------------- per-host checks
 
 
+def parse_sync_probe(value: object) -> tuple[float, float, int] | None:
+    """The probe's "median_ms:p95_ms:count", or None when it is not a measurement:
+    absent, malformed, not finite, negative, out of order or too few writes."""
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        median, p95, count = float(parts[0]), float(parts[1]), int(parts[2])
+    except ValueError:
+        return None
+    if not (math.isfinite(median) and math.isfinite(p95) and 0 <= median <= p95):
+        return None
+    if not SYNC_PROBE_MIN_WRITES <= count <= SYNC_PROBE_WRITES:
+        return None
+    return median, p95, count
+
+
 def parse_os_version(value: object) -> tuple[int, int] | None:
     """An /etc/os-release VERSION_ID of the form YY.MM as (YY, MM), else None."""
     if not isinstance(value, str):
@@ -511,6 +579,19 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
         disk_gib >= floor["min_disk_free_gib"],
         f"{disk_gib:.0f} GiB free (need {floor['min_disk_free_gib']})",
     )
+    limit = float(req["max_sync_write_p95_ms"])
+    sync = parse_sync_probe(facts.get("disk_sync_ms"))
+    if sync is None:
+        add("disk-speed", False, "synchronous write time not measured", warn=True)
+    else:
+        median, p95, count = sync
+        add(
+            "disk-speed",
+            p95 <= limit,
+            f"synchronous 4 KiB write: median {median:.1f} ms, p95 {p95:.1f} ms over {count} writes"
+            f" (p95 at most {limit:g} ms; a local NVMe disk shows about 1 ms)",
+            warn=True,
+        )
 
     on_interface = host.address in facts.get("ipv4", "").split()
     add(
