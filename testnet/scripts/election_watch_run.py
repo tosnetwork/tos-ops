@@ -309,6 +309,26 @@ def build(monitor_config: Path, watch_path: Path) -> Setup:
         str(identity[3]),
         str(identity[4]),
     )
+    # The watch's records belong to one network. A directory left over from
+    # another genesis would carry its heights, elections and waiting messages
+    # into this one, so it is refused before anything in it is read.
+    bound = directory / "identity.json"
+    mine = {"zero_state": list(zero), "elector": w["elector"]}
+    if bound.exists():
+        try:
+            stored = json.loads(bound.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise watch.WatchError("the watch's identity file cannot be read") from exc
+        if stored != mine:
+            raise watch.WatchError(
+                "the watch's state belongs to another network; keep it and use a new directory"
+            )
+    elif any(directory.iterdir()):
+        raise watch.WatchError(
+            "the watch's directory holds state without an identity; keep it and use a new directory"
+        )
+    else:
+        watch._write_atomic(bound, mine)
     urls = tuple(monitor.urls(c))
     if len(urls) != 2:
         raise watch.WatchError("the monitor names two sources")

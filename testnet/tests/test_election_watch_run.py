@@ -556,6 +556,53 @@ def test_build_refuses_a_shared_or_open_state_directory(tmp_path, monkeypatch):
         run.build(tmp_path / "m.json", write_watch(tmp_path, state_dir=str(loose)))
 
 
+def test_build_binds_the_watch_directory_to_one_network(tmp_path, monkeypatch):
+    monitor = FakeMonitor(tmp_path)
+    monkeypatch.setattr(run, "_monitor", lambda: monitor)
+    monkeypatch.setenv("TOS_ROOT", "before")
+    path = write_watch(tmp_path)
+    setup = run.build(tmp_path / "m.json", path)
+    bound = json.loads((setup.directory / "identity.json").read_text())
+    assert bound == {
+        "zero_state": [-1, "-9223372036854775808", 0, "zero-root", "zero-file"],
+        "elector": "-1:" + "3" * 64,
+    }
+    watch.commit(
+        setup.directory, lambda state: watch.advance(state, {"s": S, "status": watch.MISSING})
+    )
+    run.build(tmp_path / "m.json", path)  # the same network again: accepted
+
+    # The monitor moves to a new genesis; the watch's directory was not replaced.
+    other = dict(json.loads((monitor.root / "identity.json").read_text()))
+    other["zero_state"][3] = "another-root"
+    (monitor.root / "identity.json").write_text(json.dumps(other))
+    before = (setup.directory / "state.json").read_bytes()
+    with pytest.raises(watch.WatchError, match="another network"):
+        run.build(tmp_path / "m.json", path)
+    assert (setup.directory / "state.json").read_bytes() == before
+    assert json.loads((setup.directory / "identity.json").read_text()) == bound
+
+    with pytest.raises(watch.WatchError, match="another network"):
+        run.build(tmp_path / "m.json", write_watch(tmp_path, elector="-1:" + "5" * 64))
+
+
+def test_build_refuses_a_directory_with_state_and_no_identity(tmp_path, monkeypatch):
+    monitor = FakeMonitor(tmp_path)
+    monkeypatch.setattr(run, "_monitor", lambda: monitor)
+    monkeypatch.setenv("TOS_ROOT", "before")
+    path = write_watch(tmp_path)
+    directory = tmp_path / "watch-state"
+    directory.mkdir(mode=0o700)
+    (directory / "state.json").write_text("{}")
+    with pytest.raises(watch.WatchError, match="without an identity"):
+        run.build(tmp_path / "m.json", path)
+    assert not (directory / "identity.json").exists()
+    (directory / "state.json").unlink()
+    (directory / "identity.json").write_text("not json")
+    with pytest.raises(watch.WatchError, match="cannot be read"):
+        run.build(tmp_path / "m.json", path)
+
+
 def test_the_built_roster_reader_names_the_pinned_commit(tmp_path, monkeypatch):
     monitor = FakeMonitor(tmp_path)
     monkeypatch.setattr(run, "_monitor", lambda: monitor)
