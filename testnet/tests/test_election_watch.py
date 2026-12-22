@@ -358,6 +358,28 @@ def test_only_the_latest_unsent_reminder_of_an_alert_stays_pending():
     assert waiting == [f"reminder:{at('13:30')}:{w1('A', '12:30')}"]
 
 
+def test_an_unsent_reminder_is_dropped_once_its_alert_is_acknowledged():
+    """Delivery was down at 13:00; the owner acknowledged before it came back."""
+    run = Run()
+    f2_until(run, "13:00")
+    reminder = f"reminder:{at('13:00')}:{w1('A', '12:30')}"
+    assert reminder in [e["id"] for e in watch.pending(run.state)]
+    run.receipts.add(w1("A", "12:30"))
+    run.usable("13:05", "BCD")
+    assert reminder not in [e["id"] for e in watch.pending(run.state)]
+    assert run.open_alerts() == [w1("A", "12:30")], "an acknowledgement does not close the alert"
+
+
+def test_an_unsent_reminder_is_dropped_once_its_alert_is_closed():
+    run = Run()
+    f2_until(run, "13:00")
+    run.usable("13:05", "ABCD")
+    run.usable("13:10", "ABCD")
+    waiting = [e["id"] for e in watch.pending(run.state)]
+    assert not [i for i in waiting if i.startswith("reminder")]
+    assert f"recovered:{at('13:10')}:{w1('A', '12:30')}" in waiting
+
+
 def test_a_closed_alert_in_an_unsent_message_is_named_history():
     run = Run()
     run.usable("12:05", "")

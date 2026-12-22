@@ -314,17 +314,22 @@ def _slot_note(state: Json, s: int) -> Json:
 def _reminders(
     state: Json, s: int, params: Params, receipts: frozenset[str], events: list[Json]
 ) -> None:
+    def drop_unsent(alert_id: str) -> None:
+        for event in state["events"]:
+            if event["kind"] == "reminder" and event["alerts"] == [alert_id] and not event["sent"]:
+                event["sent"], event["superseded"] = True, True
+
     for alert_id, alert in state["alerts"].items():
         if not alert["open"] or alert_id in receipts:
+            # A reminder still waiting to be sent says "not acknowledged" about an
+            # alert that has since been acknowledged or closed: it is not sent.
+            drop_unsent(alert_id)
             continue
         k = (s - alert["established"]) // params.repeat
         if k >= 1 and k > alert["reminded"]:
             alert["reminded"] = k
             # Only the latest reminder of an alert is worth sending.
-            for event in state["events"]:
-                if event["kind"] == "reminder" and event["alerts"] == [alert_id]:
-                    if not event["sent"]:
-                        event["sent"], event["superseded"] = True, True
+            drop_unsent(alert_id)
             events.append(_event("reminder", alert["established"] + k * params.repeat, [alert_id]))
 
 
