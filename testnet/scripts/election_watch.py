@@ -54,6 +54,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+# Records, alerts, events and the state are plain JSON objects.
+Json = dict[str, Any]
 VERSION = 1
 USABLE, UNUSABLE, MISSING = "usable", "unusable", "missing"
 # Slot records kept: the decisions read at most the last four.
@@ -86,7 +88,7 @@ class Params:
             raise WatchError("the repeat interval must be a multiple of the slot interval")
 
 
-def new_state() -> dict:
+def new_state() -> Json:
     return {
         "version": VERSION,
         "slots": {},
@@ -111,7 +113,7 @@ def _is_pool(value: Any) -> bool:
     )
 
 
-def check_roster(roster: Any) -> dict:
+def check_roster(roster: Any) -> Json:
     """A roster is {"commit": str, "seats": {name: pool}}: unique names, unique pools."""
     if not isinstance(roster, dict) or set(roster) != {"commit", "seats"}:
         raise WatchError("a roster names its commit and its seats")
@@ -130,7 +132,7 @@ def check_roster(roster: Any) -> dict:
     return roster
 
 
-def check_record(record: Any, params: Params) -> dict:
+def check_record(record: Any, params: Params) -> Json:
     """Refuse a slot record the decisions could misread."""
     if not isinstance(record, dict) or not _is_int(record.get("s")):
         raise WatchError("a slot record names its slot")
@@ -179,7 +181,7 @@ def check_record(record: Any, params: Params) -> dict:
     return record
 
 
-def _usable(state: dict, s: int) -> dict | None:
+def _usable(state: Json, s: int) -> Json | None:
     record = state["slots"].get(str(s))
     return record if record is not None and record["status"] == USABLE else None
 
@@ -188,7 +190,7 @@ def _threshold(seats: int) -> int:
     return max(2, math.ceil(seats / 3))
 
 
-def _event(kind: str, due: int, alerts: list[str]) -> dict:
+def _event(kind: str, due: int, alerts: list[str]) -> Json:
     return {
         "id": f"{kind}:{due}:{','.join(alerts)}",
         "kind": kind,
@@ -198,12 +200,12 @@ def _event(kind: str, due: int, alerts: list[str]) -> dict:
     }
 
 
-def _violates(record: dict, election: dict, pool: str, params: Params) -> bool:
+def _violates(record: Json, election: Json, pool: str, params: Params) -> bool:
     late = record["b"]["utime"] - election["first_seen"] > params.stake_after
     return late and pool not in record["members"]
 
 
-def _advance_w1(state: dict, record: dict, params: Params, events: list[dict]) -> None:
+def _advance_w1(state: Json, record: Json, params: Params, events: list[Json]) -> None:
     s, current = record["s"], record["election"]
     previous = _usable(state, s - params.interval)
     # Terminate first: an alert of an election the Elector no longer shows.
@@ -267,7 +269,7 @@ def _advance_w1(state: dict, record: dict, params: Params, events: list[dict]) -
         events.extend(_event("established", s, [alert_id]) for alert_id in established)
 
 
-def _advance_w0(state: dict, s: int, params: Params, events: list[dict]) -> None:
+def _advance_w0(state: Json, s: int, params: Params, events: list[Json]) -> None:
     def status(slot: int) -> str | None:
         record = state["slots"].get(str(slot))
         return None if record is None else record["status"]
@@ -301,7 +303,7 @@ def _advance_w0(state: dict, s: int, params: Params, events: list[dict]) -> None
         events.append(_event("established", s, [alert_id]))
 
 
-def _slot_note(state: dict, s: int) -> dict:
+def _slot_note(state: Json, s: int) -> Json:
     record = state["slots"][str(s)]
     note = {"s": s, "status": record["status"]}
     if record["status"] == UNUSABLE:
@@ -310,7 +312,7 @@ def _slot_note(state: dict, s: int) -> dict:
 
 
 def _reminders(
-    state: dict, s: int, params: Params, receipts: frozenset[str], events: list[dict]
+    state: Json, s: int, params: Params, receipts: frozenset[str], events: list[Json]
 ) -> None:
     for alert_id, alert in state["alerts"].items():
         if not alert["open"] or alert_id in receipts:
@@ -326,7 +328,7 @@ def _reminders(
             events.append(_event("reminder", alert["established"] + k * params.repeat, [alert_id]))
 
 
-def _prune(state: dict, s: int, params: Params) -> None:
+def _prune(state: Json, s: int, params: Params) -> None:
     floor = s - (KEEP_SLOTS - 1) * params.interval
     state["slots"] = {k: v for k, v in state["slots"].items() if int(k) >= floor}
     pending = [e for e in state["events"] if not e["sent"]]
@@ -347,8 +349,8 @@ def _prune(state: dict, s: int, params: Params) -> None:
 
 
 def advance(
-    state: dict, record: dict, receipts: frozenset[str] = frozenset(), params: Params = Params()
-) -> list[dict]:
+    state: Json, record: Json, receipts: frozenset[str] = frozenset(), params: Params = Params()
+) -> list[Json]:
     """Commit one slot record into `state` and return the events it produced.
 
     A slot that already has a record is refused with WatchError, so a late result
@@ -367,7 +369,7 @@ def advance(
     if record["status"] == USABLE and record["b"]["seqno"] <= state["high_water"]:
         raise WatchError("a usable slot must advance the high-water mark")
     state["slots"][key] = record
-    events: list[dict] = []
+    events: list[Json] = []
     if record["status"] == USABLE:
         state["high_water"] = record["b"]["seqno"]
         _advance_w1(state, record, params, events)
@@ -382,7 +384,7 @@ def advance(
     return events
 
 
-def due_slot(now: int, state: dict, params: Params = Params()) -> int | None:
+def due_slot(now: int, state: Json, params: Params = Params()) -> int | None:
     """The slot the poller may still record at `now`: the current one, inside its
     deadline, when it has no record yet."""
     s = now - now % params.interval
@@ -391,7 +393,7 @@ def due_slot(now: int, state: dict, params: Params = Params()) -> int | None:
     return s
 
 
-def missing_slots(now: int, state: dict, params: Params = Params()) -> list[int]:
+def missing_slots(now: int, state: Json, params: Params = Params()) -> list[int]:
     """Slots past their deadline without a record, oldest first; what the watcher
     marks missing. Bounded by the records kept, so a long outage is not replayed."""
     newest_due = (now - params.deadline) // params.interval * params.interval
@@ -405,7 +407,7 @@ def missing_slots(now: int, state: dict, params: Params = Params()) -> list[int]
     ]
 
 
-def render(event: dict, state: dict) -> str:
+def render(event: Json, state: Json) -> str:
     """The message for one event, from the state as it is when the event is sent:
     an alert that has closed since is named as history."""
     lines = []
@@ -454,11 +456,11 @@ def render(event: dict, state: dict) -> str:
     return heads[event["kind"]] + f" [{event['id']}]\n" + "\n".join(lines) + tail
 
 
-def pending(state: dict) -> list[dict]:
+def pending(state: Json) -> list[Json]:
     return [e for e in state["events"] if not e["sent"]]
 
 
-def mark_sent(state: dict, event_id: str) -> None:
+def mark_sent(state: Json, event_id: str) -> None:
     for event in state["events"]:
         if event["id"] == event_id:
             event["sent"] = True
@@ -478,7 +480,7 @@ def read_receipts(path: Path) -> frozenset[str]:
     )
 
 
-def _write_atomic(path: Path, value: dict) -> None:
+def _write_atomic(path: Path, value: Json) -> None:
     fd, name = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -498,14 +500,14 @@ def _write_atomic(path: Path, value: dict) -> None:
 
 
 @contextlib.contextmanager
-def locked(directory: Path) -> Iterator[Callable[[], dict]]:
+def locked(directory: Path) -> Iterator[Callable[[], Json]]:
     """Hold the watch's own short lock on `directory`; yields a loader of the state.
     Use `commit` to change the state; this is for reading a consistent copy."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (directory / "state.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-        def load() -> dict:
+        def load() -> Json:
             path = directory / "state.json"
             if not path.exists():
                 return new_state()
@@ -519,7 +521,7 @@ def locked(directory: Path) -> Iterator[Callable[[], dict]]:
         yield load
 
 
-def commit(directory: Path, change: Callable[[dict], Any]) -> Any:
+def commit(directory: Path, change: Callable[[Json], Any]) -> Any:
     """Load the state under the lock, apply `change` to it and store it in one
     atomic write: a slot's record, the alerts and the events it produced reach the
     disk together or not at all. A WatchError from `change` stores nothing."""
