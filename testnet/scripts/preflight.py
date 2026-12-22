@@ -263,8 +263,9 @@ echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i <
 # routing or a VPN the two differ. 192.0.2.1 is a documentation address: nothing is
 # sent, the kernel only answers which route it would take.
 # The whole answer on one line: ip prints a route's cached limits ("cache mtu 1400")
-# on a continuation line, which -o joins with a backslash.
-out_route=$(ip -o -4 route get 192.0.2.1 2>/dev/null | tr '\n\\' '  ')
+# on a continuation line, which -o joins with a backslash that stands as a word of
+# its own; any line break that is left becomes a space.
+out_route=$(ip -o -4 route get 192.0.2.1 2>/dev/null | tr '\n' ' ')
 out_dev=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
 echo "out_dev=$out_dev"
 [ -n "$out_dev" ] && echo "out_mtu=$(ip -o link show dev "$out_dev" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
