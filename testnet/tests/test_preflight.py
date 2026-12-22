@@ -36,6 +36,9 @@ GOOD_FACTS = {
     "disk_free_kib": str(220 * 1048576),
     # The disk-speed probe on a local NVMe disk: median, p95 (ms) and writes.
     "disk_sync_ms": "0.512:0.981:200",
+    # Standard Ethernet on the default route's interface; the route names no smaller MTU.
+    "default_mtu": "1500",
+    "route_mtu": "",
     "ipv4": "203.0.113.10 ",
     "ntp": "yes",
     "ntp_source": "ntpd:1",
@@ -818,6 +821,7 @@ def test_local_mode_runs_every_host_check_without_ssh(as_root, monkeypatch, tmp_
         "memory",
         "disk",
         "disk-speed",
+        "mtu",
         "address",
         "time",
         "ufw",
@@ -1242,3 +1246,108 @@ def test_the_facts_script_runs_the_probe_in_the_data_directory(tmp_path):
     facts = preflight.parse_facts(done.stdout)
     assert preflight.parse_sync_probe(facts["disk_sync_ms"]) is not None, done.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def mtu(default, route=""):
+    facts = dict(GOOD_FACTS, route_mtu=route)
+    if default is None:
+        del facts["default_mtu"]
+    else:
+        facts["default_mtu"] = default
+    results = preflight.evaluate_host(host(), facts, PROFILE)
+    found = [r for r in results if r.check == "mtu"]
+    assert len(found) == 1
+    assert statuses(results) | {"mtu": "PASS"} == statuses(
+        preflight.evaluate_host(host(), dict(GOOD_FACTS), PROFILE)
+    ), "the MTU changes no other check"
+    return found[0]
+
+
+def test_mtu_passes_at_the_datagram_size_and_fails_one_byte_below():
+    """The node's largest datagram is 1440 bytes, 1468 with the IPv4 and UDP
+    headers, and it forbids fragmentation: one byte less and it cannot be sent."""
+    need = PROFILE["host_requirements"]["min_ipv4_mtu"]
+    assert need == 1440 + 20 + 8
+    assert mtu("1500").status == "PASS"
+    at = mtu(str(need))
+    assert at.status == "PASS" and "largest IPv4 packet 1468 bytes (need 1468" in at.detail
+    assert "up to 1440 bytes plus 28 bytes of headers" in at.detail
+    below = mtu(str(need - 1))
+    assert below.status == "FAIL" and "largest IPv4 packet 1467 bytes" in below.detail
+    assert mtu("9000").status == "PASS"
+
+
+def test_an_overlay_networks_mtu_fails():
+    """Seen on a public testnet seat: an interface MTU of 1380 let the node sync
+    and stake while every large datagram was refused with "Message too long"."""
+    found = mtu("1380")
+    assert found.status == "FAIL" and "1380 bytes (need 1468" in found.detail
+
+
+def test_a_smaller_route_mtu_decides():
+    assert mtu("1500", route="1400").status == "FAIL"
+    assert "1400 bytes" in mtu("1500", route="1400").detail
+    assert mtu("1500", route="1468").status == "PASS"
+    # A route cannot raise what the interface sends.
+    assert mtu("1380", route="1500").status == "FAIL"
+    # A route value that is not a number is ignored, never read as passing or failing.
+    assert mtu("1500", route="lock").status == "PASS"
+    assert mtu("1380", route="lock").status == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", "abc", "15oo", "-1500", "1500.0", "0", "67", "65536", "1e4"]
+)
+def test_an_unmeasured_mtu_warns_and_never_passes(value):
+    found = mtu(value)
+    assert found.status == "WARN" and "not measured" in found.detail
+
+
+def test_the_mtu_cannot_be_waived():
+    assert "mtu" not in preflight.WAIVABLE
+    waived = host()
+    waived.waive = {"mtu": "the provider says it is fine"}
+    results = preflight.evaluate_host(waived, dict(GOOD_FACTS, default_mtu="1380"), PROFILE)
+    found = [r for r in results if r.check == "mtu"]
+    assert [r.status for r in found] == ["FAIL"] and "not waivable" in found[0].detail
+
+
+def test_the_two_profiles_require_the_same_mtu():
+    for name in ("profile.json", "profile-production-timing.json"):
+        profile = json.loads((Path(__file__).resolve().parents[1] / "network" / name).read_text())
+        assert profile["host_requirements"]["min_ipv4_mtu"] == 1468, name
+
+
+def test_the_facts_script_reads_this_hosts_mtu():
+    """The script's own lines, run on this machine: the interface MTU is a number
+    the check accepts, and the route line prints a number or nothing."""
+    script = preflight.FACTS_SCRIPT
+    lines = [
+        x
+        for x in script.splitlines()
+        if "default_mtu=" in x or "route_mtu=" in x or x.startswith("dev=$(ip")
+    ]
+    assert len(lines) == 3
+    done = subprocess.run(
+        ["bash", "-c", "export LC_ALL=C\n" + "\n".join(lines)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    facts = preflight.parse_facts(done.stdout)
+    if "default_mtu" not in facts:
+        pytest.skip("this machine has no IPv4 default route")
+    assert preflight.parse_mtu(facts["default_mtu"]) is not None, done.stdout
+    assert facts.get("route_mtu", "") == "" or preflight.parse_mtu(facts["route_mtu"]) is not None
+
+
+def test_a_route_mtu_never_stands_in_for_an_unmeasured_interface():
+    for route in ("1500", "1400", ""):
+        found = mtu(None, route=route)
+        assert found.status == "WARN" and "not measured" in found.detail, route
+
+
+def test_the_smallest_mtu_ipv4_allows_is_a_measurement():
+    found = mtu("68")
+    assert found.status == "FAIL" and "68 bytes" in found.detail
+    assert mtu("65535").status == "PASS"

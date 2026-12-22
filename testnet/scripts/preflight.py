@@ -67,6 +67,15 @@ Per host, against network/profile.json `host_requirements`:
   memory    MemTotal at or above the role's floor
   disk      free space for /var/lib at or above the role's floor, measured after
             the build with the build tree kept under /var/lib/tos-build
+  mtu       the largest IPv4 packet the default route sends (the interface's MTU, or
+            a smaller one the route names) at or above
+            host_requirements.min_ipv4_mtu. FAIL below it, and not waivable: the
+            node sends UDP datagrams of up to 1440 bytes (1468 with headers) with
+            fragmentation forbidden, so on a smaller MTU they are refused locally
+            ("Message too long") and dropped, and the node syncs and stakes but
+            never takes part in consensus. A host behind a tunnel or an overlay
+            network often has such an MTU. This reads the host's own limit only:
+            a smaller limit further along the path is not visible here
   disk-speed
             how long a small synchronous write takes on that disk: 200 writes of
             4 KiB, each followed by fdatasync, to a temporary file in the same
@@ -247,6 +256,12 @@ fi
 echo "ipv4=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "ipv4_all=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
+# The largest IPv4 packet the default route's interface sends, and a smaller limit
+# the route itself names, if any (192.0.2.1 is a documentation address: nothing is
+# sent, the kernel only answers which route it would take).
+dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+[ -n "$dev" ] && echo "default_mtu=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)"
+echo "route_mtu=$(ip -4 route get 192.0.2.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 # The kernel flag alone can stay "yes" while the daemon has no server at all (seen with ntpsec
 # preferring unreachable IPv6 servers), so also count the daemon's selected source.
@@ -440,6 +455,15 @@ def parse_sync_probe(value: object) -> tuple[float, float, int] | None:
     return median, p95, count
 
 
+def parse_mtu(value: object) -> int | None:
+    """An MTU as the kernel prints it: a whole number of bytes. Anything else, or a
+    value no interface can have, is "not measured" and never a passing number."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,6}", value):
+        return None
+    mtu = int(value)
+    return mtu if 68 <= mtu <= 65535 else None
+
+
 def parse_os_version(value: object) -> tuple[int, int] | None:
     """An /etc/os-release VERSION_ID of the form YY.MM as (YY, MM), else None."""
     if not isinstance(value, str):
@@ -591,6 +615,20 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
             f"synchronous 4 KiB write: median {median:.1f} ms, p95 {p95:.1f} ms over {count} writes"
             f" (p95 at most {limit:g} ms; a local NVMe disk shows about 1 ms)",
             warn=True,
+        )
+
+    need = int(req["min_ipv4_mtu"])
+    mtus = [parse_mtu(facts.get(key)) for key in ("default_mtu", "route_mtu")]
+    known = [m for m in mtus if m is not None]
+    if mtus[0] is None:
+        add("mtu", False, "MTU of the default route's interface not measured", warn=True)
+    else:
+        add(
+            "mtu",
+            min(known) >= need,
+            f"largest IPv4 packet {min(known)} bytes (need {need}: the node sends unfragmented"
+            f" UDP datagrams of up to {need - 28} bytes plus 28 bytes of headers)",
+            waivable=False,
         )
 
     on_interface = host.address in facts.get("ipv4", "").split()
