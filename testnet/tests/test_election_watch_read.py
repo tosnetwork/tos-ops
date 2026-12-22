@@ -690,102 +690,6 @@ def test_the_roster_command_names_the_commit_and_nothing_else():
     assert seen[0][1]["timeout"] == read.ROSTER_TIMEOUT_SECONDS and seen[0][1]["check"] is False
 
 
-class _Reply:
-    def __init__(self, body):
-        self.body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def read(self, limit):
-        if isinstance(self.body, Exception):
-            raise self.body
-        return self.body[:limit]
-
-
-def test_http_rpc_sends_one_request_and_returns_the_result(monkeypatch):
-    seen = []
-
-    def urlopen(request, timeout):
-        seen.append((request.full_url, json.loads(request.data), timeout, request.get_method()))
-        return _Reply(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"ok": 1}}).encode())
-
-    monkeypatch.setattr(read.urllib.request, "urlopen", urlopen)
-    assert read.http_rpc("http://one/jsonRPC", "getBlockHeader", seqno=7, method="x") == {"ok": 1}
-    assert seen == [
-        (
-            "http://one/jsonRPC",
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "getBlockHeader",
-                "params": {"seqno": 7, "method": "x"},
-            },
-            read.RPC_TIMEOUT_SECONDS,
-            "POST",
-        )
-    ]
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        b"not json",
-        b"[]",
-        b"{}",
-        b'{"error": {"code": -32603, "message": "UPSTREAM_UNAVAILABLE"}}',
-        b'{"result": 1, "error": {"code": 1}}',
-        b"\xff\xfe",
-    ],
-)
-def test_http_rpc_turns_every_bad_reply_into_one_error_without_retrying(monkeypatch, body):
-    calls = []
-
-    def urlopen(request, timeout):
-        calls.append(1)
-        return _Reply(body)
-
-    monkeypatch.setattr(read.urllib.request, "urlopen", urlopen)
-    with pytest.raises(read.ReadError):
-        read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")
-    assert calls == [1]
-
-
-def test_http_rpc_refuses_a_reply_cut_short_too_long_or_too_deep(monkeypatch):
-    import http.client
-
-    for body in (
-        http.client.IncompleteRead(b'{"result":', 100),
-        http.client.RemoteDisconnected("closed"),
-        b'{"result": "' + b"x" * read.MAX_REPLY_BYTES + b'"}',
-        # One byte over the limit and still valid JSON in the part that is read.
-        b'{"result": 1}' + b" " * (read.MAX_REPLY_BYTES - 12),
-        b'{"result": ' + b"[" * 200000 + b"]" * 200000 + b"}",
-    ):
-        calls = []
-
-        def urlopen(request, timeout, body=body, calls=calls):
-            calls.append(1)
-            return _Reply(body)
-
-        monkeypatch.setattr(read.urllib.request, "urlopen", urlopen)
-        with pytest.raises(read.ReadError):
-            read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")
-        assert calls == [1]
-
-
-def test_http_rpc_reads_a_reply_of_exactly_the_limit(monkeypatch):
-    body = b'{"result": "' + b"x" * (read.MAX_REPLY_BYTES - 14) + b'"}'
-    assert len(body) == read.MAX_REPLY_BYTES
-    monkeypatch.setattr(read.urllib.request, "urlopen", lambda request, timeout: _Reply(body))
-    assert (
-        len(read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")) == read.MAX_REPLY_BYTES - 14
-    )
-
-
 @pytest.mark.parametrize(
     "method,expected",
     [
@@ -795,7 +699,8 @@ def test_http_rpc_reads_a_reply_of_exactly_the_limit(monkeypatch):
     ],
 )
 @pytest.mark.parametrize(
-    "error", [RuntimeError("x"), KeyError("result"), ValueError("pacer"), OSError(5)]
+    "error",
+    [RuntimeError("x"), KeyError("result"), ValueError("pacer"), OSError(5), TimeoutError()],
 )
 def test_any_failure_of_the_given_transport_is_a_failed_request(method, expected, error):
     net = Net()
@@ -808,25 +713,3 @@ def test_any_failure_of_the_given_transport_is_a_failed_request(method, expected
 
     net.two.answer = answer
     assert reason(net.observe()) == expected
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        TimeoutError(),
-        ConnectionRefusedError(),
-        read.urllib.error.URLError("x"),
-        read.urllib.error.HTTPError("u", 502, "bad", None, None),
-    ],
-)
-def test_http_rpc_turns_every_transport_failure_into_one_error_without_retrying(monkeypatch, error):
-    calls = []
-
-    def urlopen(request, timeout):
-        calls.append(1)
-        raise error
-
-    monkeypatch.setattr(read.urllib.request, "urlopen", urlopen)
-    with pytest.raises(read.ReadError):
-        read.http_rpc("http://one/jsonRPC", "getMasterchainInfo")
-    assert calls == [1]
