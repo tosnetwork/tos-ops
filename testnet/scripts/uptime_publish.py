@@ -100,6 +100,22 @@ def totals(cells, threshold_percent=85):
     )
 
 
+def window(record):
+    """The masterchain block range a judged sample was read from, so that anyone
+    can read the same blocks. A sample that is not judged has no range."""
+    if record is None or "range" not in record:
+        return {}
+    bounds = record["range"]
+    if (
+        not isinstance(bounds, list)
+        or len(bounds) != 2
+        or not all(isinstance(n, int) and not isinstance(n, bool) for n in bounds)
+        or not 0 < bounds[0] <= bounds[1]
+    ):
+        raise ValueError("ledger sample block range is not two ordered heights")
+    return {"first_seqno": bounds[0], "last_seqno": bounds[1]}
+
+
 def project(
     st,
     records,
@@ -367,6 +383,7 @@ def project(
                 "kind": s["kind"],
                 "start": s["start"],
                 "status": "judged" if s["id"] in by_id else "PENDING",
+                **window(by_id.get(s["id"])),
             }
             for s in samples
         ],

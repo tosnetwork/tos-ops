@@ -99,6 +99,14 @@
               "judged",
               "PENDING"
             ]
+          },
+          "first_seqno": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_seqno": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
