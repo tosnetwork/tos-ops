@@ -8,7 +8,8 @@ chain, sends nothing and never changes the chain; the reader and the dispatcher
 feed it and act on what it returns.
 
 A slot is a scheduled time s, a multiple of the interval (300 s). Every slot has
-at most one record, written once:
+exactly one record, written once (a slot that a newer record skips is
+marked missing before that record is accepted):
 
   usable    both sources answered for the same block B and agree on the election
             record; carries B, its time, the election id, its close time and the
@@ -373,7 +374,22 @@ def advance(
         raise WatchError(f"slot {s} is older than the newest record")
     if record["status"] == USABLE and record["b"]["seqno"] <= state["high_water"]:
         raise WatchError("a usable slot must advance the high-water mark")
-    state["slots"][key] = record
+    events: list[Json] = []
+    # A slot the newer record skips can never be written afterwards, so it is
+    # marked missing here, in order, before the record is accepted.
+    if state["slots"]:
+        newest = max(int(k) for k in state["slots"])
+        first_gap = max(newest + params.interval, s - (KEEP_SLOTS - 1) * params.interval)
+        for gap in range(first_gap, s, params.interval):
+            events.extend(_apply(state, {"s": gap, "status": MISSING}, receipts, params))
+    events.extend(_apply(state, record, receipts, params))
+    _prune(state, s, params)
+    return events
+
+
+def _apply(state: Json, record: Json, receipts: frozenset[str], params: Params) -> list[Json]:
+    s = record["s"]
+    state["slots"][str(s)] = record
     events: list[Json] = []
     if record["status"] == USABLE:
         state["high_water"] = record["b"]["seqno"]
@@ -385,7 +401,6 @@ def advance(
         if event["id"] in known:
             raise WatchError(f"event {event['id']} was produced twice")
     state["events"].extend(events)
-    _prune(state, s, params)
     return events
 
 

@@ -392,13 +392,55 @@ def test_a_closed_alert_in_an_unsent_message_is_named_history():
     assert f"history: {w1('A', '12:30')}" in text and f"history: {w1('B', '12:30')}" not in text
 
 
-def test_a_reminder_keeps_its_grid_slot_when_slots_went_unrecorded():
-    """Nothing ran from 12:35 to 13:05 (not even the watcher): the reminder that
-    was due at 13:00 is produced by the next record, under its own due slot."""
+def test_slots_a_newer_record_skips_are_marked_missing_first():
+    """The poller wrote 12:15 before the watcher had marked 12:10: the gap is
+    recorded as missing, in order, and counts for W0."""
+    run = Run()
+    run.usable("12:05", "", election=0)
+    assert run.bad("12:15") == [f"established:{at('12:15')}:W0:{at('12:15')}"]
+    assert run.state["slots"][str(at("12:10"))] == {"s": at("12:10"), "status": watch.MISSING}
+    assert [n["status"] for n in run.state["alerts"][f"W0:{at('12:15')}"]["evidence"]] == [
+        watch.MISSING,
+        watch.UNUSABLE,
+    ]
+    assert watch.missing_slots(at("12:15") + 130, run.state) == []
+
+
+def test_a_gap_carries_its_own_alerts_and_reminders():
+    """Nothing ran from 12:35 to 13:05, not even the watcher. The next record
+    first accounts for every skipped slot: W0 opens where two were missing and
+    the 13:00 reminder keeps its own due slot."""
     run = Run()
     f2_until(run, "12:30")
-    assert run.usable("13:10", "BCD") == [f"reminder:{at('13:00')}:{w1('A', '12:30')}"]
-    assert run.usable("13:15", "BCD") == []
+    out = run.usable("13:10", "BCD")
+    assert out == [
+        f"established:{at('12:40')}:W0:{at('12:40')}",
+        f"reminder:{at('13:00')}:{w1('A', '12:30')}",
+        f"reminder:{at('13:10')}:W0:{at('12:40')}",
+    ]
+    assert run.usable("13:15", "BCD") == [f"recovered:{at('13:15')}:W0:{at('12:40')}"]
+
+
+def test_a_gap_breaks_w1_adjacency():
+    run = Run()
+    f2_until(run, "12:25")
+    assert not [i for i in run.usable("12:35", "BCD") if i.startswith("established:") and "W1" in i]
+    assert run.usable("12:40", "BCD") == [f"established:{at('12:40')}:{w1('A', '12:40')}"]
+
+
+def test_a_very_long_gap_is_filled_only_as_far_as_records_are_kept():
+    run = Run()
+    run.usable("01:00", "", election=0)
+    run.usable("20:00", "", election=0)
+    assert len(run.state["slots"]) == watch.KEEP_SLOTS
+    assert min(int(k) for k in run.state["slots"]) == at("20:00") - (watch.KEEP_SLOTS - 1) * 300
+    # The outage is reported once, from the oldest slots still accounted for, and
+    # nineteen hours of reminders are not replayed.
+    assert [e["id"] for e in run.state["events"]] == [
+        f"established:{at('18:50')}:W0:{at('18:50')}",
+        f"reminder:{at('19:20')}:W0:{at('18:50')}",
+        f"reminder:{at('19:50')}:W0:{at('18:50')}",
+    ]
 
 
 def test_reminders_are_produced_on_missing_slots_too():
