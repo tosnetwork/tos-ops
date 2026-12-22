@@ -34,8 +34,13 @@ by the first matching row, whatever the cause:
 Freshness is judged against r, the local time read once before the first
 request, and not against the slot: a slot may be read up to its deadline, and a
 head must be fresh when it is read. The three requests to the first source take
-at most 30 s, well inside the 60 s allowance, so one r serves both sources.
+well under the 60 s allowance with any sane request timeout, so one r serves
+both sources.
 Outside s <= r < s + deadline nothing is sent and there is no record.
+
+The transport is given by the caller: `rpc(url, method, /, **params)` returns
+the result of one request or raises. The reader adds no retry and no timeout of
+its own, and treats any exception as a failed request.
 
 The record it returns is what election_watch.advance commits. This module
 decides nothing about seats and stores nothing.
@@ -43,11 +48,8 @@ decides nothing about seats and stores nothing.
 
 from __future__ import annotations
 
-import http.client
 import json
 import subprocess
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -58,9 +60,6 @@ Rpc = Callable[..., Any]
 MASTERCHAIN = -1
 MASTERCHAIN_SHARD = "-9223372036854775808"
 GETTER = "participant_list_extended"
-RPC_TIMEOUT_SECONDS = 10.0
-# Far above a full participant list; a longer reply is not read to its end.
-MAX_REPLY_BYTES = 8 * 1024 * 1024
 # A newest block this far ahead of the read time means a clock is wrong somewhere.
 MAX_AHEAD_SECONDS = 60
 MAX_MEMBERS = 4096
@@ -86,24 +85,6 @@ class Config:
             raise watch.WatchError("the pinned zero state is the masterchain block 0")
         if self.head_max_age <= 0 or self.gap_max < 0:
             raise watch.WatchError("the head age and gap limits are not valid")
-
-
-def http_rpc(url: str, method: str, /, **params: Any) -> Any:
-    """One JSON-RPC request, never retried. Raises ReadError for anything but a result."""
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    request = urllib.request.Request(url, body, {"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=RPC_TIMEOUT_SECONDS) as reply:
-            raw = reply.read(MAX_REPLY_BYTES + 1)
-        if len(raw) > MAX_REPLY_BYTES:
-            raise ReadError(f"{method}: reply too long")
-        answer = json.loads(raw)
-    # A reply cut short is an HTTPException, a reply nested too deep a RecursionError.
-    except (OSError, ValueError, http.client.HTTPException, RecursionError) as exc:
-        raise ReadError(f"{method}: {type(exc).__name__}") from exc
-    if not isinstance(answer, dict) or "result" not in answer or answer.get("error") is not None:
-        raise ReadError(f"{method}: no result")
-    return answer["result"]
 
 
 def block_id(value: Any) -> tuple[int, str, int, str, str]:
@@ -278,7 +259,7 @@ def observe(
     clock_synced: bool,
     high_water: int,
     roster: Callable[[], Json],
-    rpc: Rpc = http_rpc,
+    rpc: Rpc,
     params: watch.Params = watch.Params(),
 ) -> Json | None:
     """The record of slot `s`, read at local time `r`; None, with nothing sent,
