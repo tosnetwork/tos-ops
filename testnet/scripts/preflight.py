@@ -262,11 +262,14 @@ echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i <
 # any. The route is resolved, not read from the main table's default: with policy
 # routing or a VPN the two differ. 192.0.2.1 is a documentation address: nothing is
 # sent, the kernel only answers which route it would take.
-out_route=$(ip -4 route get 192.0.2.1 2>/dev/null | head -n 1)
+# The whole answer on one line: ip prints a route's cached limits ("cache mtu 1400")
+# on a continuation line, which -o joins with a backslash.
+out_route=$(ip -o -4 route get 192.0.2.1 2>/dev/null | tr '\n\\' '  ')
 out_dev=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
 echo "out_dev=$out_dev"
 [ -n "$out_dev" ] && echo "out_mtu=$(ip -o link show dev "$out_dev" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
-echo "route_mtu=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
+# "mtu 1400", or "mtu lock 1400" for a limit that path MTU discovery may not raise.
+echo "route_mtu=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {v = $(i + 1); if (v == "lock") v = $(i + 2); print v; exit}}')"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 # The kernel flag alone can stay "yes" while the daemon has no server at all (seen with ntpsec
 # preferring unreachable IPv6 servers), so also count the daemon's selected source.

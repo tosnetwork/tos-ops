@@ -1352,7 +1352,7 @@ def fake_ip(tmp_path, route, links):
     tool.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        f'  "-4 route get 192.0.2.1") echo {shlex.quote(route)} ;;\n'
+        f'  "-o -4 route get 192.0.2.1") printf "%s\\n" {shlex.quote(route)} ;;\n'
         '  "-4 route show default") echo "default via 198.51.100.1 dev eth0 proto static" ;;\n'
         '  "-o link show dev "*) case "$5" in\n' + cases + "\n    *) exit 1 ;;\n  esac ;;\n"
         "  *) exit 1 ;;\nesac\n"
@@ -1434,3 +1434,36 @@ def test_the_smallest_mtu_ipv4_allows_is_a_measurement():
     found = mtu("68")
     assert found.status == "FAIL" and "68 bytes" in found.detail
     assert mtu("65535").status == "PASS"
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        # ip's own two-line form: the cached limit is on a continuation line.
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache mtu 1400",
+        # the same answer as -o prints it, joined with a backslash
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \\    cache mtu 1400",
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache expires 521sec mtu 1400",
+        # a limit that path MTU discovery may not raise
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 mtu lock 1400",
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache mtu lock 1400",
+    ],
+)
+def test_a_route_limit_on_a_continuation_line_or_locked_is_read(tmp_path, route):
+    facts = fake_ip(tmp_path, route, LINKS)
+    assert (facts["out_dev"], facts["out_mtu"], facts["route_mtu"]) == ("eth0", "1500", "1400"), (
+        facts
+    )
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **facts), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1400 bytes" in found[0].detail
+
+
+def test_a_continuation_line_without_a_limit_changes_nothing(tmp_path):
+    facts = fake_ip(
+        tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache", LINKS
+    )
+    assert (facts["out_dev"], facts["out_mtu"], facts.get("route_mtu", "")) == ("eth0", "1500", "")
