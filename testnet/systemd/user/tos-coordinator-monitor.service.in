@@ -6,7 +6,7 @@ OnFailure=tos-coordinator-failed@%n.service
 
 [Service]
 Type=oneshot
-ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ tick
+@WATCH_POLL@ExecStart=@PYTHON@ @SCRIPT@ --config @CONFIG@ tick
 TimeoutStartSec=5min
 UMask=0077
 NoNewPrivileges=true

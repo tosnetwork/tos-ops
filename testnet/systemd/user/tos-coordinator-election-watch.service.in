@@ -1,0 +1,12 @@
+[Unit]
+Description=TOS election watch: missing slots, delivery and the daily message (read only)
+OnFailure=tos-coordinator-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @WATCH_SCRIPT@ --config @CONFIG@ --watch @WATCH@ watch
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+MemoryMax=512M
