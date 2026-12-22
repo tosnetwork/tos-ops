@@ -9,6 +9,9 @@ What is promised is at least one attempt per event, under one stable id:
 
 - a crash after the sender accepted a message and before that is stored sends
   the same event again, with the same id in its first line;
+- a text too long for one message is sent as numbered parts under the same
+  first line; the event is sent only when every part was taken, so a failure
+  in the middle sends all parts again;
 - an event the sender refuses stays pending and is tried again on the next
   call; it does not hold back the events behind it;
 - after two failures in one call the rest waits for the next call, so an
@@ -25,6 +28,7 @@ it is taken, nothing is sent and the next call tries again.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +39,8 @@ Json = dict[str, Any]
 Sender = Callable[[str], None]
 # Below the relay's own limit for one message, with room for its prefix.
 TEXT_LIMIT = 2200
+# A first line longer than this is replaced by a short one that names the event.
+HEAD_LIMIT = 300
 MAX_PER_CALL = 8
 MAX_FAILURES_PER_CALL = 2
 SEND_TIMEOUT_SECONDS = 60
@@ -44,18 +50,38 @@ class SendError(Exception):
     """The sender did not take the message. The cause is not inspected."""
 
 
-def fit(text: str, limit: int = TEXT_LIMIT) -> str:
-    """The message within the limit: the first line, which carries the event id,
-    always; then as many whole lines as fit, and a count of those left out."""
+def parts(event: Json, state: Json, limit: int = TEXT_LIMIT) -> list[str]:
+    """The messages to send for one event, each within the limit.
+
+    A text that fits is one message, as rendered. A longer one, which takes
+    about a dozen seats at once, is split between lines into numbered parts
+    that all begin with the same first line, so nothing is left out and every
+    part names its event. An event id too long for a first line is replaced
+    there by its kind, due slot, alert count and a digest of the full id, which
+    is as stable as the id itself."""
+    text = watch.render(event, state)
     if len(text) <= limit:
-        return text
-    lines = text.split("\n")
-    for kept in range(len(lines) - 1, 0, -1):
-        note = f"\n({len(lines) - kept} more lines not shown; the state file has them)"
-        shorter = "\n".join(lines[:kept]) + note
-        if len(shorter) <= limit:
-            return shorter
-    return lines[0][:limit]
+        return [text]
+    head, _, body = text.partition("\n")
+    if len(head) > HEAD_LIMIT:
+        digest = hashlib.sha256(event["id"].encode()).hexdigest()[:16]
+        label = head[: head.index(" [")]
+        head = f"{label} [{event['kind']}:{event['due']}:{len(event['alerts'])} alerts:{digest}]"
+    # Room for the first line, " (part 999/999)" and the line break after it.
+    room = limit - len(head) - 16
+    if room < 1:
+        raise watch.WatchError("the message limit leaves no room below the first line")
+    chunks: list[str] = []
+    for line in body.split("\n"):
+        pieces = [line[k : k + room] for k in range(0, len(line), room)] or [""]
+        for piece in pieces:
+            if chunks and len(chunks[-1]) + 1 + len(piece) <= room:
+                chunks[-1] += "\n" + piece
+            else:
+                chunks.append(piece)
+    if len(chunks) > 999:
+        raise watch.WatchError("the message needs more parts than the watch sends")
+    return [f"{head} (part {n}/{len(chunks)})\n{chunk}" for n, chunk in enumerate(chunks, 1)]
 
 
 def relay_sender(
@@ -109,13 +135,15 @@ def dispatch(directory: Path, sending_lock: Path, send: Sender) -> Json:
             with watch.locked(directory) as load:
                 state = load()
                 event = next((e for e in watch.pending(state) if e["id"] not in tried), None)
-                text = None if event is None else fit(watch.render(event, state))
-            if event is None or text is None:
+                texts = [] if event is None else parts(event, state)
+            if event is None:
                 break
             event_id = event["id"]
             tried.add(event_id)
             try:
-                send(text)
+                # Every part, or the event stays pending and all parts go again.
+                for text in texts:
+                    send(text)
             except SendError:
                 result["failed"].append(event_id)
                 continue

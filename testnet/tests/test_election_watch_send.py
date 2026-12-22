@@ -255,35 +255,11 @@ def test_undelivered_events_survive_the_history_bound(tmp_path, monkeypatch):
     assert merged in world.dispatch()["sent"]
 
 
-def test_fit_keeps_the_id_line_and_whole_lines():
-    head = "ELECTION-WATCH ALERT [established:1:a,b]"
-    lines = [head] + [f"line {n} " + "x" * 90 for n in range(40)] + ["Do not restart."]
-    text = "\n".join(lines)
-    assert send.fit(text, len(text)) == text
-    out = send.fit(text, 1000)
-    assert len(out) <= 1000 and out.split("\n")[0] == head
-    body = out.split("\n")[1:-1]
-    assert body == lines[1 : 1 + len(body)] and len(body) >= 8
-    assert (
-        out.split("\n")[-1] == f"({41 - len(body)} more lines not shown; the state file has them)"
-    )
-    assert send.fit(text, 50) == head
-    assert send.fit("x" * 5000, 100) == "x" * 100
-
-
-def test_fit_uses_the_limit_to_the_last_character():
-    lines = ["HEAD [id]", "one", "two", "three" * 20]
-    wanted = "HEAD [id]\none\ntwo\n(1 more lines not shown; the state file has them)"
-    assert send.fit("\n".join(lines), len(wanted)) == wanted
-    assert send.fit("\n".join(lines), len(wanted) - 1).startswith("HEAD [id]\none\n(2 more")
-
-
-def test_a_message_too_long_for_the_relay_is_shortened_not_stuck(tmp_path):
+def many_seats_absent(world, count):
     roster = {
         "commit": "c" * 40,
-        "seats": {f"ext-{n:02d}": format(n + 1, "064x") for n in range(40)},
+        "seats": {f"ext-{n:02d}": format(n + 1, "064x") for n in range(count)},
     }
-    world = World(tmp_path)
     for index, time in enumerate(("12:05", "12:10", "12:15", "12:20", "12:25", "12:30")):
         s = at(time)
         record = {
@@ -297,10 +273,124 @@ def test_a_message_too_long_for_the_relay_is_shortened_not_stuck(tmp_path):
             "roster": roster,
         }
         watch.commit(world.dir, lambda state, record=record: watch.advance(state, record))
-    world.dispatch()
-    assert len(world.messages) == 1 and len(world.messages[0]) <= send.TEXT_LIMIT
-    assert world.messages[0].startswith("ELECTION-WATCH ALERT [established:")
-    assert "more lines not shown" in world.messages[0]
+    return roster
+
+
+def body_of(messages):
+    """The parts put back together, without their first lines."""
+    return "\n".join(m.split("\n", 1)[1] for m in messages)
+
+
+@pytest.mark.parametrize("count", [17, 40, 80, 256])
+def test_a_text_too_long_for_one_message_goes_out_whole_in_numbered_parts(tmp_path, count):
+    world = World(tmp_path)
+    roster = many_seats_absent(world, count)
+    state = world.state()
+    event = state["events"][0]
+    full = watch.render(event, state)
+    assert len(full) > send.TEXT_LIMIT
+    out = world.dispatch()
+    assert len(out["sent"]) == 1 and out["left"] == 0
+    total = len(world.messages)
+    assert total >= 2 and all(len(m) <= send.TEXT_LIMIT for m in world.messages)
+    heads = [m.split("\n")[0] for m in world.messages]
+    stem = heads[0].rsplit(" (part ", 1)[0]
+    assert heads == [f"{stem} (part {n}/{total})" for n in range(1, total + 1)]
+    assert stem.startswith("ELECTION-WATCH ALERT [established:") and stem.endswith("]")
+    # Nothing is left out and no line is cut: the parts are the rendered body.
+    assert body_of(world.messages) == full.split("\n", 1)[1]
+    for seat, pool in roster["seats"].items():
+        assert f"seat {seat} pool -1:{pool}" in body_of(world.messages)
+    assert world.messages[-1].endswith("Do not restart a validator because of this message.")
+
+
+def test_a_short_first_line_keeps_the_full_event_id_and_a_long_one_a_stable_digest(tmp_path):
+    import hashlib
+
+    world = World(tmp_path)
+    many_seats_absent(world, 80)
+    state = world.state()
+    event = state["events"][0]
+    assert len(event["id"]) > send.TEXT_LIMIT
+    digest = hashlib.sha256(event["id"].encode()).hexdigest()[:16]
+    stem = f"ELECTION-WATCH ALERT [established:{at('12:30')}:80 alerts:{digest}]"
+    first = send.parts(event, state)
+    assert first[0].startswith(stem + " (part 1/") and send.parts(event, state) == first
+
+    world = World(tmp_path / "small")
+    many_seats_absent(world, 3)
+    state = world.state()
+    event = state["events"][0]
+    assert send.parts(event, state) == [watch.render(event, state)]
+    # Too long for a small limit, but its first line is short: the id stays whole.
+    small = send.parts(event, state, limit=400)
+    assert len(small) >= 2 and all(len(m) <= 400 for m in small)
+    assert all(m.startswith(f"ELECTION-WATCH ALERT [{event['id']}] (part ") for m in small)
+    assert body_of(small) == watch.render(event, state).split("\n", 1)[1]
+
+
+def test_a_line_longer_than_a_part_is_cut_and_nothing_is_lost(tmp_path):
+    world = World(tmp_path)
+    many_seats_absent(world, 3)
+    state = world.state()
+    event = state["events"][0]
+    full = watch.render(event, state)
+    head = full.split("\n")[0]
+    limit = len(head) + 16 + 50
+    small = send.parts(event, state, limit=limit)
+    assert all(len(m) <= limit for m in small)
+    assert "".join(m.split("\n", 1)[1] for m in small).replace("\n", "") == full.split("\n", 1)[
+        1
+    ].replace("\n", "")
+    with pytest.raises(watch.WatchError, match="no room"):
+        send.parts(event, state, limit=len(head) + 16)
+
+
+def test_a_text_of_exactly_the_limit_is_one_message(tmp_path):
+    world = World(tmp_path)
+    many_seats_absent(world, 3)
+    state = world.state()
+    event = state["events"][0]
+    full = watch.render(event, state)
+    assert send.parts(event, state, limit=len(full)) == [full]
+    assert len(send.parts(event, state, limit=len(full) - 1)) >= 2
+
+
+def test_parts_are_filled_to_the_last_character(monkeypatch):
+    head = "ELECTION-WATCH ALERT [established:1:a]"
+    event = {"id": "established:1:a", "kind": "established", "due": 1, "alerts": ["a"]}
+    lines = [letter * 10 for letter in "abcde"]
+    monkeypatch.setattr(send.watch, "render", lambda event, state: "\n".join([head, *lines]))
+
+    def bodies(room):
+        return [p.split("\n", 1)[1] for p in send.parts(event, {}, limit=len(head) + 16 + room)]
+
+    # Two lines and the break between them are 21 characters.
+    assert bodies(21) == ["\n".join(lines[0:2]), "\n".join(lines[2:4]), lines[4]]
+    assert bodies(20) == lines
+    assert [p.split("\n")[0] for p in send.parts(event, {}, limit=len(head) + 36)] == [
+        f"{head} (part {n}/5)" for n in range(1, 6)
+    ]
+
+
+def test_a_part_that_fails_leaves_the_event_pending_and_all_parts_go_again(tmp_path):
+    world = World(tmp_path)
+    many_seats_absent(world, 17)
+    taken = []
+
+    def second_part_fails(text):
+        if " (part 2/" in text.split("\n")[0] and not any("retry" in t for t in taken):
+            taken.append("retry")
+            raise send.SendError("no")
+        taken.append(text)
+
+    out = world.dispatch(second_part_fails)
+    assert out["sent"] == [] and len(out["failed"]) == 1 and out["left"] == 1
+    out = world.dispatch(second_part_fails)
+    assert len(out["sent"]) == 1 and out["left"] == 0
+    numbers = [t.split("\n")[0].rsplit("(part ", 1)[1] for t in taken if t != "retry"]
+    total = int(numbers[0].split("/")[1].rstrip(")"))
+    assert numbers == [f"1/{total})"] + [f"{n}/{total})" for n in range(1, total + 1)]
 
 
 def test_the_relay_sender_passes_the_text_on_stdin_and_reflects_nothing():
