@@ -1095,9 +1095,21 @@ Only the person responsible for the round acknowledges, by adding the alert id
 line of its own to the `receipts` file. No automation writes that file.
 
 To turn sending on after the comparison, set `send` to true in the private
-JSON; no reinstall is needed. To stop the watch alone, use `systemctl --user
-disable --now tos-coordinator-election-watch.timer` and reinstall the monitor's
-units without `--election-watch` (with `--replace`). Keep the watch's directory.
+JSON; no reinstall is needed, the next run reads it.
+
+To stop the watch alone, stop its timer, reinstall the monitor's units without
+`--election-watch`, and **reload the user manager**: the installer reloads it
+only with `--start`, and until then the loaded monitor unit still polls and
+still delivers waiting messages. Keep the watch's directory.
+
+```bash
+systemctl --user disable --now tos-coordinator-election-watch.timer
+python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+  --config "$MONITOR_CONFIG" --replace
+systemctl --user daemon-reload
+# The loaded unit must show one ExecStart line, the monitor's own.
+systemctl --user show tos-coordinator-monitor.service --property=ExecStart
+```
 
 ### Liveness: what keeps blocks final
 
