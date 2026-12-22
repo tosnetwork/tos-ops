@@ -1256,6 +1256,11 @@ matches different start times is refused. Duplicate probes for a slot refuse pub
 resolve duplicate input offline rather than silently choosing a favourable one.
 
 The closed JSON Schema is [validators-uptime.v1.schema.json](scripts/validators-uptime.v1.schema.json).
+A judged sample carries `first_seqno` and `last_seqno`, the masterchain block
+range it was read from, so that anyone can read the same blocks; a sample that is
+not judged carries neither. The explorer refuses a file with a field its own copy
+of the schema does not know: deploy the explorer with the new schema **before**
+publishing from a revision that adds a field.
 The serializer constructs only public fields and validates them before atomic
 replacement. It never copies RPC endpoints, host addresses, applicant details,
 excuse reasons or file paths. Copy only this JSON to the explorer's public data

@@ -689,3 +689,53 @@ def test_per_term_verdicts_follow_the_threshold(tmp_path):
     assert term2_80["result"] == "PASS"  # ceil(0.80 * 22) = 18
     assert term2_85["result"] == "FAIL"  # ceil(0.85 * 22) = 19
     assert verdicts[80][1][0]["result"] == verdicts[85][1][0]["result"] == "PASS"
+
+
+def test_a_judged_sample_names_the_block_range_it_was_read_from(tmp_path):
+    records, _, _, _ = synthetic(tmp_path)
+    records[0]["range"] = [1200, 1799]
+    value = project(tmp_path, records=records)
+    first, second, pending = value["samples"][0], value["samples"][1], value["samples"][-1]
+    assert (first["status"], first["first_seqno"], first["last_seqno"]) == ("judged", 1200, 1799)
+    # A record written before the range was kept, and a sample not judged yet,
+    # carry no range: nothing is inferred.
+    assert second["status"] == "judged" and "first_seqno" not in second
+    assert "last_seqno" not in second
+    assert pending["status"] == "PENDING" and "first_seqno" not in pending
+    pub.validate(value)
+
+
+def test_a_one_block_range_is_published(tmp_path):
+    records, _, _, _ = synthetic(tmp_path)
+    records[0]["range"] = [7, 7]
+    sample = project(tmp_path, records=records)["samples"][0]
+    assert (sample["first_seqno"], sample["last_seqno"]) == (7, 7)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [1799, 1200],
+        [0, 5],
+        [1200],
+        [1200, 1799, 1800],
+        [1200, "1799"],
+        [True, 5],
+        "1200-1799",
+        None,
+    ],
+)
+def test_a_malformed_block_range_refuses_publication(tmp_path, bad):
+    records, _, _, _ = synthetic(tmp_path)
+    records[0]["range"] = bad
+    with pytest.raises(ValueError, match="block range"):
+        project(tmp_path, records=records)
+
+
+def test_the_schema_refuses_a_block_height_that_is_not_a_positive_integer(tmp_path):
+    value = project(tmp_path)
+    for bad in (0, -1, "12", 1.5, None):
+        broken = copy.deepcopy(value)
+        broken["samples"][0]["first_seqno"] = bad
+        with pytest.raises(ValueError):
+            pub.validate(broken)
