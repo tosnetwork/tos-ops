@@ -43,6 +43,7 @@ class Run:
         self.seqno += 100
         record = {
             "s": at(time),
+            "r": at(time),
             "status": watch.USABLE,
             "b": {
                 "seqno": self.seqno,
@@ -58,7 +59,7 @@ class Run:
         return self.feed(record)
 
     def bad(self, time, reason="source unreachable (S2)"):
-        return self.feed({"s": at(time), "status": watch.UNUSABLE, "reason": reason})
+        return self.feed({"s": at(time), "r": at(time), "status": watch.UNUSABLE, "reason": reason})
 
     def missing(self, time):
         return self.feed({"s": at(time), "status": watch.MISSING})
@@ -310,6 +311,7 @@ def test_f15_restart_between_slots_keeps_adjacency(tmp_path):
     watch.commit(tmp_path, lambda state: state.update(run.state))
     record = {
         "s": at("12:30"),
+        "r": at("12:30") + 3,
         "status": watch.USABLE,
         "b": {
             "seqno": run.seqno + 100,
@@ -467,6 +469,12 @@ def test_another_election_id_terminates_and_starts_fresh():
     [
         (lambda r: r.update(s=r["s"] + 1), "not a multiple"),
         (lambda r: r.update(status="fine"), "unknown slot status"),
+        (lambda r: r.pop("r"), "read time"),
+        (lambda r: r.update(r=r["s"] - 1), "read time"),
+        (lambda r: r.update(r=r["s"] + 120), "read time"),
+        (lambda r: r.update(r=True), "read time"),
+        (lambda r: r.update(status=watch.UNUSABLE), "reason and nothing else"),
+        (lambda r: r.update(status=watch.MISSING), "nothing else"),
         (lambda r: r.update(members=["zz"]), "hex pool ids"),
         (lambda r: r.update(members=[POOLS["A"], POOLS["A"]]), "listed twice"),
         (lambda r: r.update(members=["f" * 64]), "hex pool ids"),
@@ -489,6 +497,7 @@ def test_a_malformed_record_is_refused_and_changes_nothing(change, message):
     before = copy.deepcopy(run.state)
     record = {
         "s": at("12:10"),
+        "r": at("12:10"),
         "status": watch.USABLE,
         "b": {"seqno": 9999, "root_hash": "r", "file_hash": "f", "utime": at("12:10") - 5},
         "election": E,
@@ -500,6 +509,25 @@ def test_a_malformed_record_is_refused_and_changes_nothing(change, message):
     with pytest.raises(watch.WatchError, match=message):
         watch.advance(run.state, record)
     assert run.state == before
+
+
+def test_an_unusable_record_needs_its_read_time_too():
+    state = watch.new_state()
+    for record in (
+        {"s": at("12:10"), "status": watch.UNUSABLE, "reason": "clock"},
+        {"s": at("12:10"), "r": at("12:10") + 120, "status": watch.UNUSABLE, "reason": "clock"},
+        {"s": at("12:10"), "r": at("12:10"), "status": watch.UNUSABLE, "reason": ""},
+        {"s": at("12:10"), "r": at("12:10"), "status": watch.UNUSABLE},
+        {"s": at("12:10"), "r": at("12:10"), "status": watch.UNUSABLE, "reason": 5},
+        {"s": at("12:10"), "r": at("12:10"), "status": watch.MISSING},
+    ):
+        with pytest.raises(watch.WatchError):
+            watch.advance(state, record)
+    assert state == watch.new_state()
+    watch.advance(
+        state,
+        {"s": at("12:10"), "r": at("12:10") + 119, "status": watch.UNUSABLE, "reason": "clock"},
+    )
 
 
 def test_order_and_high_water_are_enforced():
@@ -597,7 +625,9 @@ def test_a_second_writer_waits_for_the_lock_and_then_sees_the_first_record(tmp_p
         )
         with pytest.raises(subprocess.TimeoutExpired):
             other.wait(1.0)
-        watch.advance(state, {"s": slot, "status": watch.UNUSABLE, "reason": "poller"})
+        watch.advance(
+            state, {"s": slot, "r": slot + 119, "status": watch.UNUSABLE, "reason": "poller"}
+        )
         watch._write_atomic(tmp_path / "state.json", state)
     out, _ = other.communicate(timeout=30)
     assert out.strip() == "refused"

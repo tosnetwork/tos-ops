@@ -17,6 +17,8 @@ marked missing before that record is accepted):
   unusable  with a reason; no statement about any seat
   missing   written by the watcher when a slot has no record 120 s after s
 
+A usable or unusable record also carries r, the local time it was read at.
+
 Everything else is recomputed from those records, so a restart loses nothing:
 two slots are adjacent when their records are s and s - interval, both usable.
 
@@ -145,15 +147,21 @@ def check_record(record: Any, params: Params) -> Json:
         if set(record) != {"s", "status"}:
             raise WatchError("a missing slot carries nothing else")
         return record
+    if status not in (UNUSABLE, USABLE):
+        raise WatchError(f"unknown slot status {status!r}")
+    # r is the local time the slot was read at: freshness was judged against it.
+    r = record.get("r")
+    if not _is_int(r) or not s <= r < s + params.deadline:
+        raise WatchError(
+            f"a read slot carries its read time, within {params.deadline} s of the slot"
+        )
     if status == UNUSABLE:
-        if set(record) != {"s", "status", "reason"} or not isinstance(record["reason"], str):
+        if set(record) != {"s", "r", "status", "reason"} or not isinstance(record["reason"], str):
             raise WatchError("an unusable slot carries a reason and nothing else")
         if not record["reason"]:
             raise WatchError("an unusable slot's reason is empty")
         return record
-    if status != USABLE:
-        raise WatchError(f"unknown slot status {status!r}")
-    wanted = {"s", "status", "b", "election", "close", "members", "roster"}
+    wanted = {"s", "r", "status", "b", "election", "close", "members", "roster"}
     if set(record) != wanted:
         raise WatchError(f"a usable slot carries exactly {sorted(wanted)}")
     b = record["b"]
