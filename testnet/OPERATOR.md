@@ -416,7 +416,9 @@ production capacity guarantee. See [profile](network/profile.json) and
    10 seconds; a WARN when the 95th percentile is above 10 ms or could not be
    measured. A local NVMe disk shows about 1 ms. A WARN here does not fail the run, but
    the coordinator reads the value, and a disk that slow is the usual reason a node
-   falls behind while its free space looks fine), whether the public address
+   falls behind while its free space looks fine), the largest IPv4 packet the host
+   sends (`mtu`: the MTU of the interface the kernel resolves an outbound route to, or a
+   smaller one that route names; a FAIL below 1468 bytes that cannot be waived, see below), whether the public address
    is on an interface (a WARN behind NAT), NTP (ntpsec's ntpd with a selected
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program
@@ -472,6 +474,23 @@ production capacity guarantee. See [profile](network/profile.json) and
    the node validates. Sync after activation (§5) shows that your node reaches
    the network, not that the network reaches it; a provider group that admits
    only replies lets a node sync and still miss its validator duties.
+
+   **The network must carry 1468-byte packets unfragmented.** The node sends UDP
+   datagrams of up to 1440 bytes (1468 with the IPv4 and UDP headers) and forbids
+   fragmentation. Standard Ethernet has an MTU of 1500 and is fine. A host behind a
+   tunnel or a provider's overlay network often has less (1380 and 1420 are common):
+   there the kernel refuses each large datagram with "Message too long", the node
+   drops it silently, and the result is a validator that syncs and stakes but is in
+   no finality certificate. No node or host setting works around it; the host needs
+   a standard 1500 MTU. The preflight reads the host's own limit. To check the path
+   as well, send one unfragmented packet of that size to any public address:
+
+   ```bash
+   ping -M do -s 1440 -c 3 <ANY_PUBLIC_IPV4>
+   ```
+
+   It must be answered; `message too long` means the host cannot run a validator.
+
 4. Open provider **and host** ingress UDP 30001/31001 for a validator. RPC 8081 and
    exporter 9100 listen on loopback; the console 30002 listens on every address, so
    the host firewall must not admit it (preflight's `ufw` check refuses an allow rule). DHT uses 30300/udp; lite 30003/tcp

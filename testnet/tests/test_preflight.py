@@ -36,6 +36,10 @@ GOOD_FACTS = {
     "disk_free_kib": str(220 * 1048576),
     # The disk-speed probe on a local NVMe disk: median, p95 (ms) and writes.
     "disk_sync_ms": "0.512:0.981:200",
+    # Standard Ethernet on the outbound interface; the route names no smaller MTU.
+    "out_dev": "eth0",
+    "out_mtu": "1500",
+    "route_mtu": "",
     "ipv4": "203.0.113.10 ",
     "ntp": "yes",
     "ntp_source": "ntpd:1",
@@ -818,6 +822,7 @@ def test_local_mode_runs_every_host_check_without_ssh(as_root, monkeypatch, tmp_
         "memory",
         "disk",
         "disk-speed",
+        "mtu",
         "address",
         "time",
         "ufw",
@@ -1242,3 +1247,223 @@ def test_the_facts_script_runs_the_probe_in_the_data_directory(tmp_path):
     facts = preflight.parse_facts(done.stdout)
     assert preflight.parse_sync_probe(facts["disk_sync_ms"]) is not None, done.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def mtu(default, route=""):
+    facts = dict(GOOD_FACTS, route_mtu=route)
+    if default is None:
+        del facts["out_mtu"]
+    else:
+        facts["out_mtu"] = default
+    results = preflight.evaluate_host(host(), facts, PROFILE)
+    found = [r for r in results if r.check == "mtu"]
+    assert len(found) == 1
+    assert statuses(results) | {"mtu": "PASS"} == statuses(
+        preflight.evaluate_host(host(), dict(GOOD_FACTS), PROFILE)
+    ), "the MTU changes no other check"
+    return found[0]
+
+
+def test_mtu_passes_at_the_datagram_size_and_fails_one_byte_below():
+    """The node's largest datagram is 1440 bytes, 1468 with the IPv4 and UDP
+    headers, and it forbids fragmentation: one byte less and it cannot be sent."""
+    need = PROFILE["host_requirements"]["min_ipv4_mtu"]
+    assert need == 1440 + 20 + 8
+    assert mtu("1500").status == "PASS"
+    at = mtu(str(need))
+    assert at.status == "PASS" and "largest IPv4 packet 1468 bytes (need 1468" in at.detail
+    assert "up to 1440 bytes plus 28 bytes of headers" in at.detail
+    below = mtu(str(need - 1))
+    assert below.status == "FAIL" and "largest IPv4 packet 1467 bytes" in below.detail
+    assert mtu("9000").status == "PASS"
+
+
+def test_an_overlay_networks_mtu_fails():
+    """Seen on a public testnet seat: an interface MTU of 1380 let the node sync
+    and stake while every large datagram was refused with "Message too long"."""
+    found = mtu("1380")
+    assert found.status == "FAIL" and "1380 bytes (need 1468" in found.detail
+
+
+def test_a_smaller_route_mtu_decides():
+    assert mtu("1500", route="1400").status == "FAIL"
+    assert "1400 bytes" in mtu("1500", route="1400").detail
+    assert mtu("1500", route="1468").status == "PASS"
+    # A route cannot raise what the interface sends.
+    assert mtu("1380", route="1500").status == "FAIL"
+    # A route value that is not a number is ignored, never read as passing or failing.
+    assert mtu("1500", route="lock").status == "PASS"
+    assert mtu("1380", route="lock").status == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", "abc", "15oo", "-1500", "1500.0", "0", "67", "65536", "1e4"]
+)
+def test_an_unmeasured_mtu_warns_and_never_passes(value):
+    found = mtu(value)
+    assert found.status == "WARN" and "not measured" in found.detail
+
+
+def test_the_mtu_cannot_be_waived():
+    assert "mtu" not in preflight.WAIVABLE
+    waived = host()
+    waived.waive = {"mtu": "the provider says it is fine"}
+    results = preflight.evaluate_host(waived, dict(GOOD_FACTS, out_mtu="1380"), PROFILE)
+    found = [r for r in results if r.check == "mtu"]
+    assert [r.status for r in found] == ["FAIL"] and "not waivable" in found[0].detail
+
+
+def test_the_two_profiles_require_the_same_mtu():
+    for name in ("profile.json", "profile-production-timing.json"):
+        profile = json.loads((Path(__file__).resolve().parents[1] / "network" / name).read_text())
+        assert profile["host_requirements"]["min_ipv4_mtu"] == 1468, name
+
+
+def mtu_lines():
+    """The script's own MTU lines, as the hosts run them."""
+    lines = [
+        x
+        for x in preflight.FACTS_SCRIPT.splitlines()
+        if x.startswith(
+            ("out_route=", "out_dev=", 'echo "out_dev=', '[ -n "$out_dev" ]', 'echo "route_mtu=')
+        )
+    ]
+    assert len(lines) == 5
+    return "export LC_ALL=C\n" + "\n".join(lines)
+
+
+def test_the_facts_script_reads_this_hosts_mtu():
+    """Run on this machine: the outbound interface's MTU is a number the check
+    accepts, and the route line prints a number or nothing."""
+    done = subprocess.run(["bash", "-c", mtu_lines()], capture_output=True, text=True, timeout=30)
+    facts = preflight.parse_facts(done.stdout)
+    if not facts.get("out_dev"):
+        pytest.skip("this machine has no outbound IPv4 route")
+    assert preflight.parse_mtu(facts["out_mtu"]) is not None, done.stdout
+    assert facts.get("route_mtu", "") == "" or preflight.parse_mtu(facts["route_mtu"]) is not None
+
+
+def fake_ip(tmp_path, route, links):
+    """An `ip` that answers `route get` and `link show dev NAME` from fixed text."""
+    tool = tmp_path / "ip"
+    cases = "\n".join(
+        f"    {shlex.quote(dev)}) echo {shlex.quote(line)} ;;" for dev, line in links.items()
+    )
+    tool.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f'  "-o -4 route get 192.0.2.1") printf "%s\\n" {shlex.quote(route)} ;;\n'
+        '  "-4 route show default") echo "default via 198.51.100.1 dev eth0 proto static" ;;\n'
+        '  "-o link show dev "*) case "$5" in\n' + cases + "\n    *) exit 1 ;;\n  esac ;;\n"
+        "  *) exit 1 ;;\nesac\n"
+    )
+    tool.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", mtu_lines()],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+    )
+    return preflight.parse_facts(done.stdout)
+
+
+LINKS = {
+    "eth0": "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq state UP mode DEFAULT group default qlen 1000",
+    "tun0": "7: tun0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1380 qdisc fq state UNKNOWN mode DEFAULT group default qlen 500",
+}
+
+
+def test_the_mtu_is_read_from_the_interface_the_route_resolves_to(tmp_path):
+    """Policy routing or a VPN: the main table's default names a 1500-byte
+    interface while outbound traffic leaves through a 1380-byte tunnel."""
+    facts = fake_ip(
+        tmp_path, "192.0.2.1 via 10.8.0.1 dev tun0 table 51820 src 10.8.0.2 uid 0", LINKS
+    )
+    assert (facts["out_dev"], facts["out_mtu"], facts.get("route_mtu", "")) == ("tun0", "1380", "")
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **facts), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1380 bytes" in found[0].detail
+
+
+def test_a_plain_host_and_a_route_that_names_an_mtu(tmp_path):
+    plain = fake_ip(tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0", LINKS)
+    assert (plain["out_dev"], plain["out_mtu"], plain.get("route_mtu", "")) == ("eth0", "1500", "")
+    named = fake_ip(
+        tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 mtu 1400", LINKS
+    )
+    assert (named["out_mtu"], named["route_mtu"]) == ("1500", "1400")
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **named), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1400 bytes" in found[0].detail
+
+
+def test_a_host_without_an_outbound_route_is_not_measured(tmp_path):
+    tool = tmp_path / "ip"
+    tool.write_text("#!/bin/sh\nexit 2\n")
+    tool.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", mtu_lines()],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+    )
+    facts = preflight.parse_facts(done.stdout)
+    assert facts.get("out_dev", "") == "" and "out_mtu" not in facts
+    base = {k: v for k, v in GOOD_FACTS.items() if k not in ("out_dev", "out_mtu", "route_mtu")}
+    found = [
+        r for r in preflight.evaluate_host(host(), dict(base, **facts), PROFILE) if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["WARN"]
+
+
+def test_a_route_mtu_never_stands_in_for_an_unmeasured_interface():
+    for route in ("1500", "1400", ""):
+        found = mtu(None, route=route)
+        assert found.status == "WARN" and "not measured" in found.detail, route
+
+
+def test_the_smallest_mtu_ipv4_allows_is_a_measurement():
+    found = mtu("68")
+    assert found.status == "FAIL" and "68 bytes" in found.detail
+    assert mtu("65535").status == "PASS"
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        # ip's own two-line form: the cached limit is on a continuation line.
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache mtu 1400",
+        # the same answer as -o prints it, joined with a backslash
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \\    cache mtu 1400",
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache expires 521sec mtu 1400",
+        # a limit that path MTU discovery may not raise
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 mtu lock 1400",
+        "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache mtu lock 1400",
+    ],
+)
+def test_a_route_limit_on_a_continuation_line_or_locked_is_read(tmp_path, route):
+    facts = fake_ip(tmp_path, route, LINKS)
+    assert (facts["out_dev"], facts["out_mtu"], facts["route_mtu"]) == ("eth0", "1500", "1400"), (
+        facts
+    )
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **facts), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1400 bytes" in found[0].detail
+
+
+def test_a_continuation_line_without_a_limit_changes_nothing(tmp_path):
+    facts = fake_ip(
+        tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache", LINKS
+    )
+    assert (facts["out_dev"], facts["out_mtu"], facts.get("route_mtu", "")) == ("eth0", "1500", "")
