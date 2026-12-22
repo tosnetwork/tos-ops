@@ -417,8 +417,8 @@ production capacity guarantee. See [profile](network/profile.json) and
    measured. A local NVMe disk shows about 1 ms. A WARN here does not fail the run, but
    the coordinator reads the value, and a disk that slow is the usual reason a node
    falls behind while its free space looks fine), the largest IPv4 packet the host
-   sends (`mtu`: the MTU of the default route's interface, or a smaller one the route
-   names; a FAIL below 1468 bytes that cannot be waived, see below), whether the public address
+   sends (`mtu`: the MTU of the interface the kernel resolves an outbound route to, or a
+   smaller one that route names; a FAIL below 1468 bytes that cannot be waived, see below), whether the public address
    is on an interface (a WARN behind NAT), NTP (ntpsec's ntpd with a selected
    server, within 100 ms of NTP time; this check cannot be waived), ufw rules
    for UDP 30001/31001 with console 30002 closed, and whether another program

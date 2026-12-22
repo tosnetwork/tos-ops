@@ -36,8 +36,9 @@ GOOD_FACTS = {
     "disk_free_kib": str(220 * 1048576),
     # The disk-speed probe on a local NVMe disk: median, p95 (ms) and writes.
     "disk_sync_ms": "0.512:0.981:200",
-    # Standard Ethernet on the default route's interface; the route names no smaller MTU.
-    "default_mtu": "1500",
+    # Standard Ethernet on the outbound interface; the route names no smaller MTU.
+    "out_dev": "eth0",
+    "out_mtu": "1500",
     "route_mtu": "",
     "ipv4": "203.0.113.10 ",
     "ntp": "yes",
@@ -1251,9 +1252,9 @@ def test_the_facts_script_runs_the_probe_in_the_data_directory(tmp_path):
 def mtu(default, route=""):
     facts = dict(GOOD_FACTS, route_mtu=route)
     if default is None:
-        del facts["default_mtu"]
+        del facts["out_mtu"]
     else:
-        facts["default_mtu"] = default
+        facts["out_mtu"] = default
     results = preflight.evaluate_host(host(), facts, PROFILE)
     found = [r for r in results if r.check == "mtu"]
     assert len(found) == 1
@@ -1307,7 +1308,7 @@ def test_the_mtu_cannot_be_waived():
     assert "mtu" not in preflight.WAIVABLE
     waived = host()
     waived.waive = {"mtu": "the provider says it is fine"}
-    results = preflight.evaluate_host(waived, dict(GOOD_FACTS, default_mtu="1380"), PROFILE)
+    results = preflight.evaluate_host(waived, dict(GOOD_FACTS, out_mtu="1380"), PROFILE)
     found = [r for r in results if r.check == "mtu"]
     assert [r.status for r in found] == ["FAIL"] and "not waivable" in found[0].detail
 
@@ -1318,27 +1319,109 @@ def test_the_two_profiles_require_the_same_mtu():
         assert profile["host_requirements"]["min_ipv4_mtu"] == 1468, name
 
 
-def test_the_facts_script_reads_this_hosts_mtu():
-    """The script's own lines, run on this machine: the interface MTU is a number
-    the check accepts, and the route line prints a number or nothing."""
-    script = preflight.FACTS_SCRIPT
+def mtu_lines():
+    """The script's own MTU lines, as the hosts run them."""
     lines = [
         x
-        for x in script.splitlines()
-        if "default_mtu=" in x or "route_mtu=" in x or x.startswith("dev=$(ip")
+        for x in preflight.FACTS_SCRIPT.splitlines()
+        if x.startswith(
+            ("out_route=", "out_dev=", 'echo "out_dev=', '[ -n "$out_dev" ]', 'echo "route_mtu=')
+        )
     ]
-    assert len(lines) == 3
+    assert len(lines) == 5
+    return "export LC_ALL=C\n" + "\n".join(lines)
+
+
+def test_the_facts_script_reads_this_hosts_mtu():
+    """Run on this machine: the outbound interface's MTU is a number the check
+    accepts, and the route line prints a number or nothing."""
+    done = subprocess.run(["bash", "-c", mtu_lines()], capture_output=True, text=True, timeout=30)
+    facts = preflight.parse_facts(done.stdout)
+    if not facts.get("out_dev"):
+        pytest.skip("this machine has no outbound IPv4 route")
+    assert preflight.parse_mtu(facts["out_mtu"]) is not None, done.stdout
+    assert facts.get("route_mtu", "") == "" or preflight.parse_mtu(facts["route_mtu"]) is not None
+
+
+def fake_ip(tmp_path, route, links):
+    """An `ip` that answers `route get` and `link show dev NAME` from fixed text."""
+    tool = tmp_path / "ip"
+    cases = "\n".join(
+        f"    {shlex.quote(dev)}) echo {shlex.quote(line)} ;;" for dev, line in links.items()
+    )
+    tool.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f'  "-4 route get 192.0.2.1") echo {shlex.quote(route)} ;;\n'
+        '  "-4 route show default") echo "default via 198.51.100.1 dev eth0 proto static" ;;\n'
+        '  "-o link show dev "*) case "$5" in\n' + cases + "\n    *) exit 1 ;;\n  esac ;;\n"
+        "  *) exit 1 ;;\nesac\n"
+    )
+    tool.chmod(0o755)
     done = subprocess.run(
-        ["bash", "-c", "export LC_ALL=C\n" + "\n".join(lines)],
+        ["bash", "-c", mtu_lines()],
         capture_output=True,
         text=True,
         timeout=30,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+    )
+    return preflight.parse_facts(done.stdout)
+
+
+LINKS = {
+    "eth0": "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq state UP mode DEFAULT group default qlen 1000",
+    "tun0": "7: tun0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1380 qdisc fq state UNKNOWN mode DEFAULT group default qlen 500",
+}
+
+
+def test_the_mtu_is_read_from_the_interface_the_route_resolves_to(tmp_path):
+    """Policy routing or a VPN: the main table's default names a 1500-byte
+    interface while outbound traffic leaves through a 1380-byte tunnel."""
+    facts = fake_ip(
+        tmp_path, "192.0.2.1 via 10.8.0.1 dev tun0 table 51820 src 10.8.0.2 uid 0", LINKS
+    )
+    assert (facts["out_dev"], facts["out_mtu"], facts.get("route_mtu", "")) == ("tun0", "1380", "")
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **facts), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1380 bytes" in found[0].detail
+
+
+def test_a_plain_host_and_a_route_that_names_an_mtu(tmp_path):
+    plain = fake_ip(tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0", LINKS)
+    assert (plain["out_dev"], plain["out_mtu"], plain.get("route_mtu", "")) == ("eth0", "1500", "")
+    named = fake_ip(
+        tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 mtu 1400", LINKS
+    )
+    assert (named["out_mtu"], named["route_mtu"]) == ("1500", "1400")
+    found = [
+        r
+        for r in preflight.evaluate_host(host(), dict(GOOD_FACTS, **named), PROFILE)
+        if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["FAIL"] and "1400 bytes" in found[0].detail
+
+
+def test_a_host_without_an_outbound_route_is_not_measured(tmp_path):
+    tool = tmp_path / "ip"
+    tool.write_text("#!/bin/sh\nexit 2\n")
+    tool.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", mtu_lines()],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
     )
     facts = preflight.parse_facts(done.stdout)
-    if "default_mtu" not in facts:
-        pytest.skip("this machine has no IPv4 default route")
-    assert preflight.parse_mtu(facts["default_mtu"]) is not None, done.stdout
-    assert facts.get("route_mtu", "") == "" or preflight.parse_mtu(facts["route_mtu"]) is not None
+    assert facts.get("out_dev", "") == "" and "out_mtu" not in facts
+    base = {k: v for k, v in GOOD_FACTS.items() if k not in ("out_dev", "out_mtu", "route_mtu")}
+    found = [
+        r for r in preflight.evaluate_host(host(), dict(base, **facts), PROFILE) if r.check == "mtu"
+    ]
+    assert [r.status for r in found] == ["WARN"]
 
 
 def test_a_route_mtu_never_stands_in_for_an_unmeasured_interface():

@@ -67,8 +67,9 @@ Per host, against network/profile.json `host_requirements`:
   memory    MemTotal at or above the role's floor
   disk      free space for /var/lib at or above the role's floor, measured after
             the build with the build tree kept under /var/lib/tos-build
-  mtu       the largest IPv4 packet the default route sends (the interface's MTU, or
-            a smaller one the route names) at or above
+  mtu       the largest IPv4 packet the host sends outbound (the MTU of the
+            interface the kernel resolves an outbound route to, or a smaller one
+            that route names) at or above
             host_requirements.min_ipv4_mtu. FAIL below it, and not waivable: the
             node sends UDP datagrams of up to 1440 bytes (1468 with headers) with
             fragmentation forbidden, so on a smaller MTU they are refused locally
@@ -256,12 +257,16 @@ fi
 echo "ipv4=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "ipv4_all=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')"
 echo "default_dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
-# The largest IPv4 packet the default route's interface sends, and a smaller limit
-# the route itself names, if any (192.0.2.1 is a documentation address: nothing is
-# sent, the kernel only answers which route it would take).
-dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
-[ -n "$dev" ] && echo "default_mtu=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)"
-echo "route_mtu=$(ip -4 route get 192.0.2.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
+# The largest IPv4 packet this host sends to the Internet: the MTU of the interface
+# the kernel resolves an outbound route to, and a smaller limit that route names, if
+# any. The route is resolved, not read from the main table's default: with policy
+# routing or a VPN the two differ. 192.0.2.1 is a documentation address: nothing is
+# sent, the kernel only answers which route it would take.
+out_route=$(ip -4 route get 192.0.2.1 2>/dev/null | head -n 1)
+out_dev=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+echo "out_dev=$out_dev"
+[ -n "$out_dev" ] && echo "out_mtu=$(ip -o link show dev "$out_dev" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
+echo "route_mtu=$(printf '%s\n' "$out_route" | awk '{for (i = 1; i < NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 # The kernel flag alone can stay "yes" while the daemon has no server at all (seen with ntpsec
 # preferring unreachable IPv6 servers), so also count the daemon's selected source.
@@ -618,10 +623,10 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
         )
 
     need = int(req["min_ipv4_mtu"])
-    mtus = [parse_mtu(facts.get(key)) for key in ("default_mtu", "route_mtu")]
+    mtus = [parse_mtu(facts.get(key)) for key in ("out_mtu", "route_mtu")]
     known = [m for m in mtus if m is not None]
     if mtus[0] is None:
-        add("mtu", False, "MTU of the default route's interface not measured", warn=True)
+        add("mtu", False, "MTU of the outbound interface not measured", warn=True)
     else:
         add(
             "mtu",
