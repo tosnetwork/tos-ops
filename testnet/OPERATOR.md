@@ -662,6 +662,15 @@ sudo /opt/tos-testnet/scripts/install-node.sh prepare --role validator \
   --public-ip <PUBLIC_IPV4> --release "/var/lib/tos-build/release-$TOS_COMMIT" --rev "$TOS_COMMIT"
 ```
 
+**On a host that built `tosctl` in an earlier round**, move the old build
+directory aside before `build-tosctl.sh`. Objects left there from another
+commit can end up in the new binary, and its sha256 then differs from every
+other host's:
+
+```bash
+sudo mv /var/lib/tos-build/tosctl-target "/var/lib/tos-build/tosctl-target.old-$(date -u +%Y%m%d)"
+```
+
 `--rev` is refused unless the release's `BUILD-INFO` names that commit. The
 build is reproducible for one commit, toolchain and Ubuntu release: compare
 the release's `SHA256SUMS` with another host's built from the same commit on
@@ -1171,6 +1180,18 @@ df -h /var/lib/tos
 sudo ss -u -l -n -m '( sport = :30001 or sport = :31001 )'
 ```
 
+The validator's journal holds only what systemd and the unit's start and stop
+write. The engine's own lines go to `/var/log/tos/validator/node.log*`, one
+file per thread, rotated at 15 MB with five old files kept, so they cover
+hours, not days. Count or search engine messages there; a `journalctl` search
+that finds nothing says nothing about the node:
+
+```bash
+sudo sh -c 'cat /var/log/tos/validator/node.log* | grep -ciE "<PATTERN>"'
+```
+
+These files contain peer addresses. Post counts, not lines, in a public place.
+
 `rb` should be near 33554432 on both sockets, and `tb` as well on 31001 (the
 ADNL socket on 30001 enlarges only its receive buffer). The drop counter `d` at
 the end of `skmem` should not grow much from one day to the next. A small `rb` means the limit was not raised before the node started
@@ -1238,6 +1259,19 @@ must never appear in a public report (IP addresses, host names, keys). Copy its
 colon. An automatic check refuses a report with a missing or empty template
 line or without your pool address. The coordinator then compares the report
 with the chain and merges it.
+
+Open the pull request **into `tosnetwork/testnet-reports`**, not inside your
+own fork. From your fork's branch, this address opens it against the right
+repository:
+
+```text
+https://github.com/tosnetwork/testnet-reports/compare/main...<YOUR_GITHUB_USER>:testnet-reports:<YOUR_BRANCH>
+```
+
+A correctly placed pull request shows `tosnetwork/testnet-reports` at the top
+left and, for you, "Merging is blocked" or no merge button, because you have no
+push access there. If you can merge it yourself, it is in your fork and the
+coordinator never sees it.
 
 Where each line comes from:
 
