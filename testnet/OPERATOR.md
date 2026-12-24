@@ -1884,10 +1884,9 @@ What is left on the host afterwards: the installed binaries,
 bundle. Nothing else of the round survives, and nothing of it may be reused:
 a later round starts again from the clock check of §2 with a new consensus
 key, a new operator wallet and that round's pinned commits. Whether to keep
-the VPS between rounds is your decision; the repository sets no rule. Send
-the final feedback the reward rules ask for
-([section 5](REWARD-ACCEPTANCE-20261221.md#5-evidence-and-feedback); for
-Epoch 10, by 2026-12-31 23:59 UTC).
+the VPS between rounds is your decision; the repository sets no rule. Final
+feedback is welcome, and it is not a condition of the reward
+([final rule](REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
 
 Report sanitized UTC times, revision, public identity, service state, operation
 IDs/transaction hashes, checks and refusals to the coordinator. No seed, token,

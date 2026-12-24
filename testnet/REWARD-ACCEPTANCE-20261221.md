@@ -1,6 +1,6 @@
 # Individual reward acceptance rules · Epoch 10, December 21–28, 2026 public testnet
 
-**Status: confirmed by the team on 2026-12-18.** These rules scale the rules of the December 5–19 round ([REWARD-ACCEPTANCE-20261205.md](REWARD-ACCEPTANCE-20261205.md), confirmed by the team on 2026-11-30) to a 7-day round with 6 elected terms. The requirements, the requested tests and the exceptions are the same; the uptime threshold, the number of reports and the dates are recomputed for the shorter round (section 7 lists every value). They apply only to Epoch 10; the December 5–19 round is judged under its own rules.
+**Status: replaced on 2026-12-24 by the [final rule](#final-rule-2026-12-24): everyone who took part receives the full reward.** Earlier status: **confirmed by the team on 2026-12-18.** These rules scale the rules of the December 5–19 round ([REWARD-ACCEPTANCE-20261205.md](REWARD-ACCEPTANCE-20261205.md), confirmed by the team on 2026-11-30) to a 7-day round with 6 elected terms. The requirements, the requested tests and the exceptions are the same; the uptime threshold, the number of reports and the dates are recomputed for the shorter round (section 7 lists every value). They apply only to Epoch 10; the December 5–19 round is judged under its own rules.
 
 These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat) is set by that policy, and where the two differ, the policy prevails.
 
@@ -10,6 +10,17 @@ section 8 is the general standby mechanism, not an Epoch 10 allocation. E is
 fixed from the bundles accepted on December 20.
 
 All times are UTC. "Term k" is the k-th elected validator set: it takes office at T + 24 h × k, where T is the genesis time in the coordination packet ([COORDINATION-PACKET-20261221.md](COORDINATION-PACKET-20261221.md)). T is 2026-12-21 00:00 UTC. The 7-day test has 6 terms: term 1 takes office on December 22 and term 6 ends on December 28, both at 00:00 UTC.
+
+## Final rule (2026-12-24)
+
+**Every external operator who took part in Epoch 10 with a machine receives the full reward of 600 mainnet TOS.** No other test or performance condition applies: uptime, report count, requested tests, upgrades and the leaving procedure do not reduce or remove it.
+
+- **Took part** means that the operator's validator was in the elected validator set for at least one term, as the chain records it.
+- **These 16 seats took part:** ext-01 to ext-13, ext-16, ext-18 and ext-20. There is no partial reward.
+- **This rule replaces** the requirements A1–A5, R1–R8 and the uptime threshold in sections 1 to 5 and 7, the per-item judging in section 6, and every exemption granted under them. Those sections stay below as the record of the earlier rules; no result is judged by them any more.
+- **Still in force:** the claim steps in section 6 (items 5 and 6) and the [reward policy](VALIDATOR-REWARD-TERMS.md): payment after mainnet launch, eligibility, identity and sanctions checks, one reward per individual or organization in each campaign, and disqualification for misconduct (policy section 7).
+- **Please keep both services running until 2026-12-28 00:00 UTC.** This is a request, not a reward condition: the network halts if more than a third of the elected weight goes offline. Cycle reports and feedback are welcome and no longer required.
+- **Missing from the list?** Tell the coordinator by the end of the dispute period in section 6, with your seat name and a term you were elected in.
 
 ## 1. Summary
 

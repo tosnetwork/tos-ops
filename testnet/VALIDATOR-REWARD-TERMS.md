@@ -7,7 +7,9 @@
 | December 5–19, 2026 (epoch 9) | 14 days, 13 terms | 1,000 mainnet TOS | [ANNOUNCEMENT-20261205.md](ANNOUNCEMENT-20261205.md) | [REWARD-ACCEPTANCE-20261205.md](REWARD-ACCEPTANCE-20261205.md) |
 | December 21–28, 2026 (Epoch 10) | 7 days, 6 terms | 600 mainnet TOS | [ANNOUNCEMENT-20261221.md](ANNOUNCEMENT-20261221.md) | [REWARD-ACCEPTANCE-20261221.md](REWARD-ACCEPTANCE-20261221.md) |
 
-Each campaign is judged and rewarded separately, under its own acceptance rules. "One reward per individual or organization" is per campaign: a participant who qualifies in both campaigns receives both rewards. Everything else in this policy applies to both campaigns alike; "the campaign" and "the test" below mean the one a participant took part in.
+**Both campaigns: full reward for everyone who took part (2026-12-24).** An operator whose validator was in the elected set for at least one term of a campaign is a *qualified participant* of that campaign and receives its full reward. No uptime, report or other test condition applies. The seats are listed in the final rule of each campaign's reward acceptance rules. This replaces every statement below that makes the amount or the qualification depend on test results, a missed election or an early withdrawal. The eligibility, identity, payment and conduct rules of this policy are unchanged.
+
+Each campaign is rewarded separately, under its own acceptance rules. "One reward per individual or organization" is per campaign: a participant who qualifies in both campaigns receives both rewards. Everything else in this policy applies to both campaigns alike; "the campaign" and "the test" below mean the one a participant took part in.
 
 **Status: draft.** This policy is the single set of rules for every participant, in every country. It was to be finalised and published before testing began on December 5, 2026; it has not been finalised and remains a draft. Until it is final, any part of it may change. No conclusion has yet been reached that the campaign, the reward or the TOS token complies with the law of any particular jurisdiction. The following matters are not yet settled:
 
@@ -37,7 +39,7 @@ Each campaign is described in its validator invitation (table above). If the two
 
 **What it is.**
 - The reward is compensation for technical testing services: operating a validator on the public testnet, running the requested tests, and reporting verified results and feedback.
-- It is earned only by doing that work and having it verified.
+- It is earned by doing that work: in both campaigns, by operating a validator that was elected for at least one term.
 
 **What it is not.**
 - It is not offered as an investment, a sale of tokens, a share in any enterprise, or a promise of profit.
@@ -142,7 +144,7 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 ## 8. Changes and cancellation
 
 - **Before a campaign's genesis (December 5, 2026; for Epoch 10, December 21, 2026):** the team may change or cancel the campaign and this policy by announcing it in the official channels.
-- **After that campaign's genesis:** the team changes the published rules only to correct errors or where the law requires it. Every change is announced.
+- **After that campaign's genesis:** the team changes the published rules only to correct errors, in the participants' favor, or where the law requires it. Every change is announced.
   - A change that reduces a participant's reward or adds conditions applies only if the law requires it.
   - A participant who does not accept such a change may withdraw. They are then paid a pro-rata share of the reward, in proportion to the verified days of the test they completed (14 days in the December 5–19 campaign, 7 days in Epoch 10), on the payment terms of section 6, unless the law forbids that payment.
 - If the campaign does not proceed, for example because fewer than five qualified external applicants register by the deadline, no reward is owed under it.
@@ -177,7 +179,7 @@ The paying entity may disqualify a participant, withhold or reclaim a reward, an
 
 - **Relationship.** Participants act as independent contractors. Nothing in this policy creates employment, agency, partnership or a joint venture, and participants cannot bind the team or the paying entity.
 - **Mandatory law.** Nothing in this policy removes rights you have under mandatory law, including consumer law, that cannot be excluded by agreement.
-- **Withdrawal.** You may withdraw at any time by telling the coordinator. A participant who withdraws before qualifying receives no reward, except as section 8 provides.
+- **Withdrawal.** You may withdraw at any time by telling the coordinator. A participant who withdraws before qualifying (that is, before being elected for a term) receives no reward, except as section 8 provides.
 - **The draft and the final policy.** If the final policy differs materially from this draft, you may withdraw without penalty.
 - **Language.** The English version is binding. Translations are for convenience.
 - **Severability.** If a provision is invalid, the rest remains in force.
