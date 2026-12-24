@@ -1,6 +1,6 @@
 # Individual reward acceptance rules · December 5–19, 2026 public testnet
 
-**Status: confirmed by the team on 2026-11-30; amended on 2026-12-19 in the participants' favor: the final feedback is no longer required (section 5), the read check R3 is waived for every seat, and the performance window R4 counts as met for every seat (section 3).** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
+**Status: replaced on 2026-12-24 by the [final rule](#final-rule-2026-12-24): everyone who took part receives the full reward.** Earlier status: **confirmed by the team on 2026-11-30; amended on 2026-12-19 in the participants' favor: the final feedback is no longer required (section 5), the read check R3 is waived for every seat, and the performance window R4 counts as met for every seat (section 3).** This document is what the [invitation](ANNOUNCEMENT-20261205.md) promises "before testing begins on December 5": the exact uptime threshold, how it is measured, the requested tests, the exceptions, the evidence and feedback required, and how to claim.
 
 These rules decide only whether a participant's **testing work** qualifies. They do not change the status of the [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md), which remains a draft. Who may take part and be paid (age, sanctions, team members, identity and tax documents, individuals and organizations, one reward per individual or organization, a reward for every qualified validator seat and standby seat) is set by that policy, and where the two differ, the policy prevails. The collective [external participation milestone](ANNOUNCEMENT-20261205.md#external-participation-milestone) is a separate determination.
 
@@ -10,6 +10,16 @@ section 8 is the general standby mechanism, not a December allocation. E is
 confirmed on December 4 from the accepted December 3 23:59 UTC intake.
 
 All times are UTC. "Term k" is the k-th elected validator set: it takes office at T + 24 h × k, where T is the genesis time in the coordination packet ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)). A 14-day test has 13 terms.
+
+## Final rule (2026-12-24)
+
+**Every external operator who took part in the December 5–19, 2026 round with a machine receives the full reward of 1,000 mainnet TOS.** No other test or performance condition applies: uptime, report count, requested tests, upgrades and the leaving procedure do not reduce or remove it.
+
+- **Took part** means that the operator's validator was in the elected validator set for at least one term, as the chain records it.
+- **These 19 seats took part:** ext-01 to ext-18 and ext-20. There is no partial reward.
+- **This rule replaces** the requirements A1–A5, R1–R8 and the uptime threshold in sections 1 to 5 and 7, the per-item judging in section 6, and every exemption granted under them. Those sections stay below as the record of the earlier rules; no result is judged by them any more.
+- **Still in force:** the claim steps in section 6 (items 5 and 6) and the [reward policy](VALIDATOR-REWARD-TERMS.md): payment after mainnet launch, eligibility, identity and sanctions checks, one reward per individual or organization in each campaign, and disqualification for misconduct (policy section 7).
+- **Missing from the list?** Tell the coordinator by the end of the dispute period in section 6, with your seat name and a term you were elected in.
 
 ## 1. Summary
 

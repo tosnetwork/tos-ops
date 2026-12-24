@@ -1228,8 +1228,9 @@ python3 testnet/scripts/signer-tally.py publish \
 `publish` marks each validator against `--threshold-percent` (an integer from 1
 to 100; default 85, the December 5 round's figure) and writes it to the file's
 `threshold_percent`. Give it the campaign's threshold: 80 for Epoch 10, the same
-value as `summary --threshold-percent 80`. The projection is not the reward
-decision; A2 is judged with `summary`.
+value as `summary --threshold-percent 80`. The projection is
+information only: since 2026-12-24 no reward depends on uptime
+([final rule](REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
 
 Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
 actual end time approved by the coordinator. The roster uses the same
