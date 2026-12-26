@@ -159,7 +159,7 @@ swap() {
       time_ok || die "it is $(date -u +%H:%M) UTC: outside 02:00-11:30 UTC or within a signing sample (03:55-04:35, 07:55-08:35). Restart only in your slot. Nothing was stopped."
     fi
     read -r before age <<<"$(head_and_age)" || true
-    [ -n "$before" ] && [ -n "$age" ] || die "the node's head could not be read; tell the coordinator. Nothing was stopped."
+    [ -n "$age" ] || die "the node's head could not be read; tell the coordinator. Nothing was stopped."
     [ "$age" -le "$MAX_HEAD_AGE" ] || die "the node is $age s behind; tell the coordinator. Nothing was stopped."
     read -r _ old_id <<<"$(last_custody)" || true
     log=$WORK/swap-$REV.log
