@@ -1512,6 +1512,43 @@ M += [
         'python3 "$HERE/check-clock.py" \\\n',
         'true "$HERE/check-clock.py" \\\n',
     ),
+    # Upgrading a validator host.
+    (
+        "UP1 upgrade-node stops a node that is behind",
+        W / "scripts/upgrade-node.sh",
+        '[ "$age" -le "$MAX_HEAD_AGE" ] || die "the node is',
+        'true || die "the node is',
+    ),
+    (
+        "UP2 upgrade-node leaves the node down when installing fails",
+        W / "scripts/upgrade-node.sh",
+        "    STOPPED=1\n",
+        "    STOPPED=0\n",
+    ),
+    (
+        "UP3 upgrade-node starts elections on a head that did not rise",
+        W / "scripts/upgrade-node.sh",
+        '[ "$head" -gt "$before" ]',
+        '[ "$head" -ge "$before" ]',
+    ),
+    (
+        "UP4 upgrade-node counts the custody line of the old process",
+        W / "scripts/upgrade-node.sh",
+        '[[ "$now" < "$started" ]]',
+        "false",
+    ),
+    (
+        "UP5 upgrade-node ignores a changed validator id",
+        W / "scripts/upgrade-node.sh",
+        '[ "$custody" != "$old_id" ]',
+        "false",
+    ),
+    (
+        "UP6 upgrade-node restarts at any time",
+        W / "scripts/upgrade-node.sh",
+        "      time_ok || die",
+        "      true || die",
+    ),
     # Stopping new stakes at the end of a round.
     (
         "DE1 disable-elections accepts a binding that is still enabled",
