@@ -1421,9 +1421,12 @@ sudo ./upgrade-node.sh swap --rev <NEW_COMMIT>    # only in your slot
 ```
 
 `swap` stops nothing unless the release verifies, the node is healthy and the
-time is allowed. If installing fails, it starts the services again. It starts
-the election task only when custody is logged and the head is recent and rising,
-and then prints the lines to send to the coordinator.
+time is allowed. If installing fails, it puts the previous binaries back and
+starts the services again. It starts the election task when custody is logged
+for the same validator id and the head is recent and rising. It does **not** wait
+for the two-node check: it prints the block id of your node, and the coordinator
+makes that check from the lines you send. If your session closed during a swap,
+read `/var/lib/tos-build/swap-<NEW_COMMIT>.log` and run the same command again.
 
 Of the three checks in the comment, custody and sync are yours: the custody
 line and "Am I synchronized, and on the right chain?" in

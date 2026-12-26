@@ -1540,7 +1540,7 @@ M += [
     (
         "UP4 upgrade-node counts the custody line of the old process",
         W / "scripts/upgrade-node.sh",
-        '[[ "$now" < "$started" ]]',
+        '! [[ "$now" > "$started" ]]',
         "false",
     ),
     (
@@ -1552,8 +1552,44 @@ M += [
     (
         "UP6 upgrade-node restarts at any time",
         W / "scripts/upgrade-node.sh",
-        "      time_ok || die",
-        "      true || die",
+        '    || die "it is $(date',
+        '    || true "it is $(date',
+    ),
+    (
+        "UP8 upgrade-node starts a half-installed version again",
+        W / "scripts/upgrade-node.sh",
+        'copy_binaries "$SAVED" "$BIN"',
+        "true",
+    ),
+    (
+        "UP9 upgrade-node takes a half-installed version for installed",
+        W / "scripts/upgrade-node.sh",
+        'for name in "${BINARIES[@]}"; do cmp',
+        "for name in validator-engine; do cmp",
+    ),
+    (
+        "UP10 upgrade-node allows two swaps at once",
+        W / "scripts/upgrade-node.sh",
+        "flock -n 9 || die",
+        "true || die",
+    ),
+    (
+        "UP11 upgrade-node forgets the record on a rerun",
+        W / "scripts/upgrade-node.sh",
+        'if [ -f "$STATE" ]',
+        "if false",
+    ),
+    (
+        "UP12 upgrade-node accepts an engine that does not run",
+        W / "scripts/upgrade-node.sh",
+        '"$RELEASE/validator-engine" -V 2>/dev/null | grep -F "$REV" >/dev/null',
+        "true",
+    ),
+    (
+        "UP13 upgrade-node misses a unit waiting for its restart",
+        W / "scripts/upgrade-node.sh",
+        "inactive|failed|unknown) return 1",
+        "inactive|failed|unknown|activating) return 1",
     ),
     # Stopping new stakes at the end of a round.
     (

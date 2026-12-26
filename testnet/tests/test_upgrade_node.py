@@ -44,7 +44,15 @@ with open(state / "log", "a") as log:
     log.write("systemctl " + " ".join(args) + "\\n")
 verb, units = args[0], [a.removesuffix(".service") for a in args[1:]]
 if verb == "is-active":
-    sys.exit(0 if (state / ("active-" + units[0])).exists() else 3)
+    flag = state / ("active-" + units[0])
+    found = (flag.read_text() or "active") if flag.exists() else "inactive"
+    print(found)
+    if units[0] == "tos-upgrade-build" and flag.exists():
+        # The build ends after it was seen running once.
+        flag.unlink()
+        if not os.environ.get("FAKE_BUILD_FAILS"):
+            (state / "built").rename(os.environ["FAKE_RELEASE"])
+    sys.exit(0 if found == "active" else 3)
 if verb == "is-enabled":
     sys.exit(0 if (state / ("enabled-" + units[0])).exists() else 1)
 for unit in units:
@@ -52,7 +60,11 @@ for unit in units:
     if verb == "stop":
         flag.unlink(missing_ok=True)
     elif verb == "start":
-        flag.touch()
+        if unit in os.environ.get("FAKE_START_FAILS", "").split():
+            sys.exit(1)
+        flag.write_text("activating" if unit == os.environ.get("FAKE_CRASHES") else "")
+        if unit == "tos-testnet-elections" and os.environ.get("FAKE_LATE_CRASH"):
+            (state / "active-tos-testnet-validator").write_text("activating")
         if unit == "tos-testnet-validator":
             (state / "report").write_text(os.environ["FAKE_REPORT_AFTER"])
             (state / "rises").write_text(os.environ["FAKE_RISES"])
@@ -61,7 +73,9 @@ for unit in units:
 """
 FAKE_SYSTEMD_RUN = """#!/bin/sh
 echo "systemd-run $*" >> "$FAKE_STATE/log"
-[ -n "${FAKE_BUILD_FAILS:-}" ] || mv "$FAKE_STATE/built" "$FAKE_RELEASE"
+for word in "$@"; do
+  case "$word" in --unit=*) unit=${word#--unit=}; : > "$FAKE_STATE/active-${unit%.service}" ;; esac
+done
 """
 # The started node's head goes up by one per reading, FAKE_RISES times.
 FAKE_REPORT = """#!/usr/bin/env python3
@@ -77,13 +91,25 @@ if rises > 0:
         values["head_seqno"] += 1
         (state / "report").write_text(json.dumps(values))
         (state / "rises").write_text(str(rises - 1))
-sys.exit(int(os.environ.get("FAKE_DISK_STATUS", "0")))
 """
 FAKE_INSTALL = """#!/bin/bash
 echo "install-node $*" >> "$FAKE_STATE/log"
-[ -z "${FAKE_INSTALL_FAILS:-}" ] || { echo "install-node: refused" >&2; exit 1; }
+[ "${FAKE_INSTALL_FAILS:-}" != early ] || { echo "install-node: refused" >&2; exit 1; }
 cp "$FAKE_RELEASE/validator-engine" "$TOS_INSTALL_PREFIX/usr/local/bin/validator-engine"
+[ "${FAKE_INSTALL_FAILS:-}" != halfway ] || { echo "install-node: refused" >&2; exit 1; }
+for name in validator-engine-console lite-client generate-random-id tos-pq-consensus-key; do
+  cp "$FAKE_RELEASE/$name" "$TOS_INSTALL_PREFIX/usr/local/bin/$name"
+done
 """
+FAKE_DF = """#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 1 1 $((${FAKE_FREE_GIB:-100} * 1048576)) 1% /"
+"""
+FAKE_CURL = """#!/bin/sh
+echo '{"result": {"last": {"seqno": 1006, "root_hash": "ROOT", "file_hash": "FILE"}}}'
+"""
+FAKE_SLEEP = '#!/bin/sh\necho "sleep $1" >> "$FAKE_STATE/log"\n'
+FAKE_FLOCK = '#!/bin/sh\nexit "${FAKE_LOCKED:-0}"\n'
 
 
 def custody(clock: str, who: str = VID) -> str:
@@ -111,6 +137,10 @@ class Host:
             (self.bin / "id", FAKE_ID),
             (self.bin / "date", FAKE_DATE),
             (self.bin / "nproc", "#!/bin/sh\necho 16\n"),
+            (self.bin / "df", FAKE_DF),
+            (self.bin / "curl", FAKE_CURL),
+            (self.bin / "flock", FAKE_FLOCK),
+            (self.bin / "sleep", FAKE_SLEEP),
             (self.bin / "systemctl", FAKE_SYSTEMCTL),
             (self.bin / "systemd-run", FAKE_SYSTEMD_RUN),
             (self.scripts / "check-host-disk.py", FAKE_REPORT),
@@ -127,7 +157,8 @@ class Host:
         self.engine = self.prefix / "usr/local/bin/validator-engine"
         for directory in (self.work, self.logs, self.engine.parent):
             directory.mkdir(parents=True)
-        self.engine_file(self.engine, OLD)
+        for name in BINARIES:
+            self.engine_file(self.engine.parent / name, OLD)
         self.release = self.work / f"release-{REV}"
         self.make_release(self.release)
         (self.logs / "node.log").write_text(custody("01:00:00"))
@@ -160,12 +191,11 @@ class Host:
         path = self.state / "log"
         return path.read_text() if path.exists() else ""
 
+    def all_old(self) -> bool:
+        return all(OLD in (self.engine.parent / name).read_text() for name in BINARIES)
+
     def untouched(self) -> bool:
-        return (
-            " stop " not in self.log()
-            and "install-node" not in self.log()
-            and OLD in self.engine.read_text()
-        )
+        return " stop " not in self.log() and "install-node" not in self.log() and self.all_old()
 
     def __call__(self, *args: str, **extra: str) -> subprocess.CompletedProcess:
         env = {
@@ -204,17 +234,18 @@ def test_swap_stops_installs_starts_and_reports(host):
     steps = [
         line
         for line in host.log().splitlines()
-        if line.startswith(("systemctl stop", "systemctl start", "install-node"))
+        if line.startswith(("systemctl stop", "systemctl start", "install-node", "sleep 1"))
     ]
     assert steps == [
         f"systemctl stop {ELECTIONS}.service {VALIDATOR}.service",
         f"install-node binaries --role validator --release {host.release} --rev {REV}",
+        "sleep 1",  # the new custody line gets a later second than the stop
         f"systemctl start {VALIDATOR}.service",
         f"systemctl start {ELECTIONS}.service",
     ]
     assert host.active(VALIDATOR) and host.active(ELECTIONS)
     assert "UPGRADE OK" in result.stdout
-    for text in (REV, "1006", VID):
+    for text in (REV, "1006", VID, "ROOT", "FILE"):
         assert text in result.stdout
 
 
@@ -252,18 +283,76 @@ def test_swap_refuses_without_a_verified_release(host):
     assert host.untouched()
 
 
-def test_swap_refuses_a_host_with_another_node_service(host):
-    (host.state / "active-tos-testnet-dht").touch()
+@pytest.mark.parametrize("state", ["active", "activating"])
+def test_swap_refuses_a_host_with_another_node_service(host, state):
+    (host.state / "active-tos-testnet-dht").write_text(state)
     result = host("swap", "--rev", REV)
     assert result.returncode == 1 and "tos-testnet-dht" in result.stderr
     assert host.untouched()
 
 
-def test_a_failed_install_starts_both_services_again(host):
-    result = host("swap", "--rev", REV, FAKE_INSTALL_FAILS="1")
+@pytest.mark.parametrize("how", ["early", "halfway"])
+def test_a_failed_install_puts_the_old_version_back(host, how):
+    result = host("swap", "--rev", REV, FAKE_INSTALL_FAILS=how)
     assert result.returncode == 1 and "refused" in result.stderr
     assert host.active(VALIDATOR) and host.active(ELECTIONS)
-    assert OLD in host.engine.read_text()
+    assert host.all_old()
+    result = host("swap", "--rev", REV)
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_validator_that_does_not_start_is_reported_and_gets_no_elections(host):
+    result = host("swap", "--rev", REV, FAKE_START_FAILS=VALIDATOR)
+    assert result.returncode == 1 and "THE VALIDATOR IS DOWN" in result.stdout
+    assert not host.active(ELECTIONS)
+    assert "THE VALIDATOR IS DOWN" in (host.work / f"swap-{REV}.log").read_text()
+
+
+def test_a_half_installed_version_is_not_taken_for_installed(host):
+    host.engine_file(host.engine, REV)
+    result = host("swap", "--rev", REV)
+    assert result.returncode == 0, result.stderr
+    assert "install-node" in host.log()
+
+
+def test_a_second_swap_at_the_same_time_is_refused(host):
+    result = host("swap", "--rev", REV, FAKE_LOCKED="1")
+    assert result.returncode == 1 and "another swap" in result.stderr
+    assert host.untouched()
+
+
+def test_an_engine_that_does_not_run_is_refused_before_the_stop(host):
+    engine = host.release / "validator-engine"
+    engine.write_text("#!/bin/sh\nexit 1\n")
+    sums = host.release / "SHA256SUMS"
+    lines = [x for x in sums.read_text().splitlines() if not x.endswith("  validator-engine")]
+    lines.append(f"{hashlib.sha256(engine.read_bytes()).hexdigest()}  validator-engine")
+    sums.write_text("\n".join(lines) + "\n")
+    assert host("swap", "--rev", REV).returncode == 1
+    assert host.untouched()
+
+
+def test_an_election_task_that_fails_after_its_start_is_not_a_success(host):
+    result = host("swap", "--rev", REV, FAKE_CRASHES=ELECTIONS)
+    assert result.returncode == 1 and "does not stay active" in result.stderr
+    assert "UPGRADE OK" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "extra", [{"FAKE_CRASHES": VALIDATOR, "FAKE_RISES": "0"}, {"FAKE_LATE_CRASH": "1"}]
+)
+def test_a_validator_that_fails_after_its_start_is_reported_as_down(host, extra):
+    result = host("swap", "--rev", REV, **extra)
+    assert result.returncode == 1 and "THE VALIDATOR IS DOWN" in result.stderr
+    assert "UPGRADE OK" not in result.stdout
+
+
+@pytest.mark.parametrize("state", ["active", "activating"])
+def test_an_election_task_started_by_hand_is_started_again(host, state):
+    (host.state / f"enabled-{ELECTIONS}").unlink()
+    (host.state / f"active-{ELECTIONS}").write_text(state)
+    result = host("swap", "--rev", REV)
+    assert result.returncode == 0 and host.active(ELECTIONS), result.stderr
 
 
 @pytest.mark.parametrize(
@@ -302,12 +391,20 @@ def test_a_rerun_only_finishes_what_is_missing(host):
     assert host.active(ELECTIONS)
 
 
+@pytest.mark.parametrize("line", ["", custody("03:10:01", OTHER)], ids=["missing", "other"])
+def test_a_rerun_still_checks_custody_against_the_record(host, line):
+    for _ in range(2):
+        result = host("swap", "--rev", REV, FAKE_CUSTODY_AFTER=line)
+        assert result.returncode == 1 and not host.active(ELECTIONS)
+
+
 def test_a_host_without_an_election_task_gets_none(host):
     (host.state / f"enabled-{ELECTIONS}").unlink()
     (host.state / f"active-{ELECTIONS}").unlink()
     result = host("swap", "--rev", REV)
     assert result.returncode == 0 and "not set up on this host" in result.stdout
     assert not host.active(ELECTIONS)
+    assert f"systemctl stop {VALIDATOR}.service" in host.log().splitlines()
 
 
 def test_build_runs_in_its_own_unit_and_changes_nothing(host):
@@ -325,7 +422,7 @@ def test_build_reports_a_failure_and_a_full_disk(host):
     host.release.rename(host.state / "built")
     assert host("build", "--rev", REV, FAKE_BUILD_FAILS="1").returncode == 1
     (host.state / "log").unlink()
-    result = host("build", "--rev", REV, FAKE_DISK_STATUS="1")
+    result = host("build", "--rev", REV, FAKE_FREE_GIB="24")
     assert result.returncode == 1 and "free" in result.stderr
     assert "systemd-run" not in host.log()
 
