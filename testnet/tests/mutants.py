@@ -1512,6 +1512,85 @@ M += [
         'python3 "$HERE/check-clock.py" \\\n',
         'true "$HERE/check-clock.py" \\\n',
     ),
+    # Upgrading a validator host.
+    (
+        "UP1 upgrade-node stops a node that is behind",
+        W / "scripts/upgrade-node.sh",
+        '[ "$age" -le "$MAX_HEAD_AGE" ] || die "the node is',
+        'true || die "the node is',
+    ),
+    (
+        "UP2 upgrade-node leaves the node down when installing fails",
+        W / "scripts/upgrade-node.sh",
+        "    STOPPED=1\n",
+        "    STOPPED=0\n",
+    ),
+    (
+        "UP3 upgrade-node starts elections on a head that did not rise",
+        W / "scripts/upgrade-node.sh",
+        '[ "$head" -gt "$before" ]',
+        '[ "$head" -ge "$before" ]',
+    ),
+    (
+        "UP7 upgrade-node takes the first head after the start for new blocks",
+        W / "scripts/upgrade-node.sh",
+        '[ "$head" -gt "$first" ]',
+        '[ "$head" -ge "$first" ]',
+    ),
+    (
+        "UP4 upgrade-node counts the custody line of the old process",
+        W / "scripts/upgrade-node.sh",
+        '! [[ "$now" > "$started" ]]',
+        "false",
+    ),
+    (
+        "UP5 upgrade-node ignores a changed validator id",
+        W / "scripts/upgrade-node.sh",
+        '[ "$custody" != "$old_id" ]',
+        "false",
+    ),
+    (
+        "UP6 upgrade-node restarts at any time",
+        W / "scripts/upgrade-node.sh",
+        '    || die "it is $(date',
+        '    || true "it is $(date',
+    ),
+    (
+        "UP8 upgrade-node starts a half-installed version again",
+        W / "scripts/upgrade-node.sh",
+        'copy_binaries "$SAVED" "$BIN"',
+        "true",
+    ),
+    (
+        "UP9 upgrade-node takes a half-installed version for installed",
+        W / "scripts/upgrade-node.sh",
+        'for name in "${BINARIES[@]}"; do cmp',
+        "for name in validator-engine; do cmp",
+    ),
+    (
+        "UP10 upgrade-node allows two swaps at once",
+        W / "scripts/upgrade-node.sh",
+        "flock -n 9 || die",
+        "true || die",
+    ),
+    (
+        "UP11 upgrade-node forgets the record on a rerun",
+        W / "scripts/upgrade-node.sh",
+        'if [ -f "$STATE" ]',
+        "if false",
+    ),
+    (
+        "UP12 upgrade-node accepts an engine that does not run",
+        W / "scripts/upgrade-node.sh",
+        '"$RELEASE/validator-engine" -V 2>/dev/null | grep -F "$REV" >/dev/null',
+        "true",
+    ),
+    (
+        "UP13 upgrade-node misses a unit waiting for its restart",
+        W / "scripts/upgrade-node.sh",
+        "inactive|failed|unknown) return 1",
+        "inactive|failed|unknown|activating) return 1",
+    ),
     # Stopping new stakes at the end of a round.
     (
         "DE1 disable-elections accepts a binding that is still enabled",

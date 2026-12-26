@@ -1410,6 +1410,24 @@ sudo systemctl start tos-testnet-validator
 sudo systemctl start tos-testnet-elections
 ```
 
+[`upgrade-node.sh`](scripts/upgrade-node.sh) runs these steps with their checks,
+except the `tosctl` build, which the coordinator asks for separately when an
+upgrade needs it. If the announcement names it, use it instead of the commands
+above:
+
+```bash
+sudo ./upgrade-node.sh build --rev <NEW_COMMIT>   # any time; the node keeps running
+sudo ./upgrade-node.sh swap --rev <NEW_COMMIT>    # only in your slot
+```
+
+`swap` stops nothing unless the release verifies, the node is healthy and the
+time is allowed. If installing fails, it puts the previous binaries back and
+starts the services again. It starts the election task when custody is logged
+for the same validator id and the head is recent and rising. It does **not** wait
+for the two-node check: it prints the block id of your node, and the coordinator
+makes that check from the lines you send. If your session closed during a swap,
+read `/var/lib/tos-build/swap-<NEW_COMMIT>.log` and run the same command again.
+
 Of the three checks in the comment, custody and sync are yours: the custody
 line and "Am I synchronized, and on the right chain?" in
 [§5](#5-activate-and-verify-custody-and-synchronization). The two-node

@@ -775,6 +775,7 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
             "disable-elections.sh",
             "retire-host.sh",
             "migrate-nonroot-services.sh",
+            "upgrade-node.sh",
         )
     ]
     result = subprocess.run(["shellcheck", *map(str, checked)], capture_output=True, text=True)

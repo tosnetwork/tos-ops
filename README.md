@@ -118,6 +118,7 @@ Real inventories and ceremony directories stay outside the tree.
 | [watch-testnet.py](testnet/scripts/watch-testnet.py) / [check-host-disk.py](testnet/scripts/check-host-disk.py) | Retain host/node samples and report anomalies. |
 | [alert-relay.py](testnet/scripts/alert-relay.py) | Telegram alerts, acknowledgements, silence windows and coordinator/peer heartbeats. |
 | [enable-elections.sh](testnet/scripts/enable-elections.sh) / [disable-elections.sh](testnet/scripts/disable-elections.sh) | On a validator host: set the election policy and start the election task; at the end of a round, stop new stakes, restart the task so it applies that and check its log, without stopping either service. |
+| [upgrade-node.sh](testnet/scripts/upgrade-node.sh) | On a validator host: build an announced tos commit while the node runs, then stop, install, start and check it in the scheduled slot. |
 | [retire-host.sh](testnet/scripts/retire-host.sh) | Archive evidence, then retire a host bound to the explicitly confirmed old zero state. |
 | [systemd/](testnet/systemd/) / [firewall/](testnet/firewall/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
 | [rehearse-loopback.sh](testnet/scripts/rehearse-loopback.sh) | Rehearse genesis and node activation on an isolated loopback network. |

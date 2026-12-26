@@ -70,6 +70,7 @@ testnet/
 │   ├── init-operator.sh          tosctl vault and operator wallet (--wallet-only, before genesis), then console key (root)
 │   ├── enable-elections.sh       election policy and the election task on a validator host (root)
 │   ├── disable-elections.sh      stop new stakes at the end of a round; the task keeps running (root)
+│   ├── upgrade-node.sh           upgrade a validator host in its slot: build, then swap (root)
 │   ├── testnet-elections.py      pool: before genesis, the offline owner and the staking pool (the validator id);
 │   │                             fund | onboard: bring a genesis validator into elections
 │   │                             (--no-host: an operator-run host, checked on chain only);
