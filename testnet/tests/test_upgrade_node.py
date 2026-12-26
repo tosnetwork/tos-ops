@@ -55,6 +55,7 @@ for unit in units:
         flag.touch()
         if unit == "tos-testnet-validator":
             (state / "report").write_text(os.environ["FAKE_REPORT_AFTER"])
+            (state / "rises").write_text(os.environ["FAKE_RISES"])
             with open(os.environ["FAKE_NODE_LOG"], "a") as log:
                 log.write(os.environ["FAKE_CUSTODY_AFTER"])
 """
@@ -62,10 +63,20 @@ FAKE_SYSTEMD_RUN = """#!/bin/sh
 echo "systemd-run $*" >> "$FAKE_STATE/log"
 [ -n "${FAKE_BUILD_FAILS:-}" ] || mv "$FAKE_STATE/built" "$FAKE_RELEASE"
 """
+# The started node's head goes up by one per reading, FAKE_RISES times.
 FAKE_REPORT = """#!/usr/bin/env python3
-import os, sys
+import json, os, sys
 from pathlib import Path
-print((Path(os.environ["FAKE_STATE"]) / "report").read_text())
+state = Path(os.environ["FAKE_STATE"])
+text = (state / "report").read_text()
+print(text)
+rises = int((state / "rises").read_text()) if (state / "rises").exists() else 0
+if rises > 0:
+    values = json.loads(text)
+    if values["head_seqno"] is not None:
+        values["head_seqno"] += 1
+        (state / "report").write_text(json.dumps(values))
+        (state / "rises").write_text(str(rises - 1))
 sys.exit(int(os.environ.get("FAKE_DISK_STATUS", "0")))
 """
 FAKE_INSTALL = """#!/bin/bash
@@ -164,9 +175,10 @@ class Host:
             "FAKE_NODE_LOG": str(self.logs / "node.log.thread1.log"),
             "FAKE_HHMM": "0310",
             "FAKE_REPORT_AFTER": report(1005),
+            "FAKE_RISES": "99",
             "FAKE_CUSTODY_AFTER": custody("03:10:01"),
             "TOS_INSTALL_PREFIX": str(self.prefix),
-            "TOS_UPGRADE_WAIT": "0",
+            "TOS_UPGRADE_WAIT": "2",
             "TOS_UPGRADE_POLL": "0",
             **extra,
         }
@@ -202,7 +214,7 @@ def test_swap_stops_installs_starts_and_reports(host):
     ]
     assert host.active(VALIDATOR) and host.active(ELECTIONS)
     assert "UPGRADE OK" in result.stdout
-    for text in (REV, "1005", VID):
+    for text in (REV, "1006", VID):
         assert text in result.stdout
 
 
@@ -257,13 +269,21 @@ def test_a_failed_install_starts_both_services_again(host):
 @pytest.mark.parametrize(
     "extra",
     [
-        {"FAKE_REPORT_AFTER": report(1000)},
+        {"FAKE_REPORT_AFTER": report(999), "FAKE_RISES": "1"},
+        {"FAKE_RISES": "0"},
         {"FAKE_REPORT_AFTER": report(1005, 500)},
         {"FAKE_REPORT_AFTER": report(None)},
         {"FAKE_CUSTODY_AFTER": ""},
         {"FAKE_CUSTODY_AFTER": custody("03:10:01", OTHER)},
     ],
-    ids=["head-not-rising", "head-old", "head-unknown", "no-custody", "other-validator"],
+    ids=[
+        "head-not-above-the-old",
+        "head-from-the-database",
+        "head-old",
+        "head-unknown",
+        "no-custody",
+        "other-validator",
+    ],
 )
 def test_elections_stay_stopped_when_a_check_fails(host, extra):
     result = host("swap", "--rev", REV, **extra)
@@ -273,8 +293,8 @@ def test_elections_stay_stopped_when_a_check_fails(host, extra):
 
 
 def test_a_rerun_only_finishes_what_is_missing(host):
-    assert host("swap", "--rev", REV, FAKE_REPORT_AFTER=report(1000)).returncode == 1
-    (host.state / "report").write_text(report(1010))
+    assert host("swap", "--rev", REV, FAKE_RISES="0").returncode == 1
+    (host.state / "rises").write_text("99")
     (host.state / "log").unlink()
     result = host("swap", "--rev", REV, FAKE_HHMM="1500")
     assert result.returncode == 0, result.stderr

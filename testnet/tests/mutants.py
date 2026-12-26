@@ -1532,6 +1532,12 @@ M += [
         '[ "$head" -ge "$before" ]',
     ),
     (
+        "UP7 upgrade-node takes the first head after the start for new blocks",
+        W / "scripts/upgrade-node.sh",
+        '[ "$head" -gt "$first" ]',
+        '[ "$head" -ge "$first" ]',
+    ),
+    (
         "UP4 upgrade-node counts the custody line of the old process",
         W / "scripts/upgrade-node.sh",
         '[[ "$now" < "$started" ]]',

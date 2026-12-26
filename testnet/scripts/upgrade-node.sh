@@ -19,8 +19,8 @@
 # validator. If installing fails or the script is interrupted, it starts both
 # services again. The election task starts only after the node has logged its
 # consensus custody, for the same validator id as before if the logs still
-# hold it, and its head is recent and above the head before the stop. Run
-# again after a failure: it continues with what is missing.
+# hold it, and its head is recent, above the head before the stop and has risen
+# since the start. Run again after a failure: it continues with what is missing.
 #
 # Database, keys, wallets and tosctl are not touched. The previous release
 # directory stays in place; going back to it is the coordinator's decision.
@@ -144,7 +144,7 @@ restore() {
 }
 
 swap() {
-  local unit before head age started="" custody="" old_id="" now deadline log
+  local unit before head age first="" started="" custody="" old_id="" now deadline log
   release_ok || die "no verified release of $REV on this host; run the build step first. Nothing was stopped."
   for unit in "${OTHER_UNITS[@]}"; do
     if systemctl is-active --quiet "$unit"; then
@@ -188,7 +188,11 @@ swap() {
     # A line of the process before the stop does not count. On a rerun
     # (nothing was stopped) any line does.
     if [ -n "$started" ] && [[ "$now" < "$started" ]]; then custody=""; fi
-    if [ -n "$head" ] && [ "$head" -gt "$before" ] && [ "$age" -le "$MAX_HEAD_AGE" ] \
+    # The node refreshes its reported head only every half minute or so: the
+    # head before the stop can be old, and the first one after the start can be
+    # read from the database. Only a rise after the start shows new blocks.
+    if [ -n "$head" ] && [ -z "$first" ]; then first=$head; fi
+    if [ -n "$head" ] && [ "$head" -gt "$before" ] && [ "$head" -gt "$first" ] && [ "$age" -le "$MAX_HEAD_AGE" ] \
       && { [ -n "$custody" ] || [ -z "$started" ]; }; then break; fi
     [ "$SECONDS" -lt "$deadline" ] || die "after $WAIT s: head '${head:-unknown}' (before: $before), age '${age:-unknown}' s, custody '${custody:-not logged}'. The election task was NOT started. Leave the validator running and tell the coordinator."
     sleep "$POLL"
