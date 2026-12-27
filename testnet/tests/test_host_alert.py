@@ -332,6 +332,7 @@ def test_what_could_not_be_sent_is_sent_later_even_when_it_is_over(alert, channe
 def test_a_problem_that_becomes_another_is_sent_at_once(alert, channel):
     for text in (
         "chain: this host's node gives no block (URLError)",
+        "chain: the node is on another network",
         "chain: no new block for 5 min",
     ):
         channel.found["chain"] = ("check_chain", text)

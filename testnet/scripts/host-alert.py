@@ -272,8 +272,9 @@ def check_chain():
     try:
         seqno, age = last_block(chain, now)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
-        why = str(e) if type(e) is RuntimeError else type(e).__name__
-        return {"chain": f"chain: this host's node gives no block ({why})"}
+        if type(e) is RuntimeError:  # our own words, not a detail of the same problem
+            return {"chain": f"chain: {e}"}
+        return {"chain": f"chain: this host's node gives no block ({type(e).__name__})"}
     if age > MAX_BLOCK_AGE:
         return {
             "chain": f"chain: no new block here for {age // 60} min (last {seqno}): "
