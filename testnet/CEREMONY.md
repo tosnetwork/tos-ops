@@ -764,7 +764,8 @@ Publish, together and signed or attested by the release process:
   only; `wallets.json` grows as `load` adds its wallets, and the next reset
   reads it)
 - `zerostate.boc`, `basestate0.boc` and their `.fhash`/`.rhash`
-- `gen-zerostate-testnet.fif`, the exact template that ran
+- `gen-zerostate-testnet.fif`, the exact template that ran (named
+  `gen-zerostate-mainnet.fif` when the profile's `kind` is `mainnet`)
 
 Anyone can regenerate the zero state from these and the named tos commit.
 

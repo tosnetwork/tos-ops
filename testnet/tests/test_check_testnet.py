@@ -89,6 +89,27 @@ def test_wrong_global_id_is_refused(tmp_path):
         run(tmp_path, nodes)
 
 
+def run_recorded(tmp_path, recorded, live_global_id):
+    """check() against a genesis record holding `recorded` beside the zero state."""
+    nodes = {name: {"head": 5, "global_id": live_global_id} for name in ("a", "b")}
+    arguments = args(tmp_path, list(nodes))
+    arguments.genesis.write_text(json.dumps({**recorded, "zero_state": ZERO}))
+    return check_testnet.check(arguments, rpc=FakeNodes(nodes), now=lambda: NOW)
+
+
+def test_the_recorded_kind_decides_which_global_id_a_genesis_record_may_name(tmp_path):
+    assert run_recorded(tmp_path, {"kind": "mainnet", "global_id": 1}, 1)["global_id"] == 1
+    assert run_recorded(tmp_path, {"kind": "testnet", "global_id": 2}, 2)["global_id"] == 2
+    with pytest.raises(lib.TestnetError, match="not mainnet's replay domain"):
+        run_recorded(tmp_path, {"kind": "mainnet", "global_id": 2}, 2)
+    # A record that names no kind is a testnet's, as before the kind was recorded.
+    for recorded in ({"global_id": 1}, {"kind": "testnet", "global_id": 1}):
+        with pytest.raises(lib.TestnetError, match="global id 1 is mainnet's replay domain"):
+            run_recorded(tmp_path, recorded, 1)
+    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+        run_recorded(tmp_path, {"kind": "devnet", "global_id": 2}, 2)
+
+
 def test_stale_head_is_refused(tmp_path):
     nodes = {"a": {"head": 5, "gen_utime": NOW - 600}, "b": {"head": 5, "gen_utime": NOW - 600}}
     with pytest.raises(lib.TestnetError, match="stalled"):

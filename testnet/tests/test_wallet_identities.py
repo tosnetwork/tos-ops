@@ -615,6 +615,80 @@ def test_genesis_refuses_the_tag_of_an_earlier_epoch(tmp_path, monkeypatch, caps
     assert runs == []
 
 
+def test_a_testnet_genesis_records_its_kind_and_keeps_the_script_name(tmp_path, monkeypatch):
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0b" * 32)
+    kinds = []
+    stub = lib.patch_template
+    monkeypatch.setattr(
+        lib, "patch_template", lambda *a, **kw: kinds.append(kw["kind"]) or stub(*a, **kw)
+    )
+    assert coordinator.main(args) == 0
+    genesis = json.loads((ceremony / "genesis.json").read_text())
+    assert kinds == ["testnet"] and genesis["kind"] == "testnet"
+    assert list(genesis)[:3] == ["network", "kind", "global_id"]
+    script = ceremony / "gen-zerostate-testnet.fif"
+    assert script.read_text() == "template\npatched\ngenesis set\n"
+    assert genesis["sha256"]["gen-zerostate-testnet.fif"] == lib.sha256_file(script)
+    assert genesis["template"]["replaced"][0] == "global id"
+    assert not list(ceremony.rglob("gen-zerostate-mainnet.fif"))
+
+
+def mainnet_genesis_setup(tmp_path, monkeypatch):
+    """genesis_setup with the planned profile turned into a mainnet one: kind, global
+    id 1, the first campaign's AUTH tag and no standby seats."""
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x0c" * 32)
+    path = planned_profile(tmp_path)
+    profile = json.loads(path.read_text())
+    profile["kind"] = "mainnet"
+    profile["global_id"]["value"] = 1
+    profile["elections"]["max_standby"] = 0
+    tag = lib.derive_auth_network_tag(profile["network"], 1, 1).hex()
+    profile["genesis"]["auth_network_tag"].update(
+        campaign_epoch=1, rule=lib.auth_network_tag_rule(profile["network"], 1, 1), value=tag
+    )
+    path.write_text(json.dumps(profile))
+    monkeypatch.setenv(lib.AUTH_NETWORK_TAG_ENV, tag)
+
+    def auth_policy(boc, root_hash, global_id, version, supplied, suites=None):
+        assert (global_id, supplied.hex()) == (1, tag)
+        return {"network_tag_hex": tag, "config_param_48_hash_hex": "48" * 32}
+
+    monkeypatch.setattr(lib, "zero_state_auth_policy", auth_policy)
+    return ceremony, args, runs
+
+
+def test_a_mainnet_genesis_records_its_kind_and_names_the_script_after_it(tmp_path, monkeypatch):
+    ceremony, args, runs = mainnet_genesis_setup(tmp_path, monkeypatch)
+    kinds = []
+    stub = lib.patch_template
+    monkeypatch.setattr(
+        lib, "patch_template", lambda *a, **kw: kinds.append(kw["kind"]) or stub(*a, **kw)
+    )
+    assert coordinator.main(args) == 0
+    assert runs == ["run-a", "run-b"]
+    genesis = json.loads((ceremony / "genesis.json").read_text())
+    assert kinds == ["mainnet"]
+    assert (genesis["kind"], genesis["global_id"]) == ("mainnet", 1)
+    script = ceremony / "gen-zerostate-mainnet.fif"
+    assert script.read_text() == "template\npatched\ngenesis set\n"
+    assert genesis["sha256"]["gen-zerostate-mainnet.fif"] == lib.sha256_file(script)
+    assert (ceremony / "run-a" / "gen-zerostate-mainnet.fif").read_bytes() == script.read_bytes()
+    assert "global id" not in genesis["template"]["replaced"]
+    assert genesis["template"]["replaced"][0] == "genesis epoch"
+    assert not list(ceremony.rglob("gen-zerostate-testnet.fif"))
+
+
+def test_a_partly_published_mainnet_genesis_is_refused_by_its_script(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs = mainnet_genesis_setup(tmp_path, monkeypatch)
+    (ceremony / "gen-zerostate-mainnet.fif").write_bytes(b"earlier")
+    assert coordinator.main(args) == 1
+    assert (
+        "an earlier genesis attempt published gen-zerostate-mainnet.fif" in capsys.readouterr().err
+    )
+    assert runs == []
+
+
 def published(ceremony):
     return sorted(
         name

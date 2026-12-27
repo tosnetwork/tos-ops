@@ -42,6 +42,7 @@ PREFLIGHT = W / "scripts/preflight.py"
 INDEX_UNIT = W / "systemd/tos-testnet-wallet-index.service"
 RPC_UNIT = W / "systemd/tos-testnet-rpc.service"
 COLLECTOR = W / "scripts/load_finality_collector.py"
+CHECK = W / "scripts/check-testnet.py"
 
 M = [
     # The bootstrap wallet's sweep, its burn and the epoch genesis check.
@@ -3207,6 +3208,150 @@ M += [
         OPS,
         "        and cause.code == -32603\n        and NODE_LOOKUP_TIMEOUT",
         "        and NODE_LOOKUP_TIMEOUT",
+    ),
+]
+
+# The network kind: which global id a profile may name, what a mainnet profile
+# must hold, and how the genesis script and record follow the kind.
+M += [
+    (
+        "K1 an unknown network kind is taken",
+        LIB,
+        "    if not isinstance(value, str) or value not in NETWORK_KINDS:\n",
+        "    if False:\n",
+    ),
+    (
+        "K2 a mainnet kind takes any global id",
+        LIB,
+        "        if value != MAINNET_GLOBAL_ID:\n",
+        "        if False:\n",
+    ),
+    (
+        "K3 load_profile checks the global id without the kind",
+        LIB,
+        "    check_global_id(global_id, kind)\n    if kind == KIND_MAINNET:\n",
+        "    check_global_id(global_id)\n    if kind == KIND_MAINNET:\n",
+    ),
+    (
+        "K4 the mainnet requirements are not checked on load",
+        LIB,
+        "    if kind == KIND_MAINNET:\n        # Before the general checks",
+        "    if False:\n        # Before the general checks",
+    ),
+    (
+        "K5 a mainnet global id need not be confirmed",
+        LIB,
+        '    if entry.get("status") != "CONFIRMED":\n        raise TestnetError(\n            f"a mainnet profile',
+        '    if False:\n        raise TestnetError(\n            f"a mainnet profile',
+    ),
+    (
+        "K6 a mainnet profile without a pinned node commit",
+        LIB,
+        "    if profile_tos_revision(profile) is None:\n",
+        "    if False:\n",
+    ),
+    (
+        "K7 a mainnet profile with the shielded pool on",
+        LIB,
+        '    if features.get("shielded_pool") != SHIELDED_POOL_DISABLED:\n',
+        "    if False:\n",
+    ),
+    (
+        "K8 a mainnet profile with energy on",
+        LIB,
+        '    if features.get("energy") != "disabled":\n        raise TestnetError(\n',
+        "    if False:\n        raise TestnetError(\n",
+    ),
+    (
+        "K9 a mainnet profile with standby pools",
+        LIB,
+        "    if standby is not None and (standby != 0 or isinstance(standby, bool)):\n",
+        "    if False:\n",
+    ),
+    (
+        "K10 a mainnet profile with standby seats allowed",
+        LIB,
+        "    if cap != 0 or isinstance(cap, bool):\n",
+        "    if False:\n",
+    ),
+    (
+        "K11 a mainnet profile of a later campaign",
+        LIB,
+        "    if epoch != 1 or isinstance(epoch, bool):\n",
+        "    if False:\n",
+    ),
+    (
+        "K12 a mainnet profile loaded in a rehearsal environment",
+        LIB,
+        "    if REHEARSAL_ENV in os.environ:\n",
+        "    if False:\n",
+    ),
+    (
+        "K13 the mainnet patch rewrites the global id line",
+        LIB,
+        "            TEMPLATE_GLOBAL_ID_LINE\n            if is_mainnet\n",
+        "            TEMPLATE_GLOBAL_ID_LINE\n            if False\n",
+    ),
+    (
+        "K14 the patch checks the global id without the kind",
+        LIB,
+        "    check_global_id(global_id, kind)\n    is_mainnet = kind == KIND_MAINNET\n",
+        "    check_global_id(global_id)\n    is_mainnet = kind == KIND_MAINNET\n",
+    ),
+    (
+        "K15 the mainnet patch keeps the testnet epoch wording",
+        LIB,
+        "for TOS mainnet genesis\"'\n            if is_mainnet\n",
+        "for TOS mainnet genesis\"'\n            if False\n",
+    ),
+    (
+        "K16 the mainnet patch keeps the testnet tag comment",
+        LIB,
+        "{'mainnet' if is_mainnet else 'public testnet'}",
+        "{'public testnet'}",
+    ),
+    (
+        "K17 the confirmed global id ignores the kind",
+        LIB,
+        '    return check_global_id(entry.get("value"), network_kind(profile))\n',
+        '    return check_global_id(entry.get("value"))\n',
+    ),
+    (
+        "K18 the AUTH tag entry ignores the kind",
+        LIB,
+        '    global_id = check_global_id(profile.get("global_id", {}).get("value"), network_kind(profile))\n',
+        '    global_id = check_global_id(profile.get("global_id", {}).get("value"))\n',
+    ),
+    (
+        "K19 the network check ignores the recorded kind",
+        CHECK,
+        '    lib.check_global_id(genesis["global_id"], kind)\n',
+        '    lib.check_global_id(genesis["global_id"])\n',
+    ),
+    (
+        "K20 the genesis script keeps the testnet name",
+        CO,
+        "    script_name = lib.genesis_script_name(kind)\n",
+        "    script_name = lib.genesis_script_name()\n",
+    ),
+    (
+        "K21 the genesis patches as a testnet whatever the kind",
+        CO,
+        "            kind=kind,\n",
+        "            kind=lib.KIND_TESTNET,\n",
+    ),
+    ("K22 the genesis record names no kind", CO, '        "kind": kind,\n', ""),
+    (
+        "K23 a leftover mainnet script is not seen",
+        CO,
+        "for name in genesis_published(kind) if",
+        "for name in genesis_published(lib.KIND_TESTNET) if",
+    ),
+    (
+        "K24 a mainnet genesis claims to have replaced the global id",
+        CO,
+        '                *([] if kind == lib.KIND_MAINNET else ["global id"]),\n',
+        '                "global id",\n',
     ),
 ]
 

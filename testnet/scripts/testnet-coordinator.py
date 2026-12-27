@@ -266,13 +266,19 @@ OUTPUTS = (
     "elector.addr",
     "config-master.addr",
 )
-# What a genesis publishes into the ceremony directory (genesis.json last).
-GENESIS_PUBLISHED = OUTPUTS + (
-    "gen-zerostate-testnet.fif",
-    "main-wallet.pub",
-    "create-state.out",
-    "secret/main-wallet.pk",
-)
+
+
+def genesis_published(kind: str) -> tuple[str, ...]:
+    """What a genesis publishes into the ceremony directory (genesis.json last); the
+    genesis script's name follows the network kind."""
+    return OUTPUTS + (
+        lib.genesis_script_name(kind),
+        "main-wallet.pub",
+        "create-state.out",
+        "secret/main-wallet.pk",
+    )
+
+
 MAX_EPOCH_AHEAD = 14 * 86400
 MAX_EPOCH_BEHIND = 3600
 
@@ -1354,6 +1360,8 @@ def wallet_key_deriver(args: argparse.Namespace):
 
 def cmd_genesis(args: argparse.Namespace) -> None:
     profile = lib.load_profile(args.profile)
+    kind = lib.network_kind(profile)
+    script_name = lib.genesis_script_name(kind)
     global_id = lib.confirmed_global_id(profile)
     ceremony = args.ceremony
     derive_public = wallet_key_deriver(args)
@@ -1367,7 +1375,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         )
     # A genesis that stopped while publishing leaves some of these and no
     # genesis.json; a rerun would overwrite the saved key. Refuse it outright.
-    leftover = [name for name in GENESIS_PUBLISHED if (ceremony / name).exists()]
+    leftover = [name for name in genesis_published(kind) if (ceremony / name).exists()]
     if leftover:
         raise lib.TestnetError(
             f"an earlier genesis attempt published {', '.join(leftover)}; nothing is "
@@ -1416,6 +1424,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
             global_version=global_version,
             pq_consensus_suites=consensus_suites,
             basechain_gas_credit=basechain_gas_credit,
+            kind=kind,
         ),
         limits,
         plan["bootstrap_wallet_tos"],
@@ -1425,8 +1434,8 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     for run_dir in runs:
         lib.empty_dir(run_dir)
         shutil.copyfile(manifest, run_dir / "validator-pq.pub")
-        lib.write_new(run_dir / "gen-zerostate-testnet.fif", patched.encode())
-    stdout = create_state(runs[0], args, runs[0] / "gen-zerostate-testnet.fif")
+        lib.write_new(run_dir / script_name, patched.encode())
+    stdout = create_state(runs[0], args, runs[0] / script_name)
     wallet_key = runs[0] / "main-wallet.pk"
     if not wallet_key.is_file():
         raise lib.TestnetError("create-state did not write main-wallet.pk")
@@ -1436,7 +1445,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     bootstrap = {lib.BOOTSTRAP_WALLET_LABEL: lib.WALLET_PUBKEY_PREFIX + main_public.hex()}
     lib.check_fresh_wallets(bootstrap, previous)
     lib.write_new(runs[1] / "main-wallet.pk", wallet_key.read_bytes(), 0o600)
-    create_state(runs[1], args, runs[1] / "gen-zerostate-testnet.fif")
+    create_state(runs[1], args, runs[1] / script_name)
     for name in OUTPUTS:
         a, b = runs[0] / name, runs[1] / name
         if not a.is_file() or a.read_bytes() != b.read_bytes():
@@ -1476,6 +1485,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
 
     summary = {
         "network": profile["network"],
+        "kind": kind,
         "global_id": global_id,
         "global_version": global_version,
         "source_date_epoch": args.epoch,
@@ -1506,14 +1516,15 @@ def cmd_genesis(args: argparse.Namespace) -> None:
                 "validator-pq.pub",
                 "zerostate.boc",
                 "basestate0.boc",
-                "gen-zerostate-testnet.fif",
+                script_name,
             )
         },
         "template": {
             "path": profile["genesis"]["template"],
             "sha256": lib.sha256_file(template),
             "replaced": [
-                "global id",
+                # A mainnet genesis keeps the template's own global id line.
+                *([] if kind == lib.KIND_MAINNET else ["global id"]),
                 "genesis epoch",
                 "genesis epoch check",
                 "election params",
@@ -1559,7 +1570,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     os.remove(runs[1] / "main-wallet.pk")
     for name in OUTPUTS:
         lib.write_new(ceremony / name, (built / name).read_bytes())
-    lib.write_new(ceremony / "gen-zerostate-testnet.fif", patched.encode())
+    lib.write_new(ceremony / script_name, patched.encode())
     lib.write_new(ceremony / "main-wallet.pub", main_public)
     lib.write_new(ceremony / "create-state.out", stdout.encode())
     lib.record_wallets(ceremony, bootstrap)
