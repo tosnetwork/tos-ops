@@ -405,6 +405,24 @@ def test_a_second_unit_leaves_time_for_the_others(external, monkeypatch):  # noq
     second(b)
 
 
+def test_a_second_unit_started_in_time_is_not_stopped_half_way(external, monkeypatch):  # noqa: F811
+    """14 minutes left when the owner is funded: enough to sign, too late to start."""
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b, past_members={TEAM: (UNIT, False)})
+    coordinator_until_hand_off(b)
+    real = elections.next_election
+
+    def fourteen_minutes(operations, state):
+        started = b["ops"].journal.record("fund-second-node-1") is not None
+        left = 840 if started else 960
+        return dict(real(operations, state), opens=int(operations.clock()) + left)
+
+    monkeypatch.setattr(elections, "next_election", fourteen_minutes)
+    second(b)
+    assert b["ops"].journal.record("principal2-node-1")["state"] == "settled"
+
+
 def test_a_stake_recovered_meanwhile_strands_no_second_unit(external):  # noqa: F811
     """The credit becomes the pool's balance between the two checks: still its first unit."""
     b = external

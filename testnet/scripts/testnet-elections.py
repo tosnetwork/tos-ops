@@ -3242,7 +3242,7 @@ def second_unit(
 
     def prerequisites() -> None:
         require(f"{SECOND_FUND_STEP}-{name}")
-        joined_seat_may_be_funded(args, operations, pool, second=True)
+        joined_seat_may_be_funded(args, operations, pool, second=True, signing=True)
         verify_pool_both(
             operations,
             args.tos_root,
