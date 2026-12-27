@@ -3411,14 +3411,16 @@ def can_return_its_principal(
         return False
     own, value = f"return-{name}-", missing
     for record in operations.journal.for_wallet(owner):
-        if record["id"].startswith(own) and ops.state_of(record) in (
-            "planned",
-            "signed",
-            "broadcast",
+        if (
+            record["id"].startswith(own)
+            and record.get("kind") == "principal"
+            and ops.state_of(record) in ("planned", "signed", "broadcast")
         ):
             own, value = record["id"], record["value"]
-            # One that has expired is not sent again before a person reconciles it.
-            expired = (record.get("valid_until") or operations.clock() + 1) <= operations.clock()
+            # One that has expired is not sent again before a person reconciles it. The
+            # validators' clocks decide that, and the rest of the group is still to be sent.
+            valid_until = record.get("valid_until")
+            expired = valid_until and valid_until <= operations.clock() + ops.EXPIRY_MARGIN
             if expired or not same_principal(missing, record["value"]):
                 return False
     try:
