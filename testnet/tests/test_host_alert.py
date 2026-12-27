@@ -329,6 +329,17 @@ def test_what_could_not_be_sent_is_sent_later_even_when_it_is_over(alert, channe
     assert channel.run() == []
 
 
+def test_a_problem_that_becomes_another_is_sent_at_once(alert, channel):
+    for text in (
+        "chain: this host's node gives no block (URLError)",
+        "chain: no new block for 5 min",
+    ):
+        channel.found["chain"] = ("check_chain", text)
+        assert text in channel.run()[0]
+    channel.found["chain"] = ("check_chain", "chain: no new block for 10 min")
+    assert channel.run() == []
+
+
 def test_many_problems_are_split_and_none_is_lost(alert, channel):
     channel.found = {f"k{i}": ("check_units", f"problem {i} " + "x" * 280) for i in range(20)}
     sent = channel.run()
@@ -353,6 +364,7 @@ def test_a_damaged_state_does_not_stop_the_alerts(alert, channel, text):
 
 
 def test_a_disk_that_cannot_be_written_does_not_stop_the_alerts(alert, channel, monkeypatch):
+    monkeypatch.setattr(alert, "save_state", None)  # never called without the lock
     blocked = alert.CONF / "file"
     blocked.write_text("")
     monkeypatch.setattr(alert, "STATE", blocked / "state")

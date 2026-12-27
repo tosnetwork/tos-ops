@@ -420,11 +420,17 @@ def save_state(path, state):
         return False
 
 
+def situation(text):
+    """The text without its figures and details: a change of it is news, not a reminder."""
+    return re.sub(r"\(.*?\)|\d+", "", text)
+
+
 def update(problems, found, unknown):
     """Merge one run's findings; a problem is over only when its own check says so."""
     for key, (check, text) in found.items():
         old = problems.get(key)
-        sent = old["sent"] if old and not old["over"] else 0.0
+        same = old and not old["over"] and situation(old["text"]) == situation(text)
+        sent = old["sent"] if same else 0.0
         problems[key] = {"check": check, "text": text, "sent": sent, "over": False}
     # While our pool is absent from one election, an earlier absence is not made good.
     held = {check for check, _ in found.values()} & {"check_election"}
@@ -457,7 +463,7 @@ def messages(problems, now):
             yield heading, urgent, part
 
 
-def cycle():
+def cycle(store=save_state):
     """One run: check, then send what is new, due or over. Only what was sent is marked."""
     path, host = STATE / "state.json", socket.gethostname()
     state = load_state(path)
@@ -465,7 +471,7 @@ def cycle():
     found, unknown = collect()
     new = [text for key, (_, text) in found.items() if key not in problems]
     update(problems, found, unknown)
-    if not save_state(path, state):  # queued first: a crash while sending loses nothing
+    if not store(path, state):  # queued first: a crash while sending loses nothing
         text = "the alert state cannot be stored: every run repeats what it finds"
         problems["state"] = {"check": "", "text": text, "sent": 0.0, "over": False}
     now = time.time()
@@ -479,7 +485,7 @@ def cycle():
                 del problems[key]
             else:
                 problems[key]["sent"] = now
-        save_state(path, state)
+        store(path, state)
     day = int(now // 86400)
     if day != state["day"]:
         count = sum(not p["over"] for p in problems.values())
@@ -488,7 +494,7 @@ def cycle():
             journal(f"daily line not sent: {error}")
         else:
             state["day"] = day
-            save_state(path, state)
+            store(path, state)
     for text in new[:20]:
         journal(text)
 
@@ -500,7 +506,7 @@ def locked_cycle():
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = open(STATE / "lock", "w")
     except OSError:  # the disk is the problem: report it without the lock
-        cycle()
+        cycle(store=lambda path, state: False)  # and never write what another run may hold
         return
     with lock:
         try:
