@@ -869,6 +869,13 @@ def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, mo
         check(2, group=("ext-02", "node-1"))
     with pytest.raises(elections.WaitingForSeats, match="1 seats"):
         check(1, election)
+    # Another pool holds a stake that was paid to it directly.
+    peer = b["chain"].account(f"-1:{PEER}")
+    before, peer["balance"] = peer["balance"], UNIT + 2 * NANO
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
+    peer["balance"] = before
+    check(1)
     # Another seat was given a principal: it may stand again, whether or not it can
     # in the next election.
     settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")

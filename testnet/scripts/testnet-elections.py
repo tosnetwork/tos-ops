@@ -2414,17 +2414,25 @@ def seats_that_can_stand(
     return count
 
 
-def other_funded_seats(operations: ops.Operations, ceremony: Path, account: str) -> set[str]:
+def other_funded_seats(
+    operations: ops.Operations, ceremony: Path, account: str, unit: int
+) -> set[str]:
     """The registered seats besides `account` that were given a principal, or may have
-    been: they can stand again, whether or not they can in the next election. A vacancy
+    been, or that hold one however it came there (`fund` pays a pool directly): they can
+    stand again, whether or not they can in the next election. A vacancy
     that is not complete has not yet taken the seat's validator role."""
     journal = operations.journal
     funded = set()
     for name, entry in read_pools(ceremony).items():
+        other = str(entry.get("pool", "")).split(":")[-1].lower()
+        if not other or other == account:
+            continue
         sent = journal.record(journal.newest(f"principal-{name}"))
-        if ops.state_of(sent) not in (None, "planned", "failed"):
-            funded.add(str(entry.get("pool", "")).split(":")[-1].lower())
-    return funded - vacated_validator_ids(ceremony) - {account}
+        if ops.state_of(sent) not in (None, "planned", "failed") or holds_a_principal(
+            operations, f"-1:{other}", unit
+        ):
+            funded.add(other)
+    return funded - vacated_validator_ids(ceremony)
 
 
 def joined_seat_may_be_funded(
@@ -2497,7 +2505,7 @@ def joined_seat_may_be_funded(
     )
     others = set(election["participants"]) - {account} if is_open else set()
     alone = len(returning) <= 1 and not others
-    if not joined and alone and not other_funded_seats(operations, ceremony, account):
+    if not joined and alone and not other_funded_seats(operations, ceremony, account, unit):
         return  # the only validator: nobody else's election can end with two
     if count < JOIN_MIN_VALIDATORS:
         raise WaitingForSeats(
