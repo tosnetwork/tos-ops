@@ -6,6 +6,7 @@ from pathlib import Path
 TESTNET = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TESTNET / "scripts"))
 
+import preflight  # noqa: E402
 import pytest  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 
@@ -76,3 +77,18 @@ def test_the_node_commit_is_the_chosen_one():
     profile = lib.load_profile(PROFILE)
     assert profile["genesis"]["tos_revision"]["status"] == "CONFIRMED"
     assert lib.profile_tos_revision(profile) == "3e98ab58541868c2ca6d89a8d5d973d2890e294d"
+
+
+@pytest.mark.parametrize(
+    "roles, mem_kib, passes",
+    [
+        (["dht"], 983180, True),  # what Linux reports on a 1 GB virtual machine
+        (["dht"], 512 * 1024, False),
+        (["dht", "fullnode"], 983180, False),
+        (["fullnode"], 983180, False),
+        (["validator"], 983180, False),
+    ],
+)
+def test_only_a_dht_host_may_have_one_gigabyte(roles, mem_kib, passes):
+    floor = preflight.role_floor(roles, lib.load_profile(PROFILE))
+    assert (mem_kib / 1048576 >= floor["min_memory_gib"]) is passes
