@@ -1675,6 +1675,42 @@ one and keeps the step's parameters; all checks run again:
 python3 "$S" retry "${C[@]}" --step ID --reason TEXT
 ```
 
+#### Adding external validators after genesis
+
+A main network may start with the team's validator alone and take external ones
+later. Their pools are funded from the bootstrap wallet, like seats registered at
+genesis; `genesis-records.json` stays as it is and the new records go to
+`joined-records.json`.
+
+**Bring the first two or more in together.** Every seat has the same weight and
+blocks need at least 2/3 of it: with 2 validators both must be online, with 3 or 4
+one may be offline, with 6 two. The principal of a joined seat is therefore sent
+only when at least 3 seats' pools (the team's included) are deployed, and only
+between elections. Until then `onboard` exits 3 and names what it waits for.
+
+1. Make each seat's pool owner and send its address to the operator (`roster`, as
+   before genesis). The operator installs a validator **without**
+   `--genesis-ceremony`, lets it synchronize, and sends the bundle.
+2. Check the bundles and register the seats. This reads and writes the ceremony
+   directory only:
+
+   ```bash
+   python3 $S/testnet-coordinator.py intake <bundles> --register ...
+   python3 $S/testnet-coordinator.py join --ceremony DIR --intake OUT/intake.json
+   ```
+
+3. Run `onboard --no-host --name NODE` for each seat. Each is funded and its pool
+   deployed; the principal waits.
+4. As soon as the open election closes, and only when every node of the group is
+   synchronized and its operator is at hand, run the same commands again: the
+   principals go out. Do all of them in this one gap (at 65,536 s terms about
+   11 hours, until the next election opens), then hand each operator the printed command.
+5. Before the next election opens, every operator of the group must have reported
+   the `testnet-operator.py onboard` summary. If so few did that the set would have
+   2 validators, take the principals back first: `withdraw --name NODE --id ID --new
+   --all`. No tool here sends a withdrawn principal to the pool again.
+6. `second-unit --name NODE` for each once its first stake is in the Elector.
+
 #### Topping up an operator wallet
 
 The operator wallet pays only fees: tosctl's election task attaches 1.2 TOS

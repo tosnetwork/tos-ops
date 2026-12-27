@@ -2161,7 +2161,7 @@ def recorded_staking(ceremony: Path, name: str, tos_root) -> tuple[str, str, str
     if not entry or not all(entry.get(k) for k in ("pool", "owner", "operator")):
         raise lib.TestnetError(
             f"{Path(ceremony) / POOLS_FILE} records no staking pool for {name}; "
-            "run `pool` before genesis"
+            "run `pool` for it first"
         )
     pool, owner, operator = entry["pool"], entry["owner"], entry["operator"]
     expected = pool_address(single_nominator_code(tos_root), owner, operator)
@@ -2210,9 +2210,52 @@ def _validator_ids(ceremony: Path, name: str) -> set[str]:
     return {str(r.get("validator_id", "")).lower() for r in records}
 
 
+def joined_validator_ids(ceremony: Path) -> set[str]:
+    """The seats registered after genesis (joined-records.json, written by
+    testnet-coordinator.py join); empty when none joined."""
+    if not (Path(ceremony) / lib.JOINED_RECORDS_FILE).exists():
+        return set()
+    return _validator_ids(ceremony, lib.JOINED_RECORDS_FILE)
+
+
 def registered_validator_ids(ceremony: Path) -> set[str]:
-    """Every registered validator id: genesis-records.json, the genesis set included."""
-    return _validator_ids(ceremony, GENESIS_RECORDS_FILE)
+    """Every registered validator id: genesis-records.json, the genesis set included,
+    and the seats that joined after genesis."""
+    return _validator_ids(ceremony, GENESIS_RECORDS_FILE) | joined_validator_ids(ceremony)
+
+
+# Equal weights finalize with at least 2/3 of them online: of 2 validators both must
+# be, 3 are the fewest that go on with one offline.
+JOIN_MIN_VALIDATORS = 3
+
+
+def joined_seat_may_be_funded(operations: ops.Operations, ceremony: Path, pool: str) -> None:
+    """Whether the principal of a seat that joined after genesis may go out now.
+
+    A pool can stake from the moment it holds the principal, so this is the last
+    point where the size of the next validator set is still ours to decide. The pools
+    deployed so far, the team's included, must make a set that survives one validator
+    offline; and no election may be open, so that the whole group stands in the same
+    one. Pools registered at genesis are not concerned."""
+    joined = joined_validator_ids(ceremony)
+    if pool.split(":")[1].lower() not in joined:
+        return
+    standing = registered_validator_ids(ceremony) - vacated_validator_ids(ceremony)
+    standing -= standby_validator_ids(ceremony) - promoted_validator_ids(ceremony)
+    deployed = sum(operations.state(f"-1:{account}") == "active" for account in sorted(standing))
+    if deployed < JOIN_MIN_VALIDATORS:
+        raise WaitingForSeats(
+            f"{deployed} of the registered seats' pools are deployed, the team's included: with "
+            f"fewer than {JOIN_MIN_VALIDATORS} equal validators one offline stops the chain. Run "
+            "onboard for the other seats of the group, then run this command again"
+        )
+    election = elector_state(operations)["open"]
+    if election is not None and not election["finished"]:
+        raise WaitingForSeats(
+            f"election {election['election_id']} is open until {election['elect_close']}: the "
+            "principal goes out between elections, so the whole group stands in the same one. "
+            "Run this command again after it closes"
+        )
 
 
 def standby_validator_ids(ceremony: Path) -> set[str]:
@@ -2324,7 +2367,10 @@ def genesis_staking_account(ceremony: Path, pool: str) -> str:
             f"{GENESIS_RECORDS_FILE} does not register"
         )
     if account not in registered:
-        raise lib.TestnetError(f"the pool {pool} is not a validator id in the genesis records")
+        raise lib.TestnetError(
+            f"the pool {pool} is not a validator id in the genesis records, nor of a seat that "
+            "joined after genesis (testnet-coordinator.py join)"
+        )
     if account in genesis_set:
         return "team"
     if account in standby and account not in promoted_validator_ids(ceremony):
@@ -2507,6 +2553,7 @@ def send_principal(
         require(f"fund-owner-{name}")
         require(f"activate-owner-{name}")
         verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
+        joined_seat_may_be_funded(operations, Path(args.ceremony), pool)
         balance = operations.balance(owner)
         if balance < principal + ops.FEE_ALLOWANCE_NANOTOS // 10:
             raise lib.TestnetError(
@@ -2514,6 +2561,7 @@ def send_principal(
             )
 
     if not settled(f"principal-{name}"):
+        joined_seat_may_be_funded(operations, Path(args.ceremony), pool)
         step(f"the pool owner sends the principal, {principal // NANO} TOS, to the pool")
     owner_transfer(
         args,
@@ -2680,6 +2728,10 @@ POOL_DEPLOY_KINDS = ("deploy-pool", OWNER_DEPLOY_KIND)
 # What onboard --no-host exits with when its own steps are done and the
 # operator's are not visible on chain yet: not a failure, not done either.
 WAITING_EXIT = 3
+
+
+class WaitingForSeats(lib.TestnetError):
+    """A joined seat's principal waits for its group or for an election to close."""
 
 
 class WaitingForOperator(lib.TestnetError):
@@ -6091,6 +6143,9 @@ def main(argv: list[str] | None = None) -> int:
                 onboard(args, operations, global_id, profile)
     except WaitingForOperator as exc:
         print(f"testnet-elections: waiting for the operator: {exc}", file=sys.stderr)
+        return WAITING_EXIT
+    except WaitingForSeats as exc:
+        print(f"testnet-elections: the principal waits: {exc}", file=sys.stderr)
         return WAITING_EXIT
     except (lib.TestnetError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
         print(f"testnet-elections: {exc}", file=sys.stderr)
