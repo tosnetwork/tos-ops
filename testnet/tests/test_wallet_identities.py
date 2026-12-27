@@ -647,6 +647,7 @@ def mainnet_genesis_setup(tmp_path, monkeypatch):
     profile["genesis"]["auth_network_tag"].update(
         campaign_epoch=1, rule=lib.auth_network_tag_rule(profile["network"], 1, 1), value=tag
     )
+    profile["genesis"]["source_date_epoch"] = int(args[args.index("--epoch") + 1])
     path.write_text(json.dumps(profile))
     monkeypatch.setenv(lib.AUTH_NETWORK_TAG_ENV, tag)
 
@@ -677,6 +678,18 @@ def test_a_mainnet_genesis_records_its_kind_and_names_the_script_after_it(tmp_pa
     assert "global id" not in genesis["template"]["replaced"]
     assert genesis["template"]["replaced"][0] == "genesis epoch"
     assert not list(ceremony.rglob("gen-zerostate-testnet.fif"))
+
+
+@pytest.mark.parametrize("off", [-1, 1])
+def test_a_mainnet_genesis_at_another_time_than_the_profiles_is_refused(
+    tmp_path, monkeypatch, capsys, off
+):
+    ceremony, args, runs = mainnet_genesis_setup(tmp_path, monkeypatch)
+    at = args.index("--epoch") + 1
+    args[at] = str(int(args[at]) + off)
+    assert coordinator.main(args) == 1
+    assert "is not the mainnet profile's genesis.source_date_epoch" in capsys.readouterr().err
+    assert runs == [] and not (ceremony / "genesis.json").exists()
 
 
 def test_a_partly_published_mainnet_genesis_is_refused_by_its_script(tmp_path, monkeypatch, capsys):

@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "network": "tos-mainnet",
+  "status": "PREPARING",
+  "status_note": "TOS mainnet. Draft: one team validator at genesis; external validators join from mid-January 2027.",
+  "global_id": {
+    "value": 1,
+    "status": "CONFIRMED",
+    "confirmed": "2026-10-12",
+    "note": "Signature replay domain (ConfigParam 19): mainnet 1."
+  },
+  "genesis": {
+    "template": "crypto/smartcont/gen-zerostate.fif",
+    "validators": 1,
+    "validator_num": {
+      "max_validators": 21,
+      "max_main_validators": 21,
+      "min_validators": 1
+    },
+    "stake_limits": {
+      "min_stake_tos": 10000,
+      "max_stake_tos": 10003,
+      "min_total_stake_tos": 10000,
+      "max_factor": 1
+    },
+    "global_version": 17,
+    "pq_consensus_suites": 1,
+    "basechain_gas_credit": 32000,
+    "basechain_gas_credit_note": "The gas_credit field of ConfigParam 21: the gas an external message may use before the contract accepts it. 32,000 because the version-17 quantum wallets verify their signature before accepting; the template's 20,000 is too little for them.",
+    "tos_revision": {
+      "value": "3e98ab58541868c2ca6d89a8d5d973d2890e294d",
+      "status": "CONFIRMED",
+      "confirmed": "2026-12-27",
+      "note": "Chosen by the owner. The node's own sources are those of 68fd7a20b, which the public testnet's last term and both mainnet rehearsals ran; the later changes are in tosctl's network library, the proofs and CI."
+    },
+    "initial_set_valid_for_seconds": 65536,
+    "election_params": {
+      "elected_for": 65536,
+      "elections_start_before": 32768,
+      "elections_end_before": 8192,
+      "stake_held_for": 32768
+    },
+    "schedule_note": "Decided by the owner on 2026-12-27: 65,536 s terms. The initial set lasts one term, the first election opens 32,768 s after genesis. stake_held_for + elections_start_before equals elected_for exactly: two stakes per pool suffice, with no margin.",
+    "total_supply_tos": 21131,
+    "source_date_epoch": 1798761600,
+    "source_date_epoch_note": "2027-01-01 00:00:00 UTC, decided by the owner on 2026-12-27.",
+    "auth_network_tag": {
+      "campaign_epoch": 1,
+      "rule": "TOS-AUTH-NETWORK-TAG-v1;network=tos-mainnet;global_id=1;epoch=1",
+      "value": "27414465d0b5095faaf5aeaa1176996307ed764c08adc68b5adb5b1bf89d3689",
+      "status": "CHOSEN",
+      "note": "ConfigParam 48 (AUTH policy). SHA-256 of the ASCII rule, so anyone can recompute it."
+    }
+  },
+  "features": {
+    "shielded_pool": "disabled",
+    "energy": "disabled",
+    "note": "Off at genesis."
+  },
+  "ports": {
+    "adnl_udp": 30001,
+    "quic_udp_offset": 1000,
+    "console_tcp": 30002,
+    "liteserver_tcp": 30003,
+    "dht_udp": 30300,
+    "json_rpc_loopback": 8081,
+    "exporter_loopback": 9100,
+    "rpc_http_loopback": 8080,
+    "wallet_index_loopback": 8083,
+    "rpc_note": "The rpc role (a full node host that also runs tos-wallet-index and tos-rpc): tos-rpc listens on rpc_http_loopback for the operator's TLS reverse proxy, the index on wallet_index_loopback for tos-rpc only (not the index's default 8081, which the full node's operator JSON-RPC holds). Neither is opened in the host firewall; tos-rpc's write backend is the full node's json_rpc_loopback."
+  },
+  "retention": {
+    "validator": {
+      "state_ttl": 86400,
+      "archive_ttl": 86400
+    },
+    "validator_logs": {
+      "rotate_mb": 15,
+      "keep_files": 5,
+      "session_stats_max_mb": 512,
+      "max_total_mb": 2048
+    },
+    "fullnode": {
+      "state_ttl": 86400,
+      "archive_ttl": 2592000
+    },
+    "standby": {
+      "state_ttl": 86400,
+      "archive_ttl": 2592000
+    }
+  },
+  "elections": {
+    "external_validators": 0,
+    "max_external_validators": 20,
+    "standby_validators": 0,
+    "max_standby": 0,
+    "vacancy_check_before_close_seconds": 7200,
+    "promotion_min_seconds_before_close": 1800,
+    "bootstrap_transfer_fee_nanotos": 10000000,
+    "stake_order_nanotos": 1200000000,
+    "pool_new_stake_cost_nanotos": 21178500,
+    "stake_order_note": "The value the election task attaches to a stake order it sends from the operator wallet to the pool: ELECTOR_STAKE_FEE (1 TOS) + NPOOL_COMPUTE_FEE (0.2 TOS), tos tosctl/src/node-control/elections/src/runner.rs send_stake; the pool forwards the stake itself. The history gate explains exactly one outbound internal message to the recorded operator pool: new-stake (at most this value), recover-stake, update-validator-set, validator-deposit or process-withdraw-requests, each with its decoded body and documented value limit (CEREMONY.md, Election task history). Only new-stake carries an election id and requires its transaction time inside that election window, using current ConfigParam 15 on both validators only when it equals genesis. No historical state read is needed.",
+    "operator_funding_tos": 100,
+    "operator_funding_note": "An operator wallet passes on about 1.44 TOS a term (measured in the second local rehearsal, 2026-12-27), so 100 TOS lasts about 69 terms, 52 days at 65,536 s. Nothing tops it up automatically.",
+    "bootstrap_wallet_tos": 20131,
+    "bootstrap_margin_tos_per_pool": 13,
+    "pool_deploy_tos": 2,
+    "pool_code_hash": "b5d248787a09c019271f6c475f67a1a96def5eb0187cbf4461c3ab2bdd531755",
+    "pool_tos": 10008,
+    "second_unit_tos": 10002,
+    "pool_owner_reserve_tos": 5,
+    "stake_tos": 10002,
+    "max_factor": "3.0",
+    "external_max_factor": "3.0",
+    "max_factor_note": "What enable-elections.sh gives tosctl (`config elections max-factor`), which every stake order carries; the Elector applies the smaller of it and ConfigParam 17's (1). Every pool, the team's included, keeps tosctl's default, 3.0 (external_max_factor; election_plan refuses another for external pools), so ConfigParam 17's 1 is what binds: every stake counts at most at the smallest elected stake, which with equal one-unit stakes is every stake in full. A team pool's onboarding still probes the host's tosctl for max_factor before any value moves."
+  },
+  "paths": {
+    "global_config": "/etc/tos/global-config.json",
+    "db_root": "/var/lib/tos",
+    "log_root": "/var/log/tos",
+    "bin": "/usr/local/bin"
+  },
+  "dht": {
+    "k": 6,
+    "a": 3,
+    "network_id": -1
+  },
+  "host_requirements": {
+    "os": {
+      "id": "ubuntu",
+      "min_version_id": "24.04"
+    },
+    "min_ipv4_mtu": 1468,
+    "min_ipv4_mtu_note": "preflight.py mtu: the node sends UDP datagrams of up to 1440 bytes (1468 with the IPv4 and UDP headers) and forbids fragmentation, so a host whose outbound interface carries less cannot send them, nor receive them from its peers. Standard Ethernet is 1500; a tunnel or an overlay network is the usual reason for less.",
+    "max_sync_write_p95_ms": 10,
+    "max_sync_write_note": "preflight.py disk-speed: 95th percentile of 200 synchronous 4 KiB writes (write + fdatasync) in the node's data directory. Reference values measured on one machine: local NVMe median 0.5 ms, p95 about 1 ms; a 7200 rpm disk 42 ms. Above the limit is a WARN the coordinator reads, not a FAIL, until reports from operators' hosts show where admitted hosts lie.",
+    "architectures": [
+      "x86_64",
+      "aarch64"
+    ],
+    "roles": {
+      "validator": {
+        "min_cpus": 6,
+        "min_memory_gib": 11,
+        "min_disk_free_gib": 160
+      },
+      "fullnode": {
+        "min_cpus": 4,
+        "min_memory_gib": 7,
+        "min_disk_free_gib": 160
+      },
+      "dht": {
+        "min_cpus": 2,
+        "min_memory_gib": 3,
+        "min_disk_free_gib": 20
+      },
+      "archive": {
+        "min_cpus": 6,
+        "min_memory_gib": 11,
+        "min_disk_free_gib": 320
+      }
+    }
+  },
+  "kind": "mainnet"
+}

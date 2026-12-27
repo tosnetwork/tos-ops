@@ -1381,6 +1381,15 @@ def cmd_genesis(args: argparse.Namespace) -> None:
             f"an earlier genesis attempt published {', '.join(leftover)}; nothing is "
             "overwritten: start a new ceremony directory"
         )
+    if kind == lib.KIND_MAINNET:
+        # A main network's genesis time is decided once and recorded; a mistyped
+        # --epoch would otherwise give another, equally valid zero state.
+        decided = profile["genesis"].get("source_date_epoch")
+        if args.epoch != decided:
+            raise lib.TestnetError(
+                f"--epoch {args.epoch} is not the mainnet profile's "
+                f"genesis.source_date_epoch {decided}"
+            )
     now = int(time.time())
     if args.epoch < now - MAX_EPOCH_BEHIND or args.epoch > now + MAX_EPOCH_AHEAD:
         raise lib.TestnetError(

@@ -101,8 +101,9 @@ def test_a_template_with_another_masterchain_gas_line_is_refused(text):
 
 
 @pytest.mark.parametrize("path", sorted(lib.PROFILE_PATH.parent.glob("profile*.json")))
-def test_the_repository_profiles_name_the_epoch10_credit(path):
-    assert path.name in ("profile.json", "profile-production-timing.json")
+def test_the_repository_profiles_name_the_decided_credit(path, monkeypatch):
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    assert path.name in ("profile.json", "profile-production-timing.json", "profile-mainnet.json")
     assert lib.profile_basechain_gas_credit(lib.load_profile(path)) == 32000
 
 
