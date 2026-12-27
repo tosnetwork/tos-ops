@@ -2366,7 +2366,6 @@ def seats_that_can_stand(
     names = {
         str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in read_pools(ceremony).items()
     }
-    owners = {n: e.get("owner") for n, e in read_pools(ceremony).items()}
     journal = operations.journal
     count = 0
     for account in sorted(registered_validator_ids(ceremony) - leaving - waiting):
@@ -2382,7 +2381,7 @@ def seats_that_can_stand(
                     continue
             elif not holds_a_principal(operations, pool, unit, closes) and (
                 name not in returning
-                or not can_return_its_principal(args, operations, name, pool, owners[name])
+                or not can_return_its_principal(args, operations, name, returning)
             ):
                 continue
             elif returning:
@@ -3418,11 +3417,16 @@ def next_return(journal: ops.Journal, name: str) -> tuple[str, dict | None]:
 
 
 def can_return_its_principal(
-    args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
+    args: argparse.Namespace, operations: ops.Operations, name: str, group: list[str]
 ) -> bool:
-    """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
-    principal (not one the Elector still has), the owner can pay all of it, and the
-    owner's gate is clear but for an open return of that amount."""
+    """Whether NAME's own return-principal for this group would send its pool a stake now:
+    its own checks pass, the pool lacks principal (not one the Elector still has), the
+    owner can pay all of it, and the owner's gate is clear but for an open return of that
+    amount."""
+    try:
+        pool, owner = pool_to_refill(args, operations, name)
+    except lib.TestnetError:
+        return False
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
@@ -3433,7 +3437,8 @@ def can_return_its_principal(
         # validators' clocks decide that, and the rest of the group is still to be sent.
         valid_until = existing.get("valid_until")
         expired = valid_until and valid_until <= operations.clock() + ops.EXPIRY_MARGIN
-        if expired or not same_principal(missing, value):
+        same_group = existing.get("group") == sorted(group)
+        if expired or not same_group or not same_principal(missing, value):
             return False
     try:
         operations.gate(owner, existing["id"] if existing else op_id)
@@ -3507,6 +3512,31 @@ def return_prerequisites(
 ) -> None:
     """What must hold before a principal goes back, checked before the plan, right
     before signing and before the message is sent again."""
+    pool, owner = pool_to_refill(args, operations, name)
+
+    def still_missing() -> None:
+        missing = principal_missing(args, operations, name, pool)
+        if not same_principal(missing, value):
+            raise lib.TestnetError(
+                f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
+                f"{value / NANO:.9f}: close this plan if it was never signed "
+                "(record --abandoned) and run again"
+            )
+
+    still_missing()
+    owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+    if signing:
+        # A payout of the Elector on its way to the pool is in neither: let it arrive.
+        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
+    joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
+    still_missing()  # the group's reads take a while, too
+
+
+def pool_to_refill(
+    args: argparse.Namespace, operations: ops.Operations, name: str
+) -> tuple[str, str]:
+    """NAME's pool and its owner, or a refusal: the key of the recorded owner is here, the
+    seat may hold a principal, and the pool on the chain has the recorded roles."""
     ceremony = Path(args.ceremony)
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     signer = address_from_file(pool_owner_paths(ceremony, name)["addr"])
@@ -3527,23 +3557,7 @@ def return_prerequisites(
         operator,
         seat_validator(operations, ceremony, name, pool, owner, operator),
     )
-
-    def still_missing() -> None:
-        missing = principal_missing(args, operations, name, pool)
-        if not same_principal(missing, value):
-            raise lib.TestnetError(
-                f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
-                f"{value / NANO:.9f}: close this plan if it was never signed "
-                "(record --abandoned) and run again"
-            )
-
-    still_missing()
-    owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
-    if signing:
-        # A payout of the Elector on its way to the pool is in neither: let it arrive.
-        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
-    joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
-    still_missing()  # the group's reads take a while, too
+    return pool, owner
 
 
 def return_principal(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:

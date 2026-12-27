@@ -536,6 +536,15 @@ def taken_back(external, monkeypatch):  # noqa: F811
     )
     b["chain"].account(PEER_OPERATOR).update(state="active", balance=100 * NANO)
     b["chain"].account(real(b["ops"], b["pool"])).update(state="active", balance=100 * NANO)
+    # What the peer's own return verifies on its pool needs those getters, too.
+    verified = elections.pool_to_refill
+
+    def pool_to_refill(args, operations, name):
+        if name != "ext-02":
+            return verified(args, operations, name)
+        return f"-1:{PEER}", elections.read_pools(b["ceremony"])[name]["owner"]
+
+    monkeypatch.setattr(elections, "pool_to_refill", pool_to_refill)
     # The fake chain's head does not move.
     monkeypatch.setattr(b["ops"], "wait_blocks", lambda count: b["chain"].tick(count))
     return dict(b, owner=owner)
@@ -724,15 +733,26 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
     pool, wallet = b["chain"].account(f"-1:{PEER}"), b["chain"].account(owner)
     pool["balance"] = NANO
+    group = ["ext-02", "node-1"]
 
     def counts():
         upcoming = elections.next_election(b["ops"], elections.elector_state(b["ops"]))
-        return elections.seats_that_can_stand(
-            b["args"], b["ops"], UNIT, upcoming["closes"], ["ext-02", "node-1"]
-        )
+        return elections.seats_that_can_stand(b["args"], b["ops"], UNIT, upcoming["closes"], group)
 
     wallet["balance"] = 10_015 * NANO
     enough = counts()
+    # Its own return would refuse the pool's roles.
+    with monkeypatch.context() as m:
+        passes = elections.pool_to_refill
+
+        def refuse_roles(args, operations, name):
+            if name == "ext-02":
+                raise lib.TestnetError("the pool's validator is another")
+            return passes(args, operations, name)
+
+        m.setattr(elections, "pool_to_refill", refuse_roles)
+        assert counts() == enough - 1
+    assert counts() == enough
     # An operator wallet that cannot pay for the stake.
     operator = b["chain"].account(PEER_OPERATOR)
     operator["state"] = "uninit"
@@ -755,9 +775,7 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     set_elector(b, past_members={PEER: (UNIT, False)})
     frozen = elections._elector_holdings(b["ops"], f"-1:{PEER}")["frozen"]
     assert frozen and elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}") == 0
-    assert not elections.can_return_its_principal(
-        b["args"], b["ops"], "ext-02", f"-1:{PEER}", owner
-    )
+    assert not elections.can_return_its_principal(b["args"], b["ops"], "ext-02", group)
     set_elector(b)
     # A second unit that may already have arrived is not what goes back.
     settled_copy(
@@ -784,12 +802,15 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
         assert counts() == enough - 1
     # Its own return on the way does not.
     missing = elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}")
-    settled_copy(b, "return-ext-02-1", wallet=owner, value=missing)
+    settled_copy(b, "return-ext-02-1", wallet=owner, value=missing, group=["ext-02", "ext-09"])
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    assert counts() == enough - 1  # planned with another group, which it keeps
+    b["ops"].journal.append("return-ext-02-1", {"group": group, "state": "planned"})
     b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     assert counts() == enough
     # Nor does a second attempt at it.
     b["ops"].journal.append("return-ext-02-1", {"state": "failed"})
-    settled_copy(b, "return-ext-02-1.attempt-2", wallet=owner, value=missing)
+    settled_copy(b, "return-ext-02-1.attempt-2", wallet=owner, value=missing, group=group)
     b["ops"].journal.append("return-ext-02-1.attempt-2", {"state": "planned"})
     assert b["ops"].journal.newest("return-ext-02-1") == "return-ext-02-1.attempt-2"
     assert counts() == enough
