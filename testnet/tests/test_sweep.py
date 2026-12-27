@@ -884,6 +884,52 @@ def test_an_owner_fund_is_refused_before_signing_and_leaves_no_record(world, cha
     assert world.operations.journal.record("top-up-node-1-1")["state"] == "settled"
 
 
+def test_rewards_go_back_to_a_bootstrap_wallet_that_still_funds(world, monkeypatch):
+    before = world.chain.account(BOOT)["balance"]
+    elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
+    assert world.chain.account(BOOT)["balance"] == before + 2 * NANO
+    signed = len(world.signed)
+    # Swept, it funds nothing any more: money sent there would be stuck.
+    swept = {BOOT: "sweep-bootstrap"}
+    monkeypatch.setattr(world.operations, "bootstrap_retired", swept.get)
+    with pytest.raises(lib.TestnetError, match="funds nothing any more"):
+        elections.owner_fund(owner_fund_args(world, to=BOOT, id="again"), world.operations, 2)
+    assert len(world.signed) == signed
+    assert not world.operations.journal.path("again").exists()
+
+
+def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeypatch):
+    def stop(op_id, point):
+        if point == "signed":
+            raise RuntimeError("stopped")
+
+    monkeypatch.setattr(ops, "crash_point", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
+    # The sweep waits for it, and it is not sent again once a sweep began.
+    with pytest.raises(lib.TestnetError, match="pri-e6-sender-b is open"):
+        elections.sweep_prerequisites(
+            argparse.Namespace(**dict(vars(world.args), id="sweep-bootstrap")), world.operations
+        )
+    world.operations.journal.append(
+        "sweep-bootstrap", {"state": "signed", "kind": "sweep", "wallet": BOOT}
+    )
+    args = argparse.Namespace(**dict(vars(world.args), command="resubmit", id="pri-e6-sender-b"))
+    with pytest.raises(lib.TestnetError, match="funds nothing any more"):
+        elections.manual(args, world.operations)
+
+
+def test_an_owner_fund_leaves_a_second_unit_that_waits(world):
+    world.operations.journal.append(
+        "fund-second-node-1",
+        {"state": "settled", "kind": "fund", "wallet": BOOT, "value": 2 * NANO},
+    )
+    world.operations.journal.append("principal2-node-1", {"state": "failed"})
+    with pytest.raises(lib.TestnetError, match="cannot pay"):
+        elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
+    assert world.signed == []
+
+
 def test_an_owner_fund_is_refused_while_another_operation_of_the_owner_is_open(world):
     world.operations.journal.append(
         "withdraw-node-1-x", {"state": "signed", "kind": "withdraw", "wallet": owner_of("node-1")}

@@ -467,7 +467,7 @@ def test_only_seats_with_a_unit_for_the_next_election_count(external):  # noqa: 
     later = 2_000_000_000
 
     def count(closes=later):
-        return elections.seats_that_can_stand(b["ops"], b["ceremony"], UNIT, closes)
+        return elections.seats_that_can_stand(b["args"], b["ops"], UNIT, closes)
 
     pool = b["chain"].account(b["pool"])
     assert count() == 3
@@ -496,3 +496,487 @@ def test_a_waiting_seat_is_not_a_vacancy(external):  # noqa: F811
     # With the principal in its pool, a missing stake is a vacancy again.
     b["chain"].account(f"-1:{own}")["balance"] = UNIT + 2 * NANO
     assert elections.participants(b["args"], b["ops"])["seats_without_stake"] == ["node-1"]
+
+
+def give_back(b, **kw):
+    own = dict(name="node-1", group=None, dry_run=False)
+    args = argparse.Namespace(**dict(vars(b["args"]), **dict(own, **kw)))
+    return elections.return_principal(args, b["ops"], 2)
+
+
+def settled_copy(b, op_id, **changes):
+    """Another settled record like the seat's first principal."""
+    journal = b["ops"].journal
+    done = {k: v for k, v in journal.record("principal-node-1").items() if k not in ("id", "utc")}
+    journal.append(op_id, dict(done, **changes))
+
+
+PEER_OPERATOR = "-1:" + "dd" * 32
+
+
+@pytest.fixture
+def taken_back(external, monkeypatch):  # noqa: F811
+    """A joined seat with its principal withdrawn: the owner holds it, the pool its reserve."""
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    coordinator_until_hand_off(b)
+    pools = elections.read_pools(b["ceremony"])
+    owner = pools["node-1"]["owner"]
+    pools["ext-02"] = {"pool": f"-1:{PEER}"}
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    b["chain"].account(b["pool"])["balance"] = NANO
+    b["chain"].account(owner)["balance"] = 10_015 * NANO
+    # The peer's pool has no getters; the wallet that stakes for it can pay.
+    real = elections.role_holder
+    monkeypatch.setattr(
+        elections,
+        "role_holder",
+        lambda o, pool: PEER_OPERATOR if pool == f"-1:{PEER}" else real(o, pool),
+    )
+    b["chain"].account(PEER_OPERATOR).update(state="active", balance=100 * NANO)
+    b["chain"].account(real(b["ops"], b["pool"])).update(state="active", balance=100 * NANO)
+    # What the peer's own return verifies on its pool needs those getters, too.
+    verified = elections.pool_to_refill
+
+    def pool_to_refill(args, operations, name):
+        if name != "ext-02":
+            return verified(args, operations, name)
+        return f"-1:{PEER}", elections.read_pools(b["ceremony"])[name]["owner"]
+
+    monkeypatch.setattr(elections, "pool_to_refill", pool_to_refill)
+    # The fake chain's head does not move.
+    monkeypatch.setattr(b["ops"], "wait_blocks", lambda count: b["chain"].tick(count))
+    return dict(b, owner=owner)
+
+
+def test_a_withdrawn_principal_goes_back_once(taken_back):
+    b = taken_back
+    sent = len(b["chain"].sent)
+    named = {"group": ["ext-02"]}
+    assert give_back(b, dry_run=True, **named) == {"dry_run": True}
+    assert len(b["chain"].sent) == sent
+    result = give_back(b, **named)
+    assert result["nanotos"] == UNIT + NANO and result["pool_nanotos"] >= UNIT + NANO
+    assert b["ops"].journal.record("return-node-1-1")["state"] == "settled"
+    # Run again it finds nothing missing, whatever the owner holds and wherever the stake is.
+    b["chain"].account(b["owner"])["balance"] = 30_000 * NANO
+    own = b["pool"].split(":")[1]
+    assert give_back(b, **named)["nanotos"] == 0
+    b["chain"].account(b["pool"])["balance"] = 60 * NANO
+    set_elector(b, credits={own: UNIT + 50 * NANO})
+    assert give_back(b, **named)["nanotos"] == 0
+    set_elector(b, past_members={own: (UNIT, False)})
+    assert give_back(b, **named)["nanotos"] == 0
+    # An election that is decided and still shown as open is not counted twice.
+    settled_copy(b, "principal2-node-1")
+    election = {"election_id": ELECTION_1, "participants": {own: UNIT}, "finished": True}
+    set_elector(b, elect=election, past_members={own: (UNIT, False)})
+    assert give_back(b, dry_run=True, **named) == {"dry_run": True}
+    assert len(b["chain"].sent) == sent + 1
+    # Withdrawn once more, it is another return.
+    set_elector(b)
+    b["chain"].account(b["pool"])["balance"] = NANO
+    assert give_back(b, **named)["id"] == "return-node-1-2"
+    assert give_back(b, **named)["nanotos"] == 0
+
+
+def test_both_units_go_back_together(taken_back):
+    b = taken_back
+    settled_copy(b, "principal2-node-1")
+    b["chain"].account(b["owner"])["balance"] = 20_020 * NANO
+    assert give_back(b, group=["ext-02"])["nanotos"] == 2 * UNIT + NANO
+
+
+def test_a_returned_principal_waits_for_its_group(taken_back):
+    """The other seat was taken back as well: it counts only when named, and only
+    while its owner can complete its stake."""
+    b = taken_back
+    peer_owner = "-1:" + "cc" * 32
+    pools = elections.read_pools(b["ceremony"])
+    pools["ext-02"]["owner"] = peer_owner
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    journal = b["ops"].journal
+    sent = len(b["chain"].sent)
+
+    def waits(**kw):
+        with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
+            give_back(b, **kw)
+        assert journal.record("return-node-1-1") is None and len(b["chain"].sent) == sent
+
+    waits()  # deployed and never funded: it must be named too
+    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    peer = b["chain"].account(peer_owner)
+    peer["balance"] = 10_015 * NANO
+    waits()
+    peer["balance"] = 5 * NANO
+    waits(group=["ext-02"])
+    # What waits there for its second unit is not its first.
+    settled_copy(b, "fund-second-ext-02", name="ext-02", value=UNIT)
+    peer["balance"] = 10_015 * NANO
+    waits(group=["ext-02"])
+    # Half of the first is still in the pool, the owner returns the other half.
+    b["chain"].account(f"-1:{PEER}")["balance"] = 5_010 * NANO
+    peer["balance"] = UNIT + 5_010 * NANO
+    give_back(b, group=["ext-02"])
+    assert journal.record("return-node-1-1")["group"] == ["ext-02", "node-1"]
+
+
+def test_a_returned_principal_is_refused(taken_back, monkeypatch):
+    b = taken_back
+    own = b["pool"].split(":")[1]
+    journal = b["ops"].journal
+
+    def no(message, error=lib.TestnetError, **kw):
+        with pytest.raises(error, match=message):
+            give_back(b, **dict({"group": ["ext-02"]}, **kw))
+        assert journal.record("return-node-1-1") is None
+
+    no("records no pool", group=["nobody"])
+    owner = b["chain"].account(b["owner"])
+    owner["balance"] = 10_003 * NANO
+    no("cannot pay")
+    # The second unit waits in the owner's wallet: it is not what goes back.
+    owner["balance"] = 10_015 * NANO
+    settled_copy(b, "fund-second-node-1", value=UNIT)
+    no("cannot pay")
+    owner["balance"] = 20_020 * NANO
+    election = {"election_id": ELECTION_1, "participants": {}}
+    set_elector(b, elect=election)
+    no("is open until", error=elections.WaitingForSeats)
+    set_elector(b)
+    with monkeypatch.context() as m:
+        m.setattr(elections, "latest_states", lambda *a: {own: {"state": "complete"}})
+        no("vacated")
+    with monkeypatch.context() as m:
+        m.setattr(elections, "standby_validator_ids", lambda *a: {own})
+        no("unpromoted standby")
+    with monkeypatch.context() as m:
+        m.setattr(elections, "address_from_file", lambda path: "-1:" + "dd" * 32)
+        no("recorded owner")
+
+
+def test_an_unsigned_return_can_be_closed_and_a_signed_one_keeps_the_rules(taken_back, monkeypatch):
+    b = taken_back
+    named = {"group": ["ext-02"]}
+    real = elections.return_prerequisites
+
+    def late(*args):
+        if args[-1]:
+            raise elections.WaitingForSeats("too late")
+        return real(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(elections, "return_prerequisites", late)
+        with pytest.raises(elections.WaitingForSeats, match="too late"):
+            give_back(b, **named)
+    journal = b["ops"].journal
+    assert journal.record("return-node-1-1")["state"] == "planned"
+    pools = elections.read_pools(b["ceremony"])
+    pools["other"] = {"pool": "-1:" + "ee" * 32}
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    with pytest.raises(lib.TestnetError, match="is open with the group"):
+        give_back(b, group=["other"])
+    # Closed, the next run plans afresh and may name another group.
+    assert b["ops"].record_abandoned("return-node-1-1")["state"] == "failed"
+    assert give_back(b, group=["ext-02", "other"])["id"] == "return-node-1-2"
+    ran = []
+
+    def resubmit(op_id, prerequisites=None, expect=None):
+        ran.append(prerequisites)
+        return {}
+
+    monkeypatch.setattr(b["ops"], "resubmit", resubmit)
+    args = argparse.Namespace(
+        **dict(vars(b["args"]), command="resubmit", id="return-node-1-2", block_boc=None)
+    )
+    elections.manual(args, b["ops"])
+    with pytest.raises(lib.TestnetError, match="lacks 0.0"):
+        ran[0]()  # the pool has it again
+
+
+def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
+    b = taken_back
+    own = b["pool"].split(":")[1]
+    pool = b["chain"].account(b["pool"])
+
+    def take(tos):
+        elections.keeps_its_principal(b["args"], b["ops"], "node-1", b["pool"], tos * NANO)
+
+    pool["balance"] = UNIT + 31 * NANO
+    take(29)
+    with pytest.raises(lib.TestnetError, match="at most 29.0"):  # 1 TOS stays for storage
+        take(30)
+    # The unit is with the Elector: what the pool holds are rewards.
+    set_elector(b, past_members={own: (UNIT, False)})
+    take(30)
+    settled_copy(b, "principal2-node-1")
+    with pytest.raises(lib.TestnetError, match="use --all"):
+        take(31)
+    # The command itself refuses it, before anything is signed.
+    args = dict(name="node-1", id="out-1", new=True, all=False, amount="31", dry_run=False)
+    pool["balance"] = 2 * UNIT + 31 * NANO
+    set_elector(b)
+    monkeypatch.setattr(elections, "withdraw_body", lambda *a: None)
+    monkeypatch.setattr(elections, "withdrawal_preflight", lambda *a: None)
+    sent = len(b["chain"].sent)
+    with pytest.raises(lib.TestnetError, match="use --all"):
+        elections.withdraw(argparse.Namespace(**dict(vars(b["args"]), **args)), b["ops"], 2)
+    assert len(b["chain"].sent) == sent and b["ops"].journal.record("out-1") is None
+
+
+def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
+    b = taken_back
+    pools = elections.read_pools(b["ceremony"])
+    owner = pools["ext-02"]["owner"] = "-1:" + "cc" * 32
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    pool, wallet = b["chain"].account(f"-1:{PEER}"), b["chain"].account(owner)
+    pool["balance"] = NANO
+    group = ["ext-02", "node-1"]
+
+    def counts():
+        upcoming = elections.next_election(b["ops"], elections.elector_state(b["ops"]))
+        return elections.seats_that_can_stand(b["args"], b["ops"], UNIT, upcoming["closes"], group)
+
+    wallet["balance"] = 10_015 * NANO
+    enough = counts()
+    # Its own return would refuse the pool's roles.
+    with monkeypatch.context() as m:
+        passes = elections.pool_to_refill
+
+        def refuse_roles(args, operations, name):
+            if name == "ext-02":
+                raise lib.TestnetError("the pool's validator is another")
+            return passes(args, operations, name)
+
+        m.setattr(elections, "pool_to_refill", refuse_roles)
+        assert counts() == enough - 1
+    assert counts() == enough
+    # An operator wallet that cannot pay for the stake.
+    operator = b["chain"].account(PEER_OPERATOR)
+    operator["state"] = "uninit"
+    assert counts() == enough - 1
+    operator["state"] = "active"
+    operator["balance"] = 1_600_000_000
+    assert counts() == enough - 1
+    # Also when the Elector still has a unit for the peer.
+    set_elector(b, credits={PEER: UNIT})
+    assert counts() == enough - 1
+    operator["balance"] = 100 * NANO
+    assert counts() == enough
+    set_elector(b)
+    assert counts() == enough
+    # One unit, but not the fees that its own return keeps back.
+    wallet["balance"] = UNIT + 3 * NANO // 2
+    assert counts() == enough - 1
+    # Its one unit is frozen past the next election: its return would send nothing.
+    wallet["balance"] = 10_015 * NANO
+    set_elector(b, past_members={PEER: (UNIT, False)})
+    frozen = elections._elector_holdings(b["ops"], f"-1:{PEER}")["frozen"]
+    assert frozen and elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}") == 0
+    assert not elections.can_return_its_principal(b["args"], b["ops"], "ext-02", group)
+    set_elector(b)
+    # A second unit that may already have arrived is not what goes back.
+    settled_copy(
+        b, "fund-second-ext-02", name="ext-02", value=UNIT, wallet=elections.ops.BOOTSTRAP_WALLET
+    )
+    b["ops"].journal.append("fund-second-ext-02", {"state": "broadcast"})
+    assert elections.reserved_second_unit(b["ops"], "ext-02") == UNIT
+    assert counts() == enough - 1
+    b["ops"].journal.append("fund-second-ext-02", {"state": "failed"})
+    assert counts() == enough
+    # Another open operation of its owner would refuse its return.
+    settled_copy(b, "withdraw-ext-02-1", kind="withdraw", wallet=owner)
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
+    assert counts() == enough - 1
+    # The pool still shows a unit that may be on its way out.
+    pool["balance"] = UNIT + 2 * NANO
+    assert counts() == enough - 1
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "failed"})
+    assert counts() == enough
+    pool["balance"] = NANO
+    # So would an outgoing transaction that nothing explains.
+    with monkeypatch.context() as m:
+
+        def refuse(wallet, op_id):
+            if wallet == owner:
+                raise lib.TestnetError("not explained")
+
+        m.setattr(b["ops"], "gate", refuse)
+        assert counts() == enough - 1
+    # Its own return on the way does not.
+    missing = elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}")
+    settled_copy(b, "return-ext-02-1", wallet=owner, value=missing, group=["ext-02", "ext-09"])
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    assert counts() == enough - 1  # planned with another group, which it keeps
+    b["ops"].journal.append("return-ext-02-1", {"group": group, "state": "planned"})
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    assert counts() == enough
+    # Nor does a second attempt at it.
+    b["ops"].journal.append("return-ext-02-1", {"state": "failed"})
+    settled_copy(b, "return-ext-02-1.attempt-2", wallet=owner, value=missing, group=group)
+    b["ops"].journal.append("return-ext-02-1.attempt-2", {"state": "planned"})
+    assert b["ops"].journal.newest("return-ext-02-1") == "return-ext-02-1.attempt-2"
+    assert counts() == enough
+    b["ops"].journal.path("return-ext-02-1.attempt-2").unlink()
+    # Another transfer under such an id is not its return.
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "kind": "owner-fund"})
+    assert counts() == enough - 1
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "kind": "principal"})
+    b["ops"].journal.append("return-ext-02-1", {"state": "failed"})
+    b["ops"].journal.append(
+        "return-ext-02-", {"kind": "top-up", "wallet": owner, "value": NANO, "state": "planned"}
+    )
+    assert counts() == enough - 1
+    b["ops"].journal.append("return-ext-02-", {"state": "failed"})
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    # It sends its own amount, not what is missing now.
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing + NANO // 4})
+    wallet["balance"] = missing + 13 * NANO // 10
+    assert counts() == enough - 1
+    wallet["balance"] += NANO // 4
+    assert counts() == enough
+    wallet["balance"] = 10_015 * NANO
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing})
+    # One that was signed may never arrive.
+    for state in ("signed", "broadcast"):
+        b["ops"].journal.append("return-ext-02-1", {"state": state})
+        assert counts() == enough - 1
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    assert counts() == enough
+    # One of another amount would be refused.
+    pool["balance"] += 2 * NANO
+    assert counts() == enough - 1
+
+
+def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, monkeypatch):
+    b = taken_back
+    monkeypatch.setattr(elections, "joined_validator_ids", lambda ceremony: set())
+    election = {"election_id": ELECTION_1, "participants": {PEER: UNIT}}
+
+    def check(count, elect=None, group=("node-1",)):
+        monkeypatch.setattr(elections, "seats_that_can_stand", lambda *a, **k: count)
+        set_elector(b, elect=elect)
+        elections.joined_seat_may_be_funded(
+            b["args"], b["ops"], b["pool"], signing=True, returning=group
+        )
+
+    check(1)
+    check(1, {"election_id": ELECTION_1, "participants": {}})
+    # Not the only one when it names another seat that is still to be funded.
+    with pytest.raises(elections.WaitingForSeats, match="2 seats"):
+        check(2, group=("ext-02", "node-1"))
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1, election)
+    # Another pool holds a stake that was paid to it directly.
+    peer = b["chain"].account(f"-1:{PEER}")
+    before, peer["balance"] = peer["balance"], UNIT + 2 * NANO
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
+    peer["balance"] = before
+    check(1)
+    # Another seat was given a principal: it may stand again, whether or not it can
+    # in the next election.
+    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
+    check(3)
+    # An unfinished vacancy has not taken its validator role yet.
+    vacancies = b["ceremony"] / elections.VACANCIES_FILE
+    vacancies.write_text(json.dumps({"validator_id": PEER, "state": "intent"}) + "\n")
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
+    vacancies.write_text(json.dumps({"validator_id": PEER, "state": "complete"}) + "\n")
+    check(1)
+    vacancies.unlink()
+    for count, elect, message in ((2, None, "2 seats"), (3, election, "is open until")):
+        with pytest.raises(elections.WaitingForSeats, match=message):
+            check(count, elect)
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1, election)
+
+
+def test_a_stake_that_moves_while_it_is_read_is_not_counted_twice(taken_back, monkeypatch):
+    b = taken_back
+    own = b["pool"].split(":")[1]
+    pool = b["chain"].account(b["pool"])
+    ask = (b["args"], b["ops"], "node-1", b["pool"])
+    real = b["ops"].balance
+
+    def moving(before, after, elector_before, elector_after):
+        """The stake moves right after the pool's balance was read."""
+        pool["balance"] = before
+        set_elector(b, **elector_before)
+
+        def balance(account):
+            value = real(account)
+            if account == b["pool"]:
+                pool["balance"] = after
+                set_elector(b, **elector_after)
+            return value
+
+        monkeypatch.setattr(b["ops"], "balance", balance)
+
+    staked = {"credits": {own: UNIT}}
+    # Submitted: the balance still shows it, the Elector already has it.
+    moving(UNIT + 2 * NANO, 2 * NANO, {}, staked)
+    with pytest.raises(lib.TestnetError, match="are rewards"):
+        elections.keeps_its_principal(*ask, UNIT // 2)
+    # Released: the balance does not show it yet, the Elector has it no more.
+    moving(2 * NANO, UNIT + 2 * NANO, staked, {})
+    assert elections.principal_missing(*ask) == 0
+
+
+def test_a_storage_reserve_alone_is_not_a_principal(taken_back):
+    b = taken_back
+    b["chain"].account(b["pool"])["balance"] = 99 * NANO // 100
+    ask = (b["args"], b["ops"], "node-1", b["pool"])
+    assert elections.principal_missing(*ask) > UNIT
+    set_elector(b, past_members={b["pool"].split(":")[1]: (UNIT, False)})
+    assert elections.principal_missing(*ask) == 0
+
+
+def test_a_payout_on_its_way_to_the_pool_is_waited_for(taken_back, monkeypatch):
+    b = taken_back
+    waited = []
+
+    def arrives(count):
+        waited.append(count)
+        b["chain"].account(b["pool"])["balance"] += UNIT
+
+    monkeypatch.setattr(b["ops"], "wait_blocks", arrives)
+    monkeypatch.setattr(  # the group is counted after the wait
+        elections, "joined_seat_may_be_funded", lambda *a, **k: waited.append("group")
+    )
+    ask = (b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"])
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(*ask, True)
+    assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS, "group"]
+
+
+def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):
+    b = taken_back
+    real = elections.joined_seat_may_be_funded
+
+    def reward_arrives(*a, **k):
+        real(*a, **k)
+        b["chain"].account(b["pool"])["balance"] += 5 * NANO
+
+    monkeypatch.setattr(elections, "joined_seat_may_be_funded", reward_arrives)
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(
+            b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"], True
+        )
+
+
+def test_the_amount_returned_is_what_the_pool_lacks_now(taken_back):
+    b = taken_back
+    named = (["ext-02", "node-1"], True)
+    pool = b["chain"].account(b["pool"])
+    elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)
+    pool["balance"] -= NANO // 100  # storage
+    elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)
+    pool["balance"] += 5 * NANO  # a reward
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)

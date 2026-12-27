@@ -1407,6 +1407,12 @@ def pool_behaviour(owner, refuse=False):
     return behave
 
 
+@pytest.fixture(autouse=True)
+def rewards_only(monkeypatch):
+    """This chain has no Elector to ask what a pool must keep; test_join.py tests it."""
+    monkeypatch.setattr(elections, "keeps_its_principal", lambda *a: None)
+
+
 def withdraw_args(b, **extra):
     args = dict(
         vars(b["args"]),
@@ -2002,6 +2008,23 @@ def open_withdrawal(boarding, monkeypatch):
     return elections.argparse.Namespace(
         **dict(vars(withdraw_args(boarding, new=False)), command="resubmit")
     )
+
+
+def test_a_retried_withdrawal_runs_with_its_own_plan(boarding, withdraw_body_stub):
+    b = boarding
+    boarded(b)
+    elector_idle(b["chain"])
+    args = withdraw_args(b, new=True)
+    owner = elections.address_from_file(
+        elections.pool_owner_paths(b["ceremony"], args.name)["addr"]
+    )
+    body = elections.withdraw(args, b["ops"], 2)
+    first = b["ops"].journal.record(body["id"])
+    b["ops"].journal.append(body["id"], {"state": "failed"})
+    successor = b["ops"].retry(body["id"], "again")
+    assert successor["plan_head"] == b["ops"].head(owner) != first["plan_head"]
+    elections.withdraw(withdraw_args(b, new=False), b["ops"], 2)
+    assert b["ops"].journal.record(successor["id"])["state"] == "settled"
 
 
 def test_withdrawal_resubmit_refuses_an_open_election(boarding, withdraw_body_stub, monkeypatch):

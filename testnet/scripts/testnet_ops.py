@@ -79,7 +79,7 @@ WALLET_V3_MODE = 3
 SWEEP_MODE = 128 + 32
 # The funding plans record_abandoned may close: signed on the coordinator through
 # run(), so an unsigned plan was never broadcast.
-ABANDONABLE_KINDS = ("fund", "owner-fund")
+ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 # Search envelope for the transaction that ran a sweep, from the masterchain head
@@ -465,6 +465,15 @@ class Node:
             # Nothing after the boundary; its block may already be pruned.
             return []
         out, seen = [], set()
+
+        def follows(tx_hash: str | None) -> None:
+            """The next older transaction must be the one the last read one names, so
+            that an answer cannot leave one out."""
+            if out and tx_hash != (
+                out[-1]["previous"]["hash"] if int(out[-1]["previous"]["lt"]) else None
+            ):
+                raise Unknown(f"{self.url}: {address} history left out a transaction")
+
         size = 1 if since is not None else HISTORY_PAGE
         slots = HISTORY_PAGES * size
         while slots > 0:
@@ -492,6 +501,8 @@ class Node:
                     tx_lt = int(tid.get("lt", -1))
                 except (TypeError, ValueError) as exc:
                     raise Unknown(f"{self.url}: transaction lt {tid.get('lt')!r}") from exc
+                if tx_hash not in seen:
+                    follows(tx_hash)
                 if boundary and tx_hash == boundary["hash"]:
                     return out
                 if boundary and tx_lt <= int(boundary["lt"]):
@@ -505,10 +516,12 @@ class Node:
                     return out
             prev = page.get("previous_transaction_id") or {}
             if boundary and prev.get("hash") and b64hash(prev["hash"]).hex() == boundary["hash"]:
+                follows(boundary["hash"])
                 return out  # the next one is the boundary; it may already be pruned
             if str(prev.get("lt", "")) == "0":
                 if boundary:
                     raise Unknown(f"{self.url}: {address} boundary {boundary} not in its history")
+                follows(None)
                 return out
             if not progress:
                 raise Unknown(f"{self.url}: {address} history made no progress at {lt}")
@@ -1012,7 +1025,11 @@ class Journal:
         message's seqno. A wallet v3 runs its externals in seqno order, so nothing
         else the wallet sent can lie between that check and this transaction. Its
         lt is the recorded one; a record from before lts were recorded gives "0",
-        and the boundary is then reached by hash alone."""
+        and the boundary is then reached by hash alone.
+
+        A withdrawal's payment arrives after that transaction. Its settlement also
+        checked the history up to the payment (explained_to), which is then the
+        boundary: the validators may have pruned the payment by the next operation."""
         newest = None
         for record in self.for_wallet(wallet):
             evidence = record.get("evidence") or {}
@@ -1025,6 +1042,8 @@ class Journal:
         if newest is None:
             return None
         evidence = newest["evidence"]
+        if evidence.get("explained_to"):
+            return evidence["explained_to"], newest.get("utc", "")
         boundary = {"hash": evidence["wallet_tx"], "lt": evidence.get("wallet_tx_lt", "0")}
         return boundary, newest.get("utc", "")
 
@@ -1501,6 +1520,20 @@ class Operations:
                 return record["id"]
         return None
 
+    def wait_blocks(self, count: int, attempts: int = 60) -> None:
+        """Return once both validators are `count` masterchain blocks past the newest one
+        either has now; refuse when the chain does not get there."""
+
+        def heads():
+            return self.read_both(lambda node: node.call("getMasterchainInfo")["last"]["seqno"])
+
+        target = max(heads()) + count
+        for _ in range(attempts):
+            self.sleep(2)
+            if min(heads()) >= target:
+                return
+        raise Unknown(f"the masterchain did not reach block {target} on both validators")
+
     def search_floor(self) -> int:
         """The lower of the two validators' masterchain head end_lt: every block a
         message broadcast after this read lands in starts above it."""
@@ -1595,7 +1628,15 @@ class Operations:
                 cursor = previous
             raise Unknown("checkpoint history request budget exhausted")
 
-        return self.both(read)
+        # The nodes may keep different spans. Each transaction names the one before
+        # it by hash, so from the agreed head one node's list continues the other's.
+        shorter, longer = sorted(self.read_both(read), key=lambda t: len(t["transactions"]))
+        served = shorter["transactions"]
+        if longer["transactions"][: len(served)] != served or (
+            shorter != longer and not shorter["pruned"]
+        ):
+            raise Unknown("the validators disagree on the bootstrap wallet's history")
+        return longer
 
     def bootstrap_receipts(self, wallet: str, extra: dict | None = None) -> dict:
         """Terminal acknowledgements bind execution to one signed authorization per counter."""
@@ -2058,6 +2099,8 @@ class Operations:
                     "search_lt",
                 }
             }
+            if "plan_head" in keep:
+                keep["plan_head"] = self.head(record["wallet"])
             successor = attempt_id(step, n + 1)
             self.journal.append(
                 successor,
@@ -2395,7 +2438,22 @@ class Operations:
                 reason=f"the pool paid {payment['value']} nanotos, less than requested {requested}",
                 explains=evidence["explains"] + [receipt["hash"]],
             )
-        return "settled", evidence
+        return "settled", self.explain_to_receipt(record["wallet"], receipt, evidence)
+
+    def explain_to_receipt(self, wallet: str, receipt: dict, evidence: dict) -> dict:
+        """The evidence with explained_to, the owner's newest transaction, when everything
+        after the withdrawal's own one was read and sent nothing. Without it the next
+        gate reads that history itself, as after any other operation."""
+        request = {"hash": evidence["wallet_tx"], "lt": evidence.get("wallet_tx_lt", "0")}
+        try:
+            newer = self.history(wallet, request)
+        except (Unknown, lib.TestnetError):
+            return evidence
+        if receipt["hash"] not in {tx["hash"] for tx in newer} or any(
+            leaves(tx, wallet) for tx in newer
+        ):
+            return evidence
+        return dict(evidence, explained_to={"hash": newer[0]["hash"], "lt": str(newer[0]["lt"])})
 
     # -- manual paths (each under the journal lock, the record re-read under it)
 
@@ -2425,7 +2483,8 @@ class Operations:
         """Close only an unsigned coordinator funding plan, after two-node absence checks.
 
         A funding plan is a `fund` from the bootstrap wallet or an `owner-fund` from
-        a pool owner (top-up, load funding): both are signed here, on the
+        a pool owner (top-up, load funding), and a withdrawal or a returned
+        principal is one too: all are signed here, on the
         coordinator, through run(). The signer returns bytes from a removed
         temporary directory, and run() fsyncs those bytes as signed before sendBoc;
         no planned funding can broadcast through that path, including a crash
@@ -2437,9 +2496,11 @@ class Operations:
         with self.journal.lock():
             lines = self.journal.lines(op_id)
             record = self.journal.record(op_id)
-            if state_of(record) != "planned" or record.get("kind") not in ABANDONABLE_KINDS:
+            # A returned principal is signed through run() as well (return-principal).
+            closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
+            if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
-                    "abandonment requires an unsigned planned fund or owner-fund"
+                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal or return"
                 )
             signed_fields = ("boc", "external_hash", "seqno", "valid_until", "boundary", "identity")
             if any(
@@ -2527,8 +2588,12 @@ class Operations:
         chain_times = self.utimes()
         if any(now < since for now in chain_times):
             raise Unknown("both validators must have reached the plan's creation time")
+        head = record.get("plan_head")
         observations = self.read_both(
-            lambda node: {"node": node.url, "history": node.history(record["wallet"], None, since)}
+            lambda node: {
+                "node": node.url,
+                "history": node.history(record["wallet"], head, None if head else since),
+            }
         )
         if observations[0]["history"] != observations[1]["history"]:
             raise Unknown("the validators disagree on the planned fund's wallet history")

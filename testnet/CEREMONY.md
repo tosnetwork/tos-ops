@@ -1715,7 +1715,11 @@ to pay a joined pool directly, and `participants` lists such a seat under
 5. Before the next election opens, every operator of the group must have reported
    the `testnet-operator.py onboard` summary. If so few did that the set would have
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
-   --all`. No tool here sends a withdrawn principal to the pool again.
+   --all`. When the group is ready again, send them back in one gap between
+   elections, naming the others of the group each time:
+   `return-principal --name NODE --group OTHER [--group OTHER ...]`.
+   It sends what the pool lacks of the units it was given, nothing when it lacks
+   nothing, under the rules of the first principal.
 6. `second-unit --name NODE` for **every** seat of the group as soon as that election
    has closed, before the next one opens. The first unit stays frozen past the next
    election: a seat without its second cannot stand in it, and if only one external
@@ -1732,6 +1736,14 @@ every recovery, and pays its own gas; the stake itself comes from the pool. The
 failed submission with about 2.6 TOS spare, about two more election cycles.
 Single-nominator rewards go to the pool and its owner, never to the operator, so
 fee money after that comes from the owner.
+
+`withdraw --amount` takes rewards only: it refuses to leave a pool without the stakes
+it has ready for its next elections. `--all` takes the principal too.
+
+Rewards for the next seats go back to a bootstrap wallet that was not swept (a main
+network keeps it): `withdraw`, then `owner-fund --name NODE --id ID --new --to
+<bootstrap wallet> --amount TOS --purpose LABEL`. Any other masterchain address is
+refused.
 
 **Before the sweep** a top-up may still come from the bootstrap wallet, out of its
 margin only, as an ordinary `fund` operation with its own fixed id:
@@ -2167,8 +2179,8 @@ python3 $S/testnet-elections.py record --ceremony ./ceremony \
 ```
 
 This applies only to unsigned planned `fund` operations (bootstrap wallet) and
-`owner-fund` operations (a pool owner's `top-up` or `load` funding); never to a
-sweep. Such a plan is what a real run refused before signing leaves behind, for
+a pool owner's own ones: `owner-fund` (`top-up` or `load` funding), `withdraw`
+and `return-principal`; never to a sweep. Such a plan is what a real run refused before signing leaves behind, for
 example a `load` whose `--deploy-amount` the owner cannot pay (its dry run does
 not check that): while the plan is open the gate refuses every other operation
 of that wallet, so close it before the owner's next `top-up` or `withdraw`. A
