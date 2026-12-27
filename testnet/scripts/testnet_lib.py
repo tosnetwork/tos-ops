@@ -1737,6 +1737,9 @@ def check_fresh_identities(records: list[dict[str, Any]], previous: list[list[An
 
 
 WALLETS_FILE = "wallets.json"
+# The records of the seats that joined after genesis, beside genesis-records.json,
+# which stays exactly what the zero state was made with.
+JOINED_RECORDS_FILE = "joined-records.json"
 GENESIS_FILE = "genesis.json"
 BOOTSTRAP_WALLET_LABEL = "bootstrap"
 WALLET_PUBKEY_PREFIX = "pubkey:"

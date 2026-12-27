@@ -166,6 +166,13 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       key id or ADNL id may be reused. Wallet keys are checked by genesis,
       onboard and load (--previous-ceremony).
 
+  join --ceremony DIR --intake FILE [--tos-commit COMMIT] [--previous FILE ...]
+      After genesis: register the accepted external seats of an intake whose
+      pools `intake --register` recorded. Writes joined-records.json;
+      genesis-records.json stays as it is. Refuses a record that shares an
+      identity or a host with any registered validator. Signs and sends nothing;
+      `testnet-elections.py onboard --no-host` then funds each seat.
+
   genesis --ceremony DIR --tos-root DIR --tos-build DIR --epoch UNIX_SECONDS
           [--previous-ceremony DIR ...]
       Refuses a tos checkout with uncommitted changes and, when the profile
@@ -1297,6 +1304,99 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     print(f"validator-pq.pub sha256 {lib.sha256_file(ceremony / 'validator-pq.pub')}")
 
 
+def cmd_join(args: argparse.Namespace) -> None:
+    """Register the accepted external seats of an intake on a network that already runs.
+
+    The genesis records stay as they are; joined-records.json holds the new ones, and
+    from then on `testnet-elections.py onboard --no-host` treats each like an external
+    seat registered at genesis. Nothing is signed or sent here."""
+    profile = lib.load_profile(args.profile)
+    elections = elections_module()
+    ceremony = Path(args.ceremony)
+    if not (ceremony / lib.GENESIS_FILE).is_file():
+        raise lib.TestnetError(
+            f"{ceremony / lib.GENESIS_FILE} is missing: before genesis, register validators "
+            "with `manifest`"
+        )
+    intake = read_intake(args.intake)
+    if intake["standby_validators"]:
+        raise lib.TestnetError("a standby pool is registered only before genesis (manifest)")
+    if not intake["accepted"]:
+        raise lib.TestnetError(f"{args.intake} accepts no validator")
+    if elections.standby_queue(ceremony):
+        raise lib.TestnetError("a standby pool is waiting: it takes a free seat first (promote)")
+    made = json.loads((ceremony / lib.GENESIS_FILE).read_text())
+    if made.get("global_id") != lib.confirmed_global_id(profile):
+        raise lib.TestnetError(
+            f"{args.profile} is a profile of another network than {ceremony}: give --profile"
+        )
+    running = (
+        args.tos_commit
+        or (profile["genesis"].get("tos_revision") or {}).get("value")
+        or made.get("tos_revision")
+    )
+    if intake.get("tos_revision") != running:
+        raise lib.TestnetError(
+            f"{args.intake} checked builds of {intake.get('tos_revision')}, not of {running}; "
+            "when the network was upgraded since genesis, name its commit with --tos-commit"
+        )
+    genesis = json.loads((ceremony / "genesis-records.json").read_text())
+    previous = [json.loads(Path(p).read_text()) for p in args.previous]
+    with lib.wallet_records_lock(ceremony):
+        path = ceremony / lib.JOINED_RECORDS_FILE
+        joined = json.loads(path.read_text()) if path.is_file() else []
+        pools = elections.read_pools(ceremony)
+        new = []
+        for entry, source in zip(intake["accepted"], intake_records(args.intake), strict=True):
+            record = lib.check_operator_record(json.loads(source.read_text()))
+            recorded = str(pools.get(entry["node"], {}).get("pool", ""))
+            if recorded != f"-1:{record['validator_id']}":
+                raise lib.TestnetError(
+                    f"{entry['node']}'s record names validator id {record['validator_id']}, but "
+                    f"the ceremony records {recorded or 'no pool'} for it: run `intake --register`"
+                )
+            if record not in joined:
+                new.append(record)
+        # One check over every record, so a new seat shares no identity or host with
+        # any validator that is already registered.
+        lib.check_operator_set(genesis + joined + new)
+        lib.check_fresh_identities(new, previous)
+        seats = (
+            elections.registered_validator_ids(ceremony)
+            - elections._validator_ids(ceremony, elections.GENESIS_SET_FILE)
+            - elections.vacated_validator_ids(ceremony)
+            # No standby waits any more (above): the unpromoted ones were skipped.
+            - (
+                elections.standby_validator_ids(ceremony)
+                - elections.promoted_validator_ids(ceremony)
+            )
+        ) | {r["validator_id"] for r in new}
+        most = int(profile["elections"]["max_external_validators"])
+        if len(seats) > most:
+            raise lib.TestnetError(
+                f"{len(seats)} external seats exceed elections.max_external_validators {most}"
+            )
+        if new:
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            if tmp.exists() or tmp.is_symlink():
+                tmp.unlink()
+            lib.write_new_json(tmp, joined + new)
+            os.replace(tmp, path)
+            # Money may follow at once: the new name must survive a power loss too.
+            directory = os.open(ceremony, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    for record in new:
+        print(
+            f"joined: {record['operator']} validator id {record['validator_id']} at "
+            f"{record['address']}"
+        )
+    print(f"{len(new)} new, {len(joined) + len(new)} joined after genesis: {path}")
+    print("Next: testnet-elections.py onboard --no-host --name NODE, for each of them")
+
+
 def tos_revision(tos_root: Path) -> str:
     try:
         head = subprocess.run(
@@ -1777,6 +1877,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("records", nargs="+", help="the genesis set's records, in index order")
     p.set_defaults(func=cmd_manifest)
+
+    p = sub.add_parser("join")
+    p.add_argument("--ceremony", type=Path, required=True)
+    p.add_argument(
+        "--intake", type=Path, required=True, help="intake.json with the seats that join"
+    )
+    p.add_argument(
+        "--tos-commit",
+        help="the commit the network runs now, when it was upgraded since genesis (default: "
+        "the commit it was made with)",
+    )
+    p.add_argument(
+        "--previous",
+        type=Path,
+        action="append",
+        default=[],
+        help="genesis-records.json of an earlier network (repeat for each); a joining seat "
+        "must reuse none of their identities",
+    )
+    p.set_defaults(func=cmd_join)
 
     p = sub.add_parser("genesis")
     p.add_argument("--ceremony", type=Path, required=True)
