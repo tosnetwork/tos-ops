@@ -3409,21 +3409,21 @@ def can_return_its_principal(
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
-    own = f"return-{name}-"
+    own, value = f"return-{name}-", missing
     for record in operations.journal.for_wallet(owner):
         if record["id"].startswith(own) and ops.state_of(record) in (
             "planned",
             "signed",
             "broadcast",
         ):
-            own = record["id"]
+            own, value = record["id"], record["value"]
             # One that has expired is not sent again before a person reconciles it.
             expired = (record.get("valid_until") or operations.clock() + 1) <= operations.clock()
             if expired or not same_principal(missing, record["value"]):
                 return False
     try:
         operations.gate(owner, own)
-        owner_keeps(operations, owner, missing + reserved_second_unit(operations, name))
+        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     except lib.TestnetError:
         return False
     return True
@@ -3462,9 +3462,10 @@ def due_and_liquid(
 def principal_missing(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str
 ) -> int:
-    """What the pool lacks of that, and 1 TOS for fees; 0 when it has it."""
+    """What the pool lacks of that, and 1 TOS for fees; 0 when it has it or none is due:
+    a storage reserve alone is not a principal."""
     due, liquid = due_and_liquid(args, operations, name, pool, min)
-    return due - liquid + NANO if liquid < due else 0
+    return due - liquid + NANO if due and liquid < due else 0
 
 
 def keeps_its_principal(

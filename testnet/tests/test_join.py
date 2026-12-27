@@ -783,6 +783,14 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "return-ext-02-1", wallet=owner, value=missing)
     b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     assert counts() == enough
+    # It sends its own amount, not what is missing now.
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing + NANO // 4})
+    wallet["balance"] = missing + 13 * NANO // 10
+    assert counts() == enough - 1
+    wallet["balance"] += NANO // 4
+    assert counts() == enough
+    wallet["balance"] = 10_015 * NANO
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing})
     # An expired one waits for a person.
     b["ops"].journal.append(
         "return-ext-02-1", {"state": "signed", "valid_until": int(b["ops"].clock()) - 1}
@@ -862,6 +870,15 @@ def test_a_stake_that_moves_while_it_is_read_is_not_counted_twice(taken_back, mo
         elections.keeps_its_principal(*ask, UNIT // 2)
     # Released: the balance does not show it yet, the Elector has it no more.
     moving(2 * NANO, UNIT + 2 * NANO, staked, {})
+    assert elections.principal_missing(*ask) == 0
+
+
+def test_a_storage_reserve_alone_is_not_a_principal(taken_back):
+    b = taken_back
+    b["chain"].account(b["pool"])["balance"] = 99 * NANO // 100
+    ask = (b["args"], b["ops"], "node-1", b["pool"])
+    assert elections.principal_missing(*ask) > UNIT
+    set_elector(b, past_members={b["pool"].split(":")[1]: (UNIT, False)})
     assert elections.principal_missing(*ask) == 0
 
 
