@@ -834,14 +834,11 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     assert counts() == enough
     wallet["balance"] = 10_015 * NANO
     b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing})
-    # An expired one waits for a person.
-    b["ops"].journal.append(
-        "return-ext-02-1", {"state": "signed", "valid_until": int(b["ops"].clock()) + 1}
-    )
-    assert counts() == enough - 1
-    b["ops"].journal.append(
-        "return-ext-02-1", {"state": "signed", "valid_until": int(b["ops"].clock()) + 600}
-    )
+    # One that was signed may never arrive.
+    for state in ("signed", "broadcast"):
+        b["ops"].journal.append("return-ext-02-1", {"state": state})
+        assert counts() == enough - 1
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     assert counts() == enough
     # One of another amount would be refused.
     pool["balance"] += 2 * NANO

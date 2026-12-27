@@ -2350,12 +2350,18 @@ def holds_a_principal(
 
 
 def seats_that_can_stand(
-    args: argparse.Namespace, operations: ops.Operations, unit: int, closes: int, returning=()
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    unit: int,
+    closes: int,
+    returning=(),
+    sending: str | None = None,
 ) -> int:
     """The registered seats that can stand in the election that closes at `closes`: the
     pool is deployed, the seat is not vacated or being vacated and no unpromoted
     standby. A seat whose principal was sent must also have a unit to stake by then: not one that was taken back, nor one whose only unit is still frozen. A seat named in
-    `returning` counts while its own return-principal could send what it lacks now."""
+    `returning` counts while its own return-principal could send what it lacks now; the
+    caller has checked that itself for `sending`, the account whose return this is."""
     ceremony = Path(args.ceremony)
     leaving = {
         i
@@ -2379,9 +2385,13 @@ def seats_that_can_stand(
                 # Its first principal is still to come: a returning group must name it.
                 if returning and name not in returning:
                     continue
-            elif not holds_a_principal(operations, pool, unit, closes) and (
-                name not in returning
-                or not can_return_its_principal(args, operations, name, returning)
+            elif (
+                account != sending
+                and not holds_a_principal(operations, pool, unit, closes)
+                and not (
+                    name in returning
+                    and can_return_its_principal(args, operations, name, returning)
+                )
             ):
                 continue
             elif returning:
@@ -2474,7 +2484,9 @@ def joined_seat_may_be_funded(
             wait_for_margin()
         return
     upcoming = next_election(operations, state)
-    count = seats_that_can_stand(args, operations, unit, upcoming["closes"], returning)
+    count = seats_that_can_stand(
+        args, operations, unit, upcoming["closes"], returning, account if returning else None
+    )
     others = set(election["participants"]) - {account} if is_open else set()
     if not joined and not others and not other_funded_seats(operations, ceremony, account):
         return  # the only validator: nobody else's election can end with two
@@ -3421,8 +3433,9 @@ def can_return_its_principal(
 ) -> bool:
     """Whether NAME's own return-principal for this group would send its pool a stake now:
     its own checks pass, the pool lacks principal (not one the Elector still has), the
-    owner can pay all of it, and the owner's gate is clear but for an open return of that
-    amount."""
+    owner can pay all of it, and the owner's gate is clear but for a planned return of that
+    amount. One that is signed and has not arrived may never arrive: it does not count
+    before it has settled, or was closed and is planned again."""
     try:
         pool, owner = pool_to_refill(args, operations, name)
     except lib.TestnetError:
@@ -3433,12 +3446,9 @@ def can_return_its_principal(
     op_id, existing = next_return(operations.journal, name)
     value = existing["value"] if existing else missing
     if existing:
-        # One that has expired is not sent again before a person reconciles it. The
-        # validators' clocks decide that, and the rest of the group is still to be sent.
-        valid_until = existing.get("valid_until")
-        expired = valid_until and valid_until <= operations.clock() + ops.EXPIRY_MARGIN
         same_group = existing.get("group") == sorted(group)
-        if expired or not same_group or not same_principal(missing, value):
+        planned = existing["state"] == "planned"
+        if not planned or not same_group or not same_principal(missing, value):
             return False
     try:
         operations.gate(owner, existing["id"] if existing else op_id)
@@ -3542,6 +3552,9 @@ def pool_to_refill(
     signer = address_from_file(pool_owner_paths(ceremony, name)["addr"])
     if signer != owner:
         raise lib.TestnetError(f"the pool's recorded owner {owner} is not {signer}")
+    key = pool_owner_paths(ceremony, name)["key"]
+    if not key.is_file():
+        raise lib.TestnetError(f"{key} is missing: only the pool's owner returns its principal")
     account = pool.split(":")[1].lower()
     if account in standby_validator_ids(ceremony) - promoted_validator_ids(ceremony):
         raise lib.TestnetError(f"{name} is an unpromoted standby pool: it holds no principal")
