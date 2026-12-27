@@ -103,7 +103,7 @@
     "operator_funding_tos": 100,
     "operator_funding_note": "An operator wallet passes on about 1.44 TOS a term (measured in the second local rehearsal, 2026-12-27), so 100 TOS lasts about 69 terms, 52 days at 65,536 s. Nothing tops it up automatically.",
     "bootstrap_reserve_tos": 79869,
-    "bootstrap_reserve_note": "Decided by the owner on 2026-12-27: a genesis supply of 101,000 TOS. The reserve is what the bootstrap wallet holds beyond the team pool's 20,131 TOS; it funds the first three external validators after genesis. The sweep must wait until they are funded.",
+    "bootstrap_reserve_note": "Decided by the owner on 2026-12-27: a genesis supply of 101,000 TOS. The reserve is what the bootstrap wallet holds beyond the team pool's 20,131 TOS; it funds external validators after genesis: three in full, and most of a fourth. The wallet is never swept.",
     "bootstrap_wallet_tos": 100000,
     "bootstrap_margin_tos_per_pool": 13,
     "pool_deploy_tos": 2,

@@ -1025,8 +1025,8 @@ def bootstrap_reserve_tos(profile: dict[str, Any]) -> int:
     A main network may start with the team's pool alone and fund external pools
     later, from this reserve. It is not derived from anything, so only a mainnet
     profile may state it: a test network registers its pools before genesis and its
-    wallet is exactly what they need. The sweep burns whatever is left, so on a
-    main network it asks for --burn-at-most."""
+    wallet is exactly what they need. The main network's
+    wallet is never swept."""
     entry = profile.get("elections", {}).get("bootstrap_reserve_tos")
     held = _whole(0 if entry is None else entry, "elections.bootstrap_reserve_tos")
     if held and network_kind(profile) != KIND_MAINNET:

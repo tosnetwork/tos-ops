@@ -352,20 +352,15 @@ def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
     run_sweep(w, dry_run=True)
 
 
-def test_a_main_network_sweep_names_the_most_that_may_burn(world, monkeypatch):
-    """The balance on chain decides, whatever the profile says; a refusal signs and
-    journals nothing, and a dry run still reports."""
-    held = world.operations.balance(BOOT)
-    monkeypatch.setattr(lib, "MAINNET_GLOBAL_ID", 2)  # this chain is now the main network
-    for limit in (None, 0, (held - 1) // NANO):
-        with pytest.raises(lib.TestnetError, match="--burn-at-most"):
-            run_sweep(world, burn_at_most=limit)
+def test_the_main_networks_bootstrap_wallet_is_never_swept(world):
+    """Decided by the network itself, whatever the profile says: dry or not, nothing
+    is signed or journaled."""
+    for dry_run in (True, False):
+        args = argparse.Namespace(**dict(vars(world.args), dry_run=dry_run))
+        with pytest.raises(lib.TestnetError, match="never swept"):
+            elections.sweep(args, world.operations, lib.MAINNET_GLOBAL_ID)
     assert world.signed == []
     assert world.operations.journal.record(elections.SWEEP_ID) is None
-    assert run_sweep(world, dry_run=True)["bootstrap_balance_nanotos"] == held
-    with pytest.raises(ops.OperationRefused, match="fetch block"):
-        run_sweep(world, burn_at_most=held // NANO + 1)
-    assert len(world.signed) == 1
 
 
 def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
