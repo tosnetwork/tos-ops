@@ -2388,11 +2388,10 @@ def seats_that_can_stand(
                     continue
             elif account != sending and any(
                 record.get("kind") == "withdraw"
-                and record.get("requested_nanotos") is None
                 and ops.state_of(record) in ("planned", "signed", "broadcast")
                 for record in journal.for_wallet(owners[name])
             ):
-                # Its whole balance is on its way out, though the pool may still show it.
+                # A stake may be on its way out, though the pool still shows it.
                 continue
             elif (
                 account != sending

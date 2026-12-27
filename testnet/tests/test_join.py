@@ -790,14 +790,12 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "withdraw-ext-02-1", kind="withdraw", wallet=owner)
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
     assert counts() == enough - 1
-    # The pool still shows a unit that is on its way out; a reward does not take it.
+    # The pool still shows a unit that may be on its way out.
     pool["balance"] = UNIT + 2 * NANO
-    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast", "requested_nanotos": None})
     assert counts() == enough - 1
-    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast", "requested_nanotos": NANO})
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "failed"})
     assert counts() == enough
     pool["balance"] = NANO
-    b["ops"].journal.append("withdraw-ext-02-1", {"state": "failed"})
     # So would an outgoing transaction that nothing explains.
     with monkeypatch.context() as m:
 
