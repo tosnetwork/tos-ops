@@ -1361,6 +1361,11 @@ def cmd_join(args: argparse.Namespace) -> None:
             elections.registered_validator_ids(ceremony)
             - elections._validator_ids(ceremony, elections.GENESIS_SET_FILE)
             - elections.vacated_validator_ids(ceremony)
+            # No standby waits any more (above): the unpromoted ones were skipped.
+            - (
+                elections.standby_validator_ids(ceremony)
+                - elections.promoted_validator_ids(ceremony)
+            )
         ) | {r["validator_id"] for r in new}
         most = int(profile["elections"]["max_external_validators"])
         if len(seats) > most:

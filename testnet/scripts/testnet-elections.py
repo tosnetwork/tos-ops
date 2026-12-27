@@ -2241,7 +2241,7 @@ JOIN_MIN_VALIDATORS = 3
 # A joined seat's principal is started and signed only this long before the next election
 # opens. A signed message stays valid for 300 s, so none signed in time runs too late.
 JOIN_MARGIN_SECONDS = 900
-JOIN_SIGNING_MARGIN_SECONDS = 420
+JOIN_SIGNING_MARGIN_SECONDS = 600
 
 
 def next_election(operations: ops.Operations, state: dict) -> dict:
@@ -2268,9 +2268,10 @@ def next_election(operations: ops.Operations, state: dict) -> dict:
     }
 
 
-# The part of a sent principal that must still be there to stake: fees took the rest.
-def principal_left(sent_nanotos: int) -> int:
-    return sent_nanotos * 999 // 1000
+def seat_unit(args: argparse.Namespace) -> int:
+    """What a pool's balance above its storage reserve must cover to stake one unit."""
+    e = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))["elections"]
+    return int(e["stake_tos"]) * NANO
 
 
 def holds_a_principal(
@@ -2293,18 +2294,16 @@ def holds_a_principal(
     return bool(election) and election["participants"].get(pool.split(":")[1], 0) >= unit
 
 
-def seats_that_can_stand(operations: ops.Operations, ceremony: Path, closes: int) -> int:
+def seats_that_can_stand(operations: ops.Operations, ceremony: Path, unit: int, closes: int) -> int:
     """The registered seats that can stand in the election that closes at `closes`: the
     pool is deployed, the seat is not vacated or being vacated and no unpromoted
-    standby. A joined seat whose principal was sent must also have a unit to stake by
-    then: not one that was taken back, nor one whose only unit is still frozen."""
+    standby. A seat whose principal was sent must also have a unit to stake by then: not one that was taken back, nor one whose only unit is still frozen."""
     leaving = {
         i
         for i, e in latest_states(ceremony, VACANCIES_FILE).items()
         if e.get("state") != "cancelled"
     }
     waiting = standby_validator_ids(ceremony) - promoted_validator_ids(ceremony)
-    joined = joined_validator_ids(ceremony)
     names = {
         str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in read_pools(ceremony).items()
     }
@@ -2314,10 +2313,10 @@ def seats_that_can_stand(operations: ops.Operations, ceremony: Path, closes: int
         pool = f"-1:{account}"
         if operations.state(pool) != "active":
             continue
-        if account in joined and account in names:
+        if account in names:
             sent = journal.record(journal.newest(f"principal-{names[account]}"))
             if ops.state_of(sent) == "settled" and not holds_a_principal(
-                operations, pool, principal_left(sent["value"]), closes
+                operations, pool, unit, closes
             ):
                 continue
         count += 1
@@ -2325,7 +2324,7 @@ def seats_that_can_stand(operations: ops.Operations, ceremony: Path, closes: int
 
 
 def joined_seat_may_be_funded(
-    operations: ops.Operations, ceremony: Path, pool: str, second=False, signing=False
+    args: argparse.Namespace, operations: ops.Operations, pool: str, second=False, signing=False
 ) -> None:
     """Whether a unit of principal may go now to a seat that joined after genesis.
 
@@ -2337,32 +2336,41 @@ def joined_seat_may_be_funded(
     that the whole group stands in the same one. `signing` is the check right before
     the message is signed or sent again; it allows a smaller margin, so a run that
     passed the first check is not left with an unsigned plan. The second unit: only
-    while the seat has its first, in the pool or with the Elector; the pool then adds
-    no candidate that was not there. Pools registered at genesis are not concerned."""
-    if pool.split(":")[1].lower() not in joined_validator_ids(ceremony):
+    while the seat has its first, in the pool or with the Elector, and into an open
+    election only when two others already stand in it. Pools registered at genesis are not concerned."""
+    ceremony = Path(args.ceremony)
+    account = pool.split(":")[1].lower()
+    if account not in joined_validator_ids(ceremony):
         return
+    unit = seat_unit(args)
+    state = elector_state(operations)
+    election = state["open"]
+    is_open = election is not None and not election["finished"]
     if second:
         name = next(n for n, e in read_pools(ceremony).items() if e.get("pool") == pool)
         sent = operations.journal.record(operations.journal.newest(f"principal-{name}"))
-        if ops.state_of(sent) != "settled" or not holds_a_principal(
-            operations, pool, principal_left(sent["value"])
-        ):
+        if ops.state_of(sent) != "settled" or not holds_a_principal(operations, pool, unit):
             raise WaitingForSeats(
                 f"neither {pool} nor the Elector for it holds its first unit: the second "
                 "unit of a seat that joined after genesis is added to the first"
             )
+        others = set(election["participants"]) - {account} if is_open else set()
+        if is_open and len(others) < JOIN_MIN_VALIDATORS - 1:
+            raise WaitingForSeats(
+                f"election {election['election_id']} is open until {election['elect_close']} "
+                f"with {len(others)} other seats: with this one it could elect 2 validators. "
+                "Run this command again after it closes"
+            )
         return
-    state = elector_state(operations)
     upcoming = next_election(operations, state)
-    count = seats_that_can_stand(operations, ceremony, upcoming["closes"])
+    count = seats_that_can_stand(operations, ceremony, unit, upcoming["closes"])
     if count < JOIN_MIN_VALIDATORS:
         raise WaitingForSeats(
             f"{count} seats can stand in the next election, the team's included: with "
             f"fewer than {JOIN_MIN_VALIDATORS} equal validators one offline stops the chain. Run "
             "onboard for the other seats of the group, then run this command again"
         )
-    election = state["open"]
-    if election is not None and not election["finished"]:
+    if is_open:
         raise WaitingForSeats(
             f"election {election['election_id']} is open until {election['elect_close']}: the "
             "principal goes out between elections, so the whole group stands in the same one. "
@@ -2676,7 +2684,7 @@ def send_principal(
         require(f"fund-owner-{name}")
         require(f"activate-owner-{name}")
         verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
-        joined_seat_may_be_funded(operations, Path(args.ceremony), pool, signing=True)
+        joined_seat_may_be_funded(args, operations, pool, signing=True)
         balance = operations.balance(owner)
         if balance < principal + ops.FEE_ALLOWANCE_NANOTOS // 10:
             raise lib.TestnetError(
@@ -2684,7 +2692,7 @@ def send_principal(
             )
 
     if not settled(f"principal-{name}"):
-        joined_seat_may_be_funded(operations, Path(args.ceremony), pool)
+        joined_seat_may_be_funded(args, operations, pool)
         step(f"the pool owner sends the principal, {principal // NANO} TOS, to the pool")
     owner_transfer(
         args,
@@ -3212,7 +3220,7 @@ def second_unit(
                 "only after it, so no owner can field a second pool in election 1"
             )
     if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
-        joined_seat_may_be_funded(operations, Path(args.ceremony), pool, second=True)
+        joined_seat_may_be_funded(args, operations, pool, second=True)
     fund_from_bootstrap(
         args,
         operations,
@@ -3226,7 +3234,7 @@ def second_unit(
 
     def prerequisites() -> None:
         require(f"{SECOND_FUND_STEP}-{name}")
-        joined_seat_may_be_funded(operations, Path(args.ceremony), pool, second=True)
+        joined_seat_may_be_funded(args, operations, pool, second=True)
         verify_pool_both(
             operations,
             args.tos_root,
@@ -3341,7 +3349,7 @@ def participants(args: argparse.Namespace, operations: ops.Operations, clock=tim
     unfunded = {
         i
         for i in (seats - staking) & joined_validator_ids(ceremony)
-        if not holds_a_principal(operations, f"-1:{i}", principal_left(seat_stake))
+        if not holds_a_principal(operations, f"-1:{i}", seat_stake)
     }
     absent = seats - staking - unfunded
     waiting = {i for i in absent if second_unit_missing(i) and first_unit_held(i)}
@@ -6370,8 +6378,8 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
             def prerequisites():
                 if record["kind"] == "principal":
                     joined_seat_may_be_funded(
+                        args,
                         operations,
-                        Path(args.ceremony),
                         record["destination"],
                         second=record["id"].startswith(f"{SECOND_PRINCIPAL_STEP}-"),
                         signing=True,

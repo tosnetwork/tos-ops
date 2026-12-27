@@ -155,13 +155,20 @@ def test_join_checks_the_network_and_its_build(network, capsys):
     refused(network, network[1], capsys, "profile of another network")
 
 
-def test_a_waiting_standby_goes_first(network, capsys):
+def test_a_waiting_standby_goes_first(network, capsys, monkeypatch):
     ceremony, records = network
     standby = seat("sb-01", "9", "1.2.3.90")
     team = json.loads((ceremony / "genesis-records.json").read_text())
     (ceremony / "genesis-records.json").write_text(json.dumps([*team, standby]))
     (ceremony / "standby-set.json").write_text(json.dumps([standby]))
     refused(network, records, capsys, "a standby pool is waiting")
+    # Skipped, it takes no seat of the limit either.
+    skip = json.dumps({"validator_id": standby["validator_id"]}) + "\n"
+    (ceremony / elections.STANDBY_SKIPS_FILE).write_text(skip)
+    profile = lib.load_profile()
+    profile["elections"]["max_external_validators"] = 3
+    monkeypatch.setattr(cli.lib, "load_profile", lambda *a: profile)
+    assert join(ceremony, records) == 0
 
 
 def test_join_keeps_the_profiles_limit(network, capsys, monkeypatch):
@@ -367,6 +374,23 @@ def test_the_second_unit_is_added_to_the_first(external):  # noqa: F811
     assert b["ops"].journal.record("principal2-node-1")["state"] == "settled"
 
 
+def test_a_second_unit_makes_no_set_of_two(external):  # noqa: F811
+    b = external
+    own = b["pool"].split(":")[1]
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    coordinator_until_hand_off(b)
+    past = {TEAM: (UNIT, False), own: (UNIT, False)}
+    b["chain"].account(b["pool"])["balance"] = 2 * NANO
+    election = {"election_id": ELECTION_1 + 65536, "participants": {TEAM: UNIT}}
+    set_elector(b, elect=election, past_members=past)
+    with pytest.raises(elections.WaitingForSeats, match="could elect 2 validators"):
+        second(b)
+    election["participants"][PEER] = UNIT
+    set_elector(b, elect=election, past_members=past)
+    second(b)
+
+
 def test_a_stake_recovered_meanwhile_strands_no_second_unit(external):  # noqa: F811
     """The credit becomes the pool's balance between the two checks: still its first unit."""
     b = external
@@ -376,9 +400,8 @@ def test_a_stake_recovered_meanwhile_strands_no_second_unit(external):  # noqa: 
     coordinator_until_hand_off(b)
     pool = b["chain"].account(b["pool"])
     pool["balance"] = 2 * NANO
-    unit = elections.principal_left(PROFILE["elections"]["pool_tos"] * NANO)
     set_elector(b, past_members={TEAM: (UNIT, False)}, credits={own: UNIT})
-    assert elections.holds_a_principal(b["ops"], b["pool"], unit)
+    assert elections.holds_a_principal(b["ops"], b["pool"], UNIT)
     set_elector(b, past_members={TEAM: (UNIT, False)})
     pool["balance"] = UNIT + 2 * NANO
     second(b)
@@ -406,13 +429,13 @@ def test_only_seats_with_a_unit_for_the_next_election_count(external):  # noqa: 
     later = 2_000_000_000
 
     def count(closes=later):
-        return elections.seats_that_can_stand(b["ops"], b["ceremony"], closes)
+        return elections.seats_that_can_stand(b["ops"], b["ceremony"], UNIT, closes)
 
     pool = b["chain"].account(b["pool"])
     assert count() == 3
     pool["balance"] = 2 * NANO  # taken back
     assert count() == 2
-    pool["balance"] = 6_000 * NANO  # taken back in part
+    pool["balance"] = UNIT  # taken back in part
     assert count() == 2
     pool["balance"] = 2 * NANO
     set_elector(b, past_members={own: (UNIT, False)})
