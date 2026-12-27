@@ -1536,8 +1536,7 @@ def bootstrap_still_funds(operations: ops.Operations, destination: str) -> None:
         (
             record["id"]
             for record in operations.journal.for_wallet(destination)
-            if record.get("kind") == "sweep"
-            and ops.state_of(record) in ("planned", "signed", "broadcast")
+            if record.get("kind") == "sweep" and ops.state_of(record) in ("signed", "broadcast")
         ),
         None,
     )
@@ -3382,6 +3381,8 @@ def reserved_second_unit(operations: ops.Operations, name: str) -> int:
     return 0 if unsent or ops.state_of(sent) == "settled" else funded["value"]
 
 
+# A payout that takes longer leaves the pool with a unit too much, not a loss: the owner
+# withdraws it.
 PAYOUT_ARRIVAL_BLOCKS = 5  # the Elector and the pool are both in the masterchain
 
 
@@ -3408,7 +3409,9 @@ def can_return_its_principal(
             "broadcast",
         ):
             own = record["id"]
-            if not same_principal(missing, record["value"]):
+            # One that has expired is not sent again before a person reconciles it.
+            expired = (record.get("valid_until") or operations.clock() + 1) <= operations.clock()
+            if expired or not same_principal(missing, record["value"]):
                 return False
     try:
         operations.gate(owner, own)
