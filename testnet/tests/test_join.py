@@ -746,9 +746,13 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back):
     assert counts() == enough - 1
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "settled"})
     # Its own return on the way does not.
-    settled_copy(b, "return-ext-02-1", wallet=owner)
+    missing = elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}")
+    settled_copy(b, "return-ext-02-1", wallet=owner, value=missing)
     b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     assert counts() == enough
+    # One of another amount would be refused.
+    pool["balance"] += 2 * NANO
+    assert counts() == enough - 1
 
 
 def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, monkeypatch):
@@ -773,6 +777,14 @@ def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, mo
     with pytest.raises(elections.WaitingForSeats, match="1 seats"):
         check(1)
     check(3)
+    # An unfinished vacancy has not taken its validator role yet.
+    vacancies = b["ceremony"] / elections.VACANCIES_FILE
+    vacancies.write_text(json.dumps({"validator_id": PEER, "state": "intent"}) + "\n")
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
+    vacancies.write_text(json.dumps({"validator_id": PEER, "state": "complete"}) + "\n")
+    check(1)
+    vacancies.unlink()
     for count, elect, message in ((2, None, "2 seats"), (3, election, "is open until")):
         with pytest.raises(elections.WaitingForSeats, match=message):
             check(count, elect)
@@ -809,6 +821,21 @@ def test_a_stake_that_moves_while_it_is_read_is_not_counted_twice(taken_back, mo
     # Released: the balance does not show it yet, the Elector has it no more.
     moving(2 * NANO, UNIT + 2 * NANO, staked, {})
     assert elections.principal_missing(*ask) == 0
+
+
+def test_a_payout_on_its_way_to_the_pool_is_waited_for(taken_back, monkeypatch):
+    b = taken_back
+    waited = []
+
+    def arrives(seconds):
+        waited.append(seconds)
+        b["chain"].account(b["pool"])["balance"] += UNIT
+
+    monkeypatch.setattr(b["ops"], "sleep", arrives)
+    ask = (b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"])
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(*ask, True)
+    assert waited == [elections.PAYOUT_ARRIVAL_SECONDS]
 
 
 def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):

@@ -2738,6 +2738,38 @@ def test_an_owner_plan_closes_when_everything_before_it_is_pruned(world, monkeyp
     assert operations.record_abandoned("out-1")["state"] == "failed"
 
 
+def test_a_history_that_leaves_out_a_transaction_is_refused(world, monkeypatch):
+    chain, operations, _ = world
+    chain.wallet(OWNER, 50 * NANO, public_key="0e" * 32, subwallet=0x504F4F4C)
+    for _ in range(3):
+        chain.send(signer(chain, wallet=OWNER, destination=OTHER)(chain.account(OWNER)["seqno"]))
+        chain.settle_all()
+    whole = operations.history(OWNER, None)
+    assert len(whole) >= 3
+    left_out = whole[1]["hash"]
+    for node in operations.nodes:
+        real = node.rpc
+
+        def shorter(url, method, /, _real=real, **kw):
+            answer = _real(url, method, **kw)
+            if method == "getTransactionsStd":
+                answer = dict(
+                    answer,
+                    transactions=[
+                        t
+                        for t in answer["transactions"]
+                        if ops.b64hash(t["transaction_id"]["hash"]).hex() != left_out
+                    ],
+                )
+            return answer
+
+        monkeypatch.setattr(node, "rpc", shorter)
+    boundary = {"hash": whole[-1]["hash"], "lt": str(whole[-1]["lt"])}
+    for start in (None, boundary):
+        with pytest.raises(ops.Unknown, match="left out"):
+            operations.history(OWNER, start)
+
+
 def test_a_retried_plan_starts_from_the_owners_newest_transaction(world):
     chain, operations, _ = world
     chain.wallet(OWNER, 50 * NANO, public_key="0e" * 32, subwallet=0x504F4F4C)

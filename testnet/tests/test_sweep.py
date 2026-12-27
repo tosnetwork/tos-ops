@@ -898,6 +898,21 @@ def test_rewards_go_back_to_a_bootstrap_wallet_that_still_funds(world, monkeypat
     assert not world.operations.journal.path("again").exists()
 
 
+def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeypatch):
+    def stop(op_id, point):
+        if point == "signed":
+            raise RuntimeError("stopped")
+
+    monkeypatch.setattr(ops, "crash_point", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
+    swept = {BOOT: "sweep-bootstrap"}
+    monkeypatch.setattr(world.operations, "bootstrap_retired", swept.get)
+    args = argparse.Namespace(**dict(vars(world.args), command="resubmit", id="pri-e6-sender-b"))
+    with pytest.raises(lib.TestnetError, match="funds nothing any more"):
+        elections.manual(args, world.operations)
+
+
 def test_an_owner_fund_leaves_a_second_unit_that_waits(world):
     world.operations.journal.append(
         "fund-second-node-1",

@@ -1211,7 +1211,10 @@ def withdraw(args: argparse.Namespace, operations: ops.Operations, global_id: in
             {
                 "amount_tos": amount_tos,
                 "requested_nanotos": requested_nanotos,
-                **plan_head(operations, owner, existing),
+                # A retried withdrawal has its own.
+                **plan_head(
+                    operations, owner, operations.journal.record(operations.journal.newest(args.id))
+                ),
             },
         )
     result = {
@@ -1525,6 +1528,18 @@ def owner_fund_destination(ceremony: Path, to: str) -> str:
     return destination
 
 
+def bootstrap_still_funds(operations: ops.Operations, destination: str) -> None:
+    """Nothing goes to the bootstrap wallet once it funds no more: it would be stuck."""
+    if destination != ops.BOOTSTRAP_WALLET:
+        return
+    retired = operations.bootstrap_retired(destination)
+    if retired or operations.state(destination) != "active":
+        raise lib.TestnetError(
+            f"the bootstrap wallet funds nothing any more ({retired or 'not active'}): "
+            "no transfer to it"
+        )
+
+
 def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
     """TOS from NAME's pool owner to a named workchain-0 address, or back to the
     bootstrap wallet for the next seats, as operation --id."""
@@ -1570,13 +1585,7 @@ def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: 
 
     def prerequisites() -> None:
         operations.check_network()
-        if destination == ops.BOOTSTRAP_WALLET:
-            retired = operations.bootstrap_retired(destination)
-            if retired or operations.state(destination) != "active":
-                raise lib.TestnetError(
-                    f"the bootstrap wallet funds nothing any more ({retired or 'not active'}): "
-                    "no transfer to it"
-                )
+        bootstrap_still_funds(operations, destination)
         owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
 
     if args.dry_run:
@@ -2367,19 +2376,15 @@ def seats_that_can_stand(
 
 def other_funded_seats(operations: ops.Operations, ceremony: Path, account: str) -> set[str]:
     """The registered seats besides `account` that were given a principal, or may have
-    been: they can stand again, whether or not they can in the next election."""
-    leaving = {
-        i
-        for i, e in latest_states(ceremony, VACANCIES_FILE).items()
-        if e.get("state") != "cancelled"
-    }
+    been: they can stand again, whether or not they can in the next election. A vacancy
+    that is not complete has not yet taken the seat's validator role."""
     journal = operations.journal
     funded = set()
     for name, entry in read_pools(ceremony).items():
         sent = journal.record(journal.newest(f"principal-{name}"))
         if ops.state_of(sent) not in (None, "planned", "failed"):
             funded.add(str(entry.get("pool", "")).split(":")[-1].lower())
-    return funded - leaving - {account}
+    return funded - vacated_validator_ids(ceremony) - {account}
 
 
 def joined_seat_may_be_funded(
@@ -3364,20 +3369,30 @@ def reserved_second_unit(operations: ops.Operations, name: str) -> int:
     return 0 if unsent or ops.state_of(sent) == "settled" else funded["value"]
 
 
+PAYOUT_ARRIVAL_SECONDS = 15  # both are in the masterchain: a few of its blocks
+
+
+def same_principal(missing: int, value: int) -> bool:
+    """Whether a return of `value` still fits what the pool lacks. Storage fees move
+    that a little; a released stake or its reward moves it more."""
+    return missing > 0 and abs(missing - value) <= NANO // 2
+
+
 def can_return_its_principal(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
 ) -> bool:
     """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
-    principal (not one the Elector still has), the owner can pay all of it, and no other
-    operation of the owner is open."""
-    for record in operations.journal.for_wallet(owner):
-        if ops.state_of(record) in ("planned", "signed", "broadcast") and (
-            not record["id"].startswith(f"return-{name}-")
-        ):
-            return False
+    principal (not one the Elector still has), the owner can pay all of it, and no
+    operation of the owner is open but a return of that amount."""
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
+    for record in operations.journal.for_wallet(owner):
+        if ops.state_of(record) in ("planned", "signed", "broadcast") and (
+            not record["id"].startswith(f"return-{name}-")
+            or not same_principal(missing, record["value"])
+        ):
+            return False
     try:
         owner_keeps(operations, owner, missing + reserved_second_unit(operations, name))
     except lib.TestnetError:
@@ -3471,8 +3486,7 @@ def return_prerequisites(
 
     def still_missing() -> None:
         missing = principal_missing(args, operations, name, pool)
-        # Storage fees move it a little; a released stake or its reward moves it more.
-        if not missing or abs(missing - value) > NANO // 2:
+        if not same_principal(missing, value):
             raise lib.TestnetError(
                 f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
                 f"{value / NANO:.9f}: close this plan if it was never signed "
@@ -3482,7 +3496,10 @@ def return_prerequisites(
     still_missing()
     owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
-    still_missing()  # the group's reads take a while
+    if signing:
+        # A payout of the Elector on its way to the pool is in neither: let it arrive.
+        operations.sleep(PAYOUT_ARRIVAL_SECONDS)
+    still_missing()  # the group's reads take a while, too
 
 
 def return_principal(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
@@ -6676,6 +6693,16 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
 
             def prerequisites():
                 refuse_joined_pool(Path(args.ceremony), record["destination"])
+
+        if record["kind"] == "owner-fund":
+
+            def prerequisites():
+                bootstrap_still_funds(operations, record["destination"])
+                owner_keeps(
+                    operations,
+                    record["wallet"],
+                    record["value"] + reserved_second_unit(operations, record["name"]),
+                )
 
         if record["kind"] in ("principal", "withdraw"):
             entry = read_pools(Path(args.ceremony)).get(record.get("name"), {})

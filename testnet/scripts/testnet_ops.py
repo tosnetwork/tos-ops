@@ -465,6 +465,15 @@ class Node:
             # Nothing after the boundary; its block may already be pruned.
             return []
         out, seen = [], set()
+
+        def follows(tx_hash: str | None) -> None:
+            """The next older transaction must be the one the last read one names, so
+            that an answer cannot leave one out."""
+            if out and tx_hash != (
+                out[-1]["previous"]["hash"] if int(out[-1]["previous"]["lt"]) else None
+            ):
+                raise Unknown(f"{self.url}: {address} history left out a transaction")
+
         size = 1 if since is not None else HISTORY_PAGE
         slots = HISTORY_PAGES * size
         while slots > 0:
@@ -492,6 +501,8 @@ class Node:
                     tx_lt = int(tid.get("lt", -1))
                 except (TypeError, ValueError) as exc:
                     raise Unknown(f"{self.url}: transaction lt {tid.get('lt')!r}") from exc
+                if tx_hash not in seen:
+                    follows(tx_hash)
                 if boundary and tx_hash == boundary["hash"]:
                     return out
                 if boundary and tx_lt <= int(boundary["lt"]):
@@ -505,10 +516,12 @@ class Node:
                     return out
             prev = page.get("previous_transaction_id") or {}
             if boundary and prev.get("hash") and b64hash(prev["hash"]).hex() == boundary["hash"]:
+                follows(boundary["hash"])
                 return out  # the next one is the boundary; it may already be pruned
             if str(prev.get("lt", "")) == "0":
                 if boundary:
                     raise Unknown(f"{self.url}: {address} boundary {boundary} not in its history")
+                follows(None)
                 return out
             if not progress:
                 raise Unknown(f"{self.url}: {address} history made no progress at {lt}")
