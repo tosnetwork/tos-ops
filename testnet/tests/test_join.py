@@ -511,6 +511,9 @@ def settled_copy(b, op_id, **changes):
     journal.append(op_id, dict(done, **changes))
 
 
+PEER_OPERATOR = "-1:" + "dd" * 32
+
+
 @pytest.fixture
 def taken_back(external, monkeypatch):  # noqa: F811
     """A joined seat with its principal withdrawn: the owner holds it, the pool its reserve."""
@@ -524,6 +527,14 @@ def taken_back(external, monkeypatch):  # noqa: F811
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
     b["chain"].account(b["pool"])["balance"] = NANO
     b["chain"].account(owner)["balance"] = 10_015 * NANO
+    # The peer's pool has no getters; the wallet that stakes for it can pay.
+    real = elections.role_holder
+    monkeypatch.setattr(
+        elections,
+        "role_holder",
+        lambda o, pool: PEER_OPERATOR if pool == f"-1:{PEER}" else real(o, pool),
+    )
+    b["chain"].account(PEER_OPERATOR)["balance"] = 100 * NANO
     # The fake chain's head does not move.
     monkeypatch.setattr(b["ops"], "wait_blocks", lambda count: b["chain"].tick(count))
     return dict(b, owner=owner)
@@ -722,11 +733,15 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     wallet["balance"] = 10_015 * NANO
     enough = counts()
     # An operator wallet that cannot pay for the stake.
-    operator = pools["ext-02"]["operator"] = "-1:" + "dd" * 32
-    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
-    b["chain"].account(operator)["balance"] = NANO
+    operator = b["chain"].account(PEER_OPERATOR)
+    operator["balance"] = NANO
     assert counts() == enough - 1
-    b["chain"].account(operator)["balance"] = 100 * NANO
+    # Also when the Elector still has a unit for the peer.
+    set_elector(b, credits={PEER: UNIT})
+    assert counts() == enough - 1
+    operator["balance"] = 100 * NANO
+    assert counts() == enough
+    set_elector(b)
     assert counts() == enough
     # One unit, but not the fees that its own return keeps back.
     wallet["balance"] = UNIT + 3 * NANO // 2

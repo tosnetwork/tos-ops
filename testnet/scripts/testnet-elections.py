@@ -1645,6 +1645,7 @@ SWEEP_ID = "sweep-bootstrap"
 # the sweep nothing refills an operator before its first returned stake, so each
 # must already hold this and the fee allowance.
 FIRST_RECOVERY_NANOTOS = 203_224_039
+STAKE_ORDER_NANOTOS = FIRST_RECOVERY_NANOTOS + NANO  # a stake message and its fees
 # Onboarding's steps and, after election 1, the second unit's (second-unit): the
 # sweep waits for all of them for every pool it keeps.
 ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal", "fund-second", "principal2")
@@ -2381,6 +2382,11 @@ def seats_that_can_stand(
                 name not in returning
                 or not can_return_its_principal(args, operations, name, pool, owners[name])
             ):
+                continue
+            elif returning and (
+                operations.balance(role_holder(operations, pool)) < STAKE_ORDER_NANOTOS
+            ):
+                # The wallet that stakes now cannot pay for it: the stake stays in the pool.
                 continue
         count += 1
     return count
@@ -3397,13 +3403,9 @@ def can_return_its_principal(
 ) -> bool:
     """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
     principal (not one the Elector still has), the owner can pay all of it, and the
-    owner's gate is clear but for an open return of that amount. Its operator wallet must
-    also pay the election task's messages, or the stake stays in the pool."""
+    owner's gate is clear but for an open return of that amount."""
     missing = principal_missing(args, operations, name, pool)
     if not missing:
-        return False
-    operator = read_pools(Path(args.ceremony))[name].get("operator")
-    if operator and operations.balance(operator) < FIRST_RECOVERY_NANOTOS + NANO:
         return False
     own = f"return-{name}-"
     for record in operations.journal.for_wallet(owner):
