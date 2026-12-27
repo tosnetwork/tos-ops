@@ -1010,6 +1010,15 @@ def decode_init_message(boc: bytes) -> dict:
     }
 
 
+def plan_head(operations: ops.Operations, owner: str, existing: dict | None) -> dict:
+    """The owner's newest transaction as a plan is made, kept in the plan. If the plan is
+    never signed, record --abandoned reads the owner's history back to it, also when
+    the validators have pruned everything older."""
+    if existing is None:
+        return {"plan_head": operations.head(owner)}
+    return {"plan_head": existing["plan_head"]} if "plan_head" in existing else {}
+
+
 def owner_transfer(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -1199,7 +1208,11 @@ def withdraw(args: argparse.Namespace, operations: ops.Operations, global_id: in
             OWNER_MESSAGE_NANOTOS,
             body,
             prerequisites,
-            {"amount_tos": amount_tos, "requested_nanotos": requested_nanotos},
+            {
+                "amount_tos": amount_tos,
+                "requested_nanotos": requested_nanotos,
+                **plan_head(operations, owner, existing),
+            },
         )
     result = {
         "id": args.id,
@@ -2312,12 +2325,13 @@ def holds_a_principal(
 
 
 def seats_that_can_stand(
-    operations: ops.Operations, ceremony: Path, unit: int, closes: int, returning=()
+    args: argparse.Namespace, operations: ops.Operations, unit: int, closes: int, returning=()
 ) -> int:
     """The registered seats that can stand in the election that closes at `closes`: the
     pool is deployed, the seat is not vacated or being vacated and no unpromoted
     standby. A seat whose principal was sent must also have a unit to stake by then: not one that was taken back, nor one whose only unit is still frozen. A seat named in
-    `returning` counts while its owner can complete the unit: return-principal does it now."""
+    `returning` counts while its own return-principal could send what it lacks now."""
+    ceremony = Path(args.ceremony)
     leaving = {
         i
         for i, e in latest_states(ceremony, VACANCIES_FILE).items()
@@ -2344,7 +2358,7 @@ def seats_that_can_stand(
                     continue
             elif not holds_a_principal(operations, pool, unit, closes) and (
                 name not in returning
-                or not can_hold_a_unit(operations, name, pool, owners[name], unit)
+                or not can_return_its_principal(args, operations, name, pool, owners[name])
             ):
                 continue
         count += 1
@@ -2370,10 +2384,12 @@ def joined_seat_may_be_funded(
     the message is signed or sent again; it allows a smaller margin, so a run that
     passed the first check is not left with an unsigned plan. The second unit: only
     while the seat has its first, in the pool or with the Elector, and into an open
-    election only when two others already stand in it. Pools registered at genesis are not concerned."""
+    election only when two others already stand in it. Of the pools registered at genesis only a
+    returning one is concerned, and not while it is the only seat."""
     ceremony = Path(args.ceremony)
     account = pool.split(":")[1].lower()
-    if account not in joined_validator_ids(ceremony):
+    joined = account in joined_validator_ids(ceremony)
+    if not joined and not returning:
         return
     unit = seat_unit(args)
     state = elector_state(operations)
@@ -2414,7 +2430,9 @@ def joined_seat_may_be_funded(
             wait_for_margin()
         return
     upcoming = next_election(operations, state)
-    count = seats_that_can_stand(operations, ceremony, unit, upcoming["closes"], returning)
+    count = seats_that_can_stand(args, operations, unit, upcoming["closes"], returning)
+    if not joined and count == 1 and not (is_open and election["participants"]):
+        return  # the only validator: nobody else's election can end with two
     if count < JOIN_MIN_VALIDATORS:
         raise WaitingForSeats(
             f"{count} seats can stand in the next election, the team's included: with "
@@ -3323,18 +3341,24 @@ def reserved_second_unit(operations: ops.Operations, name: str) -> int:
         journal.record(journal.newest(f"{step}-{name}"))
         for step in (SECOND_FUND_STEP, SECOND_PRINCIPAL_STEP)
     )
-    if ops.state_of(funded) == "settled" and ops.state_of(sent) != "settled":
-        return funded["value"]
-    return 0
+    # A signed funding may have arrived before the journal knows it.
+    unsent = funded is None or funded["state"] in ("planned", "failed")
+    return 0 if unsent or ops.state_of(sent) == "settled" else funded["value"]
 
 
-def can_hold_a_unit(
-    operations: ops.Operations, name: str, pool: str, owner: str, unit: int
+def can_return_its_principal(
+    args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
 ) -> bool:
-    """Whether the pool holds one stake once its owner has sent it what it can spare."""
-    kept = OWNER_MESSAGE_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 5
-    spare = operations.balance(owner) - kept - reserved_second_unit(operations, name)
-    return operations.balance(pool) - POOL_STORAGE_NANOTOS + max(spare, 0) >= unit
+    """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
+    principal (not one the Elector still has) and the owner can pay all of it."""
+    missing = principal_missing(args, operations, name, pool)
+    if not missing:
+        return False
+    try:
+        owner_keeps(operations, owner, missing + reserved_second_unit(operations, name))
+    except lib.TestnetError:
+        return False
+    return True
 
 
 def principal_due(args: argparse.Namespace, operations: ops.Operations, name: str, pool: str):
@@ -3370,12 +3394,16 @@ def keeps_its_principal(
 ) -> None:
     """A withdrawal of an amount takes rewards. One that would leave a pool that has its
     next stakes without them is refused: the seat would miss an election unnoticed."""
-    due = principal_due(args, operations, name, pool)
+    # The balance first: a stake released between the two reads is then missing from
+    # both and refuses the withdrawal; the other order would count it twice.
     liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
-    if liquid >= due > liquid - amount:
+    due = principal_due(args, operations, name, pool)
+    # The pool pays its storage debt from the balance as the message arrives.
+    spare = max(liquid - due - (NANO if due else 0), 0)
+    if amount > spare:
         raise lib.TestnetError(
-            f"{pool} needs {due // NANO} TOS for its next stakes: at most "
-            f"{(liquid - due) / NANO:.9f} TOS are rewards. To take the principal out, use --all"
+            f"{pool} needs {due // NANO} TOS for its next stakes and 1 TOS for storage: at most "
+            f"{spare / NANO:.9f} TOS are rewards. To take the principal out, use --all"
         )
 
 
@@ -3410,7 +3438,8 @@ def return_prerequisites(
         seat_validator(operations, ceremony, name, pool, owner, operator),
     )
     missing = principal_missing(args, operations, name, pool)
-    if not 0 < missing <= value:
+    # Storage fees move it a little; a released stake or its reward moves it more.
+    if not missing or abs(missing - value) > NANO // 2:
         raise lib.TestnetError(
             f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not {value / NANO:.9f}: "
             "close this plan if it was never signed (record --abandoned) and run again"
@@ -3485,7 +3514,7 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
         value,
         None,
         prerequisites,
-        {"group": group},
+        {"group": group, **plan_head(operations, owner, existing)},
     )
     result = {
         "id": record["id"],

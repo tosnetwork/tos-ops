@@ -79,7 +79,7 @@ WALLET_V3_MODE = 3
 SWEEP_MODE = 128 + 32
 # The funding plans record_abandoned may close: signed on the coordinator through
 # run(), so an unsigned plan was never broadcast.
-ABANDONABLE_KINDS = ("fund", "owner-fund")
+ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 # Search envelope for the transaction that ran a sweep, from the masterchain head
@@ -2425,7 +2425,8 @@ class Operations:
         """Close only an unsigned coordinator funding plan, after two-node absence checks.
 
         A funding plan is a `fund` from the bootstrap wallet or an `owner-fund` from
-        a pool owner (top-up, load funding): both are signed here, on the
+        a pool owner (top-up, load funding), and a withdrawal or a returned
+        principal is one too: all are signed here, on the
         coordinator, through run(). The signer returns bytes from a removed
         temporary directory, and run() fsyncs those bytes as signed before sendBoc;
         no planned funding can broadcast through that path, including a crash
@@ -2441,7 +2442,7 @@ class Operations:
             closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
-                    "abandonment requires an unsigned planned fund or owner-fund"
+                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal or return"
                 )
             signed_fields = ("boc", "external_hash", "seqno", "valid_until", "boundary", "identity")
             if any(
@@ -2529,8 +2530,12 @@ class Operations:
         chain_times = self.utimes()
         if any(now < since for now in chain_times):
             raise Unknown("both validators must have reached the plan's creation time")
+        head = record.get("plan_head")
         observations = self.read_both(
-            lambda node: {"node": node.url, "history": node.history(record["wallet"], None, since)}
+            lambda node: {
+                "node": node.url,
+                "history": node.history(record["wallet"], head, None if head else since),
+            }
         )
         if observations[0]["history"] != observations[1]["history"]:
             raise Unknown("the validators disagree on the planned fund's wallet history")

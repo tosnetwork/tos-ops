@@ -467,7 +467,7 @@ def test_only_seats_with_a_unit_for_the_next_election_count(external):  # noqa: 
     later = 2_000_000_000
 
     def count(closes=later):
-        return elections.seats_that_can_stand(b["ops"], b["ceremony"], UNIT, closes)
+        return elections.seats_that_can_stand(b["args"], b["ops"], UNIT, closes)
 
     pool = b["chain"].account(b["pool"])
     assert count() == 3
@@ -681,12 +681,12 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
         elections.keeps_its_principal(b["args"], b["ops"], "node-1", b["pool"], tos * NANO)
 
     pool["balance"] = UNIT + 31 * NANO
-    take(30)
-    with pytest.raises(lib.TestnetError, match="at most 30.0"):
-        take(31)
+    take(29)
+    with pytest.raises(lib.TestnetError, match="at most 29.0"):  # 1 TOS stays for storage
+        take(30)
     # The unit is with the Elector: what the pool holds are rewards.
     set_elector(b, past_members={own: (UNIT, False)})
-    take(31)
+    take(30)
     settled_copy(b, "principal2-node-1")
     with pytest.raises(lib.TestnetError, match="use --all"):
         take(31)
@@ -700,3 +700,73 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
     with pytest.raises(lib.TestnetError, match="use --all"):
         elections.withdraw(argparse.Namespace(**dict(vars(b["args"]), **args)), b["ops"], 2)
     assert len(b["chain"].sent) == sent and b["ops"].journal.record("out-1") is None
+
+
+def test_a_peer_counts_only_if_its_own_return_would_go(taken_back):
+    b = taken_back
+    pools = elections.read_pools(b["ceremony"])
+    owner = pools["ext-02"]["owner"] = "-1:" + "cc" * 32
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    pool, wallet = b["chain"].account(f"-1:{PEER}"), b["chain"].account(owner)
+    pool["balance"] = NANO
+
+    def counts():
+        upcoming = elections.next_election(b["ops"], elections.elector_state(b["ops"]))
+        return elections.seats_that_can_stand(
+            b["args"], b["ops"], UNIT, upcoming["closes"], ["ext-02", "node-1"]
+        )
+
+    wallet["balance"] = 10_015 * NANO
+    enough = counts()
+    # One unit, but not the fees that its own return keeps back.
+    wallet["balance"] = UNIT + 3 * NANO // 2
+    assert counts() == enough - 1
+    # Its one unit is frozen past the next election: its return would send nothing.
+    wallet["balance"] = 10_015 * NANO
+    set_elector(b, past_members={PEER: (UNIT, False)})
+    frozen = elections._elector_holdings(b["ops"], f"-1:{PEER}")["frozen"]
+    assert frozen and elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}") == 0
+    assert not elections.can_return_its_principal(
+        b["args"], b["ops"], "ext-02", f"-1:{PEER}", owner
+    )
+    set_elector(b)
+    # A second unit that may already have arrived is not what goes back.
+    settled_copy(b, "fund-second-ext-02", name="ext-02", value=UNIT)
+    b["ops"].journal.append("fund-second-ext-02", {"state": "broadcast"})
+    assert elections.reserved_second_unit(b["ops"], "ext-02") == UNIT
+    assert counts() == enough - 1
+
+
+def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, monkeypatch):
+    b = taken_back
+    monkeypatch.setattr(elections, "joined_validator_ids", lambda ceremony: set())
+    election = {"election_id": ELECTION_1, "participants": {PEER: UNIT}}
+
+    def check(count, elect=None):
+        monkeypatch.setattr(elections, "seats_that_can_stand", lambda *a, **k: count)
+        set_elector(b, elect=elect)
+        elections.joined_seat_may_be_funded(
+            b["args"], b["ops"], b["pool"], signing=True, returning=["node-1"]
+        )
+
+    check(1)
+    check(1, {"election_id": ELECTION_1, "participants": {}})
+    check(3)
+    for count, elect, message in ((2, None, "2 seats"), (3, election, "is open until")):
+        with pytest.raises(elections.WaitingForSeats, match=message):
+            check(count, elect)
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1, election)
+
+
+def test_the_amount_returned_is_what_the_pool_lacks_now(taken_back):
+    b = taken_back
+    named = (["ext-02", "node-1"], True)
+    pool = b["chain"].account(b["pool"])
+    elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)
+    pool["balance"] -= NANO // 100  # storage
+    elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)
+    pool["balance"] += 5 * NANO  # a reward
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)

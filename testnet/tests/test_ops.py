@@ -2694,6 +2694,32 @@ def test_abandon_stops_before_unavailable_history_older_than_the_plan(world, mon
     assert operations.record_abandoned(record["id"])["state"] == "failed"
 
 
+def test_an_owner_plan_closes_when_everything_before_it_is_pruned(world, monkeypatch):
+    """The plan keeps the owner's newest transaction: its hash alone ends the search."""
+    chain, operations, _ = world
+    chain.wallet(OWNER, 50 * NANO, public_key="0e" * 32, subwallet=0x504F4F4C)
+    chain.send(signer(chain, wallet=OWNER, destination=OTHER)(chain.account(OWNER)["seqno"]))
+    chain.settle_all()
+    chain.now = int(time.time()) + 90_000
+    head = operations.head(OWNER)
+    assert head
+    with operations.journal.lock():
+        operations.begin(
+            "out-1",
+            dict(params(wallet=OWNER, kind="withdraw", destination=OTHER), plan_head=head),
+        )
+    for node in operations.nodes:
+        real = node.rpc
+
+        def pruned(url, method, /, _real=real, **kw):
+            if method == "getTransactionsStd":
+                raise lib.TestnetError("older history has been collected")
+            return _real(url, method, **kw)
+
+        monkeypatch.setattr(node, "rpc", pruned)
+    assert operations.record_abandoned("out-1")["state"] == "failed"
+
+
 # ------------------------------------------------ bootstrap closed-prefix checkpoints
 
 
@@ -3428,12 +3454,12 @@ def test_a_signed_or_broadcast_owner_fund_is_never_abandoned(world, entry):
     assert operations.journal.lines(record["id"]) == before
 
 
-@pytest.mark.parametrize("kind", ["sweep", "withdraw", "change-validator", "principal"])
+@pytest.mark.parametrize("kind", ["sweep", "change-validator", "principal"])
 def test_only_funding_plans_are_abandoned(world, kind):
     _, operations, record = planned_owner_fund(world)
     operations.journal.append(record["id"], {"state": "planned", "kind": kind})
     before = operations.journal.lines(record["id"])
-    with pytest.raises(ops.OperationRefused, match="unsigned planned fund or owner-fund"):
+    with pytest.raises(ops.OperationRefused, match="requires an unsigned planned"):
         operations.record_abandoned(record["id"])
     assert operations.journal.lines(record["id"]) == before
 
