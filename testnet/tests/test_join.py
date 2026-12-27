@@ -746,7 +746,7 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "withdraw-ext-02-1", kind="withdraw", wallet=owner)
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
     assert counts() == enough - 1
-    b["ops"].journal.append("withdraw-ext-02-1", {"state": "settled"})
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "failed"})
     # So would an outgoing transaction that nothing explains.
     with monkeypatch.context() as m:
 
