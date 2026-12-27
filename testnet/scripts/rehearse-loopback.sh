@@ -177,6 +177,14 @@ for i in $(seq 1 "$NODES"); do
   validator_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["validator_id"])' \
     "$WORK/record-$i.json")
   "$TOS_BIN/tos-pq-consensus-key" bind-node "$db" "$db/keys/pq-consensus.seed" "$validator_id" >/dev/null
+  # A key that has never signed must say so before the first start: without a
+  # complete signing ledger the validator refuses to vote and the chain never
+  # makes its first block (install-node.sh activate --genesis-ceremony).
+  read -r zero_root zero_file < <(python3 -c 'import base64,json,sys
+z = json.load(open(sys.argv[1]))["validator"]["zero_state"]
+print(*(base64.b64decode(z[k]).hex() for k in ("root_hash", "file_hash")))' "$GLOBAL")
+  "$TOS_BIN/tos-pq-consensus-key" init-signing-ledger --genesis-ceremony "$db" "$validator_id" \
+    "$zero_root" "$zero_file" >/dev/null
   python3 "$OP" --profile "$WORK/profile-$i.json" configure --db "$db" --role validator \
     --client-dir "$WORK/console-$i" >/dev/null
   mkdir -m 0700 "$WORK/log$i"
