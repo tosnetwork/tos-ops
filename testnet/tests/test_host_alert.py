@@ -1,9 +1,12 @@
 """host-alert.py: what it reports, when it sends, and that the webhook stays secret."""
 
+import base64
 import http.server
 import importlib.util
 import json
+import re
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,9 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts/host-alert.py"
 POOL = "ab" * 32
 OTHER = "cd" * 32
 NOW = 1_800_000_000
+ZERO = "0f" * 32
+ZERO_B64 = base64.b64encode(bytes.fromhex(ZERO)).decode()
+LAST = {"workchain": -1, "shard": "-1", "seqno": 7}
 
 
 def num(value):
@@ -26,6 +32,10 @@ def alert(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("host_alert_under_test", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "journal", lambda text: None)
+    now = [float(NOW)]
+    monkeypatch.setattr(module.time, "time", lambda: now[0])
+    module.test_now = now
     return module
 
 
@@ -75,7 +85,7 @@ class Chain:
             return 500, {"error": {"code": -32603}}
         method = body["method"]
         if method == "getMasterchainInfo":
-            return 200, {"result": {"last": {"workchain": -1, "shard": "-1", "seqno": 7}}}
+            return 200, {"result": {"last": LAST, "init": {"root_hash": ZERO_B64}}}
         if method == "getBlockHeader":
             return 200, {"result": {"gen_utime": self.block_time}}
         if method == "getAddressInformation":
@@ -105,6 +115,7 @@ def chain(alert, serve):
         chain={
             "rpc": url,
             "genesis_utime": NOW - 86400,
+            "zerostate": ZERO,
             "pool": "-1:" + POOL.upper(),
             "wallets": {"operator wallet": ["-1:" + OTHER, 15]},
         },
@@ -116,59 +127,104 @@ def configure(alert, **value):
     (alert.CONF / "host.json").write_text(json.dumps(value))
 
 
+def unknown(alert, check):
+    with pytest.raises(alert.Unknown):
+        check()
+    return True
+
+
 def test_a_healthy_chain_is_silent(alert, chain):
-    assert alert.check_chain(NOW) == {}
     chain.election, chain.close, chain.pools = NOW + 9000, NOW + 600, [OTHER, POOL]
-    assert alert.check_chain(NOW) == {}
+    assert alert.check_chain() == alert.check_election() == alert.check_wallets() == {}
 
 
-def test_a_halt_is_the_only_chain_report(alert, chain):
-    chain.block_time = NOW - 181
-    chain.balance = 0
-    assert list(alert.check_chain(NOW)) == ["chain-halt"]
+def test_a_halt_leaves_the_other_chain_checks_undecided(alert, chain):
     chain.block_time = NOW - 180
-    assert "chain-halt" not in alert.check_chain(NOW)
+    assert alert.check_chain() == {}
+    chain.block_time, chain.balance = NOW - 181, 0
+    assert list(alert.check_chain()) == ["chain-halt"]
+    assert unknown(alert, alert.check_election) and unknown(alert, alert.check_wallets)
 
 
 def test_a_node_that_does_not_answer_is_reported(alert, chain):
     chain.refuse = True
-    assert list(alert.check_chain(NOW)) == ["chain-node"]
+    assert list(alert.check_chain()) == ["chain-node"]
     configure(alert, chain={"rpc": "http://127.0.0.1:1"})
-    assert list(alert.check_chain(NOW)) == ["chain-node"]
+    assert list(alert.check_chain()) == ["chain-node"]
+
+
+def test_a_node_of_another_network_is_reported(alert, chain):
+    value = json.loads((alert.CONF / "host.json").read_text())
+    value["chain"]["zerostate"] = OTHER
+    configure(alert, **value)
+    assert "another network" in alert.check_chain()["chain-node"]
 
 
 def test_nothing_is_checked_before_genesis(alert):
     configure(alert, chain={"rpc": "http://127.0.0.1:1", "genesis_utime": NOW})
-    assert alert.check_chain(NOW + 179) == {}
-    assert list(alert.check_chain(NOW + 181)) == ["chain-node"]
+    alert.test_now[0] = NOW + 179
+    assert alert.check_chain() == alert.check_election() == alert.check_wallets() == {}
+    alert.test_now[0] = NOW + 181
+    assert list(alert.check_chain()) == ["chain-node"]
 
 
-@pytest.mark.parametrize(
-    "left, finished, reported", [(16201, 0, 0), (16199, 0, 1), (-60, 0, 1), (-60, 1, 0)]
-)
-def test_an_absent_stake_is_reported_in_time(alert, chain, left, finished, reported):
+@pytest.mark.parametrize("left, finished", [(16199, 0), (-60, 0), (-60, 1)])
+def test_an_absent_stake_is_reported(alert, chain, left, finished):
     chain.election, chain.close, chain.finished = NOW + 30000, NOW + left, -finished
     chain.pools = [OTHER]
-    assert len(alert.check_chain(NOW)) == reported
+    assert list(alert.check_election()) == [f"election-{NOW + 30000}"]
+
+
+def test_only_our_stake_ends_a_missed_election(alert, chain):
+    assert unknown(alert, alert.check_election)  # no election is open
+    chain.election, chain.close, chain.pools = NOW + 30000, NOW + 16201, [OTHER]
+    assert unknown(alert, alert.check_election)  # early: the stake may still come
+    problems = {}
+    alert.update(problems, {"election-1": ("check_election", "one")}, set())
+    alert.update(problems, {}, {"check_election"})
+    alert.update(problems, {"election-2": ("check_election", "two")}, set())
+    assert [p["over"] for p in problems.values()] == [False, False]
+    alert.update(problems, {}, set())
+    assert [p["over"] for p in problems.values()] == [True, True]
 
 
 def test_a_low_wallet_is_reported(alert, chain):
     chain.balance = 15 * 10**9
-    assert alert.check_chain(NOW) == {}
+    assert alert.check_wallets() == {}
     chain.balance -= 1
-    assert alert.check_chain(NOW) == {
+    assert alert.check_wallets() == {
         "wallet-operator wallet": "operator wallet: 15.00 TOS left (limit 15)"
     }
 
 
-def test_a_broken_configuration_is_reported(alert, monkeypatch):
+def test_a_check_that_fails_or_hangs_does_not_hold_back_the_others(alert, monkeypatch):
+    def check_bad():
+        raise KeyError("x")
+
+    def check_stuck():
+        time.sleep(5)
+
+    def check_good():
+        return {"raid": "RAID bad"}
+
+    monkeypatch.setattr(alert, "CHECKS", (check_bad, check_stuck, check_good))
+    monkeypatch.setattr(alert, "CHECK_SECONDS", 0.3)
+    found, undecided = alert.collect()
+    assert found["raid"] == ("check_good", "RAID bad")
+    assert set(found) == {"raid", "run-check_bad", "run-check_stuck"}
+    assert undecided == {"check_bad", "check_stuck"}
+
+
+@pytest.mark.parametrize("text", [None, "[]", "{}", "{"])
+def test_an_unusable_configuration_is_reported(alert, monkeypatch, text):
+    if text is not None:
+        (alert.CONF / "host.json").write_text(text)
     monkeypatch.setattr(alert, "run", lambda *argv: (0, "active"))
-    (alert.CONF / "host.json").write_text("[]")
-    assert "check_chain" in alert.collect()
+    assert "run-check_chain" in alert.collect()[0]
 
 
 def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
-    configure(alert, peers={"backup node": "192.0.2.1"}, units=["tos-validator"])
+    configure(alert, chain=None, peers={"backup node": "192.0.2.1"}, units=["tos-validator"])
     monkeypatch.setattr(alert, "run", lambda *argv: (1, "inactive" if len(argv) == 3 else ""))
     assert list(alert.check_peers()) == ["peer-backup node"]
     assert "unit-tos-validator" in alert.check_units()
@@ -192,46 +248,108 @@ def test_drive_reports(alert):
     assert alert.drive_issues(failed) == ["health check failed"]
 
 
-def test_sending(alert, serve, monkeypatch):
-    got, code, logs, found = [], [204], [], {}
-    now = [float(NOW)]
+@pytest.fixture
+def channel(alert, serve, monkeypatch):
+    """The Discord channel, and the findings each run is given."""
+
+    class Channel:
+        code, got, logs, found, unknown = 200, [], [], {}, set()
+
+        def run(self):
+            self.got.clear()
+            alert.cycle()
+            return list(self.got)
+
+    c = Channel()
 
     def webhook(body):
-        if code[0] == 204:
-            got.append(body["content"])
-        return code[0], None
+        if c.code == 200:
+            c.got.append(body["content"])
+        return c.code, {}
 
-    server, url = serve(webhook)
-    (alert.CONF / "webhook").write_text(url + "/secret")
-    monkeypatch.setattr(alert, "journal", logs.append)
-    monkeypatch.setattr(alert, "collect", lambda: dict(found))
-    monkeypatch.setattr(alert.time, "time", lambda: now[0])
+    _, url = serve(webhook)
+    (alert.CONF / "webhook").write_text(url)
+    monkeypatch.setattr(alert, "URL", re.compile(r"http://127\.0\.0\.1:\d+"))
+    monkeypatch.setattr(alert, "journal", c.logs.append)
+    monkeypatch.setattr(alert, "collect", lambda: (dict(c.found), set(c.unknown)))
+    assert [m.startswith("DAILY") for m in c.run()] == [True]
+    return c
 
-    def sent():
-        got.clear()
-        alert.cycle()
-        return list(got)
 
-    assert sent() == []
-    found["raid"] = "RAID bad"
-    assert [m.startswith("@everyone ALERT") for m in sent()] == [True]
-    now[0] += 300
-    assert sent() == []
-    now[0] += alert.REMIND_SECONDS
-    assert "still: RAID bad" in sent()[0]
-    found["disk"] = "disk low"
-    assert "RAID" not in sent()[0]
-    found.clear()
-    message = sent()[0]
-    assert message.startswith("RECOVERED") and "@everyone" not in message
-    assert sent() == []
-    code[0], found["x"] = 500, "x bad"
-    assert sent() == [] and "HTTP 500" in logs[-1]
-    code[0] = 204
-    assert "x bad" in sent()[0]
-    code[0], found["y"] = 500, "y bad"
-    assert sent() == []
-    assert "secret" not in " ".join(logs)
+def test_a_problem_is_sent_once_reminded_and_ended(alert, channel):
+    assert channel.run() == []
+    channel.found["raid"] = ("check_raid", "RAID bad")
+    assert [m.startswith("@everyone ALERT") for m in channel.run()] == [True]
+    alert.test_now[0] += 300
+    assert channel.run() == []
+    alert.test_now[0] += alert.REMIND_SECONDS
+    assert "still: RAID bad" in channel.run()[0]
+    channel.found["disk"] = ("check_disk", "disk low")
+    assert "RAID" not in channel.run()[0]
+    channel.found.clear()
+    channel.unknown = {"check_raid"}
+    message = channel.run()[0]
+    assert message.startswith("RECOVERED") and "disk low" in message and "RAID" not in message
+    channel.unknown = set()
+    assert "RAID bad" in channel.run()[0]
+    assert channel.run() == []
+
+
+def test_what_could_not_be_sent_is_sent_later_even_when_it_is_over(alert, channel):
+    channel.code, channel.found["x"] = 500, ("check_raid", "x bad")
+    assert channel.run() == [] and "HTTP 500" in channel.logs[-1]
+    channel.found.clear()
+    assert channel.run() == []
+    channel.code = 200
+    assert "over before it was sent: x bad" in channel.run()[0]
+    assert channel.run() == []
+
+
+def test_many_problems_are_split_and_none_is_lost(alert, channel):
+    channel.found = {f"k{i}": ("check_units", f"problem {i} " + "x" * 280) for i in range(20)}
+    sent = channel.run()
+    assert len(sent) > 1 and all(len(m) <= 2000 for m in sent)
+    assert all(any(f"problem {i} " in m for m in sent) for i in range(20))
+    assert channel.run() == []
+
+
+def test_the_daily_line_comes_once_a_day(alert, channel):
+    alert.test_now[0] += 86400
+    assert channel.run() == [
+        f"DAILY {alert.socket.gethostname()}: alerts are running, 0 open problem(s)"
+    ]
+    assert channel.run() == []
+
+
+@pytest.mark.parametrize("text", ["null", "{", '{"problems": {"a": 1}, "day": 1}'])
+def test_a_damaged_state_does_not_stop_the_alerts(alert, channel, text):
+    (alert.STATE / "state.json").write_text(text)
+    channel.found["raid"] = ("check_raid", "RAID bad")
+    assert "RAID bad" in channel.run()[0]
+
+
+def test_a_second_run_is_skipped_while_one_is_going(alert, channel):
+    with open(alert.STATE / "lock", "w") as lock:
+        alert.fcntl.flock(lock, alert.fcntl.LOCK_EX)
+        alert.locked_cycle()
+        alert.signal.alarm(0)
+    assert "skipped" in channel.logs[-1]
+
+
+def test_the_webhook_is_never_shown(alert):
+    for url in ("discord.com/api/webhooks/1/secret", "https://discord.com/api/webhooks/1/a b"):
+        (alert.CONF / "webhook").write_text(url)
+        assert alert.send("x", False) == "the stored webhook URL is not valid"
+
+
+def test_a_transport_error_does_not_name_the_webhook(alert, monkeypatch):
+    (alert.CONF / "webhook").write_text("https://discord.com/api/webhooks/1/secret")
+
+    def fail(request, timeout):
+        raise alert.urllib.error.URLError(request.full_url)
+
+    monkeypatch.setattr(alert.urllib.request, "urlopen", fail)
+    assert alert.send("x", False) == "URLError"
 
 
 @pytest.mark.parametrize(

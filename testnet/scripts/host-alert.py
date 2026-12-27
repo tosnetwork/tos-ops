@@ -6,43 +6,50 @@
   tos-host-alert --test          send a test message
   tos-host-alert --print         run the checks and print, sending nothing
 
-What to check beyond the host itself is set in CONF/host.json (all keys optional):
+What to check is set in CONF/host.json:
 
-  {"clock_script": "/opt/tos/scripts/check-clock.py",
-   "drives": 2,                          physical drives that must be visible
+  {"drives": 2,                          physical drives that must be visible (default 2)
+   "raid": true,                         false on a host without Linux RAID
    "units": ["tos-validator"],           services that must be active, besides UNITS
    "peers": {"backup node": "192.0.2.1"},   addresses that must answer a ping
    "chain": {"rpc": "http://127.0.0.1:8081",   this host's own node, read only
              "genesis_utime": 1798761600,      nothing is checked before it
+             "zerostate": "<hex root hash>",   the network the node must be on
              "pool": "-1:<hex>",               must join every election
              "wallets": {"operator wallet": ["-1:<hex>", 15]}}}   lowest balance, TOS
 
-The chain part only reads: it holds no key and sends no transaction. Install it on
-two hosts: the one that does not run the validator still reports when the validator's
-host is gone, because blocks stop there too.
+"chain" must be there; null says that this host watches no chain. The chain part only
+reads: it holds no key and sends no transaction. Install the program on two hosts: the
+one that does not run the validator still reports when the validator's host is gone,
+because blocks stop there too. Nothing can report its own silence: each host sends one
+line a day, and a day without it means that host's alerts are not running.
 
 A problem is sent when it first appears, again every 6 hours while it lasts, and
-once when it clears. A message that could not be sent is tried again on the next
-run. The webhook URL is a secret: it is kept in a root-only file and never printed.
+once when it clears. What could not be sent stays queued and is sent by a later run,
+also when the problem is over by then. A check that cannot tell keeps its open problems. The webhook URL is a secret: it is kept in a root-only file and never printed.
 """
 
 import argparse
+import base64
+import fcntl
 import getpass
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 CONF = Path(os.environ.get("TOS_ALERT_CONF", "/etc/tos-alert"))
-STATE = Path(os.environ.get("TOS_ALERT_STATE", "/var/lib/tos-alert"))
-CLOCK = "/opt/tos/scripts/check-clock.py"
+STATE = Path(os.environ.get("TOS_ALERT_STATE", "/var/lib/tos-host-alert"))
+CLOCK = Path(__file__).resolve().parent / "check-clock.py"
 UNITS = ("ssh", "nftables", "ntpsec", "smartmontools", "cron")
 MIN_FREE_PERCENT = 30
 ELECTOR = "-1:" + "33" * 32
@@ -54,6 +61,9 @@ ELECTION_WARNING = 16200
 # SATA attributes whose raw value must stay 0: reallocated, pending, uncorrectable.
 ATA_ERRORS = {5: "reallocated", 197: "pending", 198: "uncorrectable"}
 REMIND_SECONDS = 6 * 3600
+CHECK_SECONDS = 90  # a check that takes longer is reported and left behind
+RUN_SECONDS = 280  # the whole run ends before cron starts the next one
+MESSAGE_LIMIT = 1900
 URL = re.compile(r"https://(?:\w+\.)?discord\.com/api/webhooks/\d+/[\w-]+")
 
 
@@ -65,38 +75,38 @@ def run(*argv):
         return -1, type(e).__name__
 
 
+class Unknown(Exception):
+    """The check cannot tell now: neither a new problem nor the end of an old one."""
+
+
 def settings():
-    """host.json, or {} when there is none. A file that cannot be used is an error."""
-    try:
-        text = (CONF / "host.json").read_text()
-    except FileNotFoundError:
-        return {}
-    value = json.loads(text)
-    if not isinstance(value, dict):
-        raise ValueError("host.json is not an object")
+    value = json.loads((CONF / "host.json").read_text())
+    if not isinstance(value, dict) or "chain" not in value:
+        raise ValueError("host.json is not an object with the key chain")
     return value
 
 
 def check_clock():
-    code, out = run(
-        "python3", settings().get("clock_script", CLOCK), "--quiet", "--boot-grace", "900"
-    )
+    code, out = run("python3", str(CLOCK), "--quiet", "--boot-grace", "900")
     return (
         {} if code == 0 else {"clock": "clock: " + (out.splitlines() or ["check failed"])[-1][:200]}
     )
 
 
 def check_disk():
-    d = shutil.disk_usage("/")
-    free = 100 * d.free // d.total
-    return (
-        {}
-        if free >= MIN_FREE_PERCENT
-        else {"disk": f"disk: / has {free}% free (limit {MIN_FREE_PERCENT}%)"}
-    )
+    bad = {}
+    for path in ("/", "/var/lib/tos"):
+        if Path(path).is_dir():
+            d = shutil.disk_usage(path)
+            free = 100 * d.free // d.total
+            if free < MIN_FREE_PERCENT:
+                bad["disk-" + path] = f"disk: {path} has {free}% free (limit {MIN_FREE_PERCENT}%)"
+    return bad
 
 
 def check_raid():
+    if not settings().get("raid", True):
+        return {}
     bad, arrays = {}, list(Path("/sys/block").glob("md*/md/degraded"))
     if not arrays:
         return {"raid": "RAID: no array state could be read"}
@@ -214,56 +224,132 @@ def open_election(url):
     }
 
 
-def check_chain(now=None):
-    chain = settings().get("chain")
-    now = time.time() if now is None else now
-    if not chain or now < chain.get("genesis_utime", 0) + MAX_BLOCK_AGE:
-        return {}
-    url, bad = chain["rpc"], {}
+def watched_chain(now):
+    """host.json's chain part, or None while there is nothing to watch."""
+    chain = settings()["chain"]
+    return chain if chain and now >= chain.get("genesis_utime", 0) + MAX_BLOCK_AGE else None
+
+
+def last_block(chain, now):
+    """The seqno and the age of this host's last masterchain block."""
+    info = rpc(chain["rpc"], "getMasterchainInfo")
+    if "zerostate" in chain:
+        found = base64.b64decode(info["init"]["root_hash"]).hex()
+        if found != chain["zerostate"].lower():
+            raise RuntimeError("the node is on another network")
+    last = info["last"]
+    block = {k: last[k] for k in ("workchain", "shard", "seqno")}
+    return last["seqno"], int(now - int(rpc(chain["rpc"], "getBlockHeader", **block)["gen_utime"]))
+
+
+def current_chain():
+    """The chain part, when what the node says is fresh; check_chain reports the rest."""
+    now = time.time()
+    chain = watched_chain(now)
+    if not chain:
+        return None
     try:
-        last = rpc(url, "getMasterchainInfo")["last"]
-        block = {k: last[k] for k in ("workchain", "shard", "seqno")}
-        age = int(now - int(rpc(url, "getBlockHeader", **block)["gen_utime"]))
+        _, age = last_block(chain, now)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
-        return {"chain-node": f"chain: this host's node gives no block ({type(e).__name__})"}
+        raise Unknown from e
     if age > MAX_BLOCK_AGE:
-        # Every other reading would be as old as the block: report only this.
-        return {"chain-halt": f"chain: no new block for {age // 60} min (last {last['seqno']})"}
-    if "pool" in chain:
-        election = open_election(url)
-        left = election["close"] - now if election else 0
-        absent = election and chain["pool"].split(":")[1].lower() not in election["pools"]
-        if absent and not election["finished"] and left < ELECTION_WARNING:
-            when = f"closes in {int(left // 60)} min" if left > 0 else "is closed"
-            bad[f"election-{election['id']}"] = (
-                f"election {election['id']}: our pool has no stake in it, and it {when}"
-            )
-    for name, (address, lowest) in chain.get("wallets", {}).items():
-        balance = int(rpc(url, "getAddressInformation", address=address)["balance"])
+        raise Unknown
+    return chain
+
+
+def check_chain():
+    now = time.time()
+    chain = watched_chain(now)
+    if not chain:
+        return {}
+    try:
+        seqno, age = last_block(chain, now)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
+        why = str(e) if type(e) is RuntimeError else type(e).__name__
+        return {"chain-node": f"chain: this host's node gives no block ({why})"}
+    if age > MAX_BLOCK_AGE:
+        return {
+            "chain-halt": f"chain: no new block here for {age // 60} min (last {seqno}): "
+            "the chain has stopped or this node is behind"
+        }
+    return {}
+
+
+def check_election():
+    """Our pool in the open election. Only its presence there ends a problem."""
+    chain = current_chain()
+    if not chain or "pool" not in chain:
+        return {}
+    election = open_election(chain["rpc"])
+    if not election:
+        raise Unknown
+    if chain["pool"].split(":")[1].lower() in election["pools"]:
+        return {}
+    left = election["close"] - time.time()
+    if left >= ELECTION_WARNING:
+        raise Unknown
+    closed = election["finished"] or left <= 0
+    when = "is closed" if closed else f"closes in {int(left // 60)} min"
+    return {
+        f"election-{election['id']}": f"election {election['id']}: our pool has no stake in it, "
+        f"and it {when}"
+    }
+
+
+def check_wallets():
+    chain, bad = current_chain(), {}
+    for name, (address, lowest) in (chain or {}).get("wallets", {}).items():
+        balance = int(rpc(chain["rpc"], "getAddressInformation", address=address)["balance"])
         if balance < lowest * NANO:
             bad["wallet-" + name] = f"{name}: {balance / NANO:.2f} TOS left (limit {lowest})"
     return bad
 
 
+# The most urgent first: this is the order of the lines in a message.
 CHECKS = (
-    check_clock,
-    check_disk,
-    check_raid,
-    check_drives,
+    check_chain,
+    check_election,
+    check_wallets,
     check_units,
     check_peers,
-    check_chain,
+    check_raid,
+    check_drives,
+    check_disk,
+    check_clock,
 )
 
 
 def collect():
-    found = {}
-    for check in CHECKS:
+    """Run every check side by side: ({key: (check, text)}, checks that could not tell).
+
+    One that fails or hangs is itself a problem and does not hold back the others.
+    """
+    results = {}
+
+    def work(check):
         try:
-            found.update(check())
-        except Exception as e:  # a broken check must be reported, not hide the others
-            found[check.__name__] = f"{check.__name__} could not run: {type(e).__name__}"
-    return found
+            results[check.__name__] = check()
+        except Unknown:
+            results[check.__name__] = None
+        except Exception as e:
+            results[check.__name__] = type(e).__name__
+
+    threads = [threading.Thread(target=work, args=(c,), daemon=True) for c in CHECKS]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + CHECK_SECONDS
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
+    found, unknown = {}, set()
+    for name in [c.__name__ for c in CHECKS]:
+        result = results.get(name, "no answer in time")
+        if isinstance(result, dict):
+            found.update({key: (name, text) for key, text in result.items()})
+            continue
+        unknown.add(name)
+        if result is not None:
+            found["run-" + name] = ("", f"{name} could not run: {result}")
+    return found, unknown
 
 
 def send(text, urgent):
@@ -271,14 +357,14 @@ def send(text, urgent):
         url = (CONF / "webhook").read_text().strip()
     except OSError:
         return "no webhook is configured"
-    if not URL.fullmatch(url) and "TOS_ALERT_CONF" not in os.environ:
+    if not URL.fullmatch(url):
         return "the stored webhook URL is not valid"
     body = {
-        "content": (("@everyone " if urgent else "") + text)[:1900],
+        "content": (("@everyone " if urgent else "") + text),
         "allowed_mentions": {"parse": ["everyone"] if urgent else []},
     }
     req = urllib.request.Request(
-        url,
+        url + "?wait=true",
         json.dumps(body).encode(),
         {"Content-Type": "application/json", "User-Agent": "tos-host-alert/1"},
     )
@@ -287,7 +373,7 @@ def send(text, urgent):
             return None if r.status in (200, 204) else f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
         return f"HTTP {e.code}"
-    except (OSError, ValueError) as e:  # never include the exception text: it can hold the URL
+    except Exception as e:  # its text can hold the URL: never include it
         return type(e).__name__
 
 
@@ -295,44 +381,110 @@ def journal(text):
     run("logger", "-p", "user.err", "-t", "tos-host", text)
 
 
-def plan(found, known, now):
-    """Split into (new, reminders, cleared) keys."""
-    new = [k for k in found if k not in known]
-    due = [k for k in found if k in known and now - known[k]["sent"] >= REMIND_SECONDS]
-    return new, due, [k for k in known if k not in found]
+def load_state(path):
+    """The open problems {key: {check, text, sent, over}} and the day of the last daily line."""
+    try:
+        state = json.loads(path.read_text())
+        problems = {
+            str(k): {
+                "check": str(p["check"]),
+                "text": str(p["text"]),
+                "sent": float(p["sent"]),
+                "over": bool(p["over"]),
+            }
+            for k, p in state["problems"].items()
+        }
+        return {"problems": problems, "day": int(state["day"])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"problems": {}, "day": 0}
+
+
+def save_state(path, state):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(path)
+
+
+def update(problems, found, unknown):
+    """Merge one run's findings; a problem is over only when its own check says so."""
+    for key, (check, text) in found.items():
+        old = problems.get(key)
+        sent = old["sent"] if old and not old["over"] else 0.0
+        problems[key] = {"check": check, "text": text, "sent": sent, "over": False}
+    # While our pool is absent from one election, an earlier absence is not made good.
+    held = {check for check, _ in found.values()} & {"check_election"}
+    for key, problem in problems.items():
+        if key not in found and problem["check"] not in unknown | held:
+            problem["over"] = True
+
+
+def messages(problems, now):
+    """What to send now: (heading, urgent, [(key, line)]) with every message whole."""
+    alerts, over = [], []
+    for key, p in problems.items():
+        text = p["text"][:300]
+        if p["over"]:
+            over.append((key, f"- {text}" if p["sent"] else f"- over before it was sent: {text}"))
+        elif now - p["sent"] >= REMIND_SECONDS:
+            alerts.append((key, f"- still: {text}" if p["sent"] else f"- {text}"))
+    for heading, urgent, lines in (("ALERT", True, alerts), ("RECOVERED", False, over)):
+        part, size = [], 0
+        for key, line in lines:
+            if part and size + len(line) + 1 > MESSAGE_LIMIT - 200:
+                yield heading, urgent, part
+                part, size = [], 0
+            part.append((key, line))
+            size += len(line) + 1
+        if part:
+            yield heading, urgent, part
 
 
 def cycle():
+    """One run: check, then send what is new, due or over. Only what was sent is marked."""
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = STATE / "state.json"
-    try:
-        known = json.loads(path.read_text())
-    except (OSError, ValueError):
-        known = {}
-    found, now, host = collect(), time.time(), socket.gethostname()
-    new, due, cleared = plan(found, known, now)
-    for k in new:
-        journal(found[k])
-    if new or due:
-        lines = [f"- {found[k]}" for k in new] + [f"- still: {found[k]}" for k in due]
-        error = send(f"ALERT {host}\n" + "\n".join(lines), True)
+    path, host = STATE / "state.json", socket.gethostname()
+    state = load_state(path)
+    problems = state["problems"]
+    found, unknown = collect()
+    for key in found:
+        if key not in problems:
+            journal(found[key][1])
+    update(problems, found, unknown)
+    save_state(path, state)  # queued first: a crash while sending loses nothing
+    now = time.time()
+    for heading, urgent, lines in list(messages(problems, now)):
+        error = send(f"{heading} {host}\n" + "\n".join(line for _, line in lines), urgent)
         if error:
-            journal(f"alert not sent: {error}")
-        else:
-            for k in new + due:
-                known[k] = {"sent": now, "text": found[k]}
-    if cleared:
-        error = send(
-            f"RECOVERED {host}\n" + "\n".join(f"- {known[k]['text']}" for k in cleared), False
-        )
+            journal(f"{heading} not sent: {error}")
+            continue
+        for key, _ in lines:
+            if problems[key]["over"]:
+                del problems[key]
+            else:
+                problems[key]["sent"] = now
+        save_state(path, state)
+    day = int(now // 86400)
+    if day != state["day"]:
+        count = sum(not p["over"] for p in problems.values())
+        error = send(f"DAILY {host}: alerts are running, {count} open problem(s)", False)
         if error:
-            journal(f"recovery not sent: {error}")
+            journal(f"daily line not sent: {error}")
         else:
-            for k in cleared:
-                del known[k]
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(known))
-    tmp.replace(path)
+            state["day"] = day
+            save_state(path, state)
+
+
+def locked_cycle():
+    """One run at a time, ended by the kernel if it ever hangs."""
+    signal.alarm(RUN_SECONDS)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(STATE / "lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            journal("the previous run has not ended; this one is skipped")
+            return
+        cycle()
 
 
 def main():
@@ -342,7 +494,10 @@ def main():
         g.add_argument(flag, action="store_true")
     a = p.parse_args()
     if a.print:
-        print("\n".join(collect().values()) or "all checks passed")
+        found, unknown = collect()
+        print("\n".join(text for _, text in found.values()) or "no problem found")
+        if unknown:
+            print("could not tell: " + ", ".join(sorted(unknown)))
         return 0
     if a.set_webhook:
         url = getpass.getpass("Discord webhook URL (hidden): ").strip()
@@ -350,7 +505,8 @@ def main():
             print("That is not a Discord webhook URL. Nothing was saved.")
             return 1
         CONF.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(CONF / "webhook.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        (CONF / "webhook.tmp").unlink(missing_ok=True)
+        fd = os.open(CONF / "webhook.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(url)
         os.replace(CONF / "webhook.tmp", CONF / "webhook")
@@ -364,9 +520,11 @@ def main():
             else "Test message sent. Check the Discord channel."
         )
         return 1 if error else 0
-    cycle()
+    locked_cycle()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # a check left behind must not keep the process alive
