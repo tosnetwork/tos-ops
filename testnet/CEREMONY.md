@@ -1685,8 +1685,11 @@ genesis; `genesis-records.json` stays as it is and the new records go to
 **Bring the first two or more in together.** Every seat has the same weight and
 blocks need at least 2/3 of it: with 2 validators both must be online, with 3 or 4
 one may be offline, with 6 two. The principal of a joined seat is therefore sent
-only when at least 3 seats' pools (the team's included) are deployed, and only
-between elections. Until then `onboard` exits 3 and names what it waits for.
+only when at least 3 seats (the team's included) can stand, and only between
+elections, at least 10 minutes before the next one opens. Until then `onboard`
+exits 3 and names what it waits for. `resubmit` keeps the same rule, `fund` refuses
+to pay a joined pool directly, and `participants` lists such a seat under
+`seats_waiting_for_principal`: it is not a vacancy, do not vacate it.
 
 1. Make each seat's pool owner and send its address to the operator (`roster`, as
    before genesis). The operator installs a validator **without**
@@ -1695,8 +1698,9 @@ between elections. Until then `onboard` exits 3 and names what it waits for.
    directory only:
 
    ```bash
-   python3 $S/testnet-coordinator.py intake <bundles> --register ...
-   python3 $S/testnet-coordinator.py join --ceremony DIR --intake OUT/intake.json
+   python3 $S/testnet-coordinator.py --profile PROFILE intake <bundles> --register ...
+   python3 $S/testnet-coordinator.py --profile PROFILE join --ceremony DIR \
+     --intake OUT/intake.json
    ```
 
 3. Run `onboard --no-host --name NODE` for each seat. Each is funded and its pool
@@ -1709,7 +1713,10 @@ between elections. Until then `onboard` exits 3 and names what it waits for.
    the `testnet-operator.py onboard` summary. If so few did that the set would have
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
    --all`. No tool here sends a withdrawn principal to the pool again.
-6. `second-unit --name NODE` for each once its first stake is in the Elector.
+6. `second-unit --name NODE` for each once its first election has finished; it is
+   refused while the Elector holds no stake of that pool.
+7. From then on check the elected set with `check-testnet.py --elected-set
+   genesis-records.json --elected-set joined-records.json`.
 
 #### Topping up an operator wallet
 

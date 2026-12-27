@@ -1,11 +1,13 @@
 """External validators registered on a network that already runs: `join`, then onboard."""
 
+import argparse
 import json
 
+import chainbuild
 import pytest
 import testnet_bundle as tb
 import testnet_lib as lib
-from test_elections import boarding, elections, pinned_tos  # noqa: F401 (fixtures)
+from test_elections import NANO, boarding, elections, pinned_tos  # noqa: F401 (fixtures)
 from test_onefile_submission import coordinator as cli
 from test_onefile_submission import record_for
 from test_operator_onboarding import (  # noqa: F401 (external is a fixture)
@@ -17,6 +19,11 @@ from test_operator_onboarding import (  # noqa: F401 (external is a fixture)
 from test_staged_funding import ELECTION_1, set_elector
 
 TEAM = "aa" * 32
+PEER = "bb" * 32
+PROFILE = lib.load_profile()
+GLOBAL_ID = lib.confirmed_global_id(PROFILE)
+REVISION = (PROFILE["genesis"].get("tos_revision") or {}).get("value") or "ab" * 20
+UNIT = PROFILE["elections"]["stake_tos"] * NANO
 
 
 def seat(name, digit, ip):
@@ -30,7 +37,7 @@ def network(tmp_path):
     ceremony.mkdir(mode=0o700)
     team = record_for("team", "team", f"-1:{TEAM}", "1.1.1.1")
     for name, value in (
-        ("genesis.json", {}),
+        ("genesis.json", {"global_id": GLOBAL_ID, "tos_revision": REVISION}),
         ("genesis-records.json", [team]),
         ("genesis-set.json", [team]),
         ("standby-set.json", []),
@@ -42,7 +49,7 @@ def network(tmp_path):
     return ceremony, records
 
 
-def join(ceremony, records, *extra, kind="seat"):
+def join(ceremony, records, *extra, kind="seat", revision=REVISION):
     out = ceremony.parent / "intake"
     out.mkdir(exist_ok=True)
     accepted = []
@@ -55,6 +62,7 @@ def join(ceremony, records, *extra, kind="seat"):
             {
                 "format": tb.INTAKE_FORMAT,
                 "kind": tb.KIND_PREPARATION,
+                "tos_revision": revision,
                 "external_validators": len(accepted) - standby,
                 "standby_validators": standby,
                 "accepted": accepted,
@@ -140,6 +148,25 @@ def test_join_reuses_no_identity_of_an_earlier_network(network, capsys, tmp_path
     refused(network, network[1], capsys, "reuses", "--previous", str(old))
 
 
+def test_join_checks_the_network_and_its_build(network, capsys):
+    refused(network, network[1], capsys, "checked builds of", revision="cd" * 20)
+    genesis = {"global_id": GLOBAL_ID + 7, "tos_revision": REVISION}
+    (network[0] / "genesis.json").write_text(json.dumps(genesis))
+    refused(network, network[1], capsys, "profile of another network")
+
+
+def test_an_unpromoted_standby_takes_no_seat_of_the_limit(network, monkeypatch):
+    ceremony, records = network
+    standby = seat("sb-01", "9", "1.2.3.90")
+    team = json.loads((ceremony / "genesis-records.json").read_text())
+    (ceremony / "genesis-records.json").write_text(json.dumps([*team, standby]))
+    (ceremony / "standby-set.json").write_text(json.dumps([standby]))
+    profile = lib.load_profile()
+    profile["elections"]["max_external_validators"] = 3
+    monkeypatch.setattr(cli.lib, "load_profile", lambda *a: profile)
+    assert join(ceremony, records) == 0
+
+
 def test_join_keeps_the_profiles_limit(network, capsys, monkeypatch):
     profile = lib.load_profile()
     profile["elections"]["max_external_validators"] = 2
@@ -159,9 +186,19 @@ def make_joined(b, *peers):
     (ceremony / "genesis-set.json").write_text(json.dumps([{"validator_id": TEAM}]))
     ids = [own, *(p for p, _ in peers)]
     (ceremony / lib.JOINED_RECORDS_FILE).write_text(json.dumps([{"validator_id": i} for i in ids]))
+    chain = b["chain"]
     for account, active in ((TEAM, True), *peers):
         if active:
-            b["chain"].account(f"-1:{account}").update(state="active")
+            chain.account(f"-1:{account}").update(state="active")
+    # The next election is hours away.
+    set_ends(b, chain.now + 100_000)
+
+
+def set_ends(b, until):
+    b["chain"].config[15] = lib.cell_from_bits(
+        "".join(format(n, "032b") for n in (65536, 32768, 8192, 32768))
+    )
+    b["chain"].config[34] = chainbuild.validator_set([TEAM], until - 65536, until)
 
 
 def principal(b):
@@ -170,10 +207,10 @@ def principal(b):
 
 def test_the_principal_waits_for_a_group_that_survives_one_offline(external):  # noqa: F811
     b = external
-    peer = "bb" * 32
+    peer = PEER
     make_joined(b, (peer, False))
     set_elector(b)
-    with pytest.raises(elections.WaitingForSeats, match="2 of the registered seats' pools"):
+    with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
         coordinator(b)
     # Everything before the principal is done, and a rerun repeats none of it.
     assert b["chain"].account(b["pool"])["state"] == "active" and principal(b) is None
@@ -188,21 +225,22 @@ def test_the_principal_waits_for_a_group_that_survives_one_offline(external):  #
     assert coordinator(b)["operator_state"] == "active"
 
 
-def test_a_vacated_seat_does_not_count_toward_the_group(external):  # noqa: F811
+@pytest.mark.parametrize("state", ["intent", "complete"])
+def test_a_vacated_seat_does_not_count_toward_the_group(external, state):  # noqa: F811
     b = external
-    peer = "bb" * 32
+    peer = PEER
     make_joined(b, (peer, True))
     set_elector(b)
     (b["ceremony"] / elections.VACANCIES_FILE).write_text(
-        json.dumps({"validator_id": peer, "state": "complete"}) + "\n"
+        json.dumps({"validator_id": peer, "state": state}) + "\n"
     )
-    with pytest.raises(elections.WaitingForSeats, match="2 of the registered"):
+    with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
         coordinator(b)
 
 
 def test_the_principal_waits_while_an_election_is_open(external):  # noqa: F811
     b = external
-    make_joined(b, ("bb" * 32, True))
+    make_joined(b, (PEER, True))
     election = {"election_id": ELECTION_1, "participants": {}}
     set_elector(b, elect=election)
     with pytest.raises(elections.WaitingForSeats, match="is open until"):
@@ -218,7 +256,7 @@ def test_an_election_that_opens_before_signing_still_holds_the_principal(
     monkeypatch,
 ):
     b = external
-    make_joined(b, ("bb" * 32, True))
+    make_joined(b, (PEER, True))
     set_elector(b)
     real = elections.owner_transfer
 
@@ -249,3 +287,111 @@ def test_the_waiting_principal_exits_3(external, monkeypatch, capsys):  # noqa: 
     argv += ["--tos-root", str(b["tos"]), "--fift", "fift", "--rpc", "http://a"]
     assert elections.main(argv) == elections.WAITING_EXIT
     assert "the principal waits" in capsys.readouterr().err
+
+
+def test_the_principal_waits_when_the_next_election_is_near(external):  # noqa: F811
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    set_ends(b, b["chain"].now + 32768 + 599)
+    with pytest.raises(elections.WaitingForSeats, match="may open in"):
+        coordinator(b)
+    # Before anything is planned: the owner's wallet stays free.
+    assert principal(b) is None
+    set_ends(b, b["chain"].now + 32768 + 5_000)
+    coordinator_until_hand_off(b)
+
+
+def test_the_gap_is_counted_from_the_newest_election(external):  # noqa: F811
+    """After an election the set in office is no longer the last one: the next
+    election opens before the newest set ends."""
+    b = external
+    make_joined(b, (PEER, True))
+    now = b["chain"].now
+    election = {"election_id": now + 4_000, "participants": {}, "finished": True}
+    set_elector(b, elect=election)
+    set_ends(b, now + 4_000)
+    state = elections.elector_state(b["ops"])
+    left, gap = elections.seconds_to_next_election(b["ops"], state)
+    assert (left, gap) == (4_000 + 65536 - 32768, 65536 - 32768 + 8192)
+    set_elector(b)
+    left, _ = elections.seconds_to_next_election(b["ops"], elections.elector_state(b["ops"]))
+    assert left == 4_000 - 32768
+
+
+def test_resubmit_keeps_the_rule(external, monkeypatch):  # noqa: F811
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    coordinator_until_hand_off(b)
+    ran = []
+
+    def resubmit(op_id, prerequisites=None, expect=None):
+        ran.append(prerequisites)
+        return {}
+
+    monkeypatch.setattr(b["ops"], "resubmit", resubmit)
+    args = argparse.Namespace(
+        **dict(vars(b["args"]), command="resubmit", id="principal-node-1", block_boc=None)
+    )
+    elections.manual(args, b["ops"])
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    with pytest.raises(elections.WaitingForSeats, match="is open until"):
+        ran[0]()
+
+
+def second(b):
+    args = argparse.Namespace(**dict(vars(b["args"]), name="node-1"))
+    return elections.second_unit(args, b["ops"], 2, PROFILE)
+
+
+def test_the_second_unit_follows_the_seats_own_first_stake(external):  # noqa: F811
+    b = external
+    own = b["pool"].split(":")[1]
+    make_joined(b, (PEER, True))
+    set_elector(b, past_members={TEAM: (UNIT, False)})
+    coordinator_until_hand_off(b)
+    sent = len(b["chain"].sent)
+    with pytest.raises(elections.WaitingForSeats, match="follows its own first stake"):
+        second(b)
+    assert len(b["chain"].sent) == sent
+    set_elector(b, past_members={TEAM: (UNIT, False), own: (UNIT, False)})
+    second(b)
+    assert b["ops"].journal.record("principal2-node-1")["state"] == "settled"
+
+
+def test_fund_and_ssh_do_not_go_around_the_rule(external):  # noqa: F811
+    b = external
+    make_joined(b, (PEER, True))
+    args = argparse.Namespace(
+        **dict(vars(b["args"]), to=b["pool"], amount="10008", label="x", dry_run=True)
+    )
+    with pytest.raises(lib.TestnetError, match="joined after genesis"):
+        elections.fund(args, b["ops"], 2)
+    with pytest.raises(lib.TestnetError, match="onboard it with --no-host"):
+        elections.onboard(b["args"], b["ops"], 2, PROFILE)
+    assert b["chain"].sent == []
+
+
+def test_a_seat_whose_principal_was_taken_back_is_not_counted(external):  # noqa: F811
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    coordinator_until_hand_off(b)
+    assert elections.seats_that_can_stand(b["ops"], b["ceremony"]) == 3
+    b["chain"].account(b["pool"])["balance"] = 2 * NANO
+    assert elections.seats_that_can_stand(b["ops"], b["ceremony"]) == 2
+
+
+def test_a_waiting_seat_is_not_a_vacancy(external):  # noqa: F811
+    b = external
+    own = b["pool"].split(":")[1]
+    make_joined(b, (PEER, True))
+    election = {"election_id": ELECTION_1, "participants": {TEAM: UNIT}}
+    set_elector(b, elect=election)
+    seen = elections.participants(b["args"], b["ops"])
+    assert seen["seats_without_stake"] == []
+    assert sorted(seen["seats_waiting_for_principal"]) == sorted(["node-1", f"-1:{PEER}"])
+    # With the principal in its pool, a missing stake is a vacancy again.
+    b["chain"].account(f"-1:{own}")["balance"] = UNIT + 2 * NANO
+    assert elections.participants(b["args"], b["ops"])["seats_without_stake"] == ["node-1"]

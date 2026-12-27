@@ -180,7 +180,7 @@ def run_elected(tmp_path, decoded, recs=None):
     path = tmp_path / "records.json"
     path.write_text(json.dumps(recs))
     a = args(tmp_path, ["a", "b"])
-    a.elected_set = path
+    a.elected_set = [path]
     nodes = {"a": {"head": 50}, "b": {"head": 50}}
     return check_testnet.check(
         a, rpc=FakeNodesWithConfig(nodes), now=lambda: NOW, decode=lambda _boc: decoded

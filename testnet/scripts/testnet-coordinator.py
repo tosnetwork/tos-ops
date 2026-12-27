@@ -1323,6 +1323,17 @@ def cmd_join(args: argparse.Namespace) -> None:
         raise lib.TestnetError("a standby pool is registered only before genesis (manifest)")
     if not intake["accepted"]:
         raise lib.TestnetError(f"{args.intake} accepts no validator")
+    made = json.loads((ceremony / lib.GENESIS_FILE).read_text())
+    if made.get("global_id") != lib.confirmed_global_id(profile):
+        raise lib.TestnetError(
+            f"{args.profile} is a profile of another network than {ceremony}: give --profile"
+        )
+    pinned = (profile["genesis"].get("tos_revision") or {}).get("value")
+    if intake.get("tos_revision") != (pinned or made.get("tos_revision")):
+        raise lib.TestnetError(
+            f"{args.intake} checked builds of {intake.get('tos_revision')}, but the network "
+            f"runs {pinned or made.get('tos_revision')}"
+        )
     genesis = json.loads((ceremony / "genesis-records.json").read_text())
     previous = [json.loads(Path(p).read_text()) for p in args.previous]
     with lib.wallet_records_lock(ceremony):
@@ -1348,6 +1359,10 @@ def cmd_join(args: argparse.Namespace) -> None:
             elections.registered_validator_ids(ceremony)
             - elections._validator_ids(ceremony, elections.GENESIS_SET_FILE)
             - elections.vacated_validator_ids(ceremony)
+            - (
+                elections.standby_validator_ids(ceremony)
+                - elections.promoted_validator_ids(ceremony)
+            )
         ) | {r["validator_id"] for r in new}
         most = int(profile["elections"]["max_external_validators"])
         if len(seats) > most:
@@ -1360,6 +1375,12 @@ def cmd_join(args: argparse.Namespace) -> None:
                 tmp.unlink()
             lib.write_new_json(tmp, joined + new)
             os.replace(tmp, path)
+            # Money may follow at once: the new name must survive a power loss too.
+            directory = os.open(ceremony, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     for record in new:
         print(
             f"joined: {record['operator']} validator id {record['validator_id']} at "

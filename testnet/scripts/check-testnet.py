@@ -21,7 +21,8 @@ itself proves nothing. The check refuses unless:
     live ConfigParam 34 is exactly the genesis set's identities. Use it only
     before the first ordinary election replaces the genesis set;
   * with --elected-set (a list of operator records, such as the ceremony's
-    genesis-records.json once every registered validator is elected), after a rotation:
+    genesis-records.json once every registered validator is elected; repeat the option
+    with joined-records.json when seats joined after genesis), after a rotation:
     live ConfigParam 34 has as many members as the records, all of them main
     validators, and its validator ids (staking accounts) are exactly the
     records'. The consensus keys are not compared: an election may register
@@ -173,7 +174,9 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
             )
         summary["config34"] = f"the {len(records)} genesis identities"
     if args.elected_set:
-        records = lib.check_operator_set(json.loads(Path(args.elected_set).read_text()))
+        records = lib.check_operator_set(
+            [r for path in args.elected_set for r in json.loads(Path(path).read_text())]
+        )
         param = rpc(args.rpc[0], "getConfigParam", param=34, seqno=height)
         decoded = decode(param["config"]["bytes"])
         actual = {v["validator_id_hex"] for v in decoded["validators"]}
@@ -208,7 +211,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-age", type=int, default=120)
     sets = parser.add_mutually_exclusive_group()
     sets.add_argument("--genesis-set", type=Path)
-    sets.add_argument("--elected-set", type=Path)
+    sets.add_argument(
+        "--elected-set",
+        type=Path,
+        action="append",
+        help="a list of operator records; repeat it to add joined-records.json",
+    )
     args = parser.parse_args(argv)
     try:
         summary = check(args)
