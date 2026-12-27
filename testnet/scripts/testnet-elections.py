@@ -3436,7 +3436,7 @@ def can_return_its_principal(
         if expired or not same_principal(missing, value):
             return False
     try:
-        operations.gate(owner, op_id)
+        operations.gate(owner, existing["id"] if existing else op_id)
         owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     except lib.TestnetError:
         return False

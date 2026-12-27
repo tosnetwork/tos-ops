@@ -787,6 +787,13 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "return-ext-02-1", wallet=owner, value=missing)
     b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     assert counts() == enough
+    # Nor does a second attempt at it.
+    b["ops"].journal.append("return-ext-02-1", {"state": "failed"})
+    settled_copy(b, "return-ext-02-1.attempt-2", wallet=owner, value=missing)
+    b["ops"].journal.append("return-ext-02-1.attempt-2", {"state": "planned"})
+    assert b["ops"].journal.newest("return-ext-02-1") == "return-ext-02-1.attempt-2"
+    assert counts() == enough
+    b["ops"].journal.path("return-ext-02-1.attempt-2").unlink()
     # Another transfer under such an id is not its return.
     b["ops"].journal.append("return-ext-02-1", {"state": "planned", "kind": "owner-fund"})
     assert counts() == enough - 1
