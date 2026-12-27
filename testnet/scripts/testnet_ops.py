@@ -1012,7 +1012,11 @@ class Journal:
         message's seqno. A wallet v3 runs its externals in seqno order, so nothing
         else the wallet sent can lie between that check and this transaction. Its
         lt is the recorded one; a record from before lts were recorded gives "0",
-        and the boundary is then reached by hash alone."""
+        and the boundary is then reached by hash alone.
+
+        A withdrawal's payment arrives after that transaction. Its settlement also
+        checked the history up to the payment (explained_to), which is then the
+        boundary: the validators may have pruned the payment by the next operation."""
         newest = None
         for record in self.for_wallet(wallet):
             evidence = record.get("evidence") or {}
@@ -1025,6 +1029,8 @@ class Journal:
         if newest is None:
             return None
         evidence = newest["evidence"]
+        if evidence.get("explained_to"):
+            return evidence["explained_to"], newest.get("utc", "")
         boundary = {"hash": evidence["wallet_tx"], "lt": evidence.get("wallet_tx_lt", "0")}
         return boundary, newest.get("utc", "")
 
@@ -1595,7 +1601,15 @@ class Operations:
                 cursor = previous
             raise Unknown("checkpoint history request budget exhausted")
 
-        return self.both(read)
+        # The nodes may keep different spans. Each transaction names the one before
+        # it by hash, so from the agreed head one node's list continues the other's.
+        shorter, longer = sorted(self.read_both(read), key=lambda t: len(t["transactions"]))
+        served = shorter["transactions"]
+        if longer["transactions"][: len(served)] != served or (
+            shorter != longer and not shorter["pruned"]
+        ):
+            raise Unknown("the validators disagree on the bootstrap wallet's history")
+        return longer
 
     def bootstrap_receipts(self, wallet: str, extra: dict | None = None) -> dict:
         """Terminal acknowledgements bind execution to one signed authorization per counter."""
@@ -2058,6 +2072,8 @@ class Operations:
                     "search_lt",
                 }
             }
+            if "plan_head" in keep:
+                keep["plan_head"] = self.head(record["wallet"])
             successor = attempt_id(step, n + 1)
             self.journal.append(
                 successor,
@@ -2395,7 +2411,22 @@ class Operations:
                 reason=f"the pool paid {payment['value']} nanotos, less than requested {requested}",
                 explains=evidence["explains"] + [receipt["hash"]],
             )
-        return "settled", evidence
+        return "settled", self.explain_to_receipt(record["wallet"], receipt, evidence)
+
+    def explain_to_receipt(self, wallet: str, receipt: dict, evidence: dict) -> dict:
+        """The evidence with explained_to, the owner's newest transaction, when everything
+        after the withdrawal's own one was read and sent nothing. Without it the next
+        gate reads that history itself, as after any other operation."""
+        request = {"hash": evidence["wallet_tx"], "lt": evidence.get("wallet_tx_lt", "0")}
+        try:
+            newer = self.history(wallet, request)
+        except (Unknown, lib.TestnetError):
+            return evidence
+        if receipt["hash"] not in {tx["hash"] for tx in newer} or any(
+            leaves(tx, wallet) for tx in newer
+        ):
+            return evidence
+        return dict(evidence, explained_to={"hash": newer[0]["hash"], "lt": str(newer[0]["lt"])})
 
     # -- manual paths (each under the journal lock, the record re-read under it)
 

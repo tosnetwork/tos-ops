@@ -732,10 +732,23 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back):
     )
     set_elector(b)
     # A second unit that may already have arrived is not what goes back.
-    settled_copy(b, "fund-second-ext-02", name="ext-02", value=UNIT)
+    settled_copy(
+        b, "fund-second-ext-02", name="ext-02", value=UNIT, wallet=elections.ops.BOOTSTRAP_WALLET
+    )
     b["ops"].journal.append("fund-second-ext-02", {"state": "broadcast"})
     assert elections.reserved_second_unit(b["ops"], "ext-02") == UNIT
     assert counts() == enough - 1
+    b["ops"].journal.append("fund-second-ext-02", {"state": "failed"})
+    assert counts() == enough
+    # Another open operation of its owner would refuse its return.
+    settled_copy(b, "withdraw-ext-02-1", kind="withdraw", wallet=owner)
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
+    assert counts() == enough - 1
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "settled"})
+    # Its own return on the way does not.
+    settled_copy(b, "return-ext-02-1", wallet=owner)
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
+    assert counts() == enough
 
 
 def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, monkeypatch):
@@ -752,12 +765,65 @@ def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, mo
 
     check(1)
     check(1, {"election_id": ELECTION_1, "participants": {}})
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1, election)
+    # Another seat was given a principal: it may stand again, whether or not it can
+    # in the next election.
+    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    with pytest.raises(elections.WaitingForSeats, match="1 seats"):
+        check(1)
     check(3)
     for count, elect, message in ((2, None, "2 seats"), (3, election, "is open until")):
         with pytest.raises(elections.WaitingForSeats, match=message):
             check(count, elect)
     with pytest.raises(elections.WaitingForSeats, match="1 seats"):
         check(1, election)
+
+
+def test_a_stake_that_moves_while_it_is_read_is_not_counted_twice(taken_back, monkeypatch):
+    b = taken_back
+    own = b["pool"].split(":")[1]
+    pool = b["chain"].account(b["pool"])
+    ask = (b["args"], b["ops"], "node-1", b["pool"])
+    real = b["ops"].balance
+
+    def moving(before, after, elector_before, elector_after):
+        """The stake moves right after the pool's balance was read."""
+        pool["balance"] = before
+        set_elector(b, **elector_before)
+
+        def balance(account):
+            value = real(account)
+            if account == b["pool"]:
+                pool["balance"] = after
+                set_elector(b, **elector_after)
+            return value
+
+        monkeypatch.setattr(b["ops"], "balance", balance)
+
+    staked = {"credits": {own: UNIT}}
+    # Submitted: the balance still shows it, the Elector already has it.
+    moving(UNIT + 2 * NANO, 2 * NANO, {}, staked)
+    with pytest.raises(lib.TestnetError, match="are rewards"):
+        elections.keeps_its_principal(*ask, UNIT // 2)
+    # Released: the balance does not show it yet, the Elector has it no more.
+    moving(2 * NANO, UNIT + 2 * NANO, staked, {})
+    assert elections.principal_missing(*ask) == 0
+
+
+def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):
+    b = taken_back
+    real = elections.joined_seat_may_be_funded
+
+    def reward_arrives(*a, **k):
+        real(*a, **k)
+        b["chain"].account(b["pool"])["balance"] += 5 * NANO
+
+    monkeypatch.setattr(elections, "joined_seat_may_be_funded", reward_arrives)
+    with pytest.raises(lib.TestnetError, match="close this plan"):
+        elections.return_prerequisites(
+            b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"], True
+        )
 
 
 def test_the_amount_returned_is_what_the_pool_lacks_now(taken_back):

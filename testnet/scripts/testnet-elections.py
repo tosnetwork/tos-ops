@@ -1577,7 +1577,7 @@ def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: 
                     f"the bootstrap wallet funds nothing any more ({retired or 'not active'}): "
                     "no transfer to it"
                 )
-        owner_keeps(operations, owner, value)
+        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
 
     if args.dry_run:
         prerequisites()
@@ -2365,6 +2365,23 @@ def seats_that_can_stand(
     return count
 
 
+def other_funded_seats(operations: ops.Operations, ceremony: Path, account: str) -> set[str]:
+    """The registered seats besides `account` that were given a principal, or may have
+    been: they can stand again, whether or not they can in the next election."""
+    leaving = {
+        i
+        for i, e in latest_states(ceremony, VACANCIES_FILE).items()
+        if e.get("state") != "cancelled"
+    }
+    journal = operations.journal
+    funded = set()
+    for name, entry in read_pools(ceremony).items():
+        sent = journal.record(journal.newest(f"principal-{name}"))
+        if ops.state_of(sent) not in (None, "planned", "failed"):
+            funded.add(str(entry.get("pool", "")).split(":")[-1].lower())
+    return funded - leaving - {account}
+
+
 def joined_seat_may_be_funded(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -2431,7 +2448,8 @@ def joined_seat_may_be_funded(
         return
     upcoming = next_election(operations, state)
     count = seats_that_can_stand(args, operations, unit, upcoming["closes"], returning)
-    if not joined and count == 1 and not (is_open and election["participants"]):
+    others = set(election["participants"]) - {account} if is_open else set()
+    if not joined and not others and not other_funded_seats(operations, ceremony, account):
         return  # the only validator: nobody else's election can end with two
     if count < JOIN_MIN_VALIDATORS:
         raise WaitingForSeats(
@@ -3350,7 +3368,13 @@ def can_return_its_principal(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
 ) -> bool:
     """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
-    principal (not one the Elector still has) and the owner can pay all of it."""
+    principal (not one the Elector still has), the owner can pay all of it, and no other
+    operation of the owner is open."""
+    for record in operations.journal.for_wallet(owner):
+        if ops.state_of(record) in ("planned", "signed", "broadcast") and (
+            not record["id"].startswith(f"return-{name}-")
+        ):
+            return False
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
@@ -3380,12 +3404,22 @@ def principal_due(args: argparse.Namespace, operations: ops.Operations, name: st
     return max(sum(given) - away, 0) * unit
 
 
+def due_and_liquid(
+    args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, choose
+) -> tuple[int, int]:
+    """What the pool must hold and what it does hold. A stake may move between the pool
+    and the Elector while they are read, so the Elector is read on both sides of the
+    balance and `choose` (min or max) takes the answer that errs on the safe side."""
+    before = principal_due(args, operations, name, pool)
+    liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
+    return choose(before, principal_due(args, operations, name, pool)), liquid
+
+
 def principal_missing(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str
 ) -> int:
     """What the pool lacks of that, and 1 TOS for fees; 0 when it has it."""
-    due = principal_due(args, operations, name, pool)
-    liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
+    due, liquid = due_and_liquid(args, operations, name, pool, min)
     return due - liquid + NANO if liquid < due else 0
 
 
@@ -3394,10 +3428,7 @@ def keeps_its_principal(
 ) -> None:
     """A withdrawal of an amount takes rewards. One that would leave a pool that has its
     next stakes without them is refused: the seat would miss an election unnoticed."""
-    # The balance first: a stake released between the two reads is then missing from
-    # both and refuses the withdrawal; the other order would count it twice.
-    liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
-    due = principal_due(args, operations, name, pool)
+    due, liquid = due_and_liquid(args, operations, name, pool, max)
     # The pool pays its storage debt from the balance as the message arrives.
     spare = max(liquid - due - (NANO if due else 0), 0)
     if amount > spare:
@@ -3437,15 +3468,21 @@ def return_prerequisites(
         operator,
         seat_validator(operations, ceremony, name, pool, owner, operator),
     )
-    missing = principal_missing(args, operations, name, pool)
-    # Storage fees move it a little; a released stake or its reward moves it more.
-    if not missing or abs(missing - value) > NANO // 2:
-        raise lib.TestnetError(
-            f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not {value / NANO:.9f}: "
-            "close this plan if it was never signed (record --abandoned) and run again"
-        )
+
+    def still_missing() -> None:
+        missing = principal_missing(args, operations, name, pool)
+        # Storage fees move it a little; a released stake or its reward moves it more.
+        if not missing or abs(missing - value) > NANO // 2:
+            raise lib.TestnetError(
+                f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
+                f"{value / NANO:.9f}: close this plan if it was never signed "
+                "(record --abandoned) and run again"
+            )
+
+    still_missing()
     owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
+    still_missing()  # the group's reads take a while
 
 
 def return_principal(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:

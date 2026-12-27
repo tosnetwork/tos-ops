@@ -898,6 +898,17 @@ def test_rewards_go_back_to_a_bootstrap_wallet_that_still_funds(world, monkeypat
     assert not world.operations.journal.path("again").exists()
 
 
+def test_an_owner_fund_leaves_a_second_unit_that_waits(world):
+    world.operations.journal.append(
+        "fund-second-node-1",
+        {"state": "settled", "kind": "fund", "wallet": BOOT, "value": 2 * NANO},
+    )
+    world.operations.journal.append("principal2-node-1", {"state": "failed"})
+    with pytest.raises(lib.TestnetError, match="cannot pay"):
+        elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
+    assert world.signed == []
+
+
 def test_an_owner_fund_is_refused_while_another_operation_of_the_owner_is_open(world):
     world.operations.journal.append(
         "withdraw-node-1-x", {"state": "signed", "kind": "withdraw", "wallet": owner_of("node-1")}

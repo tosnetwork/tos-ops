@@ -739,6 +739,24 @@ def test_a_withdrawal_settles_when_the_owner_retained_the_payment(world):
     assert record["evidence"]["owner_tx"]
 
 
+def test_a_settled_withdrawal_needs_no_pruned_payment(world, monkeypatch):
+    """The payment reaches the owner after the withdrawal's own transaction."""
+    chain, operations = withdraw_world(world)
+    record = withdraw(operations, chain)
+    assert record["evidence"]["explained_to"] == operations.head(OWNER)
+    assert operations.history_start(OWNER) == operations.head(OWNER)
+    for node in operations.nodes:
+        real = node.rpc
+
+        def pruned(url, method, /, _real=real, **kw):
+            if method == "getTransactionsStd":
+                raise lib.TestnetError("older history has been collected")
+            return _real(url, method, **kw)
+
+        monkeypatch.setattr(node, "rpc", pruned)
+    operations.gate(OWNER, "future")
+
+
 def test_a_payment_that_bounces_at_the_owner_is_a_terminal_failure_it_accounts_for(world):
     chain, operations = withdraw_world(world, owner_bounces=True)
     with pytest.raises(ops.OperationRefused, match="did not retain"):
@@ -2720,6 +2738,19 @@ def test_an_owner_plan_closes_when_everything_before_it_is_pruned(world, monkeyp
     assert operations.record_abandoned("out-1")["state"] == "failed"
 
 
+def test_a_retried_plan_starts_from_the_owners_newest_transaction(world):
+    chain, operations, _ = world
+    chain.wallet(OWNER, 50 * NANO, public_key="0e" * 32, subwallet=0x504F4F4C)
+    plan = params(wallet=OWNER, kind="withdraw", destination=OTHER)
+    with operations.journal.lock():
+        operations.begin("out-1", dict(plan, plan_head=operations.head(OWNER)))
+    operations.journal.append("out-1", {"state": "failed"})
+    chain.send(signer(chain, wallet=OWNER, destination=OTHER)(chain.account(OWNER)["seqno"]))
+    chain.settle_all()
+    successor = operations.retry("out-1", "sent again")
+    assert successor["plan_head"] == operations.head(OWNER)
+
+
 # ------------------------------------------------ bootstrap closed-prefix checkpoints
 
 
@@ -3041,6 +3072,27 @@ def test_checkpoint_pruned_history_uses_verified_anchor(checkpoint_world, monkey
         operations.gate(BOOT, "future")
     except ops.OperationRefused as exc:
         pytest.fail(f"gate still requests pruned pre-checkpoint history: {exc}")
+
+
+def test_checkpoint_history_pruned_on_one_node_only(checkpoint_world, monkeypatch):
+    chain, operations, _ = checkpoint_world
+    run(operations, "checkpoint-first", chain=chain)
+    incoming = internal_message(BOOT, NANO, False)
+    chain.record_tx(BOOT, dict(ops.decode_message(incoming), _cell=incoming), [], credit=NANO)
+    both, operations.nodes = operations.nodes, operations.nodes[:1]
+    checkpoint_prune(operations, monkeypatch)
+    operations.nodes = both
+    operations.gate(BOOT, "future")
+    # A shorter history that was not pruned is a disagreement, not a gap.
+    boundary = None
+    head = operations.bootstrap_state(BOOT)
+    answers = [
+        {"transactions": [], "pruned": False},
+        {"transactions": [{"hash": "aa"}], "pruned": False},
+    ]
+    monkeypatch.setattr(operations, "read_both", lambda read: answers)
+    with pytest.raises(ops.Unknown, match="disagree"):
+        operations.bootstrap_tail(BOOT, head, boundary)
 
 
 def test_checkpoint_pruned_head_regression_refused(checkpoint_world, monkeypatch):
