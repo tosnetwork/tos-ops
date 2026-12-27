@@ -34,12 +34,36 @@ def test_the_schedule_is_the_decided_one():
     }
 
 
-def test_the_supply_follows_from_one_team_validator():
+def test_the_supply_is_one_team_validator_and_the_reserve():
     profile = lib.load_profile(PROFILE)
     plan = lib.election_plan(profile)
     assert (plan["team_validators"], plan["external_validators"]) == (1, 0)
-    assert plan["bootstrap_wallet_tos"] == 20131
-    assert plan["total_supply_tos"] == profile["genesis"]["total_supply_tos"] == 21131
+    assert plan["bootstrap_wallet_tos"] == 100_000
+    assert plan["bootstrap_wallet_tos"] - plan["bootstrap_reserve_tos"] == 20_131
+    assert plan["total_supply_tos"] == profile["genesis"]["total_supply_tos"] == 101_000
+
+
+def test_the_reserve_funds_three_external_validators():
+    profile = lib.load_profile(PROFILE)
+    del profile["elections"]["bootstrap_reserve_tos"]
+    alone = lib.election_plan(profile, external=0)["bootstrap_wallet_tos"]
+    assert lib.election_plan(profile, external=3)["bootstrap_wallet_tos"] - alone <= 79_869
+    assert lib.election_plan(profile, external=4)["bootstrap_wallet_tos"] - alone > 79_869
+
+
+@pytest.mark.parametrize("value", [79_868, 0, None, -1, True, "79869"])
+def test_a_supply_the_reserve_does_not_explain_is_refused(value):
+    profile = lib.load_profile(PROFILE)
+    profile["elections"]["bootstrap_reserve_tos"] = value
+    with pytest.raises(lib.TestnetError):
+        lib.election_plan(profile)
+
+
+def test_a_test_network_has_no_reserve():
+    profile = lib.load_profile()
+    profile["elections"]["bootstrap_reserve_tos"] = 1
+    with pytest.raises(lib.TestnetError, match="mainnet profile only"):
+        lib.election_plan(profile, external=0)
 
 
 def test_the_signing_domain_tag_is_derived_from_the_network():

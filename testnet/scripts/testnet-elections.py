@@ -1957,6 +1957,15 @@ def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) 
         if retired != op_id:
             raise lib.TestnetError(f"the bootstrap wallet was already swept by {retired}")
         return record
+    held = lib.bootstrap_reserve_tos(
+        lib.load_profile(getattr(args, "profile", None) or lib.PROFILE_PATH)
+    )
+    if held and not getattr(args, "burn_reserve", False):
+        raise lib.TestnetError(
+            f"this network's bootstrap wallet was given {held} TOS to fund later pools, and "
+            "the sweep burns the wallet's whole balance for good: sweep only once those pools "
+            "are funded, with --burn-reserve"
+        )
     ceremony = Path(args.ceremony)
     params = sweep_params(op_id)
     # The sweep burns the bootstrap wallet's whole balance (mode 160), which holds
@@ -5918,6 +5927,12 @@ def main(argv: list[str] | None = None) -> int:
     p_change.add_argument("--new", action="store_true", help="create the operation --id")
     p_change.add_argument("--to", required=True, help="the new validator wallet (masterchain)")
     p_change.add_argument("--dry-run", action="store_true")
+    p_sweep.add_argument(
+        "--burn-reserve",
+        action="store_true",
+        help="on a profile with elections.bootstrap_reserve_tos: the later pools are funded, "
+        "burn what is left of the reserve",
+    )
     p_reconcile = sub.add_parser("reconcile", parents=[common])
     p_reconcile.add_argument("--wallet", action="append", default=[])
     p_record = sub.add_parser("record", parents=[common])

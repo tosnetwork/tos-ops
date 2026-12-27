@@ -352,6 +352,18 @@ def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
     run_sweep(w, dry_run=True)
 
 
+def test_the_sweep_does_not_burn_a_reserve_unasked(world):
+    """A mainnet profile's reserve funds later pools: no sweep, dry or not, without
+    --burn-reserve, and nothing is signed or journaled by the refusal."""
+    profile = Path(lib.__file__).resolve().parent.parent / "network/profile-mainnet.json"
+    for dry_run in (True, False):
+        with pytest.raises(lib.TestnetError, match="79869 TOS to fund later pools"):
+            run_sweep(world, profile=profile, dry_run=dry_run)
+    assert world.signed == []
+    assert world.operations.journal.record(elections.SWEEP_ID) is None
+    assert run_sweep(world, profile=profile, dry_run=True, burn_reserve=True)["dry_run"]
+
+
 def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
     w = world
     vacated = pool_of("node-3").split(":")[1]

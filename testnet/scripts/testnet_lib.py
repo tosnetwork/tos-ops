@@ -1002,6 +1002,11 @@ def election_plan(
     plan = _add_standby(
         plan, terms, standby, limits, factor, reserve, deploy, operator, margin, transfer_fee
     )
+    held = bootstrap_reserve_tos(profile)
+    if held:
+        plan["bootstrap_reserve_tos"] = held
+        plan["bootstrap_wallet_tos"] += held
+        plan["total_supply_tos"] += held
     if from_profile:
         for section, key in PLAN_INPUTS[1:]:
             if given[key] != plan[key]:
@@ -1010,6 +1015,21 @@ def election_plan(
                     f"{external} external validators need (testnet-coordinator.py plan)"
                 )
     return plan
+
+
+def bootstrap_reserve_tos(profile: dict[str, Any]) -> int:
+    """What the bootstrap wallet holds beyond the pools the ceremony registers.
+
+    A main network may start with the team's pool alone and fund external pools
+    later, from this reserve. It is not derived from anything, so only a mainnet
+    profile may state it: a test network registers its pools before genesis and its
+    wallet is exactly what they need. The sweep burns whatever is left, so it asks
+    for --burn-reserve on such a profile."""
+    entry = profile.get("elections", {}).get("bootstrap_reserve_tos")
+    held = _whole(0 if entry is None else entry, "elections.bootstrap_reserve_tos")
+    if held and network_kind(profile) != KIND_MAINNET:
+        raise TestnetError("elections.bootstrap_reserve_tos is for a mainnet profile only")
+    return held
 
 
 # The Elector's registration bound (elector-code.fc participant_limit): an election
