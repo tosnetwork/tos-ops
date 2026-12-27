@@ -41,6 +41,7 @@ def test_the_supply_is_one_team_validator_and_the_reserve():
     assert plan["bootstrap_wallet_tos"] == 100_000
     assert plan["bootstrap_wallet_tos"] - plan["bootstrap_reserve_tos"] == 20_131
     assert plan["total_supply_tos"] == profile["genesis"]["total_supply_tos"] == 101_000
+    assert plan["total_supply_tos"] == lib.MAINNET_TOTAL_SUPPLY_TOS
 
 
 def test_the_reserve_funds_three_external_validators():

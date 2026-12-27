@@ -1390,6 +1390,13 @@ def cmd_genesis(args: argparse.Namespace) -> None:
                 f"--epoch {args.epoch} is not the mainnet profile's "
                 f"genesis.source_date_epoch {decided}"
             )
+        # An older or edited profile can be consistent in itself with another supply.
+        supply = profile["genesis"].get("total_supply_tos")
+        if supply != lib.MAINNET_TOTAL_SUPPLY_TOS:
+            raise lib.TestnetError(
+                f"the profile's genesis.total_supply_tos {supply} is not the main network's "
+                f"decided {lib.MAINNET_TOTAL_SUPPLY_TOS}"
+            )
     now = int(time.time())
     if args.epoch < now - MAX_EPOCH_BEHIND or args.epoch > now + MAX_EPOCH_AHEAD:
         raise lib.TestnetError(

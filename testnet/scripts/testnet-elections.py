@@ -1941,6 +1941,23 @@ def sweep_params(op_id: str) -> dict:
     }
 
 
+def check_burn_limit(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> None:
+    """On a main network the bootstrap wallet also holds the funding of pools that join
+    after genesis (elections.bootstrap_reserve_tos). Whether they are funded is not in
+    the ceremony's records, so the person who sweeps names the most that may burn, and
+    the balance on chain decides, whatever profile was given."""
+    if global_id != lib.MAINNET_GLOBAL_ID:
+        return
+    balance = operations.balance(BOOTSTRAP_WALLET)
+    limit = getattr(args, "burn_at_most", None)
+    if limit is None or balance > limit * NANO:
+        raise lib.TestnetError(
+            f"the sweep would burn {balance / NANO:.9f} TOS for good, the funding of any pool "
+            "that is still to join included: once every such pool is funded, give the most "
+            "that may burn with --burn-at-most TOS"
+        )
+
+
 def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
     """The bootstrap wallet's final transfer to the blackhole, as operation --id."""
     op_id = args.id
@@ -1957,15 +1974,6 @@ def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) 
         if retired != op_id:
             raise lib.TestnetError(f"the bootstrap wallet was already swept by {retired}")
         return record
-    held = lib.bootstrap_reserve_tos(
-        lib.load_profile(getattr(args, "profile", None) or lib.PROFILE_PATH)
-    )
-    if held and not getattr(args, "burn_reserve", False):
-        raise lib.TestnetError(
-            f"this network's bootstrap wallet was given {held} TOS to fund later pools, and "
-            "the sweep burns the wallet's whole balance for good: sweep only once those pools "
-            "are funded, with --burn-reserve"
-        )
     ceremony = Path(args.ceremony)
     params = sweep_params(op_id)
     # The sweep burns the bootstrap wallet's whole balance (mode 160), which holds
@@ -1982,6 +1990,7 @@ def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) 
 
     def prerequisites() -> None:
         sweep_prerequisites(args, operations)
+        check_burn_limit(args, operations, global_id)
 
     if args.dry_run:
         with operations.journal.lock(BOOTSTRAP_WALLET):
@@ -2006,6 +2015,7 @@ def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) 
     key = ceremony / "secret" / "main-wallet.pk"
     if not key.is_file():
         raise lib.TestnetError(f"{key} is missing; the bootstrap key stays with the coordinator")
+    check_burn_limit(args, operations, global_id)
     if exclude:
         # Only exclusions under which every other prerequisite holds are recorded.
         sweep_prerequisites(args, operations, exclude)
@@ -5928,10 +5938,10 @@ def main(argv: list[str] | None = None) -> int:
     p_change.add_argument("--to", required=True, help="the new validator wallet (masterchain)")
     p_change.add_argument("--dry-run", action="store_true")
     p_sweep.add_argument(
-        "--burn-reserve",
-        action="store_true",
-        help="on a profile with elections.bootstrap_reserve_tos: the later pools are funded, "
-        "burn what is left of the reserve",
+        "--burn-at-most",
+        type=int,
+        metavar="TOS",
+        help="required on a main network: refuse if the wallet holds more than this",
     )
     p_reconcile = sub.add_parser("reconcile", parents=[common])
     p_reconcile.add_argument("--wallet", action="append", default=[])
