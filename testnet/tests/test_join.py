@@ -496,3 +496,90 @@ def test_a_waiting_seat_is_not_a_vacancy(external):  # noqa: F811
     # With the principal in its pool, a missing stake is a vacancy again.
     b["chain"].account(f"-1:{own}")["balance"] = UNIT + 2 * NANO
     assert elections.participants(b["args"], b["ops"])["seats_without_stake"] == ["node-1"]
+
+
+def give_back(b, op_id="return-1", new=True, **kw):
+    own = dict(name="node-1", id=op_id, new=new, amount=None, group=None, dry_run=False)
+    args = argparse.Namespace(**dict(vars(b["args"]), **dict(own, **kw)))
+    return elections.return_principal(args, b["ops"], 2, PROFILE)
+
+
+@pytest.fixture
+def taken_back(external):  # noqa: F811
+    """A joined seat with its principal withdrawn: the owner holds it, the pool its reserve."""
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b)
+    coordinator_until_hand_off(b)
+    b["chain"].account(b["pool"])["balance"] = NANO
+    owner = elections.read_pools(b["ceremony"])["node-1"]["owner"]
+    b["chain"].account(owner)["balance"] = 10_015 * NANO
+    return dict(b, owner=owner)
+
+
+def test_a_withdrawn_principal_goes_back(taken_back):
+    b = taken_back
+    sent = len(b["chain"].sent)
+    assert give_back(b, dry_run=True) == {"dry_run": True} and len(b["chain"].sent) == sent
+    result = give_back(b)
+    assert result["pool_nanotos"] >= UNIT + NANO
+    record = b["ops"].journal.record("return-1")
+    assert record["state"] == "settled" and record["group"] == ["node-1"]
+    # Asked again it reports the same transfer and sends nothing.
+    assert give_back(b, new=False)["pool_tx"] == result["pool_tx"]
+    assert len(b["chain"].sent) == sent + 1
+    with pytest.raises(lib.TestnetError, match="exists; --new needs a new id"):
+        give_back(b)
+    with pytest.raises(lib.TestnetError, match="another transfer"):
+        give_back(b, new=False, amount="10009")
+
+
+def test_a_returned_principal_waits_for_its_group(taken_back):
+    """The other seat was taken back as well: it counts only when named, and only
+    while its owner can send it."""
+    b = taken_back
+    peer_owner = "-1:" + "cc" * 32
+    pools = elections.read_pools(b["ceremony"])
+    pools["ext-02"] = {"pool": f"-1:{PEER}", "owner": peer_owner}
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    journal = b["ops"].journal
+    done = {k: v for k, v in journal.record("principal-node-1").items() if k not in ("id", "utc")}
+    journal.append("principal-ext-02", dict(done, name="ext-02", destination=f"-1:{PEER}"))
+    b["chain"].account(peer_owner)["balance"] = 10_015 * NANO
+    sent = len(b["chain"].sent)
+    with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
+        give_back(b)
+    b["chain"].account(peer_owner)["balance"] = 5 * NANO
+    with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
+        give_back(b, group=["ext-02"])
+    assert journal.record("return-1") is None and len(b["chain"].sent) == sent
+    b["chain"].account(peer_owner)["balance"] = 10_015 * NANO
+    give_back(b, group=["ext-02"])
+    assert journal.record("return-1")["group"] == ["ext-02", "node-1"]
+
+
+def test_a_returned_principal_is_refused(taken_back, monkeypatch):
+    b = taken_back
+    own = b["pool"].split(":")[1]
+
+    def no(message, error=lib.TestnetError, **kw):
+        with pytest.raises(error, match=message):
+            give_back(b, **kw)
+        assert b["ops"].journal.record("return-1") is None
+
+    no("not an operation id", op_id="principal-node-1")
+    no("records no pool", group=["nobody"])
+    no("less than one stake", amount="9000")
+    b["chain"].account(b["owner"])["balance"] = 10_008 * NANO
+    no("cannot pay")
+    b["chain"].account(b["owner"])["balance"] = 10_015 * NANO
+    election = {"election_id": ELECTION_1, "participants": {}}
+    set_elector(b, elect=election)
+    no("is open until", error=elections.WaitingForSeats)
+    set_elector(b)
+    with monkeypatch.context() as m:
+        m.setattr(elections, "latest_states", lambda *a: {own: {"state": "complete"}})
+        no("vacated")
+    with monkeypatch.context() as m:
+        m.setattr(elections, "standby_validator_ids", lambda *a: {own})
+        no("unpromoted standby")
