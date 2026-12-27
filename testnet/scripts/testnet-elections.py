@@ -2385,11 +2385,14 @@ def seats_that_can_stand(
                 or not can_return_its_principal(args, operations, name, pool, owners[name])
             ):
                 continue
-            elif returning and (
-                operations.balance(role_holder(operations, pool)) < STAKE_ORDER_NANOTOS
-            ):
-                # The wallet that stakes now cannot pay for it: the stake stays in the pool.
-                continue
+            elif returning:
+                # Without a deployed wallet that can pay for it the stake stays in the pool.
+                staker = role_holder(operations, pool)
+                if (
+                    operations.state(staker) != "active"
+                    or operations.balance(staker) < STAKE_ORDER_NANOTOS
+                ):
+                    continue
         count += 1
     return count
 
@@ -3400,6 +3403,20 @@ def same_principal(missing: int, value: int) -> bool:
     return missing > 0 and abs(missing - value) <= NANO // 2
 
 
+def next_return(journal: ops.Journal, name: str) -> tuple[str, dict | None]:
+    """The operation that return-principal uses for NAME now: its open return, or the
+    first id without a record."""
+    n = 1
+    while True:
+        op_id = f"return-{name}-{n}"
+        existing = journal.record(journal.newest(op_id))
+        if existing is None or (
+            existing["kind"] == "principal" and existing["state"] not in ("settled", "failed")
+        ):
+            return op_id, existing
+        n += 1
+
+
 def can_return_its_principal(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
 ) -> bool:
@@ -3409,22 +3426,17 @@ def can_return_its_principal(
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
-    own, value = f"return-{name}-", missing
-    for record in operations.journal.for_wallet(owner):
-        if (
-            record["id"].startswith(own)
-            and record.get("kind") == "principal"
-            and ops.state_of(record) in ("planned", "signed", "broadcast")
-        ):
-            own, value = record["id"], record["value"]
-            # One that has expired is not sent again before a person reconciles it. The
-            # validators' clocks decide that, and the rest of the group is still to be sent.
-            valid_until = record.get("valid_until")
-            expired = valid_until and valid_until <= operations.clock() + ops.EXPIRY_MARGIN
-            if expired or not same_principal(missing, record["value"]):
-                return False
+    op_id, existing = next_return(operations.journal, name)
+    value = existing["value"] if existing else missing
+    if existing:
+        # One that has expired is not sent again before a person reconciles it. The
+        # validators' clocks decide that, and the rest of the group is still to be sent.
+        valid_until = existing.get("valid_until")
+        expired = valid_until and valid_until <= operations.clock() + ops.EXPIRY_MARGIN
+        if expired or not same_principal(missing, value):
+            return False
     try:
-        operations.gate(owner, own)
+        operations.gate(owner, op_id)
         owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     except lib.TestnetError:
         return False
@@ -3554,15 +3566,7 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
     journal = operations.journal
     if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
         raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
-    n = 1
-    while True:
-        op_id = f"return-{name}-{n}"
-        existing = journal.record(journal.newest(op_id))
-        if existing is None or (
-            existing["kind"] == "principal" and existing["state"] not in ("settled", "failed")
-        ):
-            break
-        n += 1
+    op_id, existing = next_return(journal, name)
     if existing is None:
         value = principal_missing(args, operations, name, pool)
         if not value:

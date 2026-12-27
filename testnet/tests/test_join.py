@@ -534,7 +534,8 @@ def taken_back(external, monkeypatch):  # noqa: F811
         "role_holder",
         lambda o, pool: PEER_OPERATOR if pool == f"-1:{PEER}" else real(o, pool),
     )
-    b["chain"].account(PEER_OPERATOR)["balance"] = 100 * NANO
+    b["chain"].account(PEER_OPERATOR).update(state="active", balance=100 * NANO)
+    b["chain"].account(real(b["ops"], b["pool"])).update(state="active", balance=100 * NANO)
     # The fake chain's head does not move.
     monkeypatch.setattr(b["ops"], "wait_blocks", lambda count: b["chain"].tick(count))
     return dict(b, owner=owner)
@@ -734,6 +735,9 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     enough = counts()
     # An operator wallet that cannot pay for the stake.
     operator = b["chain"].account(PEER_OPERATOR)
+    operator["state"] = "uninit"
+    assert counts() == enough - 1
+    operator["state"] = "active"
     operator["balance"] = 1_600_000_000
     assert counts() == enough - 1
     # Also when the Elector still has a unit for the peer.
@@ -787,6 +791,13 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     b["ops"].journal.append("return-ext-02-1", {"state": "planned", "kind": "owner-fund"})
     assert counts() == enough - 1
     b["ops"].journal.append("return-ext-02-1", {"state": "planned", "kind": "principal"})
+    b["ops"].journal.append("return-ext-02-1", {"state": "failed"})
+    b["ops"].journal.append(
+        "return-ext-02-", {"kind": "top-up", "wallet": owner, "value": NANO, "state": "planned"}
+    )
+    assert counts() == enough - 1
+    b["ops"].journal.append("return-ext-02-", {"state": "failed"})
+    b["ops"].journal.append("return-ext-02-1", {"state": "planned"})
     # It sends its own amount, not what is missing now.
     b["ops"].journal.append("return-ext-02-1", {"state": "planned", "value": missing + NANO // 4})
     wallet["balance"] = missing + 13 * NANO // 10
