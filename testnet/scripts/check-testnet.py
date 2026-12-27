@@ -145,7 +145,9 @@ def check_gas_credits(rpc, url: str, height: int, genesis: dict) -> dict:
 
 def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_config34) -> dict:
     genesis = json.loads(Path(args.genesis).read_text())
-    lib.check_global_id(genesis["global_id"])
+    # A genesis record written before the kind was recorded is a testnet's.
+    kind = lib.check_network_kind(genesis.get("kind", lib.KIND_TESTNET))
+    lib.check_global_id(genesis["global_id"], kind)
     summary = shared.check_agreement(args, genesis, rpc=rpc, now=now)
     height = summary["height"]
     if "auth_policy" in genesis:

@@ -35,6 +35,12 @@ PROFILE_PATH = HERE.parent / "network" / "profile.json"
 
 MAINNET_GLOBAL_ID = 1
 LOCAL_GLOBAL_ID = 3
+# What a profile describes: a public test network (the default when the profile
+# names no kind) or the main network. The kind decides which global id is
+# admitted and which genesis pins of the template are rewritten.
+KIND_TESTNET = "testnet"
+KIND_MAINNET = "mainnet"
+NETWORK_KINDS = (KIND_TESTNET, KIND_MAINNET)
 PQ_PUBLIC_KEY_BYTES = 1312
 HASH_BYTES = 32
 MASTERCHAIN = -1
@@ -59,7 +65,8 @@ ED25519_PRIVATE_TL_PREFIX = bytes.fromhex("17236849")
 # The lines of the canonical template a testnet ceremony replaces: the three
 # that pin it to mainnet, and the five named constants that set the validator
 # schedule. Exactly these and nothing else; any other difference in the
-# template is a change the ceremony did not review, so it is refused.
+# template is a change the ceremony did not review, so it is refused. A mainnet
+# ceremony keeps the global id line as it is and replaces the others.
 TEMPLATE_GLOBAL_ID_LINE = "1 setglobalid   // TOS mainnet global_id"
 TEMPLATE_EPOCH_LINE = "1789434000 constant mainnet_genesis_utime"
 TEMPLATE_EPOCH_ABORT_LINE = 'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be 1789434000 for TOS mainnet genesis"'
@@ -212,8 +219,13 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     profile = json.loads(Path(path).read_text())
     if profile.get("schema_version") != 1:
         raise TestnetError(f"{path}: unsupported schema_version")
+    kind = network_kind(profile)
     global_id = profile.get("global_id", {}).get("value")
-    check_global_id(global_id)
+    check_global_id(global_id, kind)
+    if kind == KIND_MAINNET:
+        # Before the general checks, so each mainnet requirement is refused in its
+        # own words.
+        check_mainnet_profile(profile)
     profile_genesis_consensus(profile)
     profile_basechain_gas_credit(profile)
     profile_tos_revision(profile)
@@ -240,6 +252,77 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
         raise TestnetError("profile UDP ports collide or the derived QUIC port is out of range")
     shielded_pool_record(profile)
     return profile
+
+
+def check_network_kind(value: Any) -> str:
+    """A network kind as a profile or a genesis record names it."""
+    if not isinstance(value, str) or value not in NETWORK_KINDS:
+        raise TestnetError(f"network kind must be one of {NETWORK_KINDS}, got {value!r}")
+    return value
+
+
+def network_kind(profile: dict[str, Any]) -> str:
+    """The profile's `kind`: "testnet" when it names none, else one of NETWORK_KINDS."""
+    return check_network_kind(profile.get("kind", KIND_TESTNET))
+
+
+def genesis_script_name(kind: str = KIND_TESTNET) -> str:
+    """The file name the patched genesis script is run and published under."""
+    return f"gen-zerostate-{check_network_kind(kind)}.fif"
+
+
+def check_mainnet_profile(profile: dict[str, Any]) -> None:
+    """What a profile of kind mainnet must hold beyond what every profile holds.
+
+    A main network is generated once and carries real value, so nothing a test
+    network may leave open is admitted: the global id (already checked to be
+    mainnet's by load_profile) is confirmed, the node commit is pinned, no
+    optional feature is on, there are no standby seats, the signing domain is
+    the first campaign's, and the loopback rehearsal switch is not set in the
+    environment.
+    """
+    entry = profile.get("global_id", {})
+    if entry.get("status") != "CONFIRMED":
+        raise TestnetError(
+            f"a mainnet profile's global id status must be CONFIRMED, got {entry.get('status')!r}"
+        )
+    if profile_tos_revision(profile) is None:
+        raise TestnetError(
+            "a mainnet profile must pin genesis.tos_revision to a full 40-digit commit"
+        )
+    features = profile.get("features")
+    if not isinstance(features, dict):
+        raise TestnetError("a mainnet profile must record its features block")
+    if features.get("shielded_pool") != SHIELDED_POOL_DISABLED:
+        raise TestnetError(
+            "a mainnet profile must have features.shielded_pool disabled, got "
+            f"{features.get('shielded_pool')!r}"
+        )
+    if features.get("energy") != "disabled":
+        raise TestnetError(
+            f"a mainnet profile must have features.energy disabled, got {features.get('energy')!r}"
+        )
+    elections = profile.get("elections", {})
+    # An unset count is the pre-ceremony form and means no standby pool.
+    standby = elections.get("standby_validators")
+    if standby is not None and (standby != 0 or isinstance(standby, bool)):
+        raise TestnetError(
+            f"a mainnet profile must have elections.standby_validators 0, got {standby!r}"
+        )
+    cap = elections.get("max_standby")
+    if cap != 0 or isinstance(cap, bool):
+        raise TestnetError(f"a mainnet profile must have elections.max_standby 0, got {cap!r}")
+    tag = profile.get("genesis", {}).get("auth_network_tag")
+    epoch = tag.get("campaign_epoch") if isinstance(tag, dict) else None
+    if epoch != 1 or isinstance(epoch, bool):
+        raise TestnetError(
+            f"a mainnet profile's genesis.auth_network_tag.campaign_epoch must be 1, got {epoch!r}"
+        )
+    if REHEARSAL_ENV in os.environ:
+        raise TestnetError(
+            f"{REHEARSAL_ENV} is set: a mainnet profile is never loaded in a loopback rehearsal "
+            "environment"
+        )
 
 
 SHIELDED_POOL_DISABLED = "disabled"
@@ -1226,15 +1309,24 @@ def confirmed_global_id(profile: dict[str, Any]) -> int:
             f"global id {entry.get('value')!r} is {entry.get('status')!r}, not CONFIRMED; "
             "the owner decides it (decision D03) before any genesis"
         )
-    return check_global_id(entry.get("value"))
+    return check_global_id(entry.get("value"), network_kind(profile))
 
 
-def check_global_id(value: Any) -> int:
-    """A testnet global id is a signed int32 that is neither mainnet's nor local's."""
+def check_global_id(value: Any, kind: str = KIND_TESTNET) -> int:
+    """A testnet global id is a signed int32 that is neither mainnet's nor local's;
+    a mainnet global id is exactly MAINNET_GLOBAL_ID."""
+    kind = check_network_kind(kind)
     if not isinstance(value, int) or isinstance(value, bool):
         raise TestnetError(f"global id must be an integer, got {value!r}")
     if not -(2**31) <= value < 2**31:
         raise TestnetError(f"global id {value} is not a signed 32-bit integer")
+    if kind == KIND_MAINNET:
+        if value != MAINNET_GLOBAL_ID:
+            raise TestnetError(
+                f"global id {value} is not mainnet's replay domain; the main network's "
+                f"global id is {MAINNET_GLOBAL_ID}"
+            )
+        return value
     if value == MAINNET_GLOBAL_ID:
         raise TestnetError("global id 1 is mainnet's replay domain")
     if value == LOCAL_GLOBAL_ID:
@@ -1931,9 +2023,14 @@ def patch_template(
     global_version: int = TEMPLATE_GLOBAL_VERSION,
     pq_consensus_suites: int | None = None,
     basechain_gas_credit: int | None = None,
+    kind: str = KIND_TESTNET,
 ) -> str:
     """Return the canonical template with its mainnet pins and schedule replaced
     and the AUTH network tag defined.
+
+    For `kind` mainnet the template's global id line is the one wanted: it must
+    be there exactly once and is left as it is. The genesis time pin and its
+    check are rewritten to `epoch` for either kind.
 
     The basechain gas prices line (ConfigParam 21) is rewritten with
     `basechain_gas_credit` in its gas_credit field and nothing else changed
@@ -1956,7 +2053,8 @@ def patch_template(
     is refused, and so is one that already defines a tag or selects the frozen
     admission candidate.
     """
-    check_global_id(global_id)
+    check_global_id(global_id, kind)
+    is_mainnet = kind == KIND_MAINNET
     version = check_genesis_global_version(global_version)
     suites = check_pq_consensus_suites(pq_consensus_suites, version)
     gas_credit = check_basechain_gas_credit(basechain_gas_credit)
@@ -1966,13 +2064,24 @@ def patch_template(
     if f"constant {AUTH_TAG_CONSTANT}" in text or "constant quantum-admission-candidate" in text:
         raise TestnetError("the template already defines an AUTH tag or the admission candidate")
     if not isinstance(epoch, int) or epoch <= 1789434000:
-        raise TestnetError("the testnet genesis epoch must be later than the mainnet template's")
+        raise TestnetError(
+            "the genesis epoch must be later than the template's pinned one"
+            if is_mainnet
+            else "the testnet genesis epoch must be later than the mainnet template's"
+        )
     pins = (
-        (TEMPLATE_GLOBAL_ID_LINE, f"{global_id} setglobalid   // TOS public testnet global_id"),
+        (
+            TEMPLATE_GLOBAL_ID_LINE,
+            TEMPLATE_GLOBAL_ID_LINE
+            if is_mainnet
+            else f"{global_id} setglobalid   // TOS public testnet global_id",
+        ),
         (TEMPLATE_EPOCH_LINE, f"{epoch} constant mainnet_genesis_utime"),
         (
             TEMPLATE_EPOCH_ABORT_LINE,
-            f'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be {epoch} for this TOS testnet genesis"',
+            f'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be {epoch} for TOS mainnet genesis"'
+            if is_mainnet
+            else f'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be {epoch} for this TOS testnet genesis"',
         ),
     )
     lines = text.split("\n")
@@ -2038,7 +2147,8 @@ def patch_template(
         raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
     lines.insert(
         1,
-        f"0x{tag.hex()} constant {AUTH_TAG_CONSTANT}   // TOS public testnet AUTH network tag",
+        f"0x{tag.hex()} constant {AUTH_TAG_CONSTANT}   // TOS "
+        f"{'mainnet' if is_mainnet else 'public testnet'} AUTH network tag",
     )
     return "\n".join(lines)
 
@@ -2284,7 +2394,7 @@ def profile_auth_network_tag(profile: dict[str, Any]) -> dict[str, Any]:
             f"{AUTH_TAG_STATUSES}"
         )
     tag = check_auth_network_tag(entry.get("value"))
-    global_id = check_global_id(profile.get("global_id", {}).get("value"))
+    global_id = check_global_id(profile.get("global_id", {}).get("value"), network_kind(profile))
     network = profile.get("network", "")
     rule = auth_network_tag_rule(network, global_id, epoch)
     if entry.get("rule") != rule or tag != derive_auth_network_tag(network, global_id, epoch):

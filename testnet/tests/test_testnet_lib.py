@@ -258,6 +258,180 @@ def test_profile_refuses_mainnet_global_id(tmp_path):
         lib.load_profile(path)
 
 
+# ---------------------------------------------------------------- network kind
+
+
+def mainnet_profile() -> dict:
+    """The repository's testnet profile with only what a mainnet profile needs changed."""
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["kind"] = "mainnet"
+    profile["global_id"]["value"] = lib.MAINNET_GLOBAL_ID
+    profile["elections"]["max_standby"] = 0
+    tag = profile["genesis"]["auth_network_tag"]
+    tag["campaign_epoch"] = 1
+    tag["rule"] = lib.auth_network_tag_rule(profile["network"], lib.MAINNET_GLOBAL_ID, 1)
+    tag["value"] = lib.derive_auth_network_tag(profile["network"], lib.MAINNET_GLOBAL_ID, 1).hex()
+    return profile
+
+
+def load_changed(tmp_path, profile: dict) -> dict:
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile))
+    return lib.load_profile(path)
+
+
+def test_kind_defaults_to_testnet_and_names_mainnet():
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    assert "kind" not in profile
+    assert lib.network_kind(profile) == "testnet"
+    assert lib.network_kind(dict(profile, kind="testnet")) == "testnet"
+    assert lib.network_kind(dict(profile, kind="mainnet")) == "mainnet"
+
+
+@pytest.mark.parametrize("value", ["devnet", "Mainnet", "", None, 1, True, ["mainnet"]])
+def test_an_unknown_kind_is_refused(tmp_path, value):
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["kind"] = value
+    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+        lib.network_kind(profile)
+    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+        load_changed(tmp_path, profile)
+    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+        lib.check_global_id(2, value)
+
+
+@pytest.mark.parametrize(
+    "value,message",
+    [
+        (1, "global id 1 is mainnet's replay domain"),
+        (3, "global id 3 is the local development network's replay domain"),
+        (0, "global id 0 is unset"),
+    ],
+)
+def test_testnet_kind_refuses_the_reserved_global_ids_as_before(value, message):
+    for args in ((value,), (value, "testnet")):
+        with pytest.raises(lib.TestnetError) as refusal:
+            lib.check_global_id(*args)
+        assert str(refusal.value) == message
+    assert lib.check_global_id(2) == lib.check_global_id(2, "testnet") == 2
+
+
+@pytest.mark.parametrize("value", [2, 3, 0, -1, 7002, True, "1", None, 2**31])
+def test_mainnet_kind_accepts_only_the_mainnet_global_id(value):
+    assert lib.check_global_id(1, "mainnet") == 1
+    with pytest.raises(lib.TestnetError):
+        lib.check_global_id(value, "mainnet")
+
+
+def test_mainnet_kind_names_the_refused_global_id():
+    with pytest.raises(lib.TestnetError, match="global id 2 is not mainnet's replay domain"):
+        lib.check_global_id(2, "mainnet")
+
+
+def test_genesis_script_name_follows_the_kind():
+    assert lib.genesis_script_name() == "gen-zerostate-testnet.fif"
+    assert lib.genesis_script_name("testnet") == "gen-zerostate-testnet.fif"
+    assert lib.genesis_script_name("mainnet") == "gen-zerostate-mainnet.fif"
+    with pytest.raises(lib.TestnetError, match="network kind"):
+        lib.genesis_script_name("devnet")
+
+
+def test_the_mainnet_test_profile_loads(tmp_path, monkeypatch):
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    profile = load_changed(tmp_path, mainnet_profile())
+    assert lib.network_kind(profile) == "mainnet"
+    assert lib.confirmed_global_id(profile) == 1
+    assert lib.profile_auth_network_tag(profile)["campaign_epoch"] == 1
+    assert lib.election_plan(profile)["standby_validators"] == 0
+
+
+def test_a_mainnet_profile_with_an_unset_standby_count_loads(tmp_path, monkeypatch):
+    # The form before the ceremony sets the counts: no standby pool is named.
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    profile = mainnet_profile()
+    for section, key in lib.PLAN_INPUTS:
+        del profile[section][key]
+    del profile["elections"]["standby_validators"]
+    assert lib.network_kind(load_changed(tmp_path, profile)) == "mainnet"
+
+
+def _set(path: str, value):
+    def change(profile: dict) -> None:
+        *parents, last = path.split(".")
+        node = profile
+        for name in parents:
+            node = node[name]
+        if value is ...:
+            del node[last]
+        else:
+            node[last] = value
+
+    return change
+
+
+# One requirement violated at a time; each is refused with its own message.
+MAINNET_REFUSALS = [
+    (_set("global_id.value", 2), "global id 2 is not mainnet's replay domain"),
+    (_set("global_id.status", "PROPOSED"), "global id status must be CONFIRMED, got 'PROPOSED'"),
+    (_set("global_id.status", ...), "global id status must be CONFIRMED, got None"),
+    (_set("genesis.tos_revision", ...), "must pin genesis.tos_revision"),
+    (_set("genesis.tos_revision", {"value": "36126bf"}), "full 40-digit lowercase commit"),
+    (
+        _set("features.shielded_pool", lib.SHIELDED_POOL_RESTRICTED),
+        "must have features.shielded_pool disabled",
+    ),
+    (_set("features.shielded_pool", ...), "must have features.shielded_pool disabled"),
+    (_set("features.energy", "enabled"), "must have features.energy disabled, got 'enabled'"),
+    (_set("features", ...), "must record its features block"),
+    (_set("elections.standby_validators", 1), "must have elections.standby_validators 0, got 1"),
+    (_set("elections.standby_validators", False), "elections.standby_validators 0, got False"),
+    (_set("elections.max_standby", 40), "must have elections.max_standby 0, got 40"),
+    (
+        _set("genesis.auth_network_tag.campaign_epoch", 10),
+        "auth_network_tag.campaign_epoch must be 1, got 10",
+    ),
+    (
+        _set("genesis.auth_network_tag.campaign_epoch", True),
+        "auth_network_tag.campaign_epoch must be 1, got True",
+    ),
+    (_set("genesis.auth_network_tag", ...), "auth_network_tag.campaign_epoch must be 1, got None"),
+]
+
+
+@pytest.mark.parametrize("change,message", MAINNET_REFUSALS)
+def test_a_mainnet_profile_is_refused_when_one_requirement_fails(
+    tmp_path, monkeypatch, change, message
+):
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    profile = mainnet_profile()
+    change(profile)
+    with pytest.raises(lib.TestnetError) as refusal:
+        load_changed(tmp_path, profile)
+    assert message in str(refusal.value)
+
+
+@pytest.mark.parametrize("value", ["1", "0", ""])
+def test_a_mainnet_profile_is_refused_in_a_rehearsal_environment(tmp_path, monkeypatch, value):
+    monkeypatch.setenv(lib.REHEARSAL_ENV, value)
+    with pytest.raises(lib.TestnetError, match=f"{lib.REHEARSAL_ENV} is set"):
+        load_changed(tmp_path, mainnet_profile())
+    # The same environment still loads the test network's profiles.
+    for name in ("profile.json", "profile-production-timing.json"):
+        assert lib.network_kind(lib.load_profile(lib.PROFILE_PATH.with_name(name))) == "testnet"
+
+
+def test_the_testnet_profile_keeps_what_a_mainnet_profile_may_not(tmp_path, monkeypatch):
+    # The mainnet requirements bind no testnet profile: an unconfirmed id, no
+    # pinned commit, standby seats and a later campaign all still load.
+    monkeypatch.setenv(lib.REHEARSAL_ENV, "1")
+    profile = json.loads(lib.PROFILE_PATH.read_text())
+    profile["global_id"]["status"] = "PROPOSED"
+    del profile["genesis"]["tos_revision"]
+    assert profile["elections"]["max_standby"] > 0
+    assert profile["genesis"]["auth_network_tag"]["campaign_epoch"] > 1
+    assert lib.network_kind(load_changed(tmp_path, profile)) == "testnet"
+
+
 # ---------------------------------------------------------------- consensus key
 
 
@@ -676,6 +850,96 @@ def test_patch_refuses_mainnet_id_and_old_epoch():
         lib.patch_template(TEMPLATE, 2, 1789434000, SCHEDULE, TAG)
 
 
+def repository_profile_patch(text: str, profile: dict, **kw) -> str:
+    """patch_template as the genesis step calls it for `profile`."""
+    global_version, suites = lib.profile_genesis_consensus(profile)
+    return lib.patch_template(
+        text,
+        profile["global_id"]["value"],
+        profile["genesis"]["source_date_epoch"],
+        lib.validator_schedule(profile),
+        lib.profile_auth_network_tag(profile)["tag"],
+        global_version=global_version,
+        pq_consensus_suites=suites,
+        basechain_gas_credit=lib.profile_basechain_gas_credit(profile),
+        **kw,
+    )
+
+
+# SHA-256 of the patched TEMPLATE for the repository's testnet profile, taken
+# from the library as it was before it knew a network kind.
+TESTNET_PATCH_SHA256 = "35074fc82092f5135a2db3d3ea87fe64161b95293aae81fd5f92fb3f7ef81c4c"
+
+
+def test_the_testnet_patch_is_byte_identical_whatever_names_the_kind():
+    profile = lib.load_profile()
+    assert (profile["global_id"]["value"], profile["genesis"]["source_date_epoch"]) == (
+        2,
+        1797811200,
+    )
+    default = repository_profile_patch(TEMPLATE, profile)
+    assert hashlib.sha256(default.encode()).hexdigest() == TESTNET_PATCH_SHA256
+    assert repository_profile_patch(TEMPLATE, profile, kind="testnet") == default
+    assert repository_profile_patch(TEMPLATE, profile, kind=lib.network_kind(profile)) == default
+    lines = default.split("\n")
+    tag = profile["genesis"]["auth_network_tag"]["value"]
+    assert lines[1] == (
+        f"0x{tag} constant quantum-network-tag   // TOS public testnet AUTH network tag"
+    )
+    assert "2 setglobalid   // TOS public testnet global_id" in lines
+    assert "1797811200 constant mainnet_genesis_utime" in lines
+    assert (
+        'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be 1797811200 '
+        'for this TOS testnet genesis"'
+    ) in lines
+
+
+def test_the_mainnet_patch_keeps_the_global_id_line_and_writes_no_testnet_wording(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    profile = load_changed(tmp_path, mainnet_profile())
+    epoch = profile["genesis"]["source_date_epoch"]
+    patched = repository_profile_patch(TEMPLATE, profile, kind="mainnet")
+    lines = patched.split("\n")
+    assert lines.count(lib.TEMPLATE_GLOBAL_ID_LINE) == 1
+    assert [line for line in lines if "setglobalid" in line] == [lib.TEMPLATE_GLOBAL_ID_LINE]
+    assert f"{epoch} constant mainnet_genesis_utime" in lines
+    assert lib.TEMPLATE_EPOCH_LINE not in lines and lib.TEMPLATE_EPOCH_ABORT_LINE not in lines
+    assert (
+        f'now mainnet_genesis_utime = not abort"SOURCE_DATE_EPOCH must be {epoch} '
+        'for TOS mainnet genesis"'
+    ) in lines
+    tag = profile["genesis"]["auth_network_tag"]["value"]
+    assert lines[1] == f"0x{tag} constant quantum-network-tag   // TOS mainnet AUTH network tag"
+    assert "testnet" not in patched.lower()
+    # Apart from the global id line and the wording, the two kinds patch alike.
+    testnet = lib.patch_template(TEMPLATE, 2, epoch, SCHEDULE, TAG).split("\n")
+    mainnet = lib.patch_template(TEMPLATE, 1, epoch, SCHEDULE, TAG, kind="mainnet").split("\n")
+    differing = [i for i, (a, b) in enumerate(zip(testnet, mainnet, strict=True)) if a != b]
+    assert differing == [1, 4, 7]
+
+
+def test_the_mainnet_patch_needs_the_global_id_line_exactly_once():
+    for text in (
+        TEMPLATE.replace(lib.TEMPLATE_GLOBAL_ID_LINE, "1 setglobalid"),
+        TEMPLATE + "\n" + lib.TEMPLATE_GLOBAL_ID_LINE,
+    ):
+        with pytest.raises(lib.TestnetError, match="not found exactly once"):
+            lib.patch_template(text, 1, 1800000000, SCHEDULE, TAG, kind="mainnet")
+
+
+def test_the_patch_checks_the_global_id_against_the_kind():
+    with pytest.raises(lib.TestnetError, match="not mainnet's replay domain"):
+        lib.patch_template(TEMPLATE, 2, 1800000000, SCHEDULE, TAG, kind="mainnet")
+    with pytest.raises(lib.TestnetError, match="global id 1 is mainnet's replay domain"):
+        lib.patch_template(TEMPLATE, 1, 1800000000, SCHEDULE, TAG, kind="testnet")
+    with pytest.raises(lib.TestnetError, match="network kind"):
+        lib.patch_template(TEMPLATE, 2, 1800000000, SCHEDULE, TAG, kind="devnet")
+    with pytest.raises(lib.TestnetError, match="later than the template's pinned one"):
+        lib.patch_template(TEMPLATE, 1, 1789434000, SCHEDULE, TAG, kind="mainnet")
+
+
 def tos_template():
     root = os.environ.get("TOS_ROOT")
     if not root:
@@ -683,6 +947,22 @@ def tos_template():
     from pathlib import Path
 
     return (Path(root) / "crypto/smartcont/gen-zerostate.fif").read_text()
+
+
+def test_the_mainnet_patch_of_the_tos_template_leaves_its_global_id_when_available():
+    text = tos_template()
+    patched = lib.patch_template(text, 1, 1800000000, SCHEDULE, TAG, kind="mainnet")
+    lines = patched.split("\n")
+    assert (
+        lines[1] == f"0x{TAG.hex()} constant quantum-network-tag   // TOS mainnet AUTH network tag"
+    )
+    del lines[1]
+    before = text.split("\n")
+    changed = {a for a, b in zip(before, lines, strict=True) if a != b}
+    assert lib.TEMPLATE_GLOBAL_ID_LINE not in changed
+    assert {lib.TEMPLATE_EPOCH_LINE, lib.TEMPLATE_EPOCH_ABORT_LINE} <= changed
+    written = [b for a, b in zip(before, lines, strict=True) if a != b]
+    assert not any("testnet" in line.lower() for line in written)
 
 
 def test_patch_matches_the_tos_template_when_available():
