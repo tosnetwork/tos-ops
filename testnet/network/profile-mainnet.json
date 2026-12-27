@@ -41,7 +41,7 @@
       "stake_held_for": 32768
     },
     "schedule_note": "Decided by the owner on 2026-12-27: 65,536 s terms. The initial set lasts one term, the first election opens 32,768 s after genesis. stake_held_for + elections_start_before equals elected_for exactly: two stakes per pool suffice, with no margin.",
-    "total_supply_tos": 21131,
+    "total_supply_tos": 101000,
     "source_date_epoch": 1798761600,
     "source_date_epoch_note": "2027-01-01 00:00:00 UTC, decided by the owner on 2026-12-27.",
     "auth_network_tag": {
@@ -102,7 +102,9 @@
     "stake_order_note": "The value the election task attaches to a stake order it sends from the operator wallet to the pool: ELECTOR_STAKE_FEE (1 TOS) + NPOOL_COMPUTE_FEE (0.2 TOS), tos tosctl/src/node-control/elections/src/runner.rs send_stake; the pool forwards the stake itself. The history gate explains exactly one outbound internal message to the recorded operator pool: new-stake (at most this value), recover-stake, update-validator-set, validator-deposit or process-withdraw-requests, each with its decoded body and documented value limit (CEREMONY.md, Election task history). Only new-stake carries an election id and requires its transaction time inside that election window, using current ConfigParam 15 on both validators only when it equals genesis. No historical state read is needed.",
     "operator_funding_tos": 100,
     "operator_funding_note": "An operator wallet passes on about 1.44 TOS a term (measured in the second local rehearsal, 2026-12-27), so 100 TOS lasts about 69 terms, 52 days at 65,536 s. Nothing tops it up automatically.",
-    "bootstrap_wallet_tos": 20131,
+    "bootstrap_reserve_tos": 79869,
+    "bootstrap_reserve_note": "Decided by the owner on 2026-12-27: a genesis supply of 101,000 TOS. The reserve is what the bootstrap wallet holds beyond the team pool's 20,131 TOS; it funds external validators after genesis: three in full, and most of a fourth. The wallet is never swept.",
+    "bootstrap_wallet_tos": 100000,
     "bootstrap_margin_tos_per_pool": 13,
     "pool_deploy_tos": 2,
     "pool_code_hash": "b5d248787a09c019271f6c475f67a1a96def5eb0187cbf4461c3ab2bdd531755",

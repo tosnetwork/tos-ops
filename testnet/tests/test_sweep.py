@@ -352,6 +352,36 @@ def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
     run_sweep(w, dry_run=True)
 
 
+def test_the_main_networks_bootstrap_wallet_is_never_swept(world):
+    """Decided by the network itself, whatever the profile says: dry or not, nothing
+    is signed or journaled."""
+    for dry_run in (True, False):
+        args = argparse.Namespace(**dict(vars(world.args), dry_run=dry_run))
+        with pytest.raises(lib.TestnetError, match="never swept"):
+            elections.sweep(args, world.operations, lib.MAINNET_GLOBAL_ID)
+    assert world.signed == []
+    assert world.operations.journal.record(elections.SWEEP_ID) is None
+
+
+def test_a_signed_sweep_is_not_resubmitted_on_the_main_network(world, monkeypatch):
+    with pytest.raises(ops.OperationRefused, match="fetch block"):
+        run_sweep(world)
+    monkeypatch.setattr(world.operations, "global_id", lib.MAINNET_GLOBAL_ID)
+    ran = []
+
+    def resubmit(op_id, prerequisites=None, expect=None):
+        ran.append(prerequisites)
+        return {}
+
+    monkeypatch.setattr(world.operations, "resubmit", resubmit)
+    args = argparse.Namespace(
+        **dict(vars(world.args), command="resubmit", id=elections.SWEEP_ID, block_boc=None)
+    )
+    elections.manual(args, world.operations)
+    with pytest.raises(lib.TestnetError, match="never swept"):
+        ran[0]()
+
+
 def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
     w = world
     vacated = pool_of("node-3").split(":")[1]

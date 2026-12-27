@@ -63,6 +63,8 @@ LOCAL_GLOBAL_ID = 3
 # admitted and which genesis pins of the template are rewritten.
 KIND_TESTNET = "testnet"
 KIND_MAINNET = "mainnet"
+# The main network's genesis supply, decided by the owner on 2026-12-27.
+MAINNET_TOTAL_SUPPLY_TOS = 101_000
 NETWORK_KINDS = (KIND_TESTNET, KIND_MAINNET)
 PQ_PUBLIC_KEY_BYTES = 1312
 HASH_BYTES = 32
@@ -929,6 +931,7 @@ def election_plan(
     reserve = _whole(e.get("pool_owner_reserve_tos"), "elections.pool_owner_reserve_tos")
     deploy = _whole(e.get("pool_deploy_tos"), "elections.pool_deploy_tos", 1)
     operator = _whole(e.get("operator_funding_tos"), "elections.operator_funding_tos", 1)
+    held = bootstrap_reserve_tos(profile)
     margin = _whole(
         e.get("bootstrap_margin_tos_per_pool"), "elections.bootstrap_margin_tos_per_pool"
     )
@@ -1002,6 +1005,10 @@ def election_plan(
     plan = _add_standby(
         plan, terms, standby, limits, factor, reserve, deploy, operator, margin, transfer_fee
     )
+    if held:
+        plan["bootstrap_reserve_tos"] = held
+        plan["bootstrap_wallet_tos"] += held
+        plan["total_supply_tos"] += held
     if from_profile:
         for section, key in PLAN_INPUTS[1:]:
             if given[key] != plan[key]:
@@ -1010,6 +1017,21 @@ def election_plan(
                     f"{external} external validators need (testnet-coordinator.py plan)"
                 )
     return plan
+
+
+def bootstrap_reserve_tos(profile: dict[str, Any]) -> int:
+    """What the bootstrap wallet holds beyond the pools the ceremony registers.
+
+    A main network may start with the team's pool alone and fund external pools
+    later, from this reserve. It is not derived from anything, so only a mainnet
+    profile may state it: a test network registers its pools before genesis and its
+    wallet is exactly what they need. The main network's
+    wallet is never swept."""
+    entry = profile.get("elections", {}).get("bootstrap_reserve_tos")
+    held = _whole(0 if entry is None else entry, "elections.bootstrap_reserve_tos")
+    if held and network_kind(profile) != KIND_MAINNET:
+        raise TestnetError("elections.bootstrap_reserve_tos is for a mainnet profile only")
+    return held
 
 
 # The Elector's registration bound (elector-code.fc participant_limit): an election

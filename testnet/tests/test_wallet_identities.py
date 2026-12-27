@@ -648,6 +648,11 @@ def mainnet_genesis_setup(tmp_path, monkeypatch):
         campaign_epoch=1, rule=lib.auth_network_tag_rule(profile["network"], 1, 1), value=tag
     )
     profile["genesis"]["source_date_epoch"] = int(args[args.index("--epoch") + 1])
+    # The reserve brings this roster to the main network's decided supply.
+    short = lib.MAINNET_TOTAL_SUPPLY_TOS - profile["genesis"]["total_supply_tos"]
+    profile["elections"]["bootstrap_reserve_tos"] = short
+    profile["elections"]["bootstrap_wallet_tos"] += short
+    profile["genesis"]["total_supply_tos"] += short
     path.write_text(json.dumps(profile))
     monkeypatch.setenv(lib.AUTH_NETWORK_TAG_ENV, tag)
 
@@ -689,6 +694,21 @@ def test_a_mainnet_genesis_at_another_time_than_the_profiles_is_refused(
     args[at] = str(int(args[at]) + off)
     assert coordinator.main(args) == 1
     assert "is not the mainnet profile's genesis.source_date_epoch" in capsys.readouterr().err
+    assert runs == [] and not (ceremony / "genesis.json").exists()
+
+
+@pytest.mark.parametrize("off", [-1, 1])
+def test_a_mainnet_genesis_of_another_supply_is_refused(tmp_path, monkeypatch, capsys, off):
+    """A profile that is consistent in itself, but not with the decided supply."""
+    ceremony, args, runs = mainnet_genesis_setup(tmp_path, monkeypatch)
+    path = planned_profile(tmp_path)
+    profile = json.loads(path.read_text())
+    profile["elections"]["bootstrap_reserve_tos"] += off
+    profile["elections"]["bootstrap_wallet_tos"] += off
+    profile["genesis"]["total_supply_tos"] += off
+    path.write_text(json.dumps(profile))
+    assert coordinator.main(args) == 1
+    assert "is not the main network's decided 101000" in capsys.readouterr().err
     assert runs == [] and not (ceremony / "genesis.json").exists()
 
 
