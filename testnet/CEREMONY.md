@@ -1703,6 +1703,9 @@ to pay a joined pool directly, and `participants` lists such a seat under
      --intake OUT/intake.json
    ```
 
+   When the network was upgraded since genesis, add `--tos-commit` with the commit it
+   runs now, the one `intake` checked the builds against.
+
 3. Run `onboard --no-host --name NODE` for each seat. Each is funded and its pool
    deployed; the principal waits.
 4. As soon as the open election closes, and only when every node of the group is

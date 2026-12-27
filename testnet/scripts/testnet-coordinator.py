@@ -166,7 +166,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       key id or ADNL id may be reused. Wallet keys are checked by genesis,
       onboard and load (--previous-ceremony).
 
-  join --ceremony DIR --intake FILE [--previous FILE ...]
+  join --ceremony DIR --intake FILE [--tos-commit COMMIT] [--previous FILE ...]
       After genesis: register the accepted external seats of an intake whose
       pools `intake --register` recorded. Writes joined-records.json;
       genesis-records.json stays as it is. Refuses a record that shares an
@@ -1330,11 +1330,15 @@ def cmd_join(args: argparse.Namespace) -> None:
         raise lib.TestnetError(
             f"{args.profile} is a profile of another network than {ceremony}: give --profile"
         )
-    pinned = (profile["genesis"].get("tos_revision") or {}).get("value")
-    if intake.get("tos_revision") != (pinned or made.get("tos_revision")):
+    running = (
+        args.tos_commit
+        or (profile["genesis"].get("tos_revision") or {}).get("value")
+        or made.get("tos_revision")
+    )
+    if intake.get("tos_revision") != running:
         raise lib.TestnetError(
-            f"{args.intake} checked builds of {intake.get('tos_revision')}, but the network "
-            f"runs {pinned or made.get('tos_revision')}"
+            f"{args.intake} checked builds of {intake.get('tos_revision')}, not of {running}; "
+            "when the network was upgraded since genesis, name its commit with --tos-commit"
         )
     genesis = json.loads((ceremony / "genesis-records.json").read_text())
     previous = [json.loads(Path(p).read_text()) for p in args.previous]
@@ -1878,6 +1882,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ceremony", type=Path, required=True)
     p.add_argument(
         "--intake", type=Path, required=True, help="intake.json with the seats that join"
+    )
+    p.add_argument(
+        "--tos-commit",
+        help="the commit the network runs now, when it was upgraded since genesis (default: "
+        "the commit it was made with)",
     )
     p.add_argument(
         "--previous",

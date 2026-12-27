@@ -155,6 +155,12 @@ def test_join_checks_the_network_and_its_build(network, capsys):
     refused(network, network[1], capsys, "profile of another network")
 
 
+def test_join_takes_the_commit_of_an_upgraded_network(network, capsys):
+    ceremony, records = network
+    refused(network, records, capsys, "not of", "--tos-commit", "cd" * 20)
+    assert join(ceremony, records, "--tos-commit", "cd" * 20, revision="cd" * 20) == 0
+
+
 def test_a_waiting_standby_goes_first(network, capsys, monkeypatch):
     ceremony, records = network
     standby = seat("sb-01", "9", "1.2.3.90")
