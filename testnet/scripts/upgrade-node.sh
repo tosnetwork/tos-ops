@@ -42,10 +42,7 @@ LOGS=$PREFIX/var/log/tos/validator
 BIN=$PREFIX/usr/local/bin
 WAIT=${TOS_UPGRADE_WAIT:-300}
 POLL=${TOS_UPGRADE_POLL:-5}
-VALIDATOR=tos-testnet-validator.service
-ELECTIONS=tos-testnet-elections.service
 BUILD_UNIT=tos-upgrade-build.service
-OTHER_UNITS=(tos-testnet-fullnode tos-testnet-dht tos-testnet-wallet-index tos-testnet-rpc)
 BINARIES=(validator-engine validator-engine-console lite-client generate-random-id tos-pq-consensus-key)
 MAX_HEAD_AGE=120
 BUILD_FREE_GIB=25
@@ -59,6 +56,13 @@ die() { note "$*"; echo "upgrade-node: $*" >&2 || true; exit 1; }
 
 if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
 [ "$(id -u)" = 0 ] || die "run as root"
+# The units carry the names of the network this host runs (host-naming.sh).
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+VALIDATOR=${TOS_UNIT_PREFIX}validator.service
+ELECTIONS=${TOS_UNIT_PREFIX}elections.service
+OTHER_UNITS=("${TOS_UNIT_PREFIX}fullnode" "${TOS_UNIT_PREFIX}dht" "${TOS_UNIT_PREFIX}wallet-index" "${TOS_UNIT_PREFIX}rpc")
 [ $# -ge 1 ] || die "usage: upgrade-node.sh build|swap --rev COMMIT"
 STEP=$1; shift
 REV="" JOBS="" APPROVED=0

@@ -34,6 +34,8 @@ HO = W / "scripts/check-handover.py"
 LIB = W / "scripts/testnet_lib.py"
 FETCH = W / "scripts/fetch-release.py"
 INSTALL = W / "scripts/install-node.sh"
+NAMING_SH = W / "scripts/host-naming.sh"
+NAMING_PY = W / "scripts/host_naming.py"
 INSTALL_TOSCTL = W / "scripts/install-tosctl.sh"
 BUILD = W / "scripts/build-node-binaries.sh"
 OPERATOR = W / "scripts/testnet-operator.py"
@@ -2657,8 +2659,8 @@ M += [
     (
         "RR4 preflight ignores running rpc services",
         INSTALL,
-        "tos-testnet-dht tos-testnet-wallet-index tos-testnet-rpc)\n",
-        "tos-testnet-dht)\n",
+        '"${TOS_UNIT_PREFIX}dht"\n  "${TOS_UNIT_PREFIX}wallet-index" "${TOS_UNIT_PREFIX}rpc")\n',
+        '"${TOS_UNIT_PREFIX}dht")\n',
     ),
     (
         "RR5 rpc activation skips the binary check",
@@ -2784,8 +2786,8 @@ M += [
     (
         "RR20 preflight ignores a running DHT node",
         INSTALL,
-        "NODE_UNITS=(tos-testnet-validator tos-testnet-fullnode tos-testnet-dht tos-",
-        "NODE_UNITS=(tos-testnet-validator tos-testnet-fullnode tos-",
+        'NODE_UNITS=("${TOS_UNIT_PREFIX}validator" "${TOS_UNIT_PREFIX}fullnode" "${TOS_UNIT_PREFIX}dht"\n',
+        'NODE_UNITS=("${TOS_UNIT_PREFIX}validator" "${TOS_UNIT_PREFIX}fullnode"\n',
     ),
     (
         "RR21 index not part of the full node",
@@ -3352,6 +3354,254 @@ M += [
         CO,
         '                *([] if kind == lib.KIND_MAINNET else ["global id"]),\n',
         '                "global id",\n',
+    ),
+    # The names of a host's network: the marker, a host of one kind only, and
+    # the tools that belong to a test network.
+    (
+        "HN1 the shell reader admits an unknown marker key",
+        NAMING_SH,
+        '      *) naming_die "$marker has the unknown key $key" ;;',
+        "      *) : ;;",
+    ),
+    (
+        "HN2 the shell reader trusts a marker others may write",
+        NAMING_SH,
+        "[ $(( 8#$mode & 8#022 )) -eq 0 ] \\",
+        "[ $(( 8#$mode & 8#000 )) -eq 0 ] \\",
+    ),
+    (
+        "HN3 the shell reader trusts a marker of any owner",
+        NAMING_SH,
+        '  [ "$1" = 0 ] && return 0\n  [ -n "$2" ] && [ "$1" = "$3" ]\n',
+        '  [ "$1" = 0 ] && return 0\n  true\n',
+    ),
+    (
+        "HN4 the shell reader admits another kind's unit prefix",
+        NAMING_SH,
+        '  [ "$unit_prefix" = "$TOS_UNIT_PREFIX" ] \\',
+        '  [ -n "$unit_prefix" ] \\',
+    ),
+    (
+        "HN5 the shell reader admits another kind's install root",
+        NAMING_SH,
+        '  [ "$root" = "$TOS_INSTALL_ROOT" ] \\',
+        '  [ -n "$root" ] \\',
+    ),
+    (
+        "HN6 the shell reader takes the last of a repeated key",
+        NAMING_SH,
+        '    case "$seen" in *" $key "*) naming_die "$marker names $key twice" ;; esac\n',
+        "",
+    ),
+    (
+        "HN7 the shell reader follows a marker that is a link",
+        NAMING_SH,
+        '  if [ ! -f "$marker" ] || [ -L "$marker" ]; then naming_die',
+        '  if [ ! -f "$marker" ]; then naming_die',
+    ),
+    (
+        "HN8 the shell reader accepts units of the other kind",
+        NAMING_SH,
+        '    naming_check_host "$TOS_NETWORK_KIND" "$prefix"\n',
+        '    true "$TOS_NETWORK_KIND" "$prefix"\n',
+    ),
+    (
+        "HN9 a mainnet host with a test network install tree is accepted",
+        NAMING_SH,
+        '    path=$2$NAMING_TESTNET_ROOT\n    if [ -e "$path" ] || [ -L "$path" ]; then',
+        "    path=$2$NAMING_TESTNET_ROOT\n    if false; then",
+    ),
+    (
+        "HN10 a mainnet unit on a host marked as a test network host is accepted",
+        NAMING_SH,
+        '    path=$units/$NAMING_MAINNET_PREFIX$role.service\n    if [ -e "$path" ] || [ -L "$path" ]; then',
+        "    path=$units/$NAMING_MAINNET_PREFIX$role.service\n    if false; then",
+    ),
+    (
+        "HN11 a profile of the other kind is accepted",
+        NAMING_SH,
+        '  [ "$kind" = "$TOS_NETWORK_KIND" ] \\',
+        '  [ -n "$kind" ] \\',
+    ),
+    (
+        "HN12 a test network tool runs on a mainnet host",
+        NAMING_SH,
+        '  [ "$TOS_NETWORK_KIND" != mainnet ] \\',
+        "  true \\",
+    ),
+    (
+        "HN20 the Python reader admits an unknown marker key",
+        NAMING_PY,
+        "        if key not in MARKER_KEYS:",
+        "        if False:",
+    ),
+    (
+        "HN21 the Python reader takes the last of a repeated key",
+        NAMING_PY,
+        "        if key in values:",
+        "        if False:",
+    ),
+    (
+        "HN22 the Python reader admits another kind's unit prefix",
+        NAMING_PY,
+        '    if values["TOS_UNIT_PREFIX"] != base.unit_prefix:',
+        "    if False:",
+    ),
+    (
+        "HN23 the Python reader admits another kind's install root",
+        NAMING_PY,
+        '    if values["TOS_INSTALL_ROOT"] != base.install_root:',
+        "    if False:",
+    ),
+    (
+        "HN24 the Python reader trusts a marker others may write",
+        NAMING_PY,
+        "    if mode & 0o022:",
+        "    if False:",
+    ),
+    (
+        "HN25 the Python reader trusts a marker of any owner",
+        NAMING_PY,
+        "    if owner != 0 and (test_uid is None or owner != test_uid):",
+        "    if False:",
+    ),
+    (
+        "HN26 the Python reader follows a marker that is a link",
+        NAMING_PY,
+        "    if not stat.S_ISREG(mode):",
+        "    if False:",
+    ),
+    (
+        "HN27 the Python reader accepts units of the other kind",
+        NAMING_PY,
+        "    check_host(naming, prefix)\n    return naming\n",
+        "    return naming\n",
+    ),
+    (
+        "HN28 a rendered mainnet file may still name a test network",
+        NAMING_PY,
+        "        if KIND_TESTNET in rest.lower():",
+        "        if False:",
+    ),
+    (
+        "HN29 any file is rendered as a unit",
+        NAMING_PY,
+        "    if sum(text.count(anchor) for anchor in _RENDER_ANCHORS) != 1:",
+        "    if False:",
+    ),
+    (
+        "HN30 the host report trusts any marker file",
+        W / "scripts/check-host-disk.py",
+        "    if not stat.S_ISREG(facts.st_mode) or facts.st_uid != trusted_uid or facts.st_mode & 0o022:",
+        "    if False:",
+    ),
+    (
+        "HN31 the host report admits another kind's names",
+        W / "scripts/check-host-disk.py",
+        '        or (values["TOS_UNIT_PREFIX"], values["TOS_INSTALL_ROOT"]) != KIND_NAMES[kind]\n',
+        "",
+    ),
+    (
+        "HN32 the host report reads the test network unit on every host",
+        W / "scripts/check-host-disk.py",
+        "            args.unit = validator_unit()",
+        '            args.unit = "tos-testnet-validator"',
+    ),
+    (
+        "HN40 prepare installs the other kind over a marker",
+        INSTALL,
+        'if [ -n "$NETWORK" ] && [ "$NETWORK" != "$TOS_NETWORK_KIND" ]; then',
+        "if false; then",
+    ),
+    (
+        "HN41 prepare takes another profile than the marker's",
+        INSTALL,
+        'elif [ -n "$NETWORK_PROFILE" ] && [ "$NETWORK_PROFILE" != "$TOS_PROFILE" ]; then',
+        "elif false; then",
+    ),
+    (
+        "HN42 the installer reads a profile of the other kind",
+        INSTALL,
+        'PROFILE=${TOS_PROFILE_FILE:-$PROFILE}\nnaming_check_profile "$PROFILE"\n',
+        "PROFILE=${TOS_PROFILE_FILE:-$PROFILE}\n",
+    ),
+    (
+        "HN43 a mainnet host is activated as a standby",
+        INSTALL,
+        '  [ "$TOS_NETWORK_KIND" != mainnet ] || die "--standby is refused',
+        '  true || die "--standby is refused',
+    ),
+    (
+        "HN44 a mainnet host gets no marker",
+        INSTALL,
+        '  if [ -n "$WRITE_MARKER" ]; then',
+        "  if false; then",
+    ),
+    (
+        "HN45 the resources record names the test network unit on every host",
+        LIB,
+        "        unit = host_naming.load().validator_unit",
+        "        unit = host_naming.TESTNET.validator_unit",
+    ),
+    (
+        "HN46 the tools read their own tree's profile on a mainnet host",
+        LIB,
+        "    if naming.profile is None:\n        return HERE.parent",
+        "    if True:\n        return HERE.parent",
+    ),
+    (
+        "HN50 retire-host wipes a mainnet host",
+        W / "scripts/retire-host.sh",
+        'naming_refuse_mainnet "retire-host.sh deletes',
+        ': "retire-host.sh deletes',
+    ),
+    (
+        "HN58 a loopback rehearsal starts beside a mainnet node",
+        W / "scripts/rehearse-loopback.sh",
+        'naming_refuse_mainnet "rehearse-loopback.sh starts',
+        ': "rehearse-loopback.sh starts',
+    ),
+    (
+        "HN51 the service migration runs on a mainnet host",
+        W / "scripts/migrate-nonroot-services.sh",
+        'naming_refuse_mainnet "migrate-nonroot-services.sh moves',
+        ': "migrate-nonroot-services.sh moves',
+    ),
+    (
+        "HN52 upgrade-node drives the test network validator on every host",
+        W / "scripts/upgrade-node.sh",
+        "VALIDATOR=${TOS_UNIT_PREFIX}validator.service",
+        "VALIDATOR=tos-testnet-validator.service",
+    ),
+    (
+        "HN53 upgrade-node overlooks the other node services of a mainnet host",
+        W / "scripts/upgrade-node.sh",
+        'OTHER_UNITS=("${TOS_UNIT_PREFIX}fullnode" ',
+        'OTHER_UNITS=("tos-testnet-fullnode" ',
+    ),
+    (
+        "HN54 disable-elections restarts the test network task on every host",
+        W / "scripts/disable-elections.sh",
+        "UNIT=${TOS_UNIT_PREFIX}elections.service",
+        "UNIT=tos-testnet-elections.service",
+    ),
+    (
+        "HN55 the host steps use the test network names on every host",
+        VHOST,
+        '    return getattr(host, "naming", None) or host_naming.TESTNET',
+        "    return host_naming.TESTNET",
+    ),
+    (
+        "HN56 remove-old-builds removes the test network tree's copy on every host",
+        W / "scripts/remove-old-builds.sh",
+        'OLD_TREE=$OPT/$(basename "$TOS_INSTALL_ROOT").old',
+        "OLD_TREE=$OPT/tos-testnet.old",
+    ),
+    (
+        "HN57 the coordinator takes a remote host's marker on trust",
+        NAMING_PY,
+        "        check_marker_stat(int(match.group(1)), int(match.group(2), 16))\n",
+        "",
     ),
 ]
 

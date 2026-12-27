@@ -2,6 +2,7 @@
 # Install and bring up one public testnet node on this host. Run as root.
 #
 #   install-node.sh prepare  --role validator|fullnode|dht --public-ip IP [--release DIR --rev COMMIT]
+#                            [--network mainnet|testnet [--profile FILE]]
 #   install-node.sh prepare  --role rpc [--release DIR --rev COMMIT]
 #   install-node.sh activate --role validator|fullnode|rpc|dht --global-config FILE --sha256 HEX
 #                            [--genesis DIR [--genesis-ceremony]] [--validator-id HEX] [--no-start]
@@ -18,6 +19,22 @@
 # nothing and needs no root: exit status 0 when the file on the host is the
 # shipped file, 1 when it is missing or differs. It checks that file only and
 # names the other needrestart files it does not examine.
+#
+# --network (prepare only) names the network this host runs. Without it, and
+# with --network testnet, the host is a test network host: every name below is
+# as written here and nothing records the choice. --network mainnet makes the
+# host a mainnet host: prepare writes the marker /etc/tos/network.env
+# (host-naming.sh), and from then on every host script reads its names from the
+# marker: the units are tos-<role>.service where this text says
+# tos-testnet-<role>.service, the install tree is /opt/tos, and the scripts
+# read the network profile the marker names (--profile FILE, an absolute path;
+# default /opt/tos/network/profile.json), which must be a profile of kind
+# mainnet. The mainnet units are the test network's unit files with only those
+# names rewritten (host_naming.py render), and prepare also leaves the firewall
+# example with the table `tos` at /etc/tos/tos.nft, never replacing one that is
+# there. A host is one or the other: --network mainnet is refused on a host
+# with a test network unit or /opt/tos-testnet, every step is refused on a host
+# whose units contradict its marker, and a mainnet host has no --standby.
 #
 # --standby (activate --role validator): a standby host (network/profile.json
 # elections.standby_note). It also serves a public lite server on 30003/tcp
@@ -132,6 +149,8 @@ UDP_BUFFER_BYTES=33554432
 
 die() { echo "install-node: $*" >&2; exit 1; }
 if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
 profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k] for k in sys.argv[2:]]; print(d)' "$PROFILE" "$@"; }
 
 # Keep needrestart from restarting tos- units after a package update (Ubuntu
@@ -203,9 +222,11 @@ if [ "$1" = needrestart ]; then shift; needrestart_step "$@"; exit $?; fi
 [ "$(id -u)" = 0 ] || die "run as root"
 STEP=$1; shift
 ROLE="" PUBLIC_IP="" RELEASE="" REV="" GLOBAL_CONFIG="" SHA256="" GENESIS="" VALIDATOR_ID="" NO_START="" CEREMONY=""
-CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY="" REPLACE_STANDBY=""
+CACHE_BYTES="" MEMORY_MAX="" MEMORY_HIGH="" STANDBY="" REPLACE_STANDBY="" NETWORK="" NETWORK_PROFILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --network) NETWORK=${2-}; shift 2 ;;
+    --profile) NETWORK_PROFILE=${2-}; shift 2 ;;
     --standby) STANDBY=1; shift ;;
     --replace-standby-drop-in) REPLACE_STANDBY=${2-}; shift 2 ;;
     --cache-bytes) CACHE_BYTES=${2-}; shift 2 ;;
@@ -226,9 +247,35 @@ while [ $# -gt 0 ]; do
 done
 case "$ROLE" in validator|fullnode|rpc|dht) ;; *) die "--role must be validator, fullnode, rpc or dht" ;; esac
 [ -z "$NO_START" ] || [ "$STEP" = activate ] || die "--no-start applies only to activate"
+# The network this host runs names its units, install tree and profile
+# (host-naming.sh). The marker decides; only prepare may choose, and only on a
+# host that carries nothing of the other kind.
+case "$NETWORK" in
+  "") ;;
+  mainnet|testnet) [ "$STEP" = prepare ] || die "--network applies only to prepare; afterwards the host's marker decides" ;;
+  *) die "--network must be mainnet or testnet" ;;
+esac
+[ -z "$NETWORK_PROFILE" ] || [ "$NETWORK" = mainnet ] || die "--profile applies only to prepare --network mainnet"
+load_host_naming_as "$NETWORK"
+# Whether prepare has the marker to write: a mainnet host that has none yet.
+WRITE_MARKER=""
+if [ -n "$NETWORK" ] && [ "$NETWORK" != "$TOS_NETWORK_KIND" ]; then
+  die "$NAMING_MARKER makes this a $TOS_NETWORK_KIND host; --network $NETWORK is refused"
+fi
+if [ "$TOS_NETWORK_KIND" = mainnet ] && [ -z "$TOS_PROFILE" ]; then
+  TOS_PROFILE=${NETWORK_PROFILE:-$TOS_INSTALL_ROOT/network/profile.json}
+  naming_profile_path_ok "$TOS_PROFILE" || die "--profile must be an absolute path of plain components, got '$TOS_PROFILE'"
+  TOS_PROFILE_FILE=$PREFIX$TOS_PROFILE
+  WRITE_MARKER=1
+elif [ -n "$NETWORK_PROFILE" ] && [ "$NETWORK_PROFILE" != "$TOS_PROFILE" ]; then
+  die "$NAMING_MARKER names the profile $TOS_PROFILE, not $NETWORK_PROFILE; it is never replaced"
+fi
+PROFILE=${TOS_PROFILE_FILE:-$PROFILE}
+naming_check_profile "$PROFILE"
 if [ -n "$STANDBY" ]; then
   [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--standby applies only to activate --role validator"
   [ -z "$CEREMONY" ] || die "--standby is never a genesis validator (--genesis-ceremony)"
+  [ "$TOS_NETWORK_KIND" != mainnet ] || die "--standby is refused on a mainnet host: a main network has no standby seats"
 fi
 if [ -n "$REPLACE_STANDBY" ]; then
   [ -n "$STANDBY" ] || die "--replace-standby-drop-in applies only with activate --role validator --standby"
@@ -247,14 +294,15 @@ if [ -n "$CACHE_BYTES$MEMORY_MAX$MEMORY_HIGH" ]; then
 fi
 DB="$DB_ROOT/$ROLE"
 LOG="$LOG_ROOT/$ROLE"
-UNIT="tos-testnet-$ROLE.service"
+UNIT="$TOS_UNIT_PREFIX$ROLE.service"
 # The rpc role's services read the co-hosted full node; they own no node DB.
 SOURCE_DB="$DB_ROOT/fullnode"
-RPC_UNITS=(tos-testnet-wallet-index.service tos-testnet-rpc.service)
+RPC_UNITS=("${TOS_UNIT_PREFIX}wallet-index.service" "${TOS_UNIT_PREFIX}rpc.service")
 # Every unit that runs an installed binary. prepare and binaries refuse while
 # any of them is active: a running process keeps the old file open, and its
 # next restart would pick up whatever was installed meanwhile.
-NODE_UNITS=(tos-testnet-validator tos-testnet-fullnode tos-testnet-dht tos-testnet-wallet-index tos-testnet-rpc)
+NODE_UNITS=("${TOS_UNIT_PREFIX}validator" "${TOS_UNIT_PREFIX}fullnode" "${TOS_UNIT_PREFIX}dht"
+  "${TOS_UNIT_PREFIX}wallet-index" "${TOS_UNIT_PREFIX}rpc")
 as_tos() { (cd / && runuser -u tos -- env TOS_BIN="$BIN" "$@"); }
 has_console() {
   python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("control") else 1)' "$DB/config.json"
@@ -302,7 +350,7 @@ install_release() {
 tos_can_read_bundle() {
   # The service account runs these scripts; a checkout under a private home is unreadable to it.
   runuser -u tos -- test -r "$HERE/testnet_lib.py" \
-    || die "the tos account cannot read $HERE; copy testnet/ to a root-owned, world-readable path such as /opt/tos-testnet"
+    || die "the tos account cannot read $HERE; copy testnet/ to a root-owned, world-readable path such as $TOS_INSTALL_ROOT"
 }
 
 # The checks of prepare and binaries, before either writes anything (no clock
@@ -379,7 +427,30 @@ binaries() {
   "$BIN/$(role_binaries | cut -d' ' -f1)" -V | head -1
 }
 
+# A mainnet host's marker and its firewall example, before anything else of
+# prepare is written. A test network host gets neither. The marker is written
+# once (a host that has one was checked against it above); the firewall example
+# is the operator's to edit and is never replaced.
+install_network_marker() {
+  [ "$TOS_NETWORK_KIND" = mainnet ] || return 0
+  local tmp
+  install -d -m 0755 -o root -g root "$ETC"
+  tmp=$(mktemp)
+  if [ -n "$WRITE_MARKER" ]; then
+    python3 "$HERE/host_naming.py" marker "$TOS_PROFILE" > "$tmp" || { rm -f "$tmp"; die "cannot write $NAMING_MARKER"; }
+    install -m 0644 -o root -g root "$tmp" "$NAMING_MARKER"
+    echo "network: this is now a mainnet host ($NAMING_MARKER); units ${TOS_UNIT_PREFIX}<role>.service, profile $TOS_PROFILE"
+  fi
+  if [ ! -e "$ETC/$TOS_NFT_TABLE.nft" ]; then
+    python3 "$HERE/host_naming.py" render "$TESTNET/firewall/tos-testnet.nft" > "$tmp" \
+      || { rm -f "$tmp"; die "cannot render the firewall example"; }
+    install -m 0644 -o root -g root "$tmp" "$ETC/$TOS_NFT_TABLE.nft"
+  fi
+  rm -f "$tmp"
+}
+
 prepare_rpc() {
+  install_network_marker
   if [ -n "$RELEASE" ]; then install_release "$RELEASE"; fi
   require_role_binaries
   install_needrestart_override
@@ -390,6 +461,7 @@ prepare_rpc() {
 
 prepare() {
   if [ "$ROLE" = rpc ]; then prepare_rpc; return; fi
+  install_network_marker
   # Before anything that can run APT: setup-time.sh may install ntpsec, and the
   # package hook would otherwise restart a running tos- job on an old library.
   install_needrestart_override
@@ -463,8 +535,15 @@ place_static() {
 }
 
 install_unit() {
-  local unit=${1:-$UNIT}
-  install -m 0644 -o root -g root "$TESTNET/systemd/$unit" "$UNIT_DIR/$unit"
+  local unit=${1:-$UNIT} tmp
+  if [ "$TOS_NETWORK_KIND" = mainnet ]; then
+    tmp=$(mktemp)
+    naming_unit_text "$TESTNET/systemd" "$unit" > "$tmp" || { rm -f "$tmp"; die "cannot render $unit"; }
+    install -m 0644 -o root -g root "$tmp" "$UNIT_DIR/$unit"
+    rm -f "$tmp"
+  else
+    install -m 0644 -o root -g root "$TESTNET/systemd/$unit" "$UNIT_DIR/$unit"
+  fi
   systemctl daemon-reload
   systemd-analyze verify "$UNIT_DIR/$unit"
 }
@@ -482,7 +561,7 @@ activate_rpc() {
     || die "$SOURCE_DB/console-client/liteserver.pub is missing; activate the full node first"
   cmp -s "$GLOBAL_CONFIG" "$ETC/global-config.json" \
     || die "$ETC/global-config.json is not this global config; activate the full node with it first"
-  systemctl is-active --quiet tos-testnet-fullnode || die "tos-testnet-fullnode is not running; start it first"
+  systemctl is-active --quiet "${TOS_UNIT_PREFIX}fullnode" || die "${TOS_UNIT_PREFIX}fullnode is not running; start it first"
 
   port=$(profile ports liteserver_tcp)
   tmp=$(mktemp -u "$ETC/.rpc-liteservers.XXXXXX")
@@ -507,7 +586,7 @@ activate_rpc() {
 # into a private temporary directory. Changes nothing on the host; refuses
 # before activate changes anything.
 RES_TMP=""
-RES_DROP_IN_DIR="$UNIT_DIR/tos-testnet-validator.service.d"
+RES_DROP_IN_DIR="$UNIT_DIR/${TOS_UNIT_PREFIX}validator.service.d"
 RES_DROP_IN="$RES_DROP_IN_DIR/50-resources.conf"
 check_resources() {
   [ "$ROLE" = validator ] || return 0

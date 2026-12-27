@@ -31,7 +31,30 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-PROFILE_PATH = HERE.parent / "network" / "profile.json"
+sys.path.insert(0, str(HERE))
+
+import host_naming  # noqa: E402
+
+
+def _default_profile_path() -> Path:
+    """The network profile a tool reads when none is named.
+
+    This tree's, except on a host whose marker names one (host_naming): there
+    the tools and the host scripts read the same profile. A marker that cannot
+    be trusted, or that the host's units contradict, ends the import: no tool
+    here runs on such a host.
+    """
+    try:
+        naming = host_naming.load()
+        prefix = host_naming.install_prefix()
+    except host_naming.NamingError as exc:
+        raise SystemExit(f"testnet_lib: {exc}") from exc
+    if naming.profile is None:
+        return HERE.parent / "network" / "profile.json"
+    return Path(f"{prefix}{naming.profile}")
+
+
+PROFILE_PATH = _default_profile_path()
 
 MAINNET_GLOBAL_ID = 1
 LOCAL_GLOBAL_ID = 3
@@ -524,7 +547,6 @@ RESOURCE_CACHE_MAX = 1 << 30
 # Each cgroup limit leaves at least this beside the two caches: memtables, the cell
 # cache, consensus candidates and allocator retention are not cache-bounded.
 RESOURCE_HEADROOM = 1 << 30
-RESOURCES_UNIT = "tos-testnet-validator.service"
 RESOURCES_DROP_IN = "50-resources.conf"
 _SIZE_UNITS = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
 
@@ -592,7 +614,13 @@ def validator_resources_drop_in(resources: dict[str, Any]) -> str:
 def write_validator_resources(
     out_dir: str, cache_bytes: str, memory_max: str, memory_high: str, meminfo_path: str
 ) -> None:
-    """install-node.sh's helper: write the drop-in and its record into out_dir."""
+    """install-node.sh's helper: write the drop-in and its record into out_dir.
+
+    The record names the validator unit of the network this host runs."""
+    try:
+        unit = host_naming.load().validator_unit
+    except host_naming.NamingError as exc:
+        raise TestnetError(str(exc)) from exc
     resources = validator_resources(
         cache_bytes,
         memory_max,
@@ -601,8 +629,8 @@ def write_validator_resources(
     )
     text = validator_resources_drop_in(resources)
     record = {
-        "unit": RESOURCES_UNIT,
-        "drop_in": f"{RESOURCES_UNIT}.d/{RESOURCES_DROP_IN}",
+        "unit": unit,
+        "drop_in": f"{unit}.d/{RESOURCES_DROP_IN}",
         "drop_in_sha256": hashlib.sha256(text.encode()).hexdigest(),
         **resources,
     }

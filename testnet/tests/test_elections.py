@@ -774,6 +774,7 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
             "enable-elections.sh",
             "disable-elections.sh",
             "retire-host.sh",
+            "host-naming.sh",
             "migrate-nonroot-services.sh",
             "upgrade-node.sh",
         )

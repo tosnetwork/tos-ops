@@ -51,6 +51,7 @@ testnet/
 │   ├── testnet-dht.py            prepare a DHT bootstrap identity and its signed record
 │   ├── testnet-coordinator.py    manifest | genesis | global-config
 │   ├── install-node.sh           prepare | activate one node (root)
+│   ├── host-naming.sh            the unit names, install tree and firewall table of the network a host runs (host_naming.py for Python)
 │   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime

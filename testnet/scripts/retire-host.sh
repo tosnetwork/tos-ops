@@ -41,9 +41,16 @@
 # Afterwards run install-node.sh prepare again.
 set -euo pipefail
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 die() { echo "retire-host: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
+# A test network tool: it wipes the node's databases, keys and operator vault
+# for the next epoch's reset. A main network is never reset.
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+naming_refuse_mainnet "retire-host.sh deletes a node's database, consensus seed, keys and operator vault for a test network reset; a mainnet node is never wiped by it"
 CONFIRM=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -60,8 +67,8 @@ installed=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["val
 [ "$installed" = "$CONFIRM" ] || die "this host runs zero state $installed, not $CONFIRM; refusing"
 
 # The rpc services first: they read the full node, which stops after them.
-UNITS=(tos-testnet-rpc tos-testnet-wallet-index tos-testnet-elections tos-testnet-validator
-  tos-testnet-fullnode tos-testnet-dht)
+UNITS=("${TOS_UNIT_PREFIX}rpc" "${TOS_UNIT_PREFIX}wallet-index" "${TOS_UNIT_PREFIX}elections" "${TOS_UNIT_PREFIX}validator"
+  "${TOS_UNIT_PREFIX}fullnode" "${TOS_UNIT_PREFIX}dht")
 present_units() {
   local unit
   for unit in "${UNITS[@]}"; do

@@ -108,6 +108,7 @@ Real inventories and ceremony directories stay outside the tree.
 | [remove-old-builds.sh](testnet/scripts/remove-old-builds.sh) | After an upgrade: remove other revisions' build trees and releases and `/opt/tos-testnet.old`, keeping the running revision and every log. |
 | [tok01-signer.py](testnet/scripts/tok01-signer.py) | Signer adapter for tos `scripts/tok01-lifecycle.py --sender-command`: wallet v1 senders, keys 0600, returns only after the sender's seqno moved. |
 | [install-node.sh](testnet/scripts/install-node.sh) | Prepare, install binaries and activate validator, full-node, rpc (wallet index and public RPC beside a full node) or DHT roles. |
+| [host-naming.sh](testnet/scripts/host-naming.sh) / [host_naming.py](testnet/scripts/host_naming.py) | The one place the host scripts take unit names, the install tree and the firewall table from: the test network's, or the mainnet names on a host whose marker `/etc/tos/network.env` says so (`install-node.sh prepare --network mainnet`, [production/README.md](production/README.md#preparing-a-mainnet-host)). |
 | [testnet-operator.py](testnet/scripts/testnet-operator.py) / [testnet-dht.py](testnet/scripts/testnet-dht.py) | Produce operator and signed DHT public records; `onboard` runs an operator's host-side election onboarding on their own host ([validator_host.py](testnet/scripts/validator_host.py) holds the steps). |
 | [testnet-coordinator.py](testnet/scripts/testnet-coordinator.py) | Validate records and generate the manifest, genesis and global config. |
 | [testnet-governance.py](testnet/scripts/testnet-governance.py) | Change a ConfigParam by a validator vote: `propose`, `sign` (node consoles), `vote`, `status`, `adopted`; each send a journaled operation. |
@@ -156,7 +157,7 @@ under [testnet/acceptance](testnet/acceptance/)).
 
 - [README.md](production/README.md): scope and prerequisites for using the templates.
 - [Hardware-and-Hosting.md](production/Hardware-and-Hosting.md): proposed capacity and hosting-diversity requirements.
-- [systemd/](production/systemd/): proposed validator and elections-task units.
+- [systemd/](production/systemd/): the units a mainnet host gets from `install-node.sh prepare --network mainnet`, generated from the test network's unit files ([README.md](production/README.md#preparing-a-mainnet-host)).
 
 The read-only [network checker](production/scripts/README.md) verifies explicit
 network identity, held-anchor PQ finality and Elector results over HTTP. Follow

@@ -63,9 +63,9 @@ for unit in units:
         if unit in os.environ.get("FAKE_START_FAILS", "").split():
             sys.exit(1)
         flag.write_text("activating" if unit == os.environ.get("FAKE_CRASHES") else "")
-        if unit == "tos-testnet-elections" and os.environ.get("FAKE_LATE_CRASH"):
-            (state / "active-tos-testnet-validator").write_text("activating")
-        if unit == "tos-testnet-validator":
+        if unit.endswith("-elections") and os.environ.get("FAKE_LATE_CRASH"):
+            (state / ("active-" + unit.replace("-elections", "-validator"))).write_text("activating")
+        if unit.endswith("-validator"):
             (state / "report").write_text(os.environ["FAKE_REPORT_AFTER"])
             (state / "rises").write_text(os.environ["FAKE_RISES"])
             with open(os.environ["FAKE_NODE_LOG"], "a") as log:
@@ -124,14 +124,14 @@ def report(head, age=1.5) -> str:
 
 
 class Host:
-    def __init__(self, tmp_path: Path):
+    def __init__(self, tmp_path: Path, units: tuple[str, str] = (VALIDATOR, ELECTIONS)):
         self.state = tmp_path / "state"
         self.state.mkdir()
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         self.scripts = tmp_path / "scripts"
         self.scripts.mkdir()
-        for name in ("upgrade-node.sh", "check-release.sh"):
+        for name in ("upgrade-node.sh", "check-release.sh", "host-naming.sh"):
             shutil.copy(SCRIPTS / name, self.scripts / name)
         for path, text in (
             (self.bin / "id", FAKE_ID),
@@ -163,9 +163,9 @@ class Host:
         self.make_release(self.release)
         (self.logs / "node.log").write_text(custody("01:00:00"))
         (self.state / "report").write_text(report(1000))
-        for unit in (VALIDATOR, ELECTIONS):
+        for unit in units:
             (self.state / f"active-{unit}").touch()
-        (self.state / f"enabled-{ELECTIONS}").touch()
+        (self.state / f"enabled-{units[1]}").touch()
 
     @staticmethod
     def engine_file(path: Path, rev: str) -> None:

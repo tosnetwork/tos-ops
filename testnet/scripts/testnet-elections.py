@@ -368,6 +368,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import host_naming  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 import testnet_ops as ops  # noqa: E402
 import validator_host as vh  # noqa: E402
@@ -640,6 +641,17 @@ class Host:
     def __init__(self, host: str, ssh_key: str, user: str = "root"):
         self.target = f"{user}@{host}"
         self.base = ["ssh", "-i", ssh_key, "-o", "BatchMode=yes", "-p", "22", self.target]
+        self._naming = None
+
+    @property
+    def naming(self) -> host_naming.Naming:
+        """The host's unit names and install tree, from its marker; read once."""
+        if self._naming is None:
+            try:
+                self._naming = host_naming.from_probe(self.run(host_naming.PROBE_COMMAND))
+            except host_naming.NamingError as exc:
+                raise lib.TestnetError(f"{self.target}: {exc}") from exc
+        return self._naming
 
     def run(self, command: str, timeout: int = 300) -> str:
         result = subprocess.run(
@@ -2519,7 +2531,7 @@ def onboard(
     role = genesis_staking_account(ceremony, pool)
     amounts = lib.pool_amounts(profile, role == "team", role == "standby")
     host = Host(args.host, args.ssh_key)
-    scripts = vh.SCRIPTS
+    scripts = vh.names(host).scripts
     steps = journal_steps(operations, name)
     step, settled, require = steps
 
@@ -2628,7 +2640,8 @@ def enable_elections_command(name: str, role: str, amounts: dict, profile: dict)
     e = profile["elections"]
     stake = amounts["stake"] // NANO
     unit = int(e["stake_tos"])
-    base = f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}"
+    scripts = host_naming.for_kind(lib.network_kind(profile)).scripts
+    base = f"{scripts}/enable-elections.sh --name {shlex.quote(name)}"
     if role == "standby":
         if stake != unit or amounts["principal"] != 0:
             raise lib.TestnetError(
@@ -2677,9 +2690,12 @@ def onboard_mode(args: argparse.Namespace) -> str:
     return "ssh"
 
 
-def operator_command(name: str, pool: str, owner: str, standby: bool = False) -> str:
+def operator_command(
+    name: str, pool: str, owner: str, standby: bool = False, kind: str = lib.KIND_TESTNET
+) -> str:
+    scripts = host_naming.for_kind(kind).scripts
     return (
-        f"sudo python3 {vh.SCRIPTS}/testnet-operator.py onboard --name {name} "
+        f"sudo python3 {scripts}/testnet-operator.py onboard --name {name} "
         f"--pool={pool} --owner={owner}" + (" --standby" if standby else "")
     )
 
@@ -2879,7 +2895,7 @@ def onboard_external(
         raise WaitingForOperator(
             f"{name}: every coordinator step is settled; the operator wallet {operator} is "
             f"{state}. Hand off to the operator, who runs on their own host:\n"
-            f"  {operator_command(name, pool, owner, role == 'standby')}\n"
+            f"  {operator_command(name, pool, owner, role == 'standby', lib.network_kind(profile))}\n"
             "then run this command again to check the result on chain"
         )
     balance = operations.balance(operator)
