@@ -498,10 +498,13 @@ def test_a_waiting_seat_is_not_a_vacancy(external):  # noqa: F811
     assert elections.participants(b["args"], b["ops"])["seats_without_stake"] == ["node-1"]
 
 
-def give_back(b, op_id="return-1", new=True, **kw):
-    own = dict(name="node-1", id=op_id, new=new, amount=None, group=None, dry_run=False)
+def give_back(b, **kw):
+    own = dict(name="node-1", withdrawal="out-1", amount=None, group=None, dry_run=False)
     args = argparse.Namespace(**dict(vars(b["args"]), **dict(own, **kw)))
-    return elections.return_principal(args, b["ops"], 2, PROFILE)
+    return elections.return_principal(args, b["ops"], 2)
+
+
+TAKEN = 10_008 * NANO
 
 
 @pytest.fixture
@@ -511,32 +514,35 @@ def taken_back(external):  # noqa: F811
     make_joined(b, (PEER, True))
     set_elector(b)
     coordinator_until_hand_off(b)
-    b["chain"].account(b["pool"])["balance"] = NANO
     owner = elections.read_pools(b["ceremony"])["node-1"]["owner"]
+    out = {"kind": "withdraw", "wallet": owner, "destination": b["pool"], "name": "node-1"}
+    evidence = {"paid_nanotos": TAKEN + elections.OWNER_MESSAGE_NANOTOS, "explains": []}
+    b["ops"].journal.append("out-1", dict(out, state="settled", evidence=evidence))
+    b["chain"].account(b["pool"])["balance"] = NANO
     b["chain"].account(owner)["balance"] = 10_015 * NANO
     return dict(b, owner=owner)
 
 
-def test_a_withdrawn_principal_goes_back(taken_back):
+def test_a_withdrawn_principal_goes_back_once(taken_back):
     b = taken_back
     sent = len(b["chain"].sent)
     assert give_back(b, dry_run=True) == {"dry_run": True} and len(b["chain"].sent) == sent
     result = give_back(b)
-    assert result["pool_nanotos"] >= UNIT + NANO
-    record = b["ops"].journal.record("return-1")
+    assert result["nanotos"] == TAKEN and result["pool_nanotos"] >= UNIT + NANO
+    record = b["ops"].journal.record("return-out-1")
     assert record["state"] == "settled" and record["group"] == ["node-1"]
-    # Asked again it reports the same transfer and sends nothing.
-    assert give_back(b, new=False)["pool_tx"] == result["pool_tx"]
+    # Asked again it reports the same transfer and sends nothing, whatever the owner holds.
+    b["chain"].account(b["owner"])["balance"] = 30_000 * NANO
+    assert give_back(b)["pool_tx"] == result["pool_tx"]
     assert len(b["chain"].sent) == sent + 1
-    with pytest.raises(lib.TestnetError, match="exists; --new needs a new id"):
-        give_back(b)
-    with pytest.raises(lib.TestnetError, match="another transfer"):
-        give_back(b, new=False, amount="10009")
+    with pytest.raises(lib.TestnetError):
+        give_back(b, amount="9000")
+    assert len(b["chain"].sent) == sent + 1
 
 
 def test_a_returned_principal_waits_for_its_group(taken_back):
     """The other seat was taken back as well: it counts only when named, and only
-    while its owner can send it."""
+    while its owner can complete its stake."""
     b = taken_back
     peer_owner = "-1:" + "cc" * 32
     pools = elections.read_pools(b["ceremony"])
@@ -545,34 +551,52 @@ def test_a_returned_principal_waits_for_its_group(taken_back):
     journal = b["ops"].journal
     done = {k: v for k, v in journal.record("principal-node-1").items() if k not in ("id", "utc")}
     journal.append("principal-ext-02", dict(done, name="ext-02", destination=f"-1:{PEER}"))
-    b["chain"].account(peer_owner)["balance"] = 10_015 * NANO
+    peer = b["chain"].account(peer_owner)
+    peer["balance"] = 10_015 * NANO
     sent = len(b["chain"].sent)
     with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
         give_back(b)
-    b["chain"].account(peer_owner)["balance"] = 5 * NANO
+    peer["balance"] = 5 * NANO
     with pytest.raises(elections.WaitingForSeats, match="2 seats can stand"):
         give_back(b, group=["ext-02"])
-    assert journal.record("return-1") is None and len(b["chain"].sent) == sent
-    b["chain"].account(peer_owner)["balance"] = 10_015 * NANO
+    assert journal.record("return-out-1") is None and len(b["chain"].sent) == sent
+    # Half of it is still in the pool, the owner returns the other half.
+    b["chain"].account(f"-1:{PEER}")["balance"] = 5_010 * NANO
+    peer["balance"] = 5_010 * NANO
     give_back(b, group=["ext-02"])
-    assert journal.record("return-1")["group"] == ["ext-02", "node-1"]
+    assert journal.record("return-out-1")["group"] == ["ext-02", "node-1"]
 
 
 def test_a_returned_principal_is_refused(taken_back, monkeypatch):
     b = taken_back
     own = b["pool"].split(":")[1]
+    journal = b["ops"].journal
 
     def no(message, error=lib.TestnetError, **kw):
         with pytest.raises(error, match=message):
             give_back(b, **kw)
-        assert b["ops"].journal.record("return-1") is None
+        assert journal.record("return-out-1") is None
 
-    no("not an operation id", op_id="principal-node-1")
+    for other in ("nothing", "principal-node-1", "../x"):
+        no("no settled withdrawal", withdrawal=other)
     no("records no pool", group=["nobody"])
-    no("less than one stake", amount="9000")
-    b["chain"].account(b["owner"])["balance"] = 10_008 * NANO
+    no("the most that goes back", amount="10009")
+    owner = b["chain"].account(b["owner"])
+    owner["balance"] = 5_000 * NANO
+    no("less than one stake", amount="100")
+    owner["balance"] = 10_008 * NANO
     no("cannot pay")
-    b["chain"].account(b["owner"])["balance"] = 10_015 * NANO
+    # The second unit waits in the owner's wallet: it is not what goes back.
+    owner["balance"] = 10_015 * NANO
+    done = {k: v for k, v in journal.record("fund-owner-node-1").items() if k not in ("id", "utc")}
+    with monkeypatch.context() as m:
+        real = journal.record
+        fund2 = dict(done, id="fund-second-node-1", value=UNIT)
+        m.setattr(journal, "record", lambda i: fund2 if i == "fund-second-node-1" else real(i))
+        no("cannot pay")
+        owner["balance"] = 20_020 * NANO
+        assert give_back(b, dry_run=True) == {"dry_run": True}
+    owner["balance"] = 10_015 * NANO
     election = {"election_id": ELECTION_1, "participants": {}}
     set_elector(b, elect=election)
     no("is open until", error=elections.WaitingForSeats)
@@ -583,3 +607,38 @@ def test_a_returned_principal_is_refused(taken_back, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(elections, "standby_validator_ids", lambda *a: {own})
         no("unpromoted standby")
+    with monkeypatch.context() as m:
+        m.setattr(elections, "address_from_file", lambda path: "-1:" + "dd" * 32)
+        no("recorded owner")
+
+
+def test_an_unsigned_return_can_be_closed_and_a_signed_one_keeps_the_rules(taken_back, monkeypatch):
+    b = taken_back
+    real = elections.return_prerequisites
+
+    def late(*args):
+        if args[-1]:
+            raise elections.WaitingForSeats("too late")
+        return real(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(elections, "return_prerequisites", late)
+        with pytest.raises(elections.WaitingForSeats, match="too late"):
+            give_back(b, amount="10005")
+    journal = b["ops"].journal
+    assert journal.record("return-out-1")["state"] == "planned"
+    assert b["ops"].record_abandoned("return-out-1")["state"] == "failed"
+    b["ops"].retry("return-out-1", "abandoned before signing")
+    assert give_back(b)["id"] == "return-out-1.attempt-2"
+    ran = []
+    monkeypatch.setattr(
+        b["ops"], "resubmit", lambda i, check=None, expect=None: ran.append(check) or {}
+    )
+    args = argparse.Namespace(
+        **dict(vars(b["args"]), command="resubmit", id="return-out-1.attempt-2", block_boc=None)
+    )
+    elections.manual(args, b["ops"])
+    own = b["pool"].split(":")[1]
+    monkeypatch.setattr(elections, "latest_states", lambda *a: {own: {"state": "intent"}})
+    with pytest.raises(lib.TestnetError, match="being vacated"):
+        ran[0]()

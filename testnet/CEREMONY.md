@@ -1717,8 +1717,10 @@ to pay a joined pool directly, and `participants` lists such a seat under
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
    --all`. When the group is ready again, send them back in one gap between
    elections, naming the others of the group each time:
-   `return-principal --name NODE --id ID --new --group OTHER [--group OTHER ...]`.
-   It keeps the rules of the first principal and refuses a vacated seat.
+   `return-principal --name NODE --withdrawal ID --group OTHER [--group OTHER ...]`.
+   It returns once what withdrawal ID took out (`--amount` for less), under the rules
+   of the first principal. Return **every** withdrawal of a seat that had two units:
+   with one, it misses the election after next.
 6. `second-unit --name NODE` for **every** seat of the group as soon as that election
    has closed, before the next one opens. The first unit stays frozen past the next
    election: a seat without its second cannot stand in it, and if only one external
