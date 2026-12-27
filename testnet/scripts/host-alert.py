@@ -26,7 +26,9 @@ line a day, and a day without it means that host's alerts are not running.
 
 A problem is sent when it first appears, again every 6 hours while it lasts, and
 once when it clears. What could not be sent stays queued and is sent by a later run,
-also when the problem is over by then. A check that cannot tell keeps its open problems. The webhook URL is a secret: it is kept in a root-only file and never printed.
+also when the problem is over by then. A check that cannot tell keeps its open problems.
+When the state cannot be stored the problems are still sent, on every run. A halt
+shorter than about 8 minutes can pass between two runs unseen. The webhook URL is a secret: it is kept in a root-only file and never printed.
 """
 
 import argparse
@@ -50,7 +52,7 @@ from pathlib import Path
 CONF = Path(os.environ.get("TOS_ALERT_CONF", "/etc/tos-alert"))
 STATE = Path(os.environ.get("TOS_ALERT_STATE", "/var/lib/tos-host-alert"))
 CLOCK = Path(__file__).resolve().parent / "check-clock.py"
-UNITS = ("ssh", "nftables", "ntpsec", "smartmontools", "cron")
+UNITS = ("nftables", "ntpsec", "smartmontools", "cron")
 MIN_FREE_PERCENT = 30
 ELECTOR = "-1:" + "33" * 32
 NANO = 10**9
@@ -58,6 +60,7 @@ MAX_BLOCK_AGE = 180  # seconds without a new masterchain block
 # The election window is 24,576 s long; a pool still absent this long before it closes
 # leaves time to act.
 ELECTION_WARNING = 16200
+RESULT_SECONDS = 600  # an election has its result this long after it closes
 # SATA attributes whose raw value must stay 0: reallocated, pending, uncorrectable.
 ATA_ERRORS = {5: "reallocated", 197: "pending", 198: "uncorrectable"}
 REMIND_SECONDS = 6 * 3600
@@ -67,9 +70,9 @@ MESSAGE_LIMIT = 1900
 URL = re.compile(r"https://(?:\w+\.)?discord\.com/api/webhooks/\d+/[\w-]+")
 
 
-def run(*argv):
+def run(*argv, timeout=60):
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         return p.returncode, (p.stdout + p.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, type(e).__name__
@@ -154,6 +157,9 @@ def check_drives():
 
 def check_units():
     bad = {}
+    # Socket activation leaves the service inactive until the first login.
+    if all(run("systemctl", "is-active", u)[1] != "active" for u in ("ssh.service", "ssh.socket")):
+        bad["unit-ssh"] = "service ssh: neither the service nor its socket is active"
     for u in (*UNITS, *settings().get("units", [])):
         _, out = run("systemctl", "is-active", u)
         if out != "active":
@@ -209,7 +215,7 @@ def open_election(url):
         raise RuntimeError("the Elector's participant list could not be read")
     # The node lists the top of the stack first: finished, failed, members, total stake,
     # lowest stake, close time, id.
-    finished, _, members, _, _, close, election = answer["stack"]
+    finished, failed, members, _, _, close, election = answer["stack"]
     election, close = int(election[1], 0), int(close[1], 0)
     if not election:
         return None
@@ -220,6 +226,7 @@ def open_election(url):
         "id": election,
         "close": close,
         "finished": int(finished[1], 0) != 0,
+        "failed": int(failed[1], 0) != 0,
         "pools": {f"{pool:064x}" for pool in flat[::5]},
     }
 
@@ -266,10 +273,10 @@ def check_chain():
         seqno, age = last_block(chain, now)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
         why = str(e) if type(e) is RuntimeError else type(e).__name__
-        return {"chain-node": f"chain: this host's node gives no block ({why})"}
+        return {"chain": f"chain: this host's node gives no block ({why})"}
     if age > MAX_BLOCK_AGE:
         return {
-            "chain-halt": f"chain: no new block here for {age // 60} min (last {seqno}): "
+            "chain": f"chain: no new block here for {age // 60} min (last {seqno}): "
             "the chain has stopped or this node is behind"
         }
     return {}
@@ -283,9 +290,11 @@ def check_election():
     election = open_election(chain["rpc"])
     if not election:
         raise Unknown
+    left = election["close"] - time.time()
+    if election["failed"] or (not election["finished"] and left < -RESULT_SECONDS):
+        return {f"election-{election['id']}": f"election {election['id']}: closed without a result"}
     if chain["pool"].split(":")[1].lower() in election["pools"]:
         return {}
-    left = election["close"] - time.time()
     if left >= ELECTION_WARNING:
         raise Unknown
     closed = election["finished"] or left <= 0
@@ -378,7 +387,7 @@ def send(text, urgent):
 
 
 def journal(text):
-    run("logger", "-p", "user.err", "-t", "tos-host", text)
+    run("logger", "-p", "user.err", "-t", "tos-host", text, timeout=5)
 
 
 def load_state(path):
@@ -400,9 +409,15 @@ def load_state(path):
 
 
 def save_state(path, state):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state))
-    tmp.replace(path)
+    """Store the state. A full or read-only disk must not keep the alerts from being sent."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
 
 
 def update(problems, found, unknown):
@@ -424,7 +439,10 @@ def messages(problems, now):
     for key, p in problems.items():
         text = p["text"][:300]
         if p["over"]:
-            over.append((key, f"- {text}" if p["sent"] else f"- over before it was sent: {text}"))
+            # One that nobody was told of still pages.
+            (over if p["sent"] else alerts).append(
+                (key, f"- {text}" if p["sent"] else f"- over by now, sent late: {text}")
+            )
         elif now - p["sent"] >= REMIND_SECONDS:
             alerts.append((key, f"- still: {text}" if p["sent"] else f"- {text}"))
     for heading, urgent, lines in (("ALERT", True, alerts), ("RECOVERED", False, over)):
@@ -441,16 +459,15 @@ def messages(problems, now):
 
 def cycle():
     """One run: check, then send what is new, due or over. Only what was sent is marked."""
-    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     path, host = STATE / "state.json", socket.gethostname()
     state = load_state(path)
     problems = state["problems"]
     found, unknown = collect()
-    for key in found:
-        if key not in problems:
-            journal(found[key][1])
+    new = [text for key, (_, text) in found.items() if key not in problems]
     update(problems, found, unknown)
-    save_state(path, state)  # queued first: a crash while sending loses nothing
+    if not save_state(path, state):  # queued first: a crash while sending loses nothing
+        text = "the alert state cannot be stored: every run repeats what it finds"
+        problems["state"] = {"check": "", "text": text, "sent": 0.0, "over": False}
     now = time.time()
     for heading, urgent, lines in list(messages(problems, now)):
         error = send(f"{heading} {host}\n" + "\n".join(line for _, line in lines), urgent)
@@ -472,13 +489,20 @@ def cycle():
         else:
             state["day"] = day
             save_state(path, state)
+    for text in new[:20]:
+        journal(text)
 
 
 def locked_cycle():
     """One run at a time, ended by the kernel if it ever hangs."""
     signal.alarm(RUN_SECONDS)
-    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(STATE / "lock", "w") as lock:
+    try:
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = open(STATE / "lock", "w")
+    except OSError:  # the disk is the problem: report it without the lock
+        cycle()
+        return
+    with lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

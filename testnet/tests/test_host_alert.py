@@ -77,6 +77,7 @@ class Chain:
         self.close = 0
         self.pools = []
         self.finished = 0
+        self.failed = 0
         self.balance = 100 * 10**9
         self.refuse = False
 
@@ -96,7 +97,7 @@ class Chain:
         ]
         stack = [
             num(self.finished),
-            num(0),
+            num(self.failed),
             ["list", members],
             num(0),
             num(0),
@@ -142,22 +143,22 @@ def test_a_halt_leaves_the_other_chain_checks_undecided(alert, chain):
     chain.block_time = NOW - 180
     assert alert.check_chain() == {}
     chain.block_time, chain.balance = NOW - 181, 0
-    assert list(alert.check_chain()) == ["chain-halt"]
+    assert list(alert.check_chain()) == ["chain"]
     assert unknown(alert, alert.check_election) and unknown(alert, alert.check_wallets)
 
 
 def test_a_node_that_does_not_answer_is_reported(alert, chain):
     chain.refuse = True
-    assert list(alert.check_chain()) == ["chain-node"]
+    assert list(alert.check_chain()) == ["chain"]
     configure(alert, chain={"rpc": "http://127.0.0.1:1"})
-    assert list(alert.check_chain()) == ["chain-node"]
+    assert list(alert.check_chain()) == ["chain"]
 
 
 def test_a_node_of_another_network_is_reported(alert, chain):
     value = json.loads((alert.CONF / "host.json").read_text())
     value["chain"]["zerostate"] = OTHER
     configure(alert, **value)
-    assert "another network" in alert.check_chain()["chain-node"]
+    assert "another network" in alert.check_chain()["chain"]
 
 
 def test_nothing_is_checked_before_genesis(alert):
@@ -165,7 +166,7 @@ def test_nothing_is_checked_before_genesis(alert):
     alert.test_now[0] = NOW + 179
     assert alert.check_chain() == alert.check_election() == alert.check_wallets() == {}
     alert.test_now[0] = NOW + 181
-    assert list(alert.check_chain()) == ["chain-node"]
+    assert list(alert.check_chain()) == ["chain"]
 
 
 @pytest.mark.parametrize("left, finished", [(16199, 0), (-60, 0), (-60, 1)])
@@ -173,6 +174,16 @@ def test_an_absent_stake_is_reported(alert, chain, left, finished):
     chain.election, chain.close, chain.finished = NOW + 30000, NOW + left, -finished
     chain.pools = [OTHER]
     assert list(alert.check_election()) == [f"election-{NOW + 30000}"]
+
+
+@pytest.mark.parametrize("failed, closed_for, reported", [(0, 599, 0), (0, 601, 1), (-1, 5, 1)])
+def test_an_election_without_a_result_is_reported(alert, chain, failed, closed_for, reported):
+    chain.election, chain.close, chain.pools = NOW + 30000, NOW - closed_for, [POOL]
+    chain.failed = failed
+    assert len(alert.check_election()) == reported
+    if not failed:
+        chain.finished = -1
+        assert alert.check_election() == {}
 
 
 def test_only_our_stake_ends_a_missed_election(alert, chain):
@@ -219,15 +230,27 @@ def test_a_check_that_fails_or_hangs_does_not_hold_back_the_others(alert, monkey
 def test_an_unusable_configuration_is_reported(alert, monkeypatch, text):
     if text is not None:
         (alert.CONF / "host.json").write_text(text)
-    monkeypatch.setattr(alert, "run", lambda *argv: (0, "active"))
+    monkeypatch.setattr(alert, "run", lambda *argv, **kw: (0, "active"))
     assert "run-check_chain" in alert.collect()[0]
 
 
 def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
     configure(alert, chain=None, peers={"backup node": "192.0.2.1"}, units=["tos-validator"])
-    monkeypatch.setattr(alert, "run", lambda *argv: (1, "inactive" if len(argv) == 3 else ""))
+    monkeypatch.setattr(
+        alert, "run", lambda *argv, **kw: (1, "inactive" if "is-active" in argv else "")
+    )
     assert list(alert.check_peers()) == ["peer-backup node"]
-    assert "unit-tos-validator" in alert.check_units()
+    assert {"unit-tos-validator", "unit-ssh"} <= set(alert.check_units())
+    active = {"ssh.socket", "tos-validator", *alert.UNITS}
+    monkeypatch.setattr(
+        alert,
+        "run",
+        lambda *argv, **kw: (
+            0,
+            ("inactive", "active")[argv[2] in active] if "is-active" in argv else "",
+        ),
+    )
+    assert alert.check_units() == {}
 
 
 def test_drive_reports(alert):
@@ -297,11 +320,12 @@ def test_a_problem_is_sent_once_reminded_and_ended(alert, channel):
 
 def test_what_could_not_be_sent_is_sent_later_even_when_it_is_over(alert, channel):
     channel.code, channel.found["x"] = 500, ("check_raid", "x bad")
-    assert channel.run() == [] and "HTTP 500" in channel.logs[-1]
+    assert channel.run() == [] and any("HTTP 500" in line for line in channel.logs)
     channel.found.clear()
     assert channel.run() == []
     channel.code = 200
-    assert "over before it was sent: x bad" in channel.run()[0]
+    message = channel.run()[0]
+    assert message.startswith("@everyone ALERT") and "sent late: x bad" in message
     assert channel.run() == []
 
 
@@ -326,6 +350,17 @@ def test_a_damaged_state_does_not_stop_the_alerts(alert, channel, text):
     (alert.STATE / "state.json").write_text(text)
     channel.found["raid"] = ("check_raid", "RAID bad")
     assert "RAID bad" in channel.run()[0]
+
+
+def test_a_disk_that_cannot_be_written_does_not_stop_the_alerts(alert, channel, monkeypatch):
+    blocked = alert.CONF / "file"
+    blocked.write_text("")
+    monkeypatch.setattr(alert, "STATE", blocked / "state")
+    channel.found["disk"] = ("check_disk", "disk full")
+    channel.got.clear()
+    alert.locked_cycle()
+    alert.signal.alarm(0)
+    assert "disk full" in channel.got[0] and "cannot be stored" in channel.got[0]
 
 
 def test_a_second_run_is_skipped_while_one_is_going(alert, channel):
