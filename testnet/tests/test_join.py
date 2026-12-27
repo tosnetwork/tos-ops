@@ -721,6 +721,13 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
 
     wallet["balance"] = 10_015 * NANO
     enough = counts()
+    # An operator wallet that cannot pay for the stake.
+    operator = pools["ext-02"]["operator"] = "-1:" + "dd" * 32
+    (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
+    b["chain"].account(operator)["balance"] = NANO
+    assert counts() == enough - 1
+    b["chain"].account(operator)["balance"] = 100 * NANO
+    assert counts() == enough
     # One unit, but not the fees that its own return keeps back.
     wallet["balance"] = UNIT + 3 * NANO // 2
     assert counts() == enough - 1
@@ -852,10 +859,13 @@ def test_a_payout_on_its_way_to_the_pool_is_waited_for(taken_back, monkeypatch):
         b["chain"].account(b["pool"])["balance"] += UNIT
 
     monkeypatch.setattr(b["ops"], "wait_blocks", arrives)
+    monkeypatch.setattr(  # the group is counted after the wait
+        elections, "joined_seat_may_be_funded", lambda *a, **k: waited.append("group")
+    )
     ask = (b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"])
     with pytest.raises(lib.TestnetError, match="close this plan"):
         elections.return_prerequisites(*ask, True)
-    assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS]
+    assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS, "group"]
 
 
 def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):

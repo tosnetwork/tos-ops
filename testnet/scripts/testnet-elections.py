@@ -3397,9 +3397,13 @@ def can_return_its_principal(
 ) -> bool:
     """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
     principal (not one the Elector still has), the owner can pay all of it, and the
-    owner's gate is clear but for an open return of that amount."""
+    owner's gate is clear but for an open return of that amount. Its operator wallet must
+    also pay the election task's messages, or the stake stays in the pool."""
     missing = principal_missing(args, operations, name, pool)
     if not missing:
+        return False
+    operator = read_pools(Path(args.ceremony))[name].get("operator")
+    if operator and operations.balance(operator) < FIRST_RECOVERY_NANOTOS + NANO:
         return False
     own = f"return-{name}-"
     for record in operations.journal.for_wallet(owner):
@@ -3516,10 +3520,10 @@ def return_prerequisites(
 
     still_missing()
     owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
-    joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
     if signing:
         # A payout of the Elector on its way to the pool is in neither: let it arrive.
         operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
+    joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
     still_missing()  # the group's reads take a while, too
 
 
