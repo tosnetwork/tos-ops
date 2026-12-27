@@ -1832,12 +1832,21 @@ def sweep_standing(
     }
 
 
+def refuse_main_network_sweep(global_id: int) -> None:
+    if global_id == lib.MAINNET_GLOBAL_ID:
+        raise lib.TestnetError(
+            "the main network's bootstrap wallet is never swept: it funds the pools that "
+            "join after genesis"
+        )
+
+
 def sweep_prerequisites(
     args: argparse.Namespace, operations: ops.Operations, exclude: dict | None = None
 ) -> dict:
     """Everything that must hold before the bootstrap wallet is swept, read on both
     validators; refuses otherwise. Returns what was found. `exclude` names external
     pools to treat as excluded that are not recorded yet (a dry run's)."""
+    refuse_main_network_sweep(operations.global_id)  # a resubmit comes only through here
     operations.check_network()
     burning = operations.both(
         lambda node: lib.check_burning_config(operations.config_cell(node, 5))
@@ -1946,11 +1955,7 @@ def sweep(args: argparse.Namespace, operations: ops.Operations, global_id: int) 
 
     A test network only. The main network's bootstrap wallet funds the pools that join
     after genesis; its balance is spent on them and never burned (owner, 2026-12-27)."""
-    if global_id == lib.MAINNET_GLOBAL_ID:
-        raise lib.TestnetError(
-            "the main network's bootstrap wallet is never swept: it funds the pools that "
-            "join after genesis"
-        )
+    refuse_main_network_sweep(global_id)
     op_id = args.id
     if not ops.SAFE_ID.match(op_id or ""):
         raise lib.TestnetError(f"not an operation id: {op_id!r}")
