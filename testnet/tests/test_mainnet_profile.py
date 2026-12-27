@@ -38,3 +38,9 @@ def test_the_supply_follows_from_one_team_validator():
 def test_the_signing_domain_tag_is_derived_from_the_network():
     tag = lib.load_profile(PROFILE)["genesis"]["auth_network_tag"]
     assert tag["value"] == lib.derive_auth_network_tag("tos-mainnet", 1, 1).hex()
+
+
+def test_the_node_commit_is_the_chosen_one():
+    profile = lib.load_profile(PROFILE)
+    assert profile["genesis"]["tos_revision"]["status"] == "CONFIRMED"
+    assert lib.profile_tos_revision(profile) == "3e98ab58541868c2ca6d89a8d5d973d2890e294d"
