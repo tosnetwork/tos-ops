@@ -57,6 +57,7 @@ testnet/
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
 │   ├── consensus-participation.py  collect | produced: blocks created per validator from chain data; leader-skip | certificates: indicative, from one log
 │   ├── seat-selection.py         coordinator, offline: the external seats and waiting list from the complete applications
+│   ├── host-alert.py             reports host, node, block-production and election problems of one host to a Discord channel (from cron)
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
 │   ├── watch-testnet.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
