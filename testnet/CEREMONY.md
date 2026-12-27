@@ -1717,10 +1717,9 @@ to pay a joined pool directly, and `participants` lists such a seat under
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
    --all`. When the group is ready again, send them back in one gap between
    elections, naming the others of the group each time:
-   `return-principal --name NODE --withdrawal ID --group OTHER [--group OTHER ...]`.
-   It returns once what withdrawal ID took out (`--amount` for less), under the rules
-   of the first principal. Return **every** withdrawal of a seat that had two units:
-   with one, it misses the election after next.
+   `return-principal --name NODE --group OTHER [--group OTHER ...]`.
+   It sends what the pool lacks of the units it was given, nothing when it lacks
+   nothing, under the rules of the first principal.
 6. `second-unit --name NODE` for **every** seat of the group as soon as that election
    has closed, before the next one opens. The first unit stays frozen past the next
    election: a seat without its second cannot stand in it, and if only one external
@@ -1737,6 +1736,9 @@ every recovery, and pays its own gas; the stake itself comes from the pool. The
 failed submission with about 2.6 TOS spare, about two more election cycles.
 Single-nominator rewards go to the pool and its owner, never to the operator, so
 fee money after that comes from the owner.
+
+`withdraw --amount` takes rewards only: it refuses to leave a pool without the stakes
+it has ready for its next elections. `--all` takes the principal too.
 
 Rewards for the next seats go back to a bootstrap wallet that was not swept (a main
 network keeps it): `withdraw`, then `owner-fund --name NODE --id ID --new --to

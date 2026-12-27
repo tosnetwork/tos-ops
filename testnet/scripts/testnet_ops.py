@@ -2438,9 +2438,7 @@ class Operations:
             lines = self.journal.lines(op_id)
             record = self.journal.record(op_id)
             # A returned principal is signed through run() as well (return-principal).
-            closable = record and (
-                record.get("kind") in ABANDONABLE_KINDS or record.get("withdrawal")
-            )
+            closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
                     "abandonment requires an unsigned planned fund or owner-fund"

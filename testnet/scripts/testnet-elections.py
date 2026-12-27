@@ -1174,6 +1174,8 @@ def withdraw(args: argparse.Namespace, operations: ops.Operations, global_id: in
 
     def prerequisites() -> None:
         withdrawal_preflight(operations, args.tos_root, pool, owner, requested_nanotos)
+        if requested_nanotos is not None:
+            keeps_its_principal(args, operations, name, pool, requested_nanotos)
 
     with tempfile.TemporaryDirectory(prefix="withdraw-") as work:
         body = withdraw_body(args, amount_tos, Path(work))
@@ -1181,6 +1183,11 @@ def withdraw(args: argparse.Namespace, operations: ops.Operations, global_id: in
             print(f"dry run: withdrawal {args.id} of {amount_tos} TOS from {pool}; nothing signed")
             prerequisites()
             return {"dry_run": True}
+        if existing is None:
+            # Refuse before the record exists: an open plan fences the owner's operations.
+            with operations.journal.lock(owner):
+                operations.gate(owner, args.id)
+            prerequisites()
         record = owner_transfer(
             args,
             operations,
@@ -2320,6 +2327,7 @@ def seats_that_can_stand(
     names = {
         str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in read_pools(ceremony).items()
     }
+    joined = joined_validator_ids(ceremony)
     owners = {n: e.get("owner") for n, e in read_pools(ceremony).items()}
     journal = operations.journal
     count = 0
@@ -2328,15 +2336,17 @@ def seats_that_can_stand(
         if operations.state(pool) != "active":
             continue
         if account in names:
-            sent = journal.record(journal.newest(f"principal-{names[account]}"))
-            if ops.state_of(sent) == "settled" and not holds_a_principal(
-                operations, pool, unit, closes
-            ):
-                name = names[account]
-                if name not in returning or not can_hold_a_unit(
-                    operations, pool, owners[name], unit
-                ):
+            name = names[account]
+            sent = journal.record(journal.newest(f"principal-{name}"))
+            if ops.state_of(sent) != "settled":
+                # Its first principal is still to come: a returning group must name it.
+                if returning and account in joined and name not in returning:
                     continue
+            elif not holds_a_principal(operations, pool, unit, closes) and (
+                name not in returning
+                or not can_hold_a_unit(operations, name, pool, owners[name], unit)
+            ):
+                continue
         count += 1
     return count
 
@@ -3306,13 +3316,67 @@ def second_unit(
     return result
 
 
-RETURN_STEP = "return"
+def reserved_second_unit(operations: ops.Operations, name: str) -> int:
+    """The second unit that waits in the owner's wallet for second-unit, in nanotos."""
+    journal = operations.journal
+    funded, sent = (
+        journal.record(journal.newest(f"{step}-{name}"))
+        for step in (SECOND_FUND_STEP, SECOND_PRINCIPAL_STEP)
+    )
+    if ops.state_of(funded) == "settled" and ops.state_of(sent) != "settled":
+        return funded["value"]
+    return 0
 
 
-def can_hold_a_unit(operations: ops.Operations, pool: str, owner: str, unit: int) -> bool:
+def can_hold_a_unit(
+    operations: ops.Operations, name: str, pool: str, owner: str, unit: int
+) -> bool:
     """Whether the pool holds one stake once its owner has sent it what it can spare."""
-    spare = operations.balance(owner) - OWNER_MESSAGE_NANOTOS - ops.FEE_ALLOWANCE_NANOTOS // 5
+    kept = OWNER_MESSAGE_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 5
+    spare = operations.balance(owner) - kept - reserved_second_unit(operations, name)
     return operations.balance(pool) - POOL_STORAGE_NANOTOS + max(spare, 0) >= unit
+
+
+def principal_due(args: argparse.Namespace, operations: ops.Operations, name: str, pool: str):
+    """What NAME's pool must hold itself, above its reserve, in nanotos: a stake for each
+    unit of principal it was given, less those the Elector has (in an election that is
+    not decided yet, frozen, or as credit)."""
+    journal = operations.journal
+    given = [
+        ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) == "settled"
+        for step in ("principal", SECOND_PRINCIPAL_STEP)
+    ]
+    unit = seat_unit(args)
+    held = _elector_holdings(operations, pool)
+    away = held["credit_nanotos"] // unit
+    away += sum(1 for f in held["frozen"] if f["stake_nanotos"] >= unit)
+    election = elector_state(operations)["open"]
+    if election and not election["finished"]:
+        away += election["participants"].get(pool.split(":")[1].lower(), 0) >= unit
+    return max(sum(given) - away, 0) * unit
+
+
+def principal_missing(
+    args: argparse.Namespace, operations: ops.Operations, name: str, pool: str
+) -> int:
+    """What the pool lacks of that, and 1 TOS for fees; 0 when it has it."""
+    due = principal_due(args, operations, name, pool)
+    liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
+    return due - liquid + NANO if liquid < due else 0
+
+
+def keeps_its_principal(
+    args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, amount: int
+) -> None:
+    """A withdrawal of an amount takes rewards. One that would leave a pool that has its
+    next stakes without them is refused: the seat would miss an election unnoticed."""
+    due = principal_due(args, operations, name, pool)
+    liquid = operations.balance(pool) - POOL_STORAGE_NANOTOS
+    if liquid >= due > liquid - amount:
+        raise lib.TestnetError(
+            f"{pool} needs {due // NANO} TOS for its next stakes: at most "
+            f"{(liquid - due) / NANO:.9f} TOS are rewards. To take the principal out, use --all"
+        )
 
 
 def return_prerequisites(
@@ -3323,8 +3387,8 @@ def return_prerequisites(
     group: list[str],
     signing: bool,
 ) -> None:
-    """What must hold before a withdrawn principal goes back, checked before the plan,
-    right before signing and before the message is sent again."""
+    """What must hold before a principal goes back, checked before the plan, right
+    before signing and before the message is sent again."""
     ceremony = Path(args.ceremony)
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     signer = address_from_file(pool_owner_paths(ceremony, name)["addr"])
@@ -3345,63 +3409,58 @@ def return_prerequisites(
         operator,
         seat_validator(operations, ceremony, name, pool, owner, operator),
     )
-    # A second unit that waits in the owner's wallet is not part of what goes back.
-    journal = operations.journal
-    funded, sent = (
-        journal.record(journal.newest(f"{step}-{name}"))
-        for step in (SECOND_FUND_STEP, SECOND_PRINCIPAL_STEP)
-    )
-    waiting = (
-        funded["value"]
-        if ops.state_of(funded) == "settled" and ops.state_of(sent) != "settled"
-        else 0
-    )
-    owner_keeps(operations, owner, value + waiting)
-    unit = seat_unit(args)
-    if not can_hold_a_unit(operations, pool, owner, unit):
+    missing = principal_missing(args, operations, name, pool)
+    if not 0 < missing <= value:
         raise lib.TestnetError(
-            f"{pool} and its owner together hold less than one stake of {unit // NANO} TOS"
+            f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not {value / NANO:.9f}: "
+            "close this plan if it was never signed (record --abandoned) and run again"
         )
+    owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
 
 
 def return_principal(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
-    """What the settled withdrawal --withdrawal took out of NAME's pool, from the owner
-    back into it, once: the operation return-WITHDRAWAL. A pool can stake from then
-    on, so the rules of the first principal hold: a seat only, and for a seat that
-    joined after genesis a whole group (--group names the other seats whose principal
-    goes back in the same gap)."""
+    """The principal NAME's pool was given and does not have any more (it was
+    withdrawn), from the owner back into the pool: operation return-NAME-N. The pool's
+    own holdings give the amount, so a pool that has its principal gets nothing. A pool
+    can stake from then on, so the rules of the first principal hold: a seat only, and
+    for a seat that joined after genesis a whole group (--group names the other seats
+    whose principal goes out in the same gap)."""
     name = args.name
     ceremony = Path(args.ceremony)
     if not SAFE_NAME.match(name):
         raise lib.TestnetError(f"not a node name: {name!r}")
-    pool = recorded_staking(ceremony, name, args.tos_root)[0]
+    pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
     pools = read_pools(ceremony)
     group = sorted({name, *(args.group or [])})
     unknown = [n for n in group if n not in pools]
     if unknown:
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}")
     journal = operations.journal
-    withdrawal = journal.record(args.withdrawal) if ops.SAFE_ID.match(args.withdrawal) else None
-    if (
-        ops.state_of(withdrawal) != "settled"
-        or withdrawal.get("kind") != "withdraw"
-        or withdrawal.get("destination") != pool
-    ):
-        raise lib.TestnetError(f"{args.withdrawal!r} is no settled withdrawal from {name}'s pool")
-    # The payment carries back the value of the withdrawal message itself.
-    taken = withdrawal["evidence"]["paid_nanotos"] - OWNER_MESSAGE_NANOTOS
-    op_id = f"{RETURN_STEP}-{args.withdrawal}"
-    existing = journal.record(journal.newest(op_id))
-    value = parse_tos(str(args.amount), "--amount") if args.amount else taken
-    if existing is not None:
+    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
+        raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
+    n = 1
+    while True:
+        op_id = f"return-{name}-{n}"
+        existing = journal.record(journal.newest(op_id))
+        if existing is None or (
+            existing["kind"] == "principal" and existing["state"] not in ("settled", "failed")
+        ):
+            break
+        n += 1
+    if existing is None:
+        value = principal_missing(args, operations, name, pool)
+        if not value:
+            print(f"{name}: the pool and the Elector hold its principal; nothing to return")
+            return {"name": name, "pool": pool, "nanotos": 0}
+    else:
+        value = existing["value"]
+        if args.group and group != existing["group"]:
+            raise lib.TestnetError(
+                f"{existing['id']} is open with the group {', '.join(existing['group'])}: finish "
+                "it, or close it if it was never signed (record --abandoned)"
+            )
         group = existing["group"]
-        if args.amount is None:
-            value = existing["value"]
-    if not 0 < value <= taken:
-        raise lib.TestnetError(
-            f"{args.withdrawal} took {taken / NANO:.9f} TOS out: that is the most that goes back"
-        )
 
     def prerequisites(signing=True) -> None:
         return_prerequisites(args, operations, name, value, group, signing)
@@ -3412,7 +3471,6 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
         return {"dry_run": True}
     if existing is None:
         # Refuse before the record exists: an open plan fences the owner's other operations.
-        owner = pools[name]["owner"]
         with journal.lock(owner):
             operations.gate(owner, op_id)
         prerequisites(signing=False)
@@ -3427,7 +3485,7 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
         value,
         None,
         prerequisites,
-        {"group": group, "withdrawal": args.withdrawal},
+        {"group": group},
     )
     result = {
         "id": record["id"],
@@ -6237,8 +6295,6 @@ def main(argv: list[str] | None = None) -> int:
     p_second.add_argument("--name", required=True)
     p_return = sub.add_parser("return-principal", parents=[common])
     p_return.add_argument("--name", required=True)
-    p_return.add_argument("--withdrawal", required=True, help="the withdrawal's operation id")
-    p_return.add_argument("--amount", help="TOS (default: all that the withdrawal took out)")
     p_return.add_argument(
         "--group",
         action="append",
@@ -6559,7 +6615,7 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
             entry = read_pools(Path(args.ceremony)).get(record.get("name"), {})
 
             def prerequisites():
-                if record.get("withdrawal"):
+                if record["kind"] == "principal" and "group" in record:
                     return_prerequisites(
                         args, operations, record["name"], record["value"], record["group"], True
                     )
@@ -6599,6 +6655,14 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
                         record["wallet"],
                         record["requested_nanotos"],
                     )
+                    if record["requested_nanotos"] is not None:
+                        keeps_its_principal(
+                            args,
+                            operations,
+                            record["name"],
+                            record["destination"],
+                            record["requested_nanotos"],
+                        )
 
         result = operations.resubmit(args.id, prerequisites, expect)
     elif args.settled:

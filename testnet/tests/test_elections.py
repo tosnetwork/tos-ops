@@ -1407,6 +1407,12 @@ def pool_behaviour(owner, refuse=False):
     return behave
 
 
+@pytest.fixture(autouse=True)
+def rewards_only(monkeypatch):
+    """This chain has no Elector to ask what a pool must keep; test_join.py tests it."""
+    monkeypatch.setattr(elections, "keeps_its_principal", lambda *a: None)
+
+
 def withdraw_args(b, **extra):
     args = dict(
         vars(b["args"]),
