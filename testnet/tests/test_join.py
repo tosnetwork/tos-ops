@@ -734,7 +734,7 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     enough = counts()
     # An operator wallet that cannot pay for the stake.
     operator = b["chain"].account(PEER_OPERATOR)
-    operator["balance"] = NANO
+    operator["balance"] = 1_600_000_000
     assert counts() == enough - 1
     # Also when the Elector still has a unit for the peer.
     set_elector(b, credits={PEER: UNIT})

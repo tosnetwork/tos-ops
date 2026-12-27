@@ -1645,7 +1645,9 @@ SWEEP_ID = "sweep-bootstrap"
 # the sweep nothing refills an operator before its first returned stake, so each
 # must already hold this and the fee allowance.
 FIRST_RECOVERY_NANOTOS = 203_224_039
-STAKE_ORDER_NANOTOS = FIRST_RECOVERY_NANOTOS + NANO  # a stake message and its fees
+# The election task sends no stake order from a wallet below 1.4 TOS (the Elector's 1, the
+# pool's 0.2 and the wallet's 0.2), and may have to pay for a recovery before it.
+STAKE_ORDER_NANOTOS = 1_400_000_000 + FIRST_RECOVERY_NANOTOS
 # Onboarding's steps and, after election 1, the second unit's (second-unit): the
 # sweep waits for all of them for every pool it keeps.
 ONBOARDING_STEPS = ("fund-op", "fund-owner", "principal", "fund-second", "principal2")
