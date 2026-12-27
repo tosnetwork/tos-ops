@@ -6,9 +6,16 @@ from pathlib import Path
 TESTNET = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TESTNET / "scripts"))
 
+import pytest  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 
 PROFILE = TESTNET / "network" / "profile-mainnet.json"
+
+
+@pytest.fixture(autouse=True)
+def no_rehearsal(monkeypatch):
+    """A mainnet profile is never loaded in a rehearsal environment."""
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
 
 
 def test_the_mainnet_profile_loads_as_a_main_network():
