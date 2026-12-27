@@ -906,8 +906,14 @@ def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeyp
     monkeypatch.setattr(ops, "crash_point", stop)
     with pytest.raises(RuntimeError, match="stopped"):
         elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
-    swept = {BOOT: "sweep-bootstrap"}
-    monkeypatch.setattr(world.operations, "bootstrap_retired", swept.get)
+    # The sweep waits for it, and it is not sent again once a sweep began.
+    with pytest.raises(lib.TestnetError, match="pri-e6-sender-b is open"):
+        elections.sweep_prerequisites(
+            argparse.Namespace(**dict(vars(world.args), id="sweep-bootstrap")), world.operations
+        )
+    world.operations.journal.append(
+        "sweep-bootstrap", {"state": "signed", "kind": "sweep", "wallet": BOOT}
+    )
     args = argparse.Namespace(**dict(vars(world.args), command="resubmit", id="pri-e6-sender-b"))
     with pytest.raises(lib.TestnetError, match="funds nothing any more"):
         elections.manual(args, world.operations)

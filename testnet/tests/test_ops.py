@@ -2770,6 +2770,17 @@ def test_a_history_that_leaves_out_a_transaction_is_refused(world, monkeypatch):
             operations.history(OWNER, start)
 
 
+def test_waiting_for_blocks_needs_them_on_both_validators(world, monkeypatch):
+    _, operations, _ = world
+    heads = iter([[10, 12], [17, 16], [16, 17], [17, 18]])
+    monkeypatch.setattr(operations, "read_both", lambda read: next(heads))
+    operations.wait_blocks(5)
+    assert next(heads, None) is None
+    monkeypatch.setattr(operations, "read_both", lambda read: [10, 10])
+    with pytest.raises(ops.Unknown, match="did not reach block 15"):
+        operations.wait_blocks(5)
+
+
 def test_a_retried_plan_starts_from_the_owners_newest_transaction(world):
     chain, operations, _ = world
     chain.wallet(OWNER, 50 * NANO, public_key="0e" * 32, subwallet=0x504F4F4C)

@@ -512,7 +512,7 @@ def settled_copy(b, op_id, **changes):
 
 
 @pytest.fixture
-def taken_back(external):  # noqa: F811
+def taken_back(external, monkeypatch):  # noqa: F811
     """A joined seat with its principal withdrawn: the owner holds it, the pool its reserve."""
     b = external
     make_joined(b, (PEER, True))
@@ -524,6 +524,8 @@ def taken_back(external):  # noqa: F811
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
     b["chain"].account(b["pool"])["balance"] = NANO
     b["chain"].account(owner)["balance"] = 10_015 * NANO
+    # The fake chain's head does not move.
+    monkeypatch.setattr(b["ops"], "wait_blocks", lambda count: b["chain"].tick(count))
     return dict(b, owner=owner)
 
 
@@ -702,7 +704,7 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
     assert len(b["chain"].sent) == sent and b["ops"].journal.record("out-1") is None
 
 
-def test_a_peer_counts_only_if_its_own_return_would_go(taken_back):
+def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     b = taken_back
     pools = elections.read_pools(b["ceremony"])
     owner = pools["ext-02"]["owner"] = "-1:" + "cc" * 32
@@ -745,6 +747,15 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back):
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
     assert counts() == enough - 1
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "settled"})
+    # So would an outgoing transaction that nothing explains.
+    with monkeypatch.context() as m:
+
+        def refuse(wallet, op_id):
+            if wallet == owner:
+                raise lib.TestnetError("not explained")
+
+        m.setattr(b["ops"], "gate", refuse)
+        assert counts() == enough - 1
     # Its own return on the way does not.
     missing = elections.principal_missing(b["args"], b["ops"], "ext-02", f"-1:{PEER}")
     settled_copy(b, "return-ext-02-1", wallet=owner, value=missing)
@@ -827,15 +838,15 @@ def test_a_payout_on_its_way_to_the_pool_is_waited_for(taken_back, monkeypatch):
     b = taken_back
     waited = []
 
-    def arrives(seconds):
-        waited.append(seconds)
+    def arrives(count):
+        waited.append(count)
         b["chain"].account(b["pool"])["balance"] += UNIT
 
-    monkeypatch.setattr(b["ops"], "sleep", arrives)
+    monkeypatch.setattr(b["ops"], "wait_blocks", arrives)
     ask = (b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"])
     with pytest.raises(lib.TestnetError, match="close this plan"):
         elections.return_prerequisites(*ask, True)
-    assert waited == [elections.PAYOUT_ARRIVAL_SECONDS]
+    assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS]
 
 
 def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):

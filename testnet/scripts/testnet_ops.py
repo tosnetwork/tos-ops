@@ -1520,6 +1520,20 @@ class Operations:
                 return record["id"]
         return None
 
+    def wait_blocks(self, count: int, attempts: int = 60) -> None:
+        """Return once both validators are `count` masterchain blocks past the newest one
+        either has now; refuse when the chain does not get there."""
+
+        def heads():
+            return self.read_both(lambda node: node.call("getMasterchainInfo")["last"]["seqno"])
+
+        target = max(heads()) + count
+        for _ in range(attempts):
+            self.sleep(2)
+            if min(heads()) >= target:
+                return
+        raise Unknown(f"the masterchain did not reach block {target} on both validators")
+
     def search_floor(self) -> int:
         """The lower of the two validators' masterchain head end_lt: every block a
         message broadcast after this read lands in starts above it."""

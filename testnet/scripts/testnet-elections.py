@@ -1532,7 +1532,15 @@ def bootstrap_still_funds(operations: ops.Operations, destination: str) -> None:
     """Nothing goes to the bootstrap wallet once it funds no more: it would be stuck."""
     if destination != ops.BOOTSTRAP_WALLET:
         return
-    retired = operations.bootstrap_retired(destination)
+    retired = operations.bootstrap_retired(destination) or next(
+        (
+            record["id"]
+            for record in operations.journal.for_wallet(destination)
+            if record.get("kind") == "sweep"
+            and ops.state_of(record) in ("planned", "signed", "broadcast")
+        ),
+        None,
+    )
     if retired or operations.state(destination) != "active":
         raise lib.TestnetError(
             f"the bootstrap wallet funds nothing any more ({retired or 'not active'}): "
@@ -1921,8 +1929,14 @@ def sweep_prerequisites(
                 f"fee ({floor / NANO:.9f}); top it up before the bootstrap wallet is swept"
             )
         operators[name] = balance
-    for record in journal.for_wallet(BOOTSTRAP_WALLET):
-        if ops.state_of(record) in ("planned", "signed", "broadcast") and record["id"] != args.id:
+    for record in journal.all():
+        # Also a transfer into the wallet: it would arrive after the wallet is gone.
+        if (
+            record
+            and BOOTSTRAP_WALLET in (record.get("wallet"), record.get("destination"))
+            and ops.state_of(record) in ("planned", "signed", "broadcast")
+            and record["id"] != args.id
+        ):
             raise lib.TestnetError(f"bootstrap operation {record['id']} is open")
     return {
         "config_param_5": {
@@ -2350,7 +2364,6 @@ def seats_that_can_stand(
     names = {
         str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in read_pools(ceremony).items()
     }
-    joined = joined_validator_ids(ceremony)
     owners = {n: e.get("owner") for n, e in read_pools(ceremony).items()}
     journal = operations.journal
     count = 0
@@ -2363,7 +2376,7 @@ def seats_that_can_stand(
             sent = journal.record(journal.newest(f"principal-{name}"))
             if ops.state_of(sent) != "settled":
                 # Its first principal is still to come: a returning group must name it.
-                if returning and account in joined and name not in returning:
+                if returning and name not in returning:
                     continue
             elif not holds_a_principal(operations, pool, unit, closes) and (
                 name not in returning
@@ -3369,7 +3382,7 @@ def reserved_second_unit(operations: ops.Operations, name: str) -> int:
     return 0 if unsent or ops.state_of(sent) == "settled" else funded["value"]
 
 
-PAYOUT_ARRIVAL_SECONDS = 15  # both are in the masterchain: a few of its blocks
+PAYOUT_ARRIVAL_BLOCKS = 5  # the Elector and the pool are both in the masterchain
 
 
 def same_principal(missing: int, value: int) -> bool:
@@ -3382,18 +3395,23 @@ def can_return_its_principal(
     args: argparse.Namespace, operations: ops.Operations, name: str, pool: str, owner: str
 ) -> bool:
     """Whether NAME's own return-principal would send its pool a stake now: the pool lacks
-    principal (not one the Elector still has), the owner can pay all of it, and no
-    operation of the owner is open but a return of that amount."""
+    principal (not one the Elector still has), the owner can pay all of it, and the
+    owner's gate is clear but for an open return of that amount."""
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
+    own = f"return-{name}-"
     for record in operations.journal.for_wallet(owner):
-        if ops.state_of(record) in ("planned", "signed", "broadcast") and (
-            not record["id"].startswith(f"return-{name}-")
-            or not same_principal(missing, record["value"])
+        if record["id"].startswith(own) and ops.state_of(record) in (
+            "planned",
+            "signed",
+            "broadcast",
         ):
-            return False
+            own = record["id"]
+            if not same_principal(missing, record["value"]):
+                return False
     try:
+        operations.gate(owner, own)
         owner_keeps(operations, owner, missing + reserved_second_unit(operations, name))
     except lib.TestnetError:
         return False
@@ -3498,7 +3516,7 @@ def return_prerequisites(
     joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
     if signing:
         # A payout of the Elector on its way to the pool is in neither: let it arrive.
-        operations.sleep(PAYOUT_ARRIVAL_SECONDS)
+        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
     still_missing()  # the group's reads take a while, too
 
 
