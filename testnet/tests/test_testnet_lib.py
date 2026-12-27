@@ -1112,10 +1112,10 @@ def test_engine_units_cap_rocksdb_caches_at_one_gib():
     ]
     for path in units:
         unit = path.read_text()
-        # The testnet validator carries the CellDb value in TOS_CELLDB_CACHE_BYTES, so
-        # the resources drop-in can lower it; its default is still 1 GiB.
+        # A validator carries the CellDb value in TOS_CELLDB_CACHE_BYTES, so the
+        # resources drop-in can lower it; its default is still 1 GiB.
         celldb = re.findall(r"(?m)^Environment=TOS_CELLDB_CACHE_BYTES=(\d+)$", unit)
-        if path == units[0]:
+        if path in (units[0], units[2]):
             assert celldb == [str(gib)], path
             flag = r"\$\{TOS_CELLDB_CACHE_BYTES\}"
             assert len(re.findall(rf"--celldb-cache-size {flag}(?:\s|$)", unit)) == 1, path

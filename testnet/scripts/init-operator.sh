@@ -42,6 +42,12 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
+# The profile is that of the network this host runs (host-naming.sh).
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+PROFILE=${TOS_PROFILE_FILE:-$PROFILE}
+naming_check_profile "$PROFILE"
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) NAME=$2; shift 2 ;;

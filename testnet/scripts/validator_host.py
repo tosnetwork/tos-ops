@@ -24,22 +24,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import host_naming  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 
 # The operator tool's state on a validator host, owned by its own non-login user.
 TOSCTL_USER = "tos-ctl"
 TOSCTL_DIR = "/var/lib/tos-ctl"
 TOSCTL_ENV = "/etc/tos/tosctl.env"
-SCRIPTS = "/opt/tos-testnet/scripts"
 
 # What the node logs at start-up for each consensus key it holds (tos
 # doc/validator-operator-guide.md, "Bind the node to the staking account").
 CUSTODY_LINE = re.compile(r"post-quantum consensus custody: validator_id ([0-9a-f]{64}) ")
-CUSTODY_COMMAND = (
-    "{ journalctl -u tos-testnet-validator -o cat --no-pager 2>/dev/null; "
-    "cat /var/log/tos/validator/node.log* 2>/dev/null; } "
-    "| grep -a 'post-quantum consensus custody' | tail -n 1 || true"
-)
+
+
+def names(host) -> host_naming.Naming:
+    """The unit names and install tree of the network the host runs.
+
+    A host object carries them as `naming`, read from the host's marker
+    (host_naming); one that carries none is a test network host."""
+    return getattr(host, "naming", None) or host_naming.TESTNET
+
+
+def custody_command(naming: host_naming.Naming) -> str:
+    return (
+        f"{{ journalctl -u {naming.unit_prefix}validator -o cat --no-pager 2>/dev/null; "
+        "cat /var/log/tos/validator/node.log* 2>/dev/null; } "
+        "| grep -a 'post-quantum consensus custody' | tail -n 1 || true"
+    )
 
 
 def tosctl_command(arguments: str, timeout: int) -> str:
@@ -60,6 +71,17 @@ class LocalHost:
 
     def __init__(self, run=subprocess.run):
         self._run = run
+        self._naming = None
+
+    @property
+    def naming(self) -> host_naming.Naming:
+        """This host's names, from its marker; read once, when first needed."""
+        if self._naming is None:
+            try:
+                self._naming = host_naming.load()
+            except host_naming.NamingError as exc:
+                raise lib.TestnetError(str(exc)) from exc
+        return self._naming
 
     def run(self, command: str, timeout: int = 300) -> str:
         try:
@@ -142,7 +164,7 @@ def operator_wallet(init_output: str, name: str) -> str:
 
 def node_staking_account(host) -> str:
     """The validator id the node on the host last reported holding its key for."""
-    found = CUSTODY_LINE.search(host.run(CUSTODY_COMMAND))
+    found = CUSTODY_LINE.search(host.run(custody_command(names(host))))
     if not found:
         raise lib.TestnetError(
             "the node reports no post-quantum consensus custody line; check that it is bound "
@@ -205,16 +227,14 @@ def check_custody(host, pool: str) -> None:
         )
 
 
-# The election task's unit (enable-elections.sh installs and starts it).
-ELECTIONS_UNIT = "tos-testnet-elections.service"
-
-
 def require_stopped_elections(host) -> None:
-    unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+    # The election task's unit (enable-elections.sh installs and starts it).
+    task = names(host).elections_unit
+    unit = host.run(f"systemctl is-active {task} || true").strip()
     if unit not in {"inactive", "failed"}:
         state = "running" if unit == "active" else f"not confirmed stopped ({unit or 'unknown'})"
         raise lib.TestnetError(
-            f"{ELECTIONS_UNIT} is {state}. Stop the task (systemctl stop {ELECTIONS_UNIT}) "
+            f"{task} is {state}. Stop the task (systemctl stop {task}) "
             "before changing pool registration, then rerun (nothing was changed)"
         )
 

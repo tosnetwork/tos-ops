@@ -695,7 +695,6 @@ def cmd_rpc_config(args: argparse.Namespace) -> None:
 NANO = 10**9
 # init-operator.sh's and enable-elections.sh's rule for NAME.
 NODE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
-ELECTIONS_UNIT = vh.ELECTIONS_UNIT
 # What the pool keeps for storage (MIN_TOS_FOR_STORAGE in single-nominator-code.fc).
 POOL_STORAGE_NANOTOS = NANO
 WAIT_ACTIVE_SECONDS = 120
@@ -788,7 +787,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
 
     step("operator tool (init-operator.sh)")
     wallet = vh.operator_wallet(
-        host.run(f"{vh.SCRIPTS}/init-operator.sh --name {shlex.quote(name)}"), name
+        host.run(f"{vh.names(host).scripts}/init-operator.sh --name {shlex.quote(name)}"), name
     )
     step(f"operator wallet {wallet}")
 
@@ -872,26 +871,30 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     vh.check_custody(host, pool)
 
     step("election task")
-    unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+    task = vh.names(host).elections_unit
+    unit = host.run(f"systemctl is-active {task} || true").strip()
     created = vh.finish_binding(host, name, pool, owner, step, pending, moved=moved)
     # A running task may still lack a newly created or repaired binding.
     if not created and unit == "active" and vh.elections_enabled(host, name):
-        step(f"{ELECTIONS_UNIT} is already running; not restarted")
+        step(f"{task} is already running; not restarted")
     else:
         flag = " --standby" if standby else ""
         flag += vh.activation_option(host, name, args, created)
         print(
-            host.run(f"{vh.SCRIPTS}/enable-elections.sh --name {shlex.quote(name)}{flag}"), end=""
+            host.run(
+                f"{vh.names(host).scripts}/enable-elections.sh --name {shlex.quote(name)}{flag}"
+            ),
+            end="",
         )
-        unit = host.run(f"systemctl is-active {ELECTIONS_UNIT} || true").strip()
+        unit = host.run(f"systemctl is-active {task} || true").strip()
     if unit != "active":
         raise lib.TestnetError(
-            f"{ELECTIONS_UNIT} is {unit or 'unknown'} after enable-elections.sh; check "
-            f"`journalctl -u {ELECTIONS_UNIT}` and rerun"
+            f"{task} is {unit or 'unknown'} after enable-elections.sh; check "
+            f"`journalctl -u {task}` and rerun"
         )
     if not vh.elections_enabled(host, name):
         raise lib.TestnetError(
-            f"{ELECTIONS_UNIT} runs, but tosctl's configuration has elections disabled for "
+            f"{task} runs, but tosctl's configuration has elections disabled for "
             f"{name} after enable-elections.sh: the task would not stake. Check `tosctl config "
             "bind ls` and rerun"
         )
@@ -996,7 +999,8 @@ def operator_wallet_address(host, name: str) -> str:
     The script is idempotent: on a host where the wallet exists it only reads the
     address (`tosctl wallet ls --offline`); nothing else of the wallet is read.
     """
-    output = host.run(f"{vh.SCRIPTS}/init-operator.sh --name {shlex.quote(name)} --wallet-only")
+    scripts = vh.names(host).scripts
+    output = host.run(f"{scripts}/init-operator.sh --name {shlex.quote(name)} --wallet-only")
     return vh.operator_wallet(output, name)
 
 

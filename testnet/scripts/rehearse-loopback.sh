@@ -46,6 +46,12 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TESTNET="$(dirname "$HERE")"
+# A rehearsal starts a throwaway network's validators beside whatever this
+# host runs: never beside a main network node.
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+naming_refuse_mainnet "rehearse-loopback.sh starts the nodes of a throwaway test network on this host"
 : "${TOS_ROOT:?set TOS_ROOT to a tos checkout}"
 : "${TOS_BUILD:=$TOS_ROOT/build}"
 [ $# -ge 1 ] || { echo "usage: rehearse-loopback.sh WORKDIR [SECONDS]" >&2; exit 2; }

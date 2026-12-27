@@ -31,7 +31,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TESTNET="$(dirname "$HERE")"
 PROFILE="$TESTNET/network/profile.json"
-UNIT=tos-testnet-elections.service
 USER_NAME=tos-ctl
 DIR=/var/lib/tos-ctl
 NAME=""
@@ -44,6 +43,15 @@ profile() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [d:=d[k
 as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
+# The unit and the profile are those of the network this host runs
+# (host-naming.sh): a mainnet host's unit is the same file with the names
+# rewritten.
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+UNIT=${TOS_UNIT_PREFIX}elections.service
+PROFILE=${TOS_PROFILE_FILE:-$PROFILE}
+naming_check_profile "$PROFILE"
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) NAME=$2; shift 2 ;;
@@ -117,7 +125,14 @@ os.chmod(path + ".tmp", os.stat(path).st_mode)
 os.replace(path + ".tmp", path)
 ' "$CONFIG_PATH" "$NAME"
 
-install -m 0644 -o root -g root "$TESTNET/systemd/$UNIT" "/etc/systemd/system/$UNIT"
+if [ "$TOS_NETWORK_KIND" = mainnet ]; then
+  rendered=$(mktemp)
+  naming_unit_text "$TESTNET/systemd" "$UNIT" > "$rendered" || { rm -f "$rendered"; die "cannot render $UNIT"; }
+  install -m 0644 -o root -g root "$rendered" "/etc/systemd/system/$UNIT"
+  rm -f "$rendered"
+else
+  install -m 0644 -o root -g root "$TESTNET/systemd/$UNIT" "/etc/systemd/system/$UNIT"
+fi
 systemctl daemon-reload
 systemd-analyze verify "/etc/systemd/system/$UNIT"
 systemctl enable "$UNIT" >/dev/null 2>&1

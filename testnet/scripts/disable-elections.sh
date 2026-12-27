@@ -30,7 +30,7 @@
 # TOS_DISABLE_ELECTIONS_WAIT shortens the wait (seconds), for the tests only.
 set -euo pipefail
 
-UNIT=tos-testnet-elections.service
+HERE="$(cd "$(dirname "$0")" && pwd)"
 USER_NAME=tos-ctl
 PREFIX=${TOS_INSTALL_PREFIX:-}
 ENV_FILE=$PREFIX/etc/tos/tosctl.env
@@ -43,11 +43,16 @@ as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
 # The task's log lines carry colour codes.
 plain() { python3 -c 'import re,sys; sys.stdout.write(re.sub(r"\x1b\[[0-9;]*m", "", sys.stdin.read()))'; }
 tell() {
-  die "$* Keep tos-testnet-elections and tos-testnet-validator running, and tell the coordinator before the next election opens."
+  die "$* Keep ${TOS_UNIT_PREFIX}elections and ${TOS_UNIT_PREFIX}validator running, and tell the coordinator before the next election opens."
 }
 
 if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX is for unprivileged tests only; unset it"; fi
 [ "$(id -u)" = 0 ] || die "run as root"
+# The units carry the names of the network this host runs (host-naming.sh).
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+UNIT=${TOS_UNIT_PREFIX}elections.service
 while [ $# -gt 0 ]; do
   case "$1" in
     --name)
@@ -119,8 +124,8 @@ done
 as_ctl tosctl config elections show
 cat <<EOF
 disable-elections: elections are disabled for $NAME and the election task applied it.
-  - Keep both services running: do not stop tos-testnet-elections or
-    tos-testnet-validator. The task recovers your held stakes to the pool.
+  - Keep both services running: do not stop ${TOS_UNIT_PREFIX}elections or
+    ${TOS_UNIT_PREFIX}validator. The task recovers your held stakes to the pool.
   - Your last stake returns when the next election opens, after the hold period.
   - Wait for the coordinator's confirmation that your pool is in no current or
     pending set and that every held stake is back in the pool.

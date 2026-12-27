@@ -51,6 +51,12 @@ die() { echo "migrate-nonroot: $*" >&2; exit 1; }
 say() { echo "== $*"; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
+# A test network tool: it moves services that hosts set up before the
+# dedicated users existed. A mainnet host is installed with those users.
+# shellcheck disable=SC1091
+. "$HERE/host-naming.sh"
+load_host_naming
+naming_refuse_mainnet "migrate-nonroot-services.sh moves the root services of an older test network install; a mainnet host never had them"
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE=$2; shift 2 ;;
@@ -60,7 +66,7 @@ done
 
 case "$ROLE" in
   validator)
-    UNIT=tos-testnet-elections.service
+    UNIT=${TOS_UNIT_PREFIX}elections.service
     SVC_USER=tos-ctl
     STATE=/var/lib/tos-ctl
     # Stays root:root; a directory 0700, a file 0600.
@@ -68,7 +74,7 @@ case "$ROLE" in
     COMMENT="TOS operator tool"
     ;;
   dht)
-    UNIT=tos-testnet-alert-peer.service
+    UNIT=${TOS_UNIT_PREFIX}alert-peer.service
     SVC_USER=tos-alert
     STATE=/var/lib/tos-alert
     SECRETS=(/etc/tos-alert /etc/tos-alert/token /etc/tos-alert/chat)

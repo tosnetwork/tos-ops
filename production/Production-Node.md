@@ -220,13 +220,18 @@ cleanup observations do not certify production capacity or every restart path.
 
 ## 7. Service definitions
 
-The file [systemd/tos-validator.service](systemd/tos-validator.service) is a
-**proposal**. The exact tracked template follows (tests check it stays identical):
+The files under [systemd/](systemd/) are the units a mainnet host gets from
+`install-node.sh` (see [README.md](README.md#preparing-a-mainnet-host)). They are
+not maintained by hand: each is the test network's unit file under
+[`testnet/systemd`](../testnet/systemd/) with only the names rewritten, and a test
+fails when one differs from that. The validator unit follows (tests check it
+stays identical):
 
 ```ini
 [Unit]
 Description=TOS validator
-After=network-online.target
+Documentation=file:///opt/tos/README.md
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]
@@ -234,26 +239,50 @@ User=tos
 Group=tos
 UMask=0077
 WorkingDirectory=/var/lib/tos/validator
+# Production design section 7, plus a loopback-only JSON-RPC listener for the
+# operator's own checks (write methods are refused off loopback by the engine).
+# No public lite server: a validator serves no public clients.
+# No -v: INFO records the consensus-cleanup evidence.
+# No --quic-flood-control -1 and no --initial-sync-delay override: the engine
+# defaults are kept on a public network.
+# Logs: the engine writes one file per thread, 17 with -t 16. Each rotates at
+# 15 MiB and keeps 5 rotated files: 17 x 6 x 15 MiB = 1,530 MiB. With the
+# session stats file (rotated at 256 MiB with one .old, so 512 MiB at most)
+# that stays under the owner's 2 GiB per validator, about an hour of history
+# at the first epoch's volume (decision 2026-10-12; memo public-testnet
+# EPOCH-1-FINDINGS.md, E1-05). The two flags need a tos build that has
+# them; an older engine refuses to start (status 2). A test keeps the cap.
 # RocksDB caches capped at 1 GiB each (owner decision 2026-10-15; memo
 # public-testnet E23-18). CellDb V2 otherwise raises its block cache to
 # max(1 GiB, cell cache entries x 5000), about 4.66 GiB with the defaults, and
 # it does so even when --celldb-cache-size is smaller unless
 # --celldb-cache-min-size is set too, so both flags carry the cap. The shared
 # block cache of the other databases defaults to 1 GiB; it is set here so the
-# cap does not depend on an engine default.
+# cap does not depend on an engine default. TOS_CELLDB_CACHE_BYTES carries the
+# CellDb value into both flags below. A smaller host lowers both caches (and
+# sets MemoryMax/MemoryHigh) only through the drop-in that
+# `install-node.sh activate --role validator --cache-bytes N --memory-max SIZE`
+# writes (tos-validator.service.d/50-resources.conf); never by hand.
 Environment=TOS_ROCKSDB_BLOCK_CACHE_SIZE=1073741824
+Environment=TOS_CELLDB_CACHE_BYTES=1073741824
+# JSON-RPC serves only the operator tool on loopback; the wallet index belongs
+# to RPC nodes, so a validator never opens it.
 ExecStart=/usr/local/bin/validator-engine \
   -C /etc/tos/global-config.json \
   -D /var/lib/tos/validator \
   -l /var/log/tos/validator/node.log \
+  --log-rotate-mb 15 --log-keep-files 5 \
   --session-logs /var/log/tos/validator/session-stats \
   -t 16 \
   --state-ttl 86400 --archive-ttl 86400 \
-  --celldb-cache-size 1073741824 --celldb-cache-min-size 1073741824 \
-  --exporter-address 127.0.0.1:9100 \
-  --json-rpc-address 127.0.0.1:8081 --json-rpc-without-wallet-index
+  --celldb-cache-size ${TOS_CELLDB_CACHE_BYTES} --celldb-cache-min-size ${TOS_CELLDB_CACHE_BYTES} \
+  --json-rpc-address 127.0.0.1:8081 --json-rpc-without-wallet-index \
+  --exporter-address 127.0.0.1:9100
 Restart=on-failure
 RestartSec=10
+# Exit 2 is a configuration refusal (lock held, both cleanup flags, bad
+# config); restarting cannot fix it.
+RestartPreventExitStatus=2
 KillMode=control-group
 TimeoutStopSec=120
 LimitNOFILE=1572864
@@ -270,7 +299,7 @@ WantedBy=multi-user.target
 
 The companion [tos-elections.service](systemd/tos-elections.service) runs
 `tosctl service` as `tos-ctl` with `Restart=always`: the program can exit 0 while
-RPC is unavailable. Both templates need approved installation/acceptance.
+RPC is unavailable. A live installation still needs approval and acceptance.
 No service runs as root. Maintain the cache/log/resource choices in reviewed
 templates, never by editing installed units ad hoc.
 

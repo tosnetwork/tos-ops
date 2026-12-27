@@ -2,14 +2,17 @@
 """Report a testnet host's validator disk and process health; refuse when free space is low.
 
   check-host-disk.py [--db /var/lib/tos/validator] [--min-free-gib 20]
-                     [--unit tos-testnet-validator]
+                     [--unit UNIT]
                      [--rpc http://127.0.0.1:8081/jsonRPC]
                      [--metrics http://127.0.0.1:9100/metrics]
                      [--cpu-sample 0]
 
 Runs on the host (standard library only, so the coordinator can also pipe it
-over SSH: `ssh host python3 - [args] < check-host-disk.py`). Prints one JSON
-line:
+over SSH: `ssh host python3 - [args] < check-host-disk.py`). --unit defaults
+to the validator unit of the network the host runs: tos-testnet-validator, or
+tos-validator on a host whose marker /etc/tos/network.env makes it a mainnet
+host (host_naming.py; a marker that cannot be trusted is a refusal). Prints
+one JSON line:
 
   * free and total bytes of the filesystem holding the database;
   * the size of the database's consensus/ directory and its number of session
@@ -44,6 +47,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -124,6 +128,48 @@ def read_head_seqno(url: str | None) -> int | None:
             return int(json.load(response)["result"]["last"]["seqno"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+# The marker that makes a host a mainnet host, and each kind's unit prefix and
+# install root. host_naming.py is the reader the other scripts load; this file
+# is also piped to a host with nothing beside it, so it reads the marker
+# itself, by the same rules. A test keeps the two in agreement.
+MARKER = "/etc/tos/network.env"
+MARKER_KEYS = ("TOS_NETWORK_KIND", "TOS_UNIT_PREFIX", "TOS_INSTALL_ROOT", "TOS_PROFILE")
+KIND_NAMES = {"testnet": ("tos-testnet-", "/opt/tos-testnet"), "mainnet": ("tos-", "/opt/tos")}
+
+
+def validator_unit(marker: str = MARKER, trusted_uid: int = 0) -> str:
+    """The validator unit of the network this host runs, or ValueError.
+
+    Without a marker the host is a test network host. A marker counts only as
+    a regular file owned by trusted_uid that group and others cannot write,
+    holding exactly the four keys, with the prefix and root of its kind."""
+    try:
+        facts = os.lstat(marker)
+    except FileNotFoundError:
+        return KIND_NAMES["testnet"][0] + "validator"
+    if not stat.S_ISREG(facts.st_mode) or facts.st_uid != trusted_uid or facts.st_mode & 0o022:
+        raise ValueError(f"{marker} is not a regular file only root may write")
+    # Bytes, not text mode: a carriage return is not a line end here.
+    lines = Path(marker).read_bytes().decode("ascii").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    values = {}
+    for line in lines:
+        match = re.fullmatch(r"([A-Z_]+)=([A-Za-z0-9/._-]*)", line)
+        if match is None or match.group(1) not in MARKER_KEYS or match.group(1) in values:
+            raise ValueError(f"{marker} has a line that is not one of its four keys, once")
+        values[match.group(1)] = match.group(2)
+    kind = values.get("TOS_NETWORK_KIND")
+    if (
+        len(values) != len(MARKER_KEYS)
+        or kind not in KIND_NAMES
+        or (values["TOS_UNIT_PREFIX"], values["TOS_INSTALL_ROOT"]) != KIND_NAMES[kind]
+        or not re.fullmatch(r"(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+", values["TOS_PROFILE"])
+    ):
+        raise ValueError(f"{marker} does not name one network kind with that kind's names")
+    return KIND_NAMES[kind][0] + "validator"
 
 
 def unit_status(unit: str | None) -> dict:
@@ -300,7 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--db", type=Path, default=Path("/var/lib/tos/validator"))
     parser.add_argument("--min-free-gib", type=float, default=MIN_FREE_GIB)
-    parser.add_argument("--unit", default="tos-testnet-validator", help="'' to skip")
+    parser.add_argument(
+        "--unit", default=None, help="default: this host's validator unit; '' to skip"
+    )
     parser.add_argument("--rpc", default="http://127.0.0.1:8081/jsonRPC", help="'' to skip")
     parser.add_argument("--metrics", default="http://127.0.0.1:9100/metrics", help="'' to skip")
     parser.add_argument("--cpu-sample", type=float, default=0.0)
@@ -310,8 +358,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cpu_sample < 0 or args.cpu_sample > 60:
         parser.error("--cpu-sample must be between 0 and 60 seconds")
     try:
+        if args.unit is None:
+            args.unit = validator_unit()
         report = check(args.db, args.min_free_gib)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "refused": str(exc)}))
         return 1
     report.update(unit_status(args.unit))

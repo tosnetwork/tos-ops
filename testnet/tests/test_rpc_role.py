@@ -282,12 +282,13 @@ def test_rpc_activation_checks_before_it_changes_anything():
         "require_role_binaries",
         "id tos-rpc",
         'cmp -s "$GLOBAL_CONFIG" "$ETC/global-config.json"',
-        "systemctl is-active --quiet tos-testnet-fullnode",
+        'systemctl is-active --quiet "${TOS_UNIT_PREFIX}fullnode"',
     ):
         assert body.index(check) < first_change, check
     # The index starts before tos-rpc.
-    assert "RPC_UNITS=(tos-testnet-wallet-index.service tos-testnet-rpc.service)" in (
-        INSTALL.read_text()
+    assert (
+        'RPC_UNITS=("${TOS_UNIT_PREFIX}wallet-index.service" "${TOS_UNIT_PREFIX}rpc.service")'
+        in INSTALL.read_text()
     )
     # The generic activation hands over to it before installing the global config.
     activate = function_body("activate")
@@ -566,8 +567,10 @@ def test_rpc_config_refuses_a_port_out_of_range(port):
 def test_retirement_stops_the_rpc_services_before_the_full_node_and_drops_the_index():
     text = (SCRIPTS / "retire-host.sh").read_text()
     units = re.search(r"(?ms)^UNITS=\(([^)]*)\)", text).group(1).split()
-    for unit in ("tos-testnet-rpc", "tos-testnet-wallet-index"):
-        assert units.index(unit) < units.index("tos-testnet-fullnode"), unit
+    # Named by the host's unit prefix (host-naming.sh).
+    units = [re.fullmatch(r'"\$\{TOS_UNIT_PREFIX\}([a-z-]+)"', unit).group(1) for unit in units]
+    for unit in ("rpc", "wallet-index"):
+        assert units.index(unit) < units.index("fullnode"), unit
     # An index of the retired chain refuses the next chain's anchor; tos-rpc's
     # liteserver file names the retired network.
     removed = re.findall(r"(?m)^rm -(?:rf --one-file-system|f) (.*)$", text)
@@ -672,19 +675,19 @@ def documented_steps() -> list[str]:
     return [" ".join(x.split()) for x in lines if "/scripts/install-node.sh " in x]
 
 
-@pytest.fixture
-def fake_host(tmp_path):
+def build_fake_host(tmp_path, source: Path = SCRIPTS.parent):
     """install-node.sh on an unprivileged fake host rooted at TOS_INSTALL_PREFIX.
 
     systemctl keeps unit states in files, install drops the owner change,
     the release's engine and key tool are fakes that write what the real ones
     write. Every other step (the scripts, check-release, testnet-operator.py
-    configure and rpc-config) runs for real."""
+    configure and rpc-config) runs for real. `source` is the testnet/ tree the
+    bundle is copied from."""
     prefix = tmp_path / "root"
     for path in ("usr/local/bin", "etc/systemd/system"):
         (prefix / path).mkdir(parents=True)
     bundle = tmp_path / "bundle"
-    shutil.copytree(SCRIPTS.parent, bundle, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copytree(source, bundle, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (bundle / "scripts" / "setup-time.sh").write_text(FAKE_OK)
     fakebin = tmp_path / "fakebin"
     fakebin.mkdir()
@@ -765,7 +768,13 @@ def fake_host(tmp_path):
 
     run.prefix, run.state, run.log = prefix, state, log
     run.sysctl = tmp_path / "sysctl"
+    run.bundle, run.env, run.values = bundle, env, values
     return run
+
+
+@pytest.fixture
+def fake_host(tmp_path):
+    return build_fake_host(tmp_path)
 
 
 def test_the_documented_rpc_setup_runs_in_its_documented_order(fake_host):
