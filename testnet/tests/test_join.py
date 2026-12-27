@@ -391,6 +391,20 @@ def test_a_second_unit_makes_no_set_of_two(external):  # noqa: F811
     second(b)
 
 
+def test_a_second_unit_leaves_time_for_the_others(external, monkeypatch):  # noqa: F811
+    b = external
+    make_joined(b, (PEER, True))
+    set_elector(b, past_members={TEAM: (UNIT, False)})
+    coordinator_until_hand_off(b)
+    opens = ELECTION_1 + 65536 - 32768
+    with monkeypatch.context() as late:
+        late.setattr(b["ops"], "clock", lambda: opens - 899)
+        with pytest.raises(elections.WaitingForSeats, match="may open in"):
+            second(b)
+    assert b["ops"].journal.record("fund-second-node-1") is None
+    second(b)
+
+
 def test_a_stake_recovered_meanwhile_strands_no_second_unit(external):  # noqa: F811
     """The credit becomes the pool's balance between the two checks: still its first unit."""
     b = external

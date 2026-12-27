@@ -2346,6 +2346,22 @@ def joined_seat_may_be_funded(
     state = elector_state(operations)
     election = state["open"]
     is_open = election is not None and not election["finished"]
+
+    def wait_for_margin() -> None:
+        """Both units leave time for the whole group's transfers before it opens."""
+        upcoming = next_election(operations, state)
+        left = upcoming["opens"] - int(operations.clock())
+        margin = (
+            min(JOIN_SIGNING_MARGIN_SECONDS, upcoming["gap"] // 8)
+            if signing
+            else min(JOIN_MARGIN_SECONDS, upcoming["gap"] // 4)
+        )
+        if left < margin:
+            raise WaitingForSeats(
+                f"the next election may open in {max(left, 0)} s, too soon for the whole group's "
+                "principals to arrive. Run this command again after that election closes"
+            )
+
     if second:
         name = next(n for n, e in read_pools(ceremony).items() if e.get("pool") == pool)
         sent = operations.journal.record(operations.journal.newest(f"principal-{name}"))
@@ -2361,6 +2377,8 @@ def joined_seat_may_be_funded(
                 f"with {len(others)} other seats: with this one it could elect 2 validators. "
                 "Run this command again after it closes"
             )
+        if not is_open:
+            wait_for_margin()
         return
     upcoming = next_election(operations, state)
     count = seats_that_can_stand(operations, ceremony, unit, upcoming["closes"])
@@ -2376,17 +2394,7 @@ def joined_seat_may_be_funded(
             "principal goes out between elections, so the whole group stands in the same one. "
             "Run this command again after it closes"
         )
-    left = upcoming["opens"] - int(operations.clock())
-    margin = (
-        min(JOIN_SIGNING_MARGIN_SECONDS, upcoming["gap"] // 8)
-        if signing
-        else min(JOIN_MARGIN_SECONDS, upcoming["gap"] // 4)
-    )
-    if left < margin:
-        raise WaitingForSeats(
-            f"the next election may open in {max(left, 0)} s, too soon for the whole group's "
-            "principals to arrive. Run this command again after that election closes"
-        )
+    wait_for_margin()
 
 
 def standby_validator_ids(ceremony: Path) -> set[str]:
