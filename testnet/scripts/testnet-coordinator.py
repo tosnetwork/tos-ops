@@ -1323,6 +1323,8 @@ def cmd_join(args: argparse.Namespace) -> None:
         raise lib.TestnetError("a standby pool is registered only before genesis (manifest)")
     if not intake["accepted"]:
         raise lib.TestnetError(f"{args.intake} accepts no validator")
+    if elections.standby_queue(ceremony):
+        raise lib.TestnetError("a standby pool is waiting: it takes a free seat first (promote)")
     made = json.loads((ceremony / lib.GENESIS_FILE).read_text())
     if made.get("global_id") != lib.confirmed_global_id(profile):
         raise lib.TestnetError(
@@ -1359,10 +1361,6 @@ def cmd_join(args: argparse.Namespace) -> None:
             elections.registered_validator_ids(ceremony)
             - elections._validator_ids(ceremony, elections.GENESIS_SET_FILE)
             - elections.vacated_validator_ids(ceremony)
-            - (
-                elections.standby_validator_ids(ceremony)
-                - elections.promoted_validator_ids(ceremony)
-            )
         ) | {r["validator_id"] for r in new}
         most = int(profile["elections"]["max_external_validators"])
         if len(seats) > most:

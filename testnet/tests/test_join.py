@@ -155,16 +155,13 @@ def test_join_checks_the_network_and_its_build(network, capsys):
     refused(network, network[1], capsys, "profile of another network")
 
 
-def test_an_unpromoted_standby_takes_no_seat_of_the_limit(network, monkeypatch):
+def test_a_waiting_standby_goes_first(network, capsys):
     ceremony, records = network
     standby = seat("sb-01", "9", "1.2.3.90")
     team = json.loads((ceremony / "genesis-records.json").read_text())
     (ceremony / "genesis-records.json").write_text(json.dumps([*team, standby]))
     (ceremony / "standby-set.json").write_text(json.dumps([standby]))
-    profile = lib.load_profile()
-    profile["elections"]["max_external_validators"] = 3
-    monkeypatch.setattr(cli.lib, "load_profile", lambda *a: profile)
-    assert join(ceremony, records) == 0
+    refused(network, records, capsys, "a standby pool is waiting")
 
 
 def test_join_keeps_the_profiles_limit(network, capsys, monkeypatch):
@@ -293,7 +290,7 @@ def test_the_principal_waits_when_the_next_election_is_near(external):  # noqa: 
     b = external
     make_joined(b, (PEER, True))
     set_elector(b)
-    set_ends(b, b["chain"].now + 32768 + 599)
+    set_ends(b, b["chain"].now + 32768 + 899)
     with pytest.raises(elections.WaitingForSeats, match="may open in"):
         coordinator(b)
     # Before anything is planned: the owner's wallet stays free.
@@ -311,12 +308,14 @@ def test_the_gap_is_counted_from_the_newest_election(external):  # noqa: F811
     election = {"election_id": now + 4_000, "participants": {}, "finished": True}
     set_elector(b, elect=election)
     set_ends(b, now + 4_000)
-    state = elections.elector_state(b["ops"])
-    left, gap = elections.seconds_to_next_election(b["ops"], state)
-    assert (left, gap) == (4_000 + 65536 - 32768, 65536 - 32768 + 8192)
+
+    def upcoming():
+        return elections.next_election(b["ops"], elections.elector_state(b["ops"]))
+
+    ends = now + 4_000 + 65536
+    assert upcoming() == {"opens": ends - 32768, "closes": ends - 8192, "gap": 40960}
     set_elector(b)
-    left, _ = elections.seconds_to_next_election(b["ops"], elections.elector_state(b["ops"]))
-    assert left == 4_000 - 32768
+    assert upcoming()["opens"] == now + 4_000 - 32768
 
 
 def test_resubmit_keeps_the_rule(external, monkeypatch):  # noqa: F811
@@ -338,6 +337,12 @@ def test_resubmit_keeps_the_rule(external, monkeypatch):  # noqa: F811
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
     with pytest.raises(elections.WaitingForSeats, match="is open until"):
         ran[0]()
+    # A plain transfer to the pool, signed before it was registered.
+    record = dict(b["ops"].journal.record("fund-owner-node-1"), destination=b["pool"])
+    monkeypatch.setattr(b["ops"].journal, "record", lambda op_id: record)
+    elections.manual(args, b["ops"])
+    with pytest.raises(lib.TestnetError, match="joined after genesis"):
+        ran[1]()
 
 
 def second(b):
@@ -345,19 +350,38 @@ def second(b):
     return elections.second_unit(args, b["ops"], 2, PROFILE)
 
 
-def test_the_second_unit_follows_the_seats_own_first_stake(external):  # noqa: F811
+def test_the_second_unit_is_added_to_the_first(external):  # noqa: F811
     b = external
     own = b["pool"].split(":")[1]
     make_joined(b, (PEER, True))
     set_elector(b, past_members={TEAM: (UNIT, False)})
     coordinator_until_hand_off(b)
     sent = len(b["chain"].sent)
-    with pytest.raises(elections.WaitingForSeats, match="follows its own first stake"):
+    # Withdrawn: the settled principal is gone, no second unit follows it.
+    b["chain"].account(b["pool"])["balance"] = 2 * NANO
+    with pytest.raises(elections.WaitingForSeats, match="holds its first unit"):
         second(b)
     assert len(b["chain"].sent) == sent
     set_elector(b, past_members={TEAM: (UNIT, False), own: (UNIT, False)})
     second(b)
     assert b["ops"].journal.record("principal2-node-1")["state"] == "settled"
+
+
+def test_a_stake_recovered_meanwhile_strands_no_second_unit(external):  # noqa: F811
+    """The credit becomes the pool's balance between the two checks: still its first unit."""
+    b = external
+    own = b["pool"].split(":")[1]
+    make_joined(b, (PEER, True))
+    set_elector(b, past_members={TEAM: (UNIT, False)})
+    coordinator_until_hand_off(b)
+    pool = b["chain"].account(b["pool"])
+    pool["balance"] = 2 * NANO
+    unit = elections.principal_left(PROFILE["elections"]["pool_tos"] * NANO)
+    set_elector(b, past_members={TEAM: (UNIT, False)}, credits={own: UNIT})
+    assert elections.holds_a_principal(b["ops"], b["pool"], unit)
+    set_elector(b, past_members={TEAM: (UNIT, False)})
+    pool["balance"] = UNIT + 2 * NANO
+    second(b)
 
 
 def test_fund_and_ssh_do_not_go_around_the_rule(external):  # noqa: F811
@@ -373,14 +397,30 @@ def test_fund_and_ssh_do_not_go_around_the_rule(external):  # noqa: F811
     assert b["chain"].sent == []
 
 
-def test_a_seat_whose_principal_was_taken_back_is_not_counted(external):  # noqa: F811
+def test_only_seats_with_a_unit_for_the_next_election_count(external):  # noqa: F811
     b = external
+    own = b["pool"].split(":")[1]
     make_joined(b, (PEER, True))
     set_elector(b)
     coordinator_until_hand_off(b)
-    assert elections.seats_that_can_stand(b["ops"], b["ceremony"]) == 3
-    b["chain"].account(b["pool"])["balance"] = 2 * NANO
-    assert elections.seats_that_can_stand(b["ops"], b["ceremony"]) == 2
+    later = 2_000_000_000
+
+    def count(closes=later):
+        return elections.seats_that_can_stand(b["ops"], b["ceremony"], closes)
+
+    pool = b["chain"].account(b["pool"])
+    assert count() == 3
+    pool["balance"] = 2 * NANO  # taken back
+    assert count() == 2
+    pool["balance"] = 6_000 * NANO  # taken back in part
+    assert count() == 2
+    pool["balance"] = 2 * NANO
+    set_elector(b, past_members={own: (UNIT, False)})
+    released = elections._elector_holdings(b["ops"], b["pool"])["frozen"][0]["unfreeze_at"]
+    assert count(released) == 3
+    assert count(released - 1) == 2  # its only unit is frozen past that election
+    set_elector(b, credits={own: UNIT})
+    assert count(0) == 3
 
 
 def test_a_waiting_seat_is_not_a_vacancy(external):  # noqa: F811

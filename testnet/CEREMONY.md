@@ -1686,7 +1686,7 @@ genesis; `genesis-records.json` stays as it is and the new records go to
 blocks need at least 2/3 of it: with 2 validators both must be online, with 3 or 4
 one may be offline, with 6 two. The principal of a joined seat is therefore sent
 only when at least 3 seats (the team's included) can stand, and only between
-elections, at least 10 minutes before the next one opens. Until then `onboard`
+elections, at least 15 minutes before the next one opens. Until then `onboard`
 exits 3 and names what it waits for. `resubmit` keeps the same rule, `fund` refuses
 to pay a joined pool directly, and `participants` lists such a seat under
 `seats_waiting_for_principal`: it is not a vacancy, do not vacate it.
@@ -1713,8 +1713,10 @@ to pay a joined pool directly, and `participants` lists such a seat under
    the `testnet-operator.py onboard` summary. If so few did that the set would have
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
    --all`. No tool here sends a withdrawn principal to the pool again.
-6. `second-unit --name NODE` for each once its first election has finished; it is
-   refused while the Elector holds no stake of that pool.
+6. `second-unit --name NODE` for **every** seat of the group as soon as that election
+   has closed, before the next one opens. The first unit stays frozen past the next
+   election: a seat without its second cannot stand in it, and if only one external
+   has it the next set has 2 validators.
 7. From then on check the elected set with `check-testnet.py --elected-set
    genesis-records.json --elected-set joined-records.json`.
 
