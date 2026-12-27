@@ -87,8 +87,7 @@
     "standby": {
       "state_ttl": 86400,
       "archive_ttl": 2592000
-    },
-    "standby_note": "A standby host (elections.standby_note) runs the validator role with the full node's archive_ttl of 30 days, longer than the 14-day test, so it holds the archive of the whole test and serves it from its lite server. install-node.sh activate --role validator --standby sets it (a drop-in that runs the unit's own command with this archive_ttl) and adds the lite server. A standby elected into the set keeps this retention: its disk floor (host_requirements.roles.archive) already holds the whole test, and nothing is restarted or reinstalled when it is elected."
+    }
   },
   "elections": {
     "external_validators": 0,
