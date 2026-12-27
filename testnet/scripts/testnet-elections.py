@@ -2372,6 +2372,7 @@ def seats_that_can_stand(
     names = {
         str(e.get("pool", "")).split(":")[-1].lower(): n for n, e in read_pools(ceremony).items()
     }
+    owners = {n: e.get("owner") for n, e in read_pools(ceremony).items()}
     journal = operations.journal
     count = 0
     for account in sorted(registered_validator_ids(ceremony) - leaving - waiting):
@@ -2385,6 +2386,14 @@ def seats_that_can_stand(
                 # Its first principal is still to come: a returning group must name it.
                 if returning and name not in returning:
                     continue
+            elif account != sending and any(
+                record.get("kind") == "withdraw"
+                and record.get("requested_nanotos") is None
+                and ops.state_of(record) in ("planned", "signed", "broadcast")
+                for record in journal.for_wallet(owners[name])
+            ):
+                # Its whole balance is on its way out, though the pool may still show it.
+                continue
             elif (
                 account != sending
                 and not holds_a_principal(operations, pool, unit, closes)
@@ -2488,7 +2497,8 @@ def joined_seat_may_be_funded(
         args, operations, unit, upcoming["closes"], returning, account if returning else None
     )
     others = set(election["participants"]) - {account} if is_open else set()
-    if not joined and not others and not other_funded_seats(operations, ceremony, account):
+    alone = len(returning) <= 1 and not others
+    if not joined and alone and not other_funded_seats(operations, ceremony, account):
         return  # the only validator: nobody else's election can end with two
     if count < JOIN_MIN_VALIDATORS:
         raise WaitingForSeats(

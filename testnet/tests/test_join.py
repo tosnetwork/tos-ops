@@ -790,6 +790,13 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     settled_copy(b, "withdraw-ext-02-1", kind="withdraw", wallet=owner)
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast"})
     assert counts() == enough - 1
+    # The pool still shows a unit that is on its way out; a reward does not take it.
+    pool["balance"] = UNIT + 2 * NANO
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast", "requested_nanotos": None})
+    assert counts() == enough - 1
+    b["ops"].journal.append("withdraw-ext-02-1", {"state": "broadcast", "requested_nanotos": NANO})
+    assert counts() == enough
+    pool["balance"] = NANO
     b["ops"].journal.append("withdraw-ext-02-1", {"state": "failed"})
     # So would an outgoing transaction that nothing explains.
     with monkeypatch.context() as m:
@@ -850,15 +857,18 @@ def test_a_returning_genesis_seat_waits_unless_it_is_the_only_one(taken_back, mo
     monkeypatch.setattr(elections, "joined_validator_ids", lambda ceremony: set())
     election = {"election_id": ELECTION_1, "participants": {PEER: UNIT}}
 
-    def check(count, elect=None):
+    def check(count, elect=None, group=("node-1",)):
         monkeypatch.setattr(elections, "seats_that_can_stand", lambda *a, **k: count)
         set_elector(b, elect=elect)
         elections.joined_seat_may_be_funded(
-            b["args"], b["ops"], b["pool"], signing=True, returning=["node-1"]
+            b["args"], b["ops"], b["pool"], signing=True, returning=group
         )
 
     check(1)
     check(1, {"election_id": ELECTION_1, "participants": {}})
+    # Not the only one when it names another seat that is still to be funded.
+    with pytest.raises(elections.WaitingForSeats, match="2 seats"):
+        check(2, group=("ext-02", "node-1"))
     with pytest.raises(elections.WaitingForSeats, match="1 seats"):
         check(1, election)
     # Another seat was given a principal: it may stand again, whether or not it can
