@@ -15,7 +15,7 @@ Proposed starting profile, subject to representative-load measurements:
 | Resource | Proposal / verification |
 | --- | --- |
 | Host | Dedicated bare metal in a data center, one validator identity per host; no shared VPS, no residential connection, no unknown CPU/disk tenants |
-| CPU | At least 8 physical cores with hardware SHA-256 visible to the OS. x86-64 needs SHA-NI, SSSE3, SSE4.1 and SSE4.2. arm64 needs AES, PMULL, SHA1 and SHA2. Prefer high single-core performance because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O. Record the CPU model, instruction baseline and frequency policy. |
+| CPU | At least 6 physical cores with hardware SHA-256 visible to the OS. x86-64 needs SHA-NI, SSSE3, SSE4.1 and SSE4.2. arm64 needs AES, PMULL, SHA1 and SHA2. Prefer high single-core performance because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O. Record the CPU model, instruction baseline and frequency policy. |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
 | RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
 | Storage | NVMe, required, at least 1 TB, enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical. SATA SSDs are not accepted: on a testnet host with two of them in software RAID 1 a synchronous write took 25 to 35 ms and the validator created a block in only about half of its leader slots (testnet/README.md, "Why NVMe is required") |
