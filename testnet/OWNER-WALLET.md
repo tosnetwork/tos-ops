@@ -1,0 +1,1146 @@
+# A seat whose pool owner signs on an offline machine
+
+This manual is for two readers:
+
+- the **operator of the coordinator**, who runs `testnet-elections.py` on the
+  coordinator, and
+- the **owner**, who holds the offline signing machine and the wallet's 24 words.
+
+It covers a seat that `pools.json` records with `owner_kind` `quantum-offline`:
+its pool owner is a wallet in workchain 0 whose keys are never on the
+coordinator. Every order of that owner is signed on the owner's own machine with
+the wallet's own tool, `tosctl wallet owner`. For a seat whose owner key is held
+on the coordinator (every seat without `owner_kind`), nothing here applies: use
+[CEREMONY.md](CEREMONY.md).
+
+A word on names. CEREMONY.md and the script's help call the key of an ordinary
+seat's owner "the owner's offline key": it is kept on the coordinator and signs
+there. In this manual "offline owner" always means the other thing: an owner
+whose keys are on a machine of their own, without a network.
+
+The tool itself (its files, its signing ledger, its keys, a pause, a lock, new
+keys, a frozen account) is described by its own help and by
+`doc/wallet-quantum-self-pay.md` of the node's source tree. This manual does not
+repeat that text; it says where the coordinator's commands meet it.
+
+## Contents
+
+1. [What is where, and who is trusted with what](#1-what-is-where-and-who-is-trusted-with-what)
+2. [The cycle: prepare, carry, sign, carry back, submit](#2-the-cycle-prepare-carry-sign-carry-back-submit)
+3. [Register the seat](#3-register-the-seat)
+4. [Onboarding: `onboard` and `second-unit`](#4-onboarding-onboard-and-second-unit)
+5. [Withdraw, return principal, change the operator](#5-withdraw-return-principal-change-the-operator)
+6. [Owner transfers, the fee wallet and top-ups](#6-owner-transfers-the-fee-wallet-and-top-ups)
+7. [When things go wrong](#7-when-things-go-wrong)
+8. [A hung owner tool and the journal lock](#8-a-hung-owner-tool-and-the-journal-lock)
+9. [Limits](#9-limits)
+
+### What this branch enables
+
+`testnet-elections.py` refuses every owner operation of such a seat that is not
+in its table of enabled operations. This table says which sections of the manual
+describe commands that run today. `testnet/tests/test_owner_manual.py` compares
+it with the script, so it cannot stay behind.
+
+<!-- enabled-operations: keep in step with OFFLINE_OWNER_OPERATIONS -->
+
+| Operation | Section | Enabled |
+| --- | --- | --- |
+| `onboard` | 4 | yes |
+| `onboard --no-host` | 4 | yes |
+| `second-unit` | 4 | yes |
+| `withdraw` | 5 | no |
+| `return-principal` | 5 | no |
+| `change-validator` | 5 | no |
+| `owner-fund` | 6 | no |
+| `top-up` | 6 | no |
+
+<!-- /enabled-operations -->
+
+A row with `no` is refused with `... is not available yet for a seat with an
+offline owner ...; nothing was signed, sent or recorded`. Sections 5 and 6 are
+written from the steps that add those operations and are marked as such.
+
+`vacate` and `promote` are not available for such a seat at all, and only the
+team's own pool may have an offline owner: see [Limits](#9-limits).
+
+## 1. What is where, and who is trusted with what
+
+| Place | Holds | Never holds |
+| --- | --- | --- |
+| Paper, with the owner | the wallet's 24 words | |
+| Offline signing machine, with the owner | the daily key in the tool's local vault; the tool; the wallet's identity file; the offline owner configuration (`owner-offline.json`); the tool's signing ledger | a network connection |
+| Coordinator | the tool (for `prepare` and `submit` only); the wallet's **public** identity file and the online owner configuration; the request directories; the operations journal; the tool's online ledger | any key of the owner wallet, its 24 words, a vault for it |
+
+What the coordinator's commands do and do not do:
+
+- They run two commands of the tool, `prepare` and `submit`, and never `sign`.
+  The tool is started with a reduced environment (`PATH`, `HOME`, `LANG`,
+  `TMPDIR`, and `CONFIG_PATH` when `--owner-tosctl-config` is given), so it gets
+  no vault from the coordinator's environment.
+- They never make, look for or accept a key of the owner. `pool
+  --quantum-owner` refuses a seat that already has an owner key on the
+  coordinator, and a step that would make or use one is refused with `... has no
+  owner key on this machine; nothing was made, signed, sent or recorded`.
+- **They do not establish that the owner holds the keys of the registered
+  address.** Registration compares public files with each other and with the
+  address given on the command line. Nothing proves possession. The first proof
+  is the first order that the wallet executes; until then the bootstrap wallet's
+  funding of that address rests on the person who placed the files.
+
+Whether a request was signed, used, expired or executed is always the tool's
+answer. The journal on the coordinator records how far a piece of business has
+come and what the tool said; it draws no conclusion of its own, and the local
+clock decides nothing.
+
+### What the coordinator checks before it hands a request to the owner
+
+A request is handed over (the sign command is printed) only when all of this
+holds. Otherwise either nothing is prepared, or the request that the tool wrote
+is recorded and held back: `generation N of OP is not to be signed or sent:
+...`, or `... is not handed to the owner: ...`. A request that was held back is
+never sent, also when a signed file for it turns up.
+
+- No other operation of the same owner wallet is unfinished (one request of a
+  wallet is out at a time).
+- The command's own conditions hold (amounts, balances, the pool's code and
+  roles on both validators, election windows: the same conditions as for a seat
+  whose key is held on the coordinator).
+- The request file has the known form and names this operation.
+- Its order is the planned one, field for field. For a withdrawal and a change
+  of operator this includes the value the tool attaches (0.5 TOS and 0.2 TOS,
+  the tool's defaults; the coordinator never passes another).
+- It does not ask for the rescue key's signature. No command here does.
+- The tool ended with exit status 0, and the request hash and the deadline it
+  printed are those of the file. The request hash is computed on the coordinator
+  from the file, not taken from the tool's output.
+- For an order to the pool: the line `pool <name> <address>` that the tool
+  printed names the seat's recorded pool, which is the address derived from the
+  recorded owner, the recorded operator and the pinned pool code.
+- The request stands at the next place of the wallet's sequence that the journal
+  expects (one past the last order the journal knows as used). If not, the
+  wallet was used without this journal: see
+  [The wallet was used elsewhere](#the-wallet-was-used-elsewhere).
+
+### What the coordinator checks before it sends a signed order
+
+- First, with a `submit` that sends nothing, what became of the request. Only
+  the answer `open` (not used, deadline not passed) lets a run go on to send.
+- `signed.json` is a regular file in the generation's directory.
+- The request was not withheld, and it still stands at the expected place of the
+  wallet's sequence.
+- The command's own conditions hold **again, now**.
+- Every `submit` names the request hash of the generation it is for
+  (`--expect-request`). The tool refuses a signed file that holds another
+  request before it reads its ledger or sends anything, so a signed file placed
+  in the wrong directory, or one of an earlier generation, sends nothing.
+
+A result is accepted only when its one JSON line names this operation, this
+request hash and the planned order, and agrees with the tool's exit status. A
+`confirmed` result must carry the amounts of the plan, and then the command's
+own reading must agree as well (for a deposit: the tool reports exactly the
+planned amount as credited, and both validators read the recorded pool active,
+with the pinned code and the expected roles). Anything else leaves the operation
+as it is and is never taken for success.
+
+## 2. The cycle: prepare, carry, sign, carry back, submit
+
+Every order of the owner takes **three runs of the same coordinator command**,
+with the owner's signature between the first and the second.
+
+| # | Where | Who | What |
+| --- | --- | --- | --- |
+| 1 | coordinator | operator | Runs the command. It checks, has the tool prepare a request, prints what to carry and the sign command, and ends with **exit status 3**. |
+| 2 | removable media | owner | Carries the request directory to the signing machine. |
+| 3 | signing machine | owner | Runs `sign`, compares the screen (below), types the operation id. |
+| 4 | removable media | owner | Carries the signed file back. |
+| 5 | coordinator | operator | Places the signed file as `signed.json` in the generation's directory and runs **the same command again**. It looks, checks again, sends, and records the result. |
+
+A run that cannot finish because the chain has not answered yet also ends with
+exit status 3; run it again.
+
+### Shell variables used below
+
+```bash
+S=/opt/tos-testnet/scripts/testnet-elections.py
+C=(--ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift"
+   --rpc <RPC_URL> --confirm-rpc <CONFIRM_RPC_URL>)   # two team nodes, as in CEREMONY.md §8.1
+# The owner wallet's tool on the coordinator, built with the wallet commands,
+# and its general configuration file (the tool's submit needs its chain_rpc section).
+OWNER_TOSCTL=<PATH_TO_TOSCTL>
+O=(--owner-tosctl "$OWNER_TOSCTL" --owner-tosctl-config <TOSCTL_CONFIG_FILE>)
+```
+
+`--owner-tosctl PATH` is required for every command that asks the tool for an
+order. The other options of the tool:
+
+| Option | Meaning |
+| --- | --- |
+| `--owner-tosctl-config FILE` | the tool's general configuration file; passed to the tool as `CONFIG_PATH`. Without it the tool looks for `tosctl-config.json` in the current directory |
+| `--valid-for SECONDS` | how long a request stays valid for signing; the tool's default (1,800 s) when not given |
+| `--owner-new-ledger` | lets the tool start its ledger with this request. Only for a wallet of which no earlier signature can still be used; read the tool's own text on its signing ledger first |
+
+These options are refused for a seat whose owner key is held on the coordinator.
+The SHA-256 of the tool's executable is written into the journal with every
+request and every sending run.
+
+### Files and directories
+
+All below the ceremony directory:
+
+```
+owner-wallets/<WALLET>/wallet-identity.json   the wallet's public identity file (placed by a person)
+owner-wallets/<WALLET>/owner-online.json      the online owner configuration (placed by a person)
+owner-requests/<operation>/g<N>/request/      generation N of the operation: the request directory the tool wrote
+owner-requests/<operation>/g<N>/signed.json   the signed order, placed by a person
+operations/<operation>.jsonl                  the journal of the operation, append only
+operations/.lock                              the journal lock (never delete or replace it; section 8)
+owner-seen/<address with : as _>.jsonl        a person's records that the wallet was used elsewhere
+```
+
+An **operation** is one attempt at a piece of business under one name. The name
+is also the tool's `--operation`, so it is at most 64 letters, digits, dots,
+underscores and dashes; a longer one is refused when it is planned, never
+shortened.
+
+Under one name the tool may be asked for several requests one after the other,
+the **generations** `g1`, `g2`, ... Each has a directory of its own. A
+generation's directory is never changed or removed, and `g<N+1>` exists only
+after the tool has proven `g<N>` expired.
+
+The journal states of such an operation:
+
+| State | Meaning |
+| --- | --- |
+| `planned` | the plan is fixed; no request is out (none yet, or every one so far is proven expired) |
+| `prepared` | a request is written and may be signed |
+| `broadcast` | a sending `submit` was started at least once; the result is not final yet |
+| `settled` | done |
+| `failed` | the wallet used the request and the order did not happen |
+| `closed-manual` | a person ended it as not executed (`owner-close --not-executed`) or gave it up (`owner-abandon`); the name is never prepared again |
+
+What each result of the tool does to the journal. Any other value, also one a
+later version of the tool may add, leaves the journal as it is, ends the command
+with an error and is never taken for success:
+
+| Result of the tool | Journal | Then |
+| --- | --- | --- |
+| `confirmed` | `settled`, when the command's own reading agrees | the command goes on |
+| `failed` | `failed` | a person may `retry`, under a new name (section 7) |
+| `expired` | the generation is closed; back to `planned` | run again: the next generation under the same name |
+| `open` (only from a look) | unchanged | the request may be signed, or, with `signed.json` in place, sent |
+| `unknown` | unchanged, or `broadcast` after a sending run | run again later; never another name (section 7) |
+
+### What the first run prints
+
+```text
+principal-node-1: generation 1, request <64 hex digits>, deadline <unix seconds>.
+The owner carries ceremony/owner-requests/principal-node-1/g1/request to the offline machine and runs there:
+  tosctl wallet owner sign --quantum-identity wallet-identity.json --owner-config owner-offline.json --request ceremony/owner-requests/principal-node-1/g1/request --output ceremony/owner-requests/principal-node-1/g1/signed.json
+then the signed order is placed at ceremony/owner-requests/principal-node-1/g1/signed.json and this command is run again.
+testnet-elections: waiting for the owner: principal-node-1 waits for the owner's signature
+```
+
+The paths after `--request` and `--output` are the coordinator's. On the signing
+machine the owner replaces them with where the carried directory is and where
+the signed file is to be written. `wallet-identity.json` and
+`owner-offline.json` are the owner's own trusted files on that machine; they are
+never carried with a request.
+
+### What is carried
+
+| Direction | What | Secret? |
+| --- | --- | --- |
+| coordinator → signing machine | the whole directory `owner-requests/<operation>/g<N>/request/` (the request file and the proofs it rests on) | no |
+| signing machine → coordinator | the one file `sign` wrote; it becomes `owner-requests/<operation>/g<N>/signed.json` | no; but it is the permission to move the money, valid until its deadline |
+
+### What the owner compares on the signing machine
+
+On the signing machine:
+
+```bash
+tosctl wallet owner sign --quantum-identity wallet-identity.json \
+  --owner-config owner-offline.json \
+  --request <CARRIED_REQUEST_DIRECTORY> --output <SIGNED_FILE>
+```
+
+`sign` checks the proofs against its own anchor, rebuilds the request from its
+own identity file and shows every value it is about to sign. It then asks:
+`Type the operation id to sign, or anything else to stop.` There is no option
+that skips the question.
+
+The owner **must** compare these lines of the screen before typing. The
+reference for each is on the right; it must reach the owner by a way other than
+the carried directory.
+
+| Screen line | Must equal | Where the reference is |
+| --- | --- | --- |
+| `operation` | the operation name | the first printed line on the coordinator |
+| `request hash` | the request hash | the first printed line on the coordinator |
+| `deadline` | the deadline | the first printed line on the coordinator, in Unix seconds; convert it (below) |
+| `pool` (orders to the pool) | the seat's name and pool address | what `pool` printed at registration; `pools.json` |
+| `wallet sends` | the amount and the destination | the amount the operator asked for; for onboarding the line `== <name>: the pool owner sends ...` |
+| `requested amount`, `paid to` (withdrawal) | the amount; this wallet | the operator's `--amount` (`--all` asks for 1000000000 TOS: more than any pool holds) |
+| `new operator` (change of operator) | the new operator wallet | the operator's `--to` |
+| `initial owner`, `initial operator` (pool deployment) | this wallet; the seat's recorded operator | `pools.json` |
+| `recipient` (transfer) | the address to pay | a reference of the owner's own (section 6) |
+| `wallet`, `network`, `key` | this wallet; this network; `daily` | the owner's own records. `key` is never `rescue` for a request from these commands |
+
+The deadline on the coordinator is in Unix seconds; the screen shows it as a UTC
+time:
+
+```bash
+date -u -d @<DEADLINE> '+%Y-%m-%d %H:%M:%S UTC'
+```
+
+The plan as the journal holds it (the order, its amount in nanotos, the
+destination):
+
+```bash
+head -n 1 ./ceremony/operations/<OPERATION>.jsonl | python3 -m json.tool
+```
+
+If any line differs, do not type the operation id. Nothing was signed; tell the
+operator, and see [section 7](#7-when-things-go-wrong).
+
+`sign` refuses a request with fewer than 300 seconds left, so carry the request
+without delay and keep the signing machine's clock right.
+
+### Exit statuses of the coordinator's commands
+
+| Status | Meaning |
+| --- | --- |
+| 0 | the step, or the whole command, is done |
+| 3 | waiting: for the owner's signature, for the tool's answer about a request that is out, for the operator of the host, or for other seats. Nothing is wrong; run the same command again when the wait is over |
+| 1 | refused or failed; the message says what and why |
+
+`owner-idle` uses 1 for "not idle" (section 7).
+
+## 3. Register the seat
+
+Before genesis. The owner first creates the wallet with the tool on the signing
+machine and adds the seat's pool to the wallet's identity file on both sides (the
+tool's own documentation: "Files to provision").
+
+**Owner, to the operator, by a way both trust:** the wallet's address
+(`0:<64 hex digits>`), the public identity file, and an online owner
+configuration for the coordinator. No key, no words, no vault.
+
+**Operator:** place the two public files:
+
+```
+./ceremony/owner-wallets/<WALLET>/wallet-identity.json
+./ceremony/owner-wallets/<WALLET>/owner-online.json
+```
+
+`<WALLET>` is the owner wallet's name in this ceremony (for example the seat's
+name). Then record the seat:
+
+```bash
+python3 "$S" pool --name node-1 --operator <OPERATOR_WALLET> \
+  --ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift" \
+  --quantum-owner <OWNER_WALLET_ADDRESS> --owner-wallet <WALLET>
+```
+
+It makes no key and moves no value. It refuses unless:
+
+- `--quantum-owner` is in workchain 0 and is the address in the identity file;
+- the identity file has the schema `tos-quantum-self-pay-identity-v2`, names
+  this network and **exactly one pool**: the seat's name, with
+  `initial_operator` equal to `--operator`;
+- the configuration has the schema `tos-owner-config-v1` with an `online`
+  section, and the same `global_id` and `namespace` as the identity;
+- no other seat names the same owner address or the same `<WALLET>` (one owner
+  wallet owns one seat's pool);
+- the seat has no owner key on the coordinator (who signs for a seat's owner
+  never changes);
+- once the genesis records exist, the pool is the team's own.
+
+It prints, and writes to `pools.json`:
+
+```json
+{
+  "name": "node-1",
+  "validator_id": "<64 hex digits>",
+  "pool": "-1:<64 hex digits>",
+  "owner": "0:<64 hex digits>",
+  "operator": "-1:<64 hex digits>",
+  "owner_kind": "quantum-offline",
+  "owner_wallet": "<WALLET>"
+}
+```
+
+**Owner:** keep the printed `pool` address: it is the reference for the `pool`
+line of every later signing screen, where the signing machine shows the address
+it computed itself from its own identity file.
+
+`testnet-coordinator.py manifest` admits `owner-wallets/<WALLET>/` with exactly
+these two files and records their SHA-256 in `owner-wallets.json`; `genesis`
+refuses when they changed since. The files are public. They are placed by a
+person and are not copied or rewritten by any command here.
+
+## 4. Onboarding: `onboard` and `second-unit`
+
+The steps, amounts and conditions are those of every seat
+([CEREMONY.md §8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)).
+What differs is who signs for the owner:
+
+| Step (operation name) | Seat whose key is on the coordinator | Seat with an offline owner |
+| --- | --- | --- |
+| `fund-owner-<name>` | bootstrap wallet pays the owner | the same, to the owner wallet the public files name |
+| `activate-owner-<name>` | the owner's self-deployment | **none**: the wallet deploys itself with its first order |
+| `deploy-pool-<name>` (`onboard --no-host` only) | signed on the coordinator | the tool's `deploy-pool` order: one signing trip |
+| `principal-<name>` | signed on the coordinator | the tool's `deposit` order: one signing trip |
+| `principal2-<name>` (`second-unit`) | signed on the coordinator | the tool's `deposit` order: one signing trip |
+
+With `onboard --host` the host's operator wallet deploys the pool as before, so
+only `principal-<name>` needs the owner.
+
+### A host the team operates
+
+```bash
+python3 "$S" onboard "${C[@]}" --name node-1 --host <HOST> --ssh-key <KEY> "${O[@]}"
+```
+
+### A host only its operator touches
+
+The team pool taken this way needs `--team-operator-run`:
+
+```bash
+python3 "$S" onboard "${C[@]}" --name node-1 --no-host --team-operator-run "${O[@]}"
+```
+
+### The second unit
+
+After election 1's result is final, on the schedule of every seat:
+
+```bash
+python3 "$S" second-unit "${C[@]}" --name node-1 "${O[@]}"
+```
+
+### How each of them runs
+
+1. **Operator:** run the command. Steps signed on the coordinator (`fund-op-`,
+   `fund-owner-`, `fund-second-`) run as always. At the first step that needs
+   the owner it prints the hand-over text of section 2 and ends with exit
+   status 3.
+2. **Owner:** carry `owner-requests/<step>/g1/request/`, sign, compare (section
+   2), carry the signed file back. The very first order of a new wallet shows
+   `first use  this order also activates the wallet`.
+3. **Operator:** place the file as `owner-requests/<step>/g1/signed.json` and
+   run the same command again. It sends the order and settles the step only when
+   the tool confirms the planned amount as credited to the pool and both
+   validators read the pool with the pinned code and the expected roles. Then it
+   goes on to the next step, which may be the next signing trip.
+4. Repeat until the command ends with exit status 0 (or, for `onboard
+   --no-host`, with status 3 naming the host operator's command, as for every
+   seat).
+
+`onboard --no-host` therefore needs two trips (`deploy-pool-`, `principal-`),
+`onboard --host` one, `second-unit` one. The first use of the tool's ledger on a
+machine needs `--owner-new-ledger` on the coordinator's command once and
+`--new-ledger` at `sign` once; read the tool's text on its signing ledger before
+either.
+
+A signed order whose conditions no longer hold when the operator runs the
+command again is not sent (section 7).
+
+## 5. Withdraw, return principal, change the operator
+
+> **Status: not in this branch.** These three operations are added by a separate
+> step that was still in review when this was written; the table at the top
+> shows `no` until it is merged. The text below is written from that step and
+> must be checked against it when it lands.
+
+The ids, amounts and refusals are those of a seat whose key is on the
+coordinator ([CEREMONY.md §8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)).
+Each is one order of the tool and one signing trip, run as in section 2:
+
+| Command | Operation name | Order of the tool | The tool attaches |
+| --- | --- | --- | --- |
+| `withdraw --id ID (--amount TOS \| --all)` | `ID` | `withdraw` | 0.5 TOS |
+| `return-principal --name NAME` | `return-NAME-N` | `deposit` | the amount itself |
+| `change-validator --id ID --to ADDR` | `ID` | `change-operator` | 0.2 TOS |
+
+`--new` creates the operation `ID` and never continues one. The second and third
+run of the same business are **the same command without `--new`**. An id never
+changes its parameters: another amount or another target is another operation
+under an id of its own. `--dry-run` checks the conditions, asks the tool nothing
+and records nothing.
+
+### Withdraw
+
+```bash
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-1 --new --amount 100 --dry-run
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-1 --new --amount 100 "${O[@]}"
+# after the owner signed and signed.json is in place:
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-1 --amount 100 "${O[@]}"
+```
+
+Refused while an election is open, before the seat's principal is settled, and
+unless the pool keeps the stakes it has ready (`--amount` takes rewards only).
+
+The owner compares `requested amount` and `paid to` on the screen; the pool
+always pays the owner wallet itself. When the pool cannot pay the whole amount,
+the screen says so: `NOTE  the pool will pay less than requested`.
+
+The settled result is printed and appended once to `withdrawals.jsonl`, with
+three amounts in nanotos:
+
+| Field | Meaning |
+| --- | --- |
+| `requested_nanotos` | what the order asked the pool for |
+| `pool_paid_nanotos` | what the pool took from its own balance |
+| `arrived_nanotos` | what the owner wallet was credited. The difference to `pool_paid_nanotos` is the unspent part of the attached value and the fees; it is not a short payment |
+
+**`--all`** takes the principal too. It asks the pool for 1,000,000,000 TOS,
+more than any pool holds, and the pool pays what it has above its reserve of
+1 TOS. Whatever the pool paid, the withdrawal is settled and the command ends
+with exit status 0.
+
+```bash
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-2 --new --all "${O[@]}"
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-2 --all "${O[@]}"
+```
+
+**A pool that paid less than a fixed `--amount`** ran the request all the same.
+The tool confirms it, the journal records it `settled` with the three amounts,
+and `withdrawals.jsonl` also records `short_nanotos`. The command then **ends
+with an error (exit status 1), every time it is run for that id**, naming what
+was paid and what is missing. It is never recorded as the full withdrawal and is
+never sent again. Do not `retry` it. The rest is a new withdrawal:
+
+```bash
+python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-3 --new --amount <REST> "${O[@]}"
+```
+
+### Return of principal
+
+After a withdrawal with `--all`, to put back what the pool lacks:
+
+```bash
+python3 "$S" return-principal "${C[@]}" --name node-1 --dry-run
+python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
+# after the owner signed:
+python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
+```
+
+The operation is named `return-<name>-<N>` by the command. Its amount is what
+the pool lacked when the return was planned and never changes under that name.
+`--group NAME` (repeatable) names other seats whose principal goes back in the
+same gap; an open return keeps its group.
+
+When the pool lacks another amount by the time the signed order is back, nothing
+is sent. The request is left to expire; after the tool has proven it expired the
+plan is given up with `owner-abandon` (section 7), and the next run plans the
+next return with the amount that is missing then.
+
+A return that the tool reports as `failed` is never followed by another one by
+itself: a person starts the next attempt with `retry --step return-<name>-<N>`.
+
+### Change of operator
+
+```bash
+python3 "$S" change-validator "${C[@]}" --name node-1 --id change-node-1-1 --new --to=<NEW_OPERATOR> --dry-run
+python3 "$S" change-validator "${C[@]}" --name node-1 --id change-node-1-1 --new --to=<NEW_OPERATOR> "${O[@]}"
+# after the owner signed:
+python3 "$S" change-validator "${C[@]}" --name node-1 --id change-node-1-1 --to=<NEW_OPERATOR> "${O[@]}"
+```
+
+`<NEW_OPERATOR>` must be a masterchain wallet that is neither the pool nor its
+owner and does not hold the role already. Refused while an election is open.
+
+The owner compares `new operator` on the screen with the address the host's
+operator gave, obtained by a way other than the carried directory.
+
+The change is appended to `validator-changes.jsonl` only after `get_roles` on
+both validators showed the owner and the new wallet. While the tool cannot say
+what became of the order, the seat's records stay as they are. `pools.json`
+keeps the operator the pool's address derives from, and the `initial_operator`
+of the wallet's identity file is not changed either: both only fix the pool's
+address. Never edit either to follow a change.
+
+## 6. Owner transfers, the fee wallet and top-ups
+
+> **Status: not in this branch.** `owner-fund` for such a seat (with `--to`,
+> `--to-wallet`, `--to-fee-wallet`), the `fee-wallet` command and a `top-up` paid
+> by the fee wallet are added by a separate step that was still in review when
+> this was written; the table at the top shows `no` until it is merged. The text
+> below is written from that step and must be checked against it when it lands.
+
+Money leaves the owner wallet in one way only: a `transfer` order that the owner
+signs on the offline machine. There is no online wallet in between for principal
+or rewards.
+
+### `owner-fund`: one transfer, three kinds of recipient
+
+```bash
+python3 "$S" owner-fund "${C[@]}" --name node-1 --id <ID> --new \
+  <RECIPIENT_OPTION> --amount <TOS> --purpose <LABEL> "${O[@]}"
+```
+
+`--purpose` is a short lower-case label that is written into the record.
+`--new`, the id and `--dry-run` are as in section 5. The business check, asked
+when the transfer is planned, before a request is prepared and again before the
+signed order is sent: the owner keeps the value, a withdrawal message and its
+fee, and the second unit that still waits.
+
+Exactly one recipient option:
+
+| Option | Recipient | Bounceable | Settles when |
+| --- | --- | --- | --- |
+| `--to <ADDRESS>` | an **active** account of workchain 0 or of the masterchain | yes: it comes back when the account does not take it | the tool confirms it with the requested and the credited amount |
+| `--to-wallet <WALLET>` | another wallet of the owner's kind, **active or not**, by its public identity file: the name of a recorded owner wallet, or the absolute path of the file | **no: this payment does not come back** | the tool confirms the credit (`settlement` `credit-only`) |
+| `--to-fee-wallet` | the fee wallet, at the address its key derives | yes | as `--to` |
+
+`--to` never pays a recorded pool or pool owner, the blackhole, the Elector, the
+owner itself or the fee wallet (its address is never typed). The tool pays a
+typed address only when it proves the account active; a wallet that is not
+active yet is paid by `--to-wallet` and in no other way.
+
+**Rewards out of the team pool:** `withdraw` (pool → owner wallet), then
+`owner-fund --to <ADDRESS>`.
+
+```bash
+python3 "$S" owner-fund "${C[@]}" --name node-1 --id rewards-1 --new \
+  --to=<ADDRESS> --amount 500 --purpose rewards "${O[@]}"
+```
+
+The owner compares `recipient` and `wallet sends` on the screen with the
+address they mean to pay, from their own records.
+
+**First money of another offline owner wallet:**
+
+```bash
+python3 "$S" owner-fund "${C[@]}" --name node-1 --id first-money-node-2 --new \
+  --to-wallet <WALLET_OR_ABSOLUTE_PATH> --amount 20 --purpose first-money "${O[@]}"
+```
+
+The identity file is copied beside the request, as
+`owner-requests/<ID>/g<N>/recipient-identity.json`, and the request carries the
+recipient's whole birth identity; the signing machine computes the address from
+it. That proves that the address belongs to that identity. **It does not prove
+that this identity is the wallet the owner means to pay**: a whole file swapped
+for another valid one passes. Only the owner can catch that. After the sign
+command the first run prints three lines:
+
+```text
+  recipient                            0:<64 hex digits>
+  recipient birth daily key (SHA-256)  <64 hex digits>
+  recipient birth rescue key           <64 hex digits>
+```
+
+Before typing the operation id, the owner compares the same three lines of the
+signing screen with **a reference obtained independently of the coordinator**
+(from the recipient wallet's own owner, by another way), not with that printout
+and not with the copied file. If the signing machine holds the recipient's
+identity file from a way the owner trusts, add it to the sign command:
+
+```bash
+tosctl wallet owner sign --quantum-identity wallet-identity.json \
+  --owner-config owner-offline.json --recipient-identity <TRUSTED_RECIPIENT_FILE> \
+  --request <CARRIED_REQUEST_DIRECTORY> --output <SIGNED_FILE>
+```
+
+The tool then compares and refuses a request that pays another wallet. Without
+it the screen says `no trusted recipient file was given: compare the address
+with a reference you obtained yourself`. The screen also carries `not
+bounceable: this payment will not come back`, and reports the recipient's state
+as the online machine saw it, marked `not verified on this machine`.
+
+The result reports `credited_nanotos` and `sent_nanotos` apart, with
+`recipient_executed` and `recipient_status`. A credit smaller than what was sent
+(a storage debt of the recipient was taken from it) still settles, with a
+warning: the money is out.
+
+### The fee wallet
+
+The operator wallets' fee money is small and frequent, so it does not come from
+the owner wallet on every occasion. For seats with an offline owner it comes from
+the **fee wallet**:
+
+- a wallet v3 in the masterchain (subwallet `0x46454557`);
+- **its key is on the coordinator**, made there once: `secret/fee-wallet.pk`,
+  with its address and self-deploy message in `fee-wallet/` and the label
+  `fee-wallet` in `wallets.json`;
+- it is no owner and never holds principal;
+- it never holds more than its cap, the network profile's
+  `elections.fee_wallet_max_tos` (a positive whole number of TOS). What
+  unfinished operations may still pay into it counts against the cap;
+- it pays top-ups only, and only to the wallet that holds the validator role of
+  a recorded pool.
+
+**Nothing works until the cap is set.** No profile in the repository sets
+`elections.fee_wallet_max_tos`. Until the network's profile does, `fee-wallet`
+and every payment into the fee wallet refuse with `... nothing is paid into the
+fee wallet without its cap; set it in the network's profile`. Setting it is a
+decision about how much may sit under an online key. Set it first: a `fee-wallet`
+run without the cap still makes the key and its files before it refuses.
+
+Show it (the first run makes it):
+
+```bash
+python3 "$S" fee-wallet "${C[@]}"
+```
+
+It prints the address, state, balance and cap (`fee_wallet`, `state`,
+`nanotos`, `max_nanotos`).
+
+**Activation.** The tool pays a typed address only when it is active, and a
+wallet v3 has no identity file, so the owner cannot make the fee wallet's first
+payment. Its first money comes from the bootstrap wallet, within the cap, with
+its code (operations `fund-fee-wallet` and `activate-fee-wallet`, both signed on
+the coordinator):
+
+```bash
+python3 "$S" fee-wallet "${C[@]}" --activate --amount <TOS>
+```
+
+A second run sends nothing. A fee wallet that was not activated before the
+bootstrap wallet is retired has no way to its first money.
+
+**Adding to it** afterwards is an owner transfer, one signing trip:
+
+```bash
+python3 "$S" owner-fund "${C[@]}" --name node-1 --id fee-wallet-1 --new \
+  --to-fee-wallet --amount <TOS> --purpose fee-wallet "${O[@]}"
+```
+
+Refused unless the fee wallet is active with the code and key of the key held on
+the coordinator, and stays within its cap; both are asked again before the signed
+order is sent.
+
+### Top-up
+
+```bash
+python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5 --dry-run
+python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5
+```
+
+For a seat with an offline owner **the owner signs nothing and no option of the
+tool is given**: the fee wallet pays, signed on the coordinator with the fee
+wallet's key, as an operation of kind `fund` in the ordinary journal. The payee
+is never a parameter: it is the wallet holding the validator role of the seat's
+recorded pool on chain, which may be active or not deployed yet, as for every
+top-up ([CEREMONY.md, "Topping up an operator
+wallet"](CEREMONY.md#topping-up-an-operator-wallet)). The fee wallet must hold
+the value and a fee.
+
+Because this message is signed on the coordinator, an interrupted `top-up`
+follows the ordinary journal's rules (`reconcile`, `resubmit`), not section 7.
+
+## 7. When things go wrong
+
+The rule behind every case: **run the operation's own command again.** Each run
+first asks the tool what became of the request that is out, before any other
+condition, and records the answer. A person decides only where the text below
+says so.
+
+Read-only, at any time: what the journal holds of the wallet.
+
+```bash
+python3 "$S" owner-idle --ceremony ./ceremony --owner-wallet <WALLET>
+python3 "$S" reconcile "${C[@]}"
+```
+
+`reconcile` lists an offline owner's orders; it does not settle them. `record
+--settled`, `record --failed`, `resubmit` and `baseline` are refused for them.
+
+### The request expired before it was signed
+
+`sign` refused (fewer than 300 seconds left), or the trip took too long.
+
+- **Journal:** `prepared`, generation N open. No signed file exists.
+- **Safe:** running the same command again, as often as needed. Until the tool
+  has **proven** the request expired (the wallet's sequence did not move and the
+  chain's time passed the deadline) nothing new is prepared; the run repeats the
+  hand-over text or says that the tool cannot tell yet. The coordinator's clock
+  does not count.
+- **Then:** the run that gets the proof ends with `generation N of OP expired
+  unused (...); run this command again to prepare the next one under the same
+  name` (exit status 3). The next run writes `g<N+1>`.
+- **Never:** change the plan under the same name. A run that names an existing
+  operation with another amount or target is refused: `operation OP exists with
+  another plan (differing: [...]); nothing was prepared or sent`. Another amount
+  is another operation, under a name of its own. The old plan, once every
+  request of it is proven expired, is given up with
+  [`owner-abandon`](#owner-abandon-give-up-a-plan-that-is-no-longer-wanted).
+
+### The result is `unknown`
+
+```text
+the owner's tool cannot say yet what became of generation N of OP (...); run this command again. Never prepare this business under another name
+```
+
+Exit status 3.
+
+- **Journal:** unchanged; `broadcast` when a sending run was started.
+- **Safe:** running the same command again, later. A later run only looks, and
+  sends the same signed file again only if the tool answers `open`.
+- **Never:** send it again by another way, prepare the business under another
+  name, or `retry` it. An order whose outcome is unknown may have paid.
+- **What a person checks** when the answer stays the same: the tool searches the
+  newest 256 transactions of each account. Beyond that, look in a block explorer
+  with the whole history: first the owner wallet, for the external message whose
+  body holds the request hash; then the pool or the recipient, for the message
+  the wallet sent in that transaction. While the wallet's nonce of the daily key
+  is still the one of the request, the request was not used. There is no command
+  that closes a plain `unknown` by hand; it stays open, and it keeps every other
+  operation of the wallet out, until the tool can answer.
+
+### The result is `failed`
+
+```text
+operation OP failed: <detail>. The wallet used the request; a person may start another attempt, under a new name, with `retry`
+```
+
+Exit status 1.
+
+- **Journal:** `failed`, final under this name. The wallet used the request; the
+  order did not happen at the target.
+- **Never retried automatically.** The same command run again refuses and names
+  `retry`.
+- **`retry` is a person's decision**, after reading `detail` and looking at the
+  target. It makes a new attempt named `<step>.attempt-<N>`, which takes over the
+  plan and nothing of a request, and starts with `g1`. Then run the operation's
+  own command again; it works on the new attempt.
+
+```bash
+python3 "$S" retry "${C[@]}" --step <STEP> --reason "<TEXT>"
+```
+
+- **`failed` with a positive credit is never paid again under the same name**
+  (transfers by identity; depends on the step of section 6). A payment that
+  credited an account which the crediting transaction left frozen is `failed`
+  with `credited_nanotos` above 0: the money is out. `retry` is refused for it.
+  A person looks at the recipient's account; a further payment is another
+  operation under an id of its own, which the owner signs.
+
+### A condition changed after the owner signed
+
+The signed file is back, but the command's own conditions no longer hold (an
+election opened, the pool's gap changed, the owner would keep too little, the
+fee wallet would pass its cap).
+
+- **What it says:** the condition that failed, then the text below.
+- **Journal:** unchanged, `prepared`.
+- **Safe:** run the command again when the condition holds again and the
+  deadline has not passed: it is sent then. Or let it expire; the next request
+  under the same name follows as above.
+- **Never:** send the signed file with the tool by hand. Until its deadline the
+  signature is valid for whoever holds the file: it is only on the coordinator
+  and with the owner. Keep it so.
+
+```text
+Nothing was sent: the signed request of OP (generation N, request ...) is sent by this command only while this check passes, and is otherwise left to expire (deadline ...); after the owner's tool has proven it expired, this command prepares the next request under the same name
+```
+
+### The wallet was used elsewhere
+
+```text
+generation N of OP is not handed to the owner: the request stands at epoch E, nonce K of the wallet's daily key (authority ...), but the journal expects epoch E', nonce K': the wallet was used without this journal. A person finds out what used the wallet, then records it with `owner-seen --owner-wallet NAME --reason ...`; nothing was sent
+```
+
+Something moved the wallet's sequence that the journal does not know: the rescue
+key, a pause, a lock, new keys, an order made with the tool directly.
+
+- **Journal:** `prepared`; the request is held back.
+- **First** find out what it was, until every transaction of the wallet since
+  the last journaled order can be named. If the owner did not make it, somebody
+  else holds a key: stop, and use the tool's own recovery (its help for `prepare
+  pause`, `prepare migrate`, `new-keys`; its text "When the wallet was used
+  without this ledger").
+- **Then**, at a terminal, run `owner-seen` (below). It asks the person to type
+  the operation id of the held request, and records that request's place as
+  where the wallet's sequence goes on (in `owner-seen/`). It changes no
+  operation. Run the operation's command again: the same request is handed over.
+
+```bash
+python3 "$S" owner-seen --ceremony ./ceremony --owner-wallet <WALLET> --reason "<WHAT USED THE WALLET>"
+```
+
+- The signing machine has its own, stronger check: `sign` stops when the
+  wallet's proven state shows requests its ledger did not sign, and goes on only
+  with `--adopt-chain-state` and a typed confirmation. The coordinator's check
+  is an early warning; the signing machine's is the gate.
+
+### Before a pause, a lock or new keys: `owner-idle`
+
+A pause, a lock or a migration voids every request signed before it and not
+executed, and the tool can then never say whether such a request ran before the
+change. So: **no change of the wallet's authority while an operation of the
+wallet is unfinished.**
+
+```bash
+python3 "$S" owner-idle --ceremony ./ceremony --owner-wallet <WALLET>
+```
+
+It reads the journal and the request directories only, prints `{"seat": ...,
+"owner": ..., "open": [...]}` and exits 0 when nothing is unfinished, 1 when
+something is. Finish what it lists (run each one's own command), or wait until
+it is proven expired, first. It cannot stop a control order made with the tool
+directly: it is a rule with a check, not a guarantee. A pause in an emergency
+(a key may be exposed) does not wait for it; the cleanup is `owner-close`.
+
+The control orders themselves (`pause`, `lock`, `migrate`, and anything with the
+rescue key) are not run by the coordinator's commands. The owner uses the tool
+directly, and records the use with `owner-seen` at the next request.
+
+### `owner-close`: the authority changed while a request was open
+
+```text
+the wallet's authority changed while generation N of OP was open, and the owner's tool cannot tell whether the request ran before that. Running this command again will not change it; nothing is prepared or renamed. Only the owner can decide, from the wallet's whole history: see `owner-close`
+```
+
+- **Journal:** `prepared` or `broadcast`; the tool answers `unknown` with
+  `authority_changed` true, and will always do so. The request can never execute
+  **from now on**; what is not known is whether it executed **before** the
+  change.
+- **Only then** is `owner-close` the right command. It refuses a plain
+  `unknown`, a finished operation, and a record that is not an offline owner's.
+- **The owner** looks at every transaction of the wallet from the one before the
+  request was prepared to the one that changed the authority, on a node or
+  explorer that holds the whole history, for the request hash. Then, at a
+  terminal, one of the two commands below. It asks the tool once more without
+  sending anything, then asks the person to type the operation id.
+  `--executed` ends the operation as `settled` (the result carries no amounts; a
+  withdrawal's record shows them empty). `--not-executed` ends it as
+  `closed-manual`: another attempt needs `retry` and gets a new name, and the
+  old name is never prepared again.
+
+```bash
+# The request ran: name its transaction and logical time.
+python3 "$S" owner-close --ceremony ./ceremony "${O[@]}" --id <OPERATION> \
+  --executed --tx <TX_HASH> --lt <LOGICAL_TIME> \
+  --source "<WHERE THE HISTORY WAS READ>" --decided-by "<OWNER>" --reason "<TEXT>"
+
+# The request did not run: name the first and last transaction read
+# (the last is the one that changed the authority) and how many were read.
+python3 "$S" owner-close --ceremony ./ceremony "${O[@]}" --id <OPERATION> \
+  --not-executed --checked-from <TX_HASH> --checked-to <TX_HASH> --checked-count <N> \
+  --source "<WHERE THE HISTORY WAS READ>" --decided-by "<OWNER>" --reason "<TEXT>"
+```
+
+- **This path is not safe; it only puts the risk in the open.** A wrong
+  `--not-executed` leads to a second payment that nothing here can notice.
+- Afterwards the next request of the wallet stands in a new epoch: record it
+  with `owner-seen` as above.
+
+### `owner-abandon`: give up a plan that is no longer wanted
+
+For an operation that is `planned`, whose every request ever written is recorded
+as proven expired (or none was written), and whose next generation's directory
+holds nothing. Typical: the amount is no longer the right one; a return of
+principal whose gap changed.
+
+```bash
+python3 "$S" owner-abandon --ceremony ./ceremony --id <OPERATION> \
+  --decided-by "<NAME>" --reason "<TEXT>"
+```
+
+At a terminal; it asks the person to type the operation id. It sends and reads
+nothing. The operation becomes `closed-manual`, its name is never prepared again,
+and it no longer keeps the wallet's other operations out. It refuses an
+operation with a request open: finish that by running its own command until the
+request is proven expired. `record --abandoned` is not the command for an
+offline owner's order.
+
+Which of the four:
+
+| Situation | Command |
+| --- | --- |
+| About to pause, lock or change keys | `owner-idle` first |
+| A request was held back: the wallet was used without the journal, and a person knows by what | `owner-seen` |
+| An open request under a changed authority (`unknown` with `authority_changed` true) | `owner-close`, by the owner |
+| A planned operation, all requests proven expired, not wanted any more | `owner-abandon` |
+| Anything else that is open | the operation's own command, again |
+
+### The owner wallet's account is frozen or gone
+
+The tool refuses every order for a frozen account, so a run ends with `the
+owner's tool prepared no request for OP (exit status N): ...; nothing was
+recorded` and the operation stays `planned`. Recovery is the tool's own; from
+its help:
+
+| Command | Help text |
+| --- | --- |
+| `tosctl wallet owner keep-state` | Online: write the wallet's present state to a file, to restore the account with if it is ever frozen |
+| `tosctl wallet owner restore-state` | Online: for a frozen wallet, check a kept state against the frozen hash and write the file that a transfer from any funded wallet carries to restore the account |
+| `tosctl wallet self-pay-restore` | Restore keys of a Quantum self-pay wallet from their 24 words |
+| `tosctl wallet owner new-keys` | Offline: make the two keys that a migration will install |
+
+Keep at least 1 TOS in the owner wallet at all times, and keep its state after
+every order, with the seat's public files (it holds nothing secret):
+
+```bash
+"$OWNER_TOSCTL" wallet owner keep-state \
+  --quantum-identity ./ceremony/owner-wallets/<WALLET>/wallet-identity.json \
+  --owner-config ./ceremony/owner-wallets/<WALLET>/owner-online.json \
+  --output <NEW_STATE_FILE>
+```
+
+Run it only while no coordinator command for the wallet is running. For a
+deleted account the tool has no supported recovery: stop and contact the team
+before sending anything to the address.
+
+### A command crashed or was interrupted
+
+Run the same command again. Every transition is written to the journal before
+the next step, and the run that follows starts with the look.
+
+| Stopped | The next run |
+| --- | --- |
+| before the tool wrote the request | prepares the same generation |
+| after the tool wrote the request, before the journal line | records the request it finds. For an order to the pool, the tool's own statement of the pool was lost with that run, so the request is **withheld**: it is not handed over, stays open until the tool proves it expired, and the next generation follows. Run the command again after its deadline |
+| after `prepared` | hands the same request over again |
+| during or after sending, before the result was recorded | looks; records the result the tool gives now. If it says `whether the message was sent is unknown: generation N stays open ...`, run it again |
+| after the result line | reports the settled record; sends nothing |
+
+A lost signed file with the request directory still there: sign the same
+directory again (the signing ledger hands out the same bytes), or let the request
+expire. A lost request directory: the journal holds the request file's text, and
+the look uses a copy rebuilt from it; that copy has no proofs and cannot be
+signed.
+
+## 8. A hung owner tool and the journal lock
+
+One lock covers the whole journal: `operations/.lock` in the ceremony directory.
+Every command takes it, and **every tool process that a command starts inherits
+it**. The lock belongs to the open file, not to the command: while the tool, or
+a program the tool started, is alive, the lock is held, also when the command
+that started it was killed. This is deliberate. Nothing may give an operation
+up, call the wallet idle or start another run before a request or a message that
+the tool is about to put out exists.
+
+The consequence: **a hung tool keeps the journal locked**, and every command,
+for every wallet of the ceremony, ends with
+
+```text
+another run, or a signing tool that a run started and that is still running, holds the operations journal lock (...); wait for it, then run again
+```
+
+A command that is still alive ends its tool by itself: 180 s for a look, 300 s
+for `prepare`, 420 s for a sending run (`the owner's tool did not answer within
+N s ...; nothing was recorded from this run: run the command again`). On Linux
+the tool is also sent a termination signal when its command dies. A tool that
+survives both keeps the lock.
+
+**See who holds it:**
+
+```bash
+fuser -v ./ceremony/operations/.lock
+```
+
+It lists every process that has the lock file open, with its process id and
+command name. A coordinator command that is still working shows up as well:
+wait for it. Look at a listed process before touching it:
+
+```bash
+ps -o pid,ppid,etime,args -p <PID>
+```
+
+**The fix is to end that process by its id**, and only when it is the owner's
+tool (or a program it started) left over from a command that is gone:
+
+```bash
+kill <PID>
+```
+
+Then run the operation's own command again. It starts with the look, so whatever
+the ended tool had or had not done is read from the tool and the chain, not
+assumed.
+
+**Never delete, move, replace or recreate the lock file.** The lock is on the
+open file. A new file at the same path is a different lock: the next command
+would take it while the hung tool still runs, and two runs could then prepare or
+send for the same wallet. For the same reason do not copy the ceremony directory
+and work in the copy while a tool is alive.
+
+## 9. Limits
+
+### What is trusted local state
+
+- **The tool's signing ledger is not tamper-evident.** The tool checks the
+  file's format and its wallet; it cannot notice an entry that was changed or
+  removed by hand, or an older copy put in its place. What protects the signing
+  machine's ledger is where it lives. One signing machine per wallet; never
+  edit a ledger; a ledger in doubt is treated as lost (the tool's text on its
+  signing ledger).
+- **The coordinator's journal** (`operations/`, `owner-seen/`) is append-only
+  files that the commands trust. It is not sealed either. Move the ceremony
+  directory (with `owner-requests/`) and the tool's online ledger together when
+  the coordinator moves.
+- **The seat's public files** are placed by a person. Their SHA-256 is pinned by
+  the manifest for genesis only; afterwards the tool may rewrite the identity
+  file when the wallet's authority changes, and nothing here pins it.
+- **Possession of the keys is not established** by registration (section 1).
+- **`owner-close` and `owner-seen` record a person's judgement.** The commands
+  check the form and the preconditions, not the judgement.
+- The coordinator's sequence check is an early warning. The check that binds is
+  the signing machine's.
+
+### What the tool cannot tell apart
+
+- A request under a changed authority: executed before the change, or never.
+  The answer stays `unknown` with `authority_changed` true (`owner-close`).
+- A record with no known expiry where another request executed at its place in
+  the wallet's sequence: the tool cannot tell "this request ran, further back
+  than the 256 transactions it searches" from "another request used the nonce".
+  The answer is `unknown`. The commands here avoid the case by never preparing a
+  second request of a wallet while one is unfinished, and by closing a
+  generation only on a proven expiry; it can arise only when the wallet is used
+  outside the journal.
+- Whether a pool exists already at `sign`: a `deploy-pool` order for an existing
+  pool of the wallet adds a deposit to it.
+- For a transfer by identity: whether the identity in the request is the wallet
+  the owner means (only the owner's reference, or `--recipient-identity`, tells),
+  and the recipient's state (reported by the online machine only).
+
+### What is not available
+
+- **Only the team's own pool** may have an offline owner. External seats have no
+  entry that accepts a workchain-0 owner. Before the genesis records exist only
+  those entries enforce this; afterwards every owner operation checks it.
+- **`vacate` and `promote` are refused** for such a seat: both need the owner in
+  the masterchain. A seat that could not be taken back from an operator that is
+  gone is the reason for the rule above.
+- **One owner wallet owns one seat's pool.**
+- A pause, a lock, a migration and every use of the rescue key are the owner's,
+  with the tool directly.
+- The owner wallet's history is not scanned on the coordinator (the gate that a
+  wallet whose key is held there passes before every signature). The fence, the
+  sequence check and the signing machine's ledger stand in its place.
+
+### Verified in rehearsal
+
+Nothing in this manual has been exercised against a real chain with the real
+tool yet: the commands were tested with a stand-in for the tool and a simulated
+chain, and against result lines and request files that the real tool wrote. A
+later step fills this table in from a rehearsal on a local network.
+
+| What | Verified in rehearsal |
+| --- | --- |
+| `pool --quantum-owner`; the manifest and genesis admit the public files | no |
+| `fund-owner-` to a workchain-0 owner settles on both validators | no |
+| `onboard --host`: `principal-` through one signing trip | no |
+| `onboard --no-host --team-operator-run`: `deploy-pool-` and `principal-` | no |
+| `second-unit`: `principal2-` | no |
+| The pool address computed by the tool equals the recorded one | no |
+| The signing screen lines named in section 2, for each order | no |
+| Time needed for one signing trip against the 1,800 s default | no |
+| `withdraw --amount`, `withdraw --all`, a short payment | no |
+| `return-principal`, also with a changed gap | no |
+| `change-validator` to a second host | no |
+| `owner-fund --to` (workchain 0 and masterchain) | no |
+| `owner-fund --to-wallet` to a wallet that is not active yet | no |
+| `fee-wallet --activate`, `owner-fund --to-fee-wallet`, `top-up` from the fee wallet | no |
+| A request left to expire; the next generation under the same name | no |
+| A lost signed file; a signed file in the wrong directory | no |
+| A command killed before and after sending | no |
+| A signed order withheld by a changed condition | no |
+| `owner-seen` after a use outside the journal | no |
+| `owner-idle`, then a pause; `owner-close` in both forms | no |
+| `owner-abandon` | no |
+| A hung tool found with `fuser` and ended by its id | no |
+| `keep-state`, `restore-state` for a frozen account | no |
+| Where the coordinator's `prepare` gets its proofs from; the endpoint in the tool's `chain_rpc` | no |
