@@ -2026,8 +2026,11 @@ def test_these_orders_go_only_to_the_recorded_and_derived_pool(seat):
     for name in ("genesis-records.json", "genesis-set.json"):
         (s.ceremony / name).write_text(json.dumps([{"validator_id": other.split(":")[1]}]))
     s.chain.accounts[other] = s.chain.account(s.pool)
+    # Refused by this side's own derivation, or before it by the owner's tool, which
+    # is asked again because the record is not the one it derived the pool for.
+    either = "but its owner and operator derive|the owner's tool reports for .* the pools"
     for command in (lambda: take(s), lambda: change(s), lambda: back(s)):
-        refused(s, command, "but its owner and operator derive")
+        refused(s, command, either)
     assert s.calls() == []
 
 

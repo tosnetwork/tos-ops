@@ -184,7 +184,46 @@ def test_a_pool_order_goes_only_to_the_recorded_and_derived_pool(enabled):
     (s.ceremony / "pools.json").write_text(json.dumps(pools))
     for name in ("genesis-records.json", "genesis-set.json"):
         (s.ceremony / name).write_text(json.dumps([{"validator_id": other.split(":")[1]}]))
+    # The changed record is no longer the one the owner's tool derived the pool for:
+    # the tool is asked again and states the pool the identity gives.
+    untouched(
+        s,
+        lambda: order(s, destination=other),
+        rf"the owner's tool reports for .* the pools .*{s.pool}.*, not .*{other}",
+    )
+    # And this side's own derivation refuses it where the tool is told to agree.
+    s.edit(lambda state: state.update(pools={SEAT: other}))
     untouched(s, lambda: order(s, destination=other), "but its owner and operator derive")
+
+
+def test_an_order_after_a_rewritten_identity_asks_the_tool_for_the_address_first(enabled):
+    """The tool rewrites the identity file when the owner changes the wallet's keys.
+    The file is then not the one the address was derived from: the next order asks
+    the tool again, before anything is planned."""
+    s = enabled
+    asked, lines = s.tool_checks(), len(s.identity_checks())
+    path = s.identity
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), wallet_id=43)))
+    s.edit(lambda state: state.update(identity_check={"derived": "0:" + "ab" * 32}))
+    text = untouched(s, lambda: order(s), r"\(check-identity, exit status 3\)")
+    assert "nothing was signed, sent or recorded" in text
+    assert s.tool_checks() == asked + 1 and len(s.identity_checks()) == lines
+    # Without the tool nothing derives it either.
+    given, s.args.owner_tosctl = s.args.owner_tosctl, None
+    untouched(s, lambda: order(s), "needs the owner's tool")
+    s.args.owner_tosctl = given
+    # A file the tool derives the same address from counts again, with a line of
+    # its own; a wallet that changed its keys is not held to a first payment's terms.
+    s.edit(
+        lambda state: state.update(
+            identity_check={"line": {"initial_authority": False, "candidate": True}}
+        )
+    )
+    waits(s)
+    assert s.tool_checks() == asked + 2 and len(s.identity_checks()) == lines + 1
+    # From then on an order asks the tool for the order only.
+    waits(s)
+    assert s.tool_checks() == asked + 2
 
 
 def test_a_pool_the_tool_derives_otherwise_is_never_handed_to_the_owner(enabled, capsys):

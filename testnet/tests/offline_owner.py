@@ -34,6 +34,17 @@ ORDER_FEE = NANO // 20
 ops = elections.ops
 
 
+def stand_in(executable: Path, state: Path) -> Path:
+    """The stand-in for the owner's tool as an executable, scripted through `state`."""
+    executable.write_text(
+        "#!/bin/sh\n"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} "
+        f'{shlex.quote(str(state))} "$@"\n'
+    )
+    executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
+    return executable
+
+
 class Seat:
     """The ceremony, the chain, the host, the owner's tool and the owner."""
 
@@ -96,21 +107,9 @@ class Seat:
                 }
             )
         )
-        staking = elections.stake_pool(
-            elections.argparse.Namespace(
-                **dict(
-                    vars(self.args), operator=self.operator, quantum_owner=OWNER, owner_wallet=SEAT
-                )
-            ),
-            2,
+        self.pool = elections.pool_address(
+            elections.single_nominator_code(self.tos), OWNER, self.operator
         )
-        self.pool, self.owner = staking["pool"], OWNER
-        records = [{"validator_id": staking["validator_id"]}]
-        # The team's own pool: it is in the genesis set.
-        for name in ("genesis-records.json", "genesis-set.json"):
-            (self.ceremony / name).write_text(json.dumps(records))
-        (self.ceremony / elections.STANDBY_SET_FILE).write_text("[]")
-        self.host.bound = staking["validator_id"]
         self.state_path = root / "owner-tool-state.json"
         self.state_path.write_text(
             json.dumps(
@@ -126,14 +125,25 @@ class Seat:
                 }
             )
         )
-        self.executable = root / "tosctl"
-        self.executable.write_text(
-            "#!/bin/sh\n"
-            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} "
-            f'{shlex.quote(str(self.state_path))} "$@"\n'
-        )
-        self.executable.chmod(self.executable.stat().st_mode | stat.S_IXUSR)
+        self.executable = stand_in(root / "tosctl", self.state_path)
         self.args.owner_tosctl = str(self.executable)
+        # The registration asks the tool to derive the owner's address.
+        staking = elections.stake_pool(
+            elections.argparse.Namespace(
+                **dict(
+                    vars(self.args), operator=self.operator, quantum_owner=OWNER, owner_wallet=SEAT
+                )
+            ),
+            2,
+        )
+        assert staking["pool"] == self.pool
+        self.owner = OWNER
+        records = [{"validator_id": staking["validator_id"]}]
+        # The team's own pool: it is in the genesis set.
+        for name in ("genesis-records.json", "genesis-set.json"):
+            (self.ceremony / name).write_text(json.dumps(records))
+        (self.ceremony / elections.STANDBY_SET_FILE).write_text("[]")
+        self.host.bound = staking["validator_id"]
         self.applied = 0
         make_tool = elections.owner_tool
 
@@ -193,6 +203,15 @@ class Seat:
 
     def calls(self) -> list[list[str]]:
         return [call["argv"] for call in self.state()["calls"]]
+
+    def tool_checks(self) -> int:
+        """How often the tool was asked to derive the owner's address."""
+        return len(self.state().get("checks") or [])
+
+    def identity_checks(self) -> list[dict]:
+        """What this side recorded as established of the owner's address."""
+        path = self.ceremony / elections.OWNER_IDENTITY_CHECKS_FILE
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def actions(self) -> list[str]:
         """What the tool was asked, in order: prepare, look or send, each with the

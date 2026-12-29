@@ -5,6 +5,7 @@ names and messages it quotes."""
 import argparse
 import re
 import shlex
+import subprocess
 
 import pytest
 import testnet_owner as towner
@@ -227,13 +228,27 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "this one was put here by hand",
         "it would hold more than its cap of",
         "network or another epoch and cannot sign here; nothing is paid to it",
+        "the wallet's address is not established; nothing was signed, sent or recorded",
+        "the address the identity file states is not the one its wallet id,",
+        "the owner's tool refuses the identity file",
+        "was ended by signal",
+        "changed while the identity was",
+        "recording an offline owner needs the owner's tool",
+        "an offline owner's order needs the owner's tool",
+        "offline owner and is not paid:",
+        "offline owner is not admitted:",
     ],
 )
 def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
     assert words in flat(manual()), "the manual no longer quotes it"
     sources = "".join(
         (SCRIPTS / name).read_text()
-        for name in ("testnet-elections.py", "testnet_owner.py", "testnet_ops.py")
+        for name in (
+            "testnet-elections.py",
+            "testnet_owner.py",
+            "testnet_ops.py",
+            "testnet-coordinator.py",
+        )
     )
     assert words in sources, "the script no longer prints it: correct the manual"
 
@@ -253,6 +268,43 @@ def test_what_the_manual_says_of_the_network_and_the_tools_environment_is_the_sc
     assert elections.OWNER_IDENTITY_SCHEMA == "tos-quantum-self-pay-identity-v2"
     assert towner.IDENTITY_FORMATS[elections.OWNER_IDENTITY_SCHEMA] == (2, 2592)
     assert "--algorithm mldsa87" in text
+
+
+def test_what_the_manual_says_of_the_identity_check_is_the_scripts():
+    text = flat(manual())
+    tool = towner.Tool(SCRIPTS / "tosctl", SCRIPTS / "identity", SCRIPTS / "config")
+    seen = []
+
+    def run(command, **options):
+        seen.append((command, options))
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    tool.runner = run
+    tool.check_identity()
+    ((command, options),) = seen
+    # The command, its environment and its time.
+    assert command[1:4] == ["wallet", "owner", "check-identity"]
+    assert "<tool> wallet owner check-identity --quantum-identity" in text
+    assert command[4:] == ["--quantum-identity", str(tool.identity)]
+    assert set(options["env"]) <= {"PATH", "HOME", "LANG", "TMPDIR"}
+    assert "It is given only `PATH`, `HOME`, `LANG` and `TMPDIR`, and 60 s to answer" in text
+    assert options["timeout"] == towner.IDENTITY_CHECK_TIMEOUT == 60
+    assert "did not answer within 60 s (check-identity)" in text
+    # The report, its fields that are compared, and where a success is written.
+    assert f"the report `{towner.IDENTITY_REPORT}` with the result `ok`" in text
+    compared = ("derived_address", "stated_address", "schema", "wallet_version", "global_id")
+    compared += ("namespace", "workchain", "pools", "initial_authority", "candidate")
+    source = (SCRIPTS / "testnet-elections.py").read_text()
+    for name in compared:
+        assert name in towner.IDENTITY_REPORT_FIELDS and f"`{name}`" in text, name
+        assert f'("{name}", ' in source or f'"{name}",\n' in source, name
+    assert f"`{elections.OWNER_IDENTITY_CHECKS_FILE}`" in text
+    assert elections.OWNER_IDENTITY_CHECKS_FILE in manual().split("### Files and directories")[1]
+    assert elections.OWNER_IDENTITY_SCHEMA in text
+    assert towner.IDENTITY_FORMATS[elections.OWNER_IDENTITY_SCHEMA][0] == 2
+    # The registration in the manual gives the tool.
+    (pool,) = [words for words in script_runs() if words[0] == "pool"]
+    assert "--owner-tosctl" in pool and "--quantum-owner" in pool
 
 
 def test_the_manual_ends_a_left_over_tool_by_force_only():

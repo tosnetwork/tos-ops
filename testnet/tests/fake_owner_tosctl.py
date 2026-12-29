@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""A stand-in for the owner wallet's command-line tool: `wallet owner prepare` and
-`wallet owner submit` with their command lines, files, output lines and exit
-statuses, and a wallet and chain that a test scripts through one JSON file.
+"""A stand-in for the owner wallet's command-line tool: `wallet owner prepare`,
+`wallet owner submit` and `wallet owner check-identity` with their command lines,
+files, output lines and exit statuses, and a wallet and chain that a test scripts
+through one JSON file.
 
-    fake_owner_tosctl.py STATE wallet owner prepare|submit ...
+    fake_owner_tosctl.py STATE wallet owner prepare|submit|check-identity ...
 
 It refuses `sign` and every option the real commands do not have, so a caller
-that passes one fails its test. Every call is appended to STATE["calls"].
+that passes one fails its test. Every `prepare` and `submit` is appended to
+STATE["calls"], every `check-identity` to STATE["checks"].
 
 STATE:
   wallet    {"address", "epoch", "nonce", "authority_hash"}: where the next
@@ -31,6 +33,18 @@ STATE:
             typed and has no account when it is named by its identity
   debts     {address: nanotos of storage the recipient is proven to owe}
 
+  identity_check  how `check-identity` answers. This stand-in derives nothing: it
+            is told. Untold, the address the file states is the derived one, and a
+            pool's address is STATE["pools"][name] or, without that, the one the
+            pinned pool code under STATE["tos_root"] gives for the stated address and
+            the pool's operator. Told: "derived" (the derived address; status 3 when
+            the file states another), "exit" with "stderr" (a refusal with that
+            status), "signal" (the process ends itself with it), "stdout" (printed
+            as it is, with status 0), "line" (fields laid over the report), "drop"
+            (fields left out), "more" (printed after the report), "delay" (seconds
+            to stay first)
+  identity_check_once  the same, for the next `check-identity` only
+
 A transfer names its recipient with `--to ADDRESS` or `--to-identity FILE`. The
 address a birth identity produces is, here, recipient_address() of this file.
 """
@@ -38,9 +52,11 @@ address a birth identity produces is, here, recipient_address() of this file.
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import signal
 import sys
 import time
 from pathlib import Path
@@ -145,10 +161,13 @@ def files(parser):
 def parse(argv: list[str]) -> argparse.Namespace:
     if argv[:2] != ["wallet", "owner"] or len(argv) < 3:
         raise Refused("error: only `wallet owner` is here")
-    if argv[2] not in ("prepare", "submit"):
+    if argv[2] not in ("prepare", "submit", "check-identity"):
         raise Refused(f"error: {argv[2]} does not run on this machine")
     parser = Parser(prog="tosctl wallet owner", allow_abbrev=False)
     sub = parser.add_subparsers(dest="action", required=True)
+    # It reads the identity file and nothing else: it takes no other option.
+    check = sub.add_parser("check-identity", allow_abbrev=False)
+    check.add_argument("--quantum-identity", required=True)
     prepare = sub.add_parser("prepare", allow_abbrev=False)
     files(prepare)
     prepare.add_argument("--operation", required=True)
@@ -446,15 +465,112 @@ def submit(args: argparse.Namespace, state: dict) -> int:
     return 0 if line["result"] == "confirmed" else 1
 
 
+ALGORITHMS = {1: "ML-DSA-44", 2: "ML-DSA-87", 3: "ML-DSA-65"}
+
+
+def pinned_pool_address(tos_root: str, owner: str, operator: str) -> str:
+    """The pool address the operations scripts derive from the pinned pool code."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "testnet-elections.py"
+    spec = importlib.util.spec_from_file_location("testnet_elections_for_the_stand_in", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.pool_address(module.single_nominator_code(tos_root), owner, operator)
+
+
+def check_identity(args: argparse.Namespace, state: dict, told: dict) -> int:
+    """`check-identity`: status 0 and the one line of the report, status 3 for a
+    stated address that is not the derived one, status 1 for any other refusal."""
+    if told.get("delay"):
+        time.sleep(told["delay"])
+    path = Path(args.quantum_identity)
+    refused = f'the identity file "{path}" is refused'
+    if not path.is_file():
+        raise Refused(f"{refused}: No such file or directory (os error 2)")
+    if "signal" in told:
+        sys.stdout.flush()
+        os.kill(os.getpid(), getattr(signal, told["signal"]))
+    if "exit" in told:
+        print(told.get("stderr", f"command failed: {refused}: told so"), file=sys.stderr)
+        sys.stdout.write(told.get("stdout", ""))
+        return told["exit"]
+    if "stdout" in told:
+        sys.stdout.write(told["stdout"])
+        return 0
+    try:
+        file = json.loads(path.read_text())
+    except ValueError as exc:
+        raise Refused(f"{refused}: cannot read the identity file: it is not JSON: {exc}") from exc
+    if not isinstance(file, dict) or file.get("schema") not in IDENTITY_VERSIONS:
+        raise Refused(f"{refused}: unsupported Quantum identity format")
+    stated = file.get("address")
+    derived = told.get("derived", stated)
+    if derived != stated:
+        print(
+            f'command failed: the identity file states the address "{str(stated)[:128]}" but '
+            f"its wallet id, network and birth keys give {derived}",
+            file=sys.stderr,
+        )
+        return 3
+    version = IDENTITY_VERSIONS[file["schema"]][0]
+    keys = {
+        "primary_key_sha256": hashlib.sha256(str(file.get("primary_key")).encode()).hexdigest(),
+        "rescue_key_sha256": hashlib.sha256(str(file.get("rescue_key")).encode()).hexdigest(),
+    }
+    known = state.get("pools") or {}
+    pools = [
+        {
+            "name": pool.get("name"),
+            "initial_operator": pool.get("initial_operator"),
+            "address": known.get(pool.get("name"))
+            or pinned_pool_address(state["tos_root"], derived, pool.get("initial_operator")),
+        }
+        for pool in file.get("pools") or []
+    ]
+    report = {
+        "report": "tos-owner-identity-check-v1",
+        "result": "ok",
+        "schema": file["schema"],
+        "wallet_version": version,
+        "algorithm": ALGORITHMS[version],
+        "rescue_algorithm": "SLH-DSA-SHA2-128s",
+        "global_id": file.get("global_id"),
+        "namespace": str(file.get("namespace")).lower(),
+        "workchain": 0,
+        "wallet_id": file.get("wallet_id"),
+        "derived_address": derived,
+        "stated_address": stated,
+        **keys,
+        "initial_authority": "current" not in file,
+        "current_authority": dict(keys, policy=1),
+        "candidate": "candidate" in file,
+        "pools": pools,
+    }
+    report.update(told.get("line") or {})
+    for key in told.get("drop") or []:
+        report.pop(key, None)
+    print(json.dumps(report, separators=(",", ":")))
+    sys.stdout.write(told.get("more", ""))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     path = Path(argv[0])
     state = json.loads(path.read_text())
     for key, empty in (("requests", {}), ("prepared", {}), ("calls", []), ("sent", [])):
         state.setdefault(key, empty)
-    state["calls"].append({"argv": argv[1:], "env": sorted(os.environ)})
+    checking = argv[1:4] == ["wallet", "owner", "check-identity"]
+    called = {"argv": argv[1:], "env": sorted(os.environ)}
+    state.setdefault("checks", []).append(called) if checking else state["calls"].append(called)
     try:
         args = parse(argv[1:])
-        status = prepare(args, state) if args.action == "prepare" else submit(args, state)
+        if args.action == "check-identity":
+            told = dict(state.get("identity_check") or {})
+            told.update(state.pop("identity_check_once", None) or {})
+            # Recorded before the answer: also a run that ends itself was made.
+            path.write_text(json.dumps(state, indent=1))
+            status = check_identity(args, state, told)
+        else:
+            status = prepare(args, state) if args.action == "prepare" else submit(args, state)
     except Refused as exc:
         print(f"command failed: {exc}", file=sys.stderr)
         status = 1

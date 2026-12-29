@@ -77,6 +77,36 @@ CHANGE_ATTACH_NANOTOS = 200_000_000
 OBSERVE_TIMEOUT = 180
 SEND_TIMEOUT = 420
 PREPARE_TIMEOUT = 300
+# `check-identity` reads one small file and asks nobody.
+IDENTITY_CHECK_TIMEOUT = 60
+# The one line `check-identity` prints for an identity file it accepts: its
+# format, and its fields in the order the tool writes them.
+IDENTITY_REPORT = "tos-owner-identity-check-v1"
+IDENTITY_REPORT_FIELDS = (
+    "report",
+    "result",
+    "schema",
+    "wallet_version",
+    "algorithm",
+    "rescue_algorithm",
+    "global_id",
+    "namespace",
+    "workchain",
+    "wallet_id",
+    "derived_address",
+    "stated_address",
+    "primary_key_sha256",
+    "rescue_key_sha256",
+    "initial_authority",
+    "current_authority",
+    "candidate",
+    "pools",
+)
+IDENTITY_AUTHORITY_FIELDS = ("primary_key_sha256", "rescue_key_sha256", "policy")
+IDENTITY_POOL_FIELDS = ("name", "initial_operator", "address")
+RAW_ADDRESS = re.compile(r"^(0|-1):[0-9a-f]{64}$")
+# How much of the tool's own line of refusal a message repeats.
+TOOL_REASON_CHARS = 300
 
 # order -> (its key in a request file, the journal kind, the arguments of its plan,
 # the amounts a confirmed result carries).
@@ -546,7 +576,7 @@ def die_with(parent: int):
 class Tool:
     """The owner wallet's command-line tool on this machine, for one wallet: the
     executable, the wallet's public identity file and the online owner
-    configuration. Only `prepare` and `submit` are ever run."""
+    configuration. Only `prepare`, `submit` and `check-identity` are ever run."""
 
     def __init__(
         self,
@@ -574,6 +604,40 @@ class Tool:
     def files(self) -> list[str]:
         return ["--quantum-identity", str(self.identity), "--owner-config", str(self.config)]
 
+    def environment(self, general: bool = True) -> dict:
+        """What a run of the tool inherits; `general` adds the place of the tool's
+        general configuration, which only a command that reads it is given."""
+        # The tool gets no vault and no key from this machine's environment.
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+        if general and self.tosctl_config is not None:
+            env["CONFIG_PATH"] = str(self.tosctl_config)
+        return env
+
+    def check_identity(self) -> subprocess.CompletedProcess:
+        """One `check-identity` of the wallet's public identity file. The tool reads
+        that one file, asks no network, configuration, vault or ledger and writes
+        nothing: it is given the plain environment and nothing to inherit, and it
+        needs no journal lock, because nothing it does must be kept from another
+        run. A tool that does not answer in time is ended and counts as a refusal."""
+        command = [str(self.executable), "wallet", "owner", "check-identity"]
+        command += ["--quantum-identity", str(self.identity)]
+        try:
+            return self.runner(
+                command,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                env=self.environment(general=False),
+                timeout=IDENTITY_CHECK_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ops.OperationRefused(
+                f"the owner's tool did not answer within {IDENTITY_CHECK_TIMEOUT} s "
+                "(check-identity): the wallet's address is not established; nothing was "
+                "signed, sent or recorded"
+            ) from exc
+        except OSError as exc:
+            raise ops.OperationRefused(f"the owner's tool cannot be run: {exc}") from exc
+
     def call(self, argv: list[str], timeout: int, hold: int | None) -> subprocess.CompletedProcess:
         """One run of the tool. `hold` is the descriptor of the journal lock the
         caller holds: the tool inherits it, so the lock stays held until the tool has
@@ -584,17 +648,13 @@ class Tool:
             raise ops.OperationRefused(
                 "the owner's tool is run only under the journal lock; nothing was run"
             )
-        # The tool gets no vault and no key from this machine's environment.
-        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
-        if self.tosctl_config is not None:
-            env["CONFIG_PATH"] = str(self.tosctl_config)
         command = [str(self.executable), "wallet", "owner", *argv]
         try:
             return self.runner(
                 command,
                 capture_output=True,
                 text=True,
-                env=env,
+                env=self.environment(),
                 timeout=timeout,
                 pass_fds=(hold,),
                 # A second line only: where the system offers it, the tool is ended
@@ -650,6 +710,137 @@ class Tool:
             f"{self.executable.name} wallet owner sign --quantum-identity wallet-identity.json "
             f"--owner-config owner-offline.json --request {REQUEST_DIR} --output {SIGNED_FILE}"
         )
+
+
+def tool_reason(output: object) -> str:
+    """The first line of what the tool wrote, for a message of this side: cut to
+    TOOL_REASON_CHARS and quoted with every character outside printable ASCII
+    escaped, so that nothing the tool or an identity file holds reaches a terminal
+    or a log as it is."""
+    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output or "")
+    lines = text.strip().splitlines()
+    return json.dumps(lines[0][:TOOL_REASON_CHARS] if lines else "")
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+def read_identity_check(done: subprocess.CompletedProcess) -> dict:
+    """The report of a `check-identity` that accepted the identity file, or a
+    refusal that names the tool's exit status and its own line of reason.
+
+    Accepted is exit status 0 with exactly one line on standard output: one JSON
+    object of the format IDENTITY_REPORT with the result "ok" and exactly the
+    fields of that format, in the tool's order and each of its type. Status 3 is
+    the tool's finding that the stated address alone is not the derived one; any
+    other status, a signal, a second line, another format or an unknown, missing
+    or misplaced field is a refusal as well. A field this side does not know could
+    carry a finding it would then pass over, so none is tolerated: a tool that
+    prints more needs a reader that knows what the addition means."""
+    status = done.returncode
+    if status != 0:
+        if status == 3:
+            what = (
+                "the address the identity file states is not the one its wallet id, "
+                "network and birth keys give"
+            )
+        elif status < 0:
+            what = f"the owner's tool was ended by signal {-status}"
+        else:
+            what = "the owner's tool refuses the identity file"
+        raise ops.OperationRefused(
+            f"{what} (check-identity, exit status {status}): {tool_reason(done.stderr)}"
+        )
+
+    def refuse(found: str) -> ops.OperationRefused:
+        return ops.OperationRefused(
+            f"the owner's tool ended with status 0 but {found} (check-identity): "
+            f"{tool_reason(done.stdout)}"
+        )
+
+    output = done.stdout if isinstance(done.stdout, bytes) else str(done.stdout or "").encode()
+    try:
+        lines = output.decode("utf-8").split("\n")
+    except UnicodeDecodeError as exc:
+        raise refuse("its output is not UTF-8") from exc
+    if len(lines) != 2 or lines[1] != "" or not lines[0].strip():
+        raise refuse(f"printed {len(output.splitlines())} lines, not the one line of its report")
+    try:
+        report = json.loads(lines[0], object_pairs_hook=_each_key_once, parse_constant=_no_constant)
+    except (ValueError, RecursionError) as exc:
+        raise refuse("its line is not JSON with each key once") from exc
+    if not isinstance(report, dict):
+        raise refuse("its line is not a JSON object")
+    if report.get("report") != IDENTITY_REPORT or report.get("result") != "ok":
+        raise refuse(
+            f"its line is the report {report.get('report')!r} with the result "
+            f"{report.get('result')!r}, not {IDENTITY_REPORT!r} with 'ok'"
+        )
+    if tuple(report) != IDENTITY_REPORT_FIELDS:
+        unknown = sorted(set(report) - set(IDENTITY_REPORT_FIELDS))
+        missing = sorted(set(IDENTITY_REPORT_FIELDS) - set(report))
+        raise refuse(
+            f"its report has not exactly the fields of {IDENTITY_REPORT} in their order "
+            f"(unknown {unknown}, missing {missing})"
+        )
+
+    def number(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool)
+
+    def text(value: object) -> bool:
+        return isinstance(value, str)
+
+    def digest(value: object) -> bool:
+        return isinstance(value, str) and HASH.match(value) is not None
+
+    def address(value: object) -> bool:
+        return isinstance(value, str) and RAW_ADDRESS.match(value) is not None
+
+    def authority(value: object) -> bool:
+        return (
+            isinstance(value, dict)
+            and tuple(value) == IDENTITY_AUTHORITY_FIELDS
+            and digest(value["primary_key_sha256"])
+            and digest(value["rescue_key_sha256"])
+            and number(value["policy"])
+        )
+
+    def pools(value: object) -> bool:
+        return isinstance(value, list) and all(
+            isinstance(pool, dict)
+            and tuple(pool) == IDENTITY_POOL_FIELDS
+            and text(pool["name"])
+            and address(pool["initial_operator"])
+            and address(pool["address"])
+            for pool in value
+        )
+
+    def flag(value: object) -> bool:
+        return isinstance(value, bool)
+
+    kinds = {
+        "schema": text,
+        "wallet_version": number,
+        "algorithm": text,
+        "rescue_algorithm": text,
+        "global_id": number,
+        "namespace": digest,
+        "workchain": number,
+        "wallet_id": number,
+        "derived_address": address,
+        "stated_address": address,
+        "primary_key_sha256": digest,
+        "rescue_key_sha256": digest,
+        "initial_authority": flag,
+        "current_authority": authority,
+        "candidate": flag,
+        "pools": pools,
+    }
+    for key, right in kinds.items():
+        if not right(report[key]):
+            raise refuse(f"the field {key} of its report is not of its kind")
+    return report
 
 
 class Result(NamedTuple):

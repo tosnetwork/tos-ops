@@ -4082,8 +4082,8 @@ M += [
     (
         "OW78 a rerun does not write the wallets an interrupted registration left out",
         EL,
-        "        record_fresh_wallets(ceremony, wallets, previous)\n    result = {",
-        "        (recorded or record_fresh_wallets(ceremony, wallets, previous))\n    result = {",
+        "        record_fresh_wallets(ceremony, wallets, previous)\n        # Last: only",
+        "        (recorded or record_fresh_wallets(ceremony, wallets, previous))\n        # Last: only",
     ),
 ]
 
@@ -4093,8 +4093,8 @@ M += [
     (
         "OM1 a ceremony with owner-wallets/ is refused before the manifest",
         CO,
-        '    "secret",\n    OWNER_WALLETS_DIR,\n}',
-        '    "secret",\n}',
+        '    "secret",\n    OWNER_WALLETS_DIR,\n    # What',
+        '    "secret",\n    # What',
     ),
     (
         "OM2 a directory no offline owner's seat names is admitted",
@@ -6300,7 +6300,6 @@ M += [
     (
         "ON8 a genesis does not check the owner wallets against its network",
         CO,
-        "    for seat, _ in offline_owner_wallets(ceremony).values():\n"
         "        elections_module().seat_owner(ceremony, seat, args.profile)\n",
         "",
     ),
@@ -6312,6 +6311,267 @@ M += [
         '                genesis.get("auth_policy", {}).get("network_tag_hex")\n'
         '                or lib.profile_auth_network_tag(lib.load_profile())["tag"].hex()\n'
         "            )\n",
+    ),
+    # Before anything is paid to an offline owner, the owner's tool derives its
+    # address from the identity file: the tool's answer, every path of value, and
+    # what counts as established.
+    (
+        "OI1 the identity check is given the place of the tool's general configuration",
+        OW,
+        "                env=self.environment(general=False),\n",
+        "                env=self.environment(),\n",
+    ),
+    (
+        "OI2 the identity check has no time by which the tool must answer",
+        OW,
+        "                timeout=IDENTITY_CHECK_TIMEOUT,\n",
+        "                timeout=None,\n",
+    ),
+    (
+        "OI3 a report printed with exit status 1 is accepted",
+        OW,
+        "    status = done.returncode\n    if status != 0:\n",
+        "    status = done.returncode\n    if status not in (0, 1):\n",
+    ),
+    (
+        "OI4 a report printed with exit status 3 is accepted",
+        OW,
+        "    status = done.returncode\n    if status != 0:\n",
+        "    status = done.returncode\n    if status not in (0, 3):\n",
+    ),
+    (
+        "OI5 a second line beside the report is tolerated",
+        OW,
+        '    if len(lines) != 2 or lines[1] != "" or not lines[0].strip():\n',
+        "    if not lines[0].strip():\n",
+    ),
+    (
+        "OI6 the format of the report is not asked",
+        OW,
+        '    if report.get("report") != IDENTITY_REPORT or report.get("result") != "ok":\n',
+        '    if report.get("result") != "ok":\n',
+    ),
+    (
+        "OI7 the result of the report is not asked",
+        OW,
+        '    if report.get("report") != IDENTITY_REPORT or report.get("result") != "ok":\n',
+        '    if report.get("report") != IDENTITY_REPORT:\n',
+    ),
+    (
+        "OI8 a field of the report that this side does not know is tolerated",
+        OW,
+        "    if tuple(report) != IDENTITY_REPORT_FIELDS:\n",
+        "    if not set(IDENTITY_REPORT_FIELDS) <= set(report):\n",
+    ),
+    (
+        "OI9 the kind of a field of the report is not asked",
+        OW,
+        "        if not right(report[key]):\n",
+        "        if False:\n",
+    ),
+    (
+        "OI10 a key given twice in the report is read",
+        OW,
+        "        report = json.loads(lines[0], object_pairs_hook=_each_key_once, parse_constant=_no_constant)\n",
+        "        report = json.loads(lines[0], parse_constant=_no_constant)\n",
+    ),
+    (
+        "OI11 the tool's line of refusal is repeated as it is",
+        OW,
+        '    return json.dumps(lines[0][:TOOL_REASON_CHARS] if lines else "")\n',
+        '    return lines[0][:TOOL_REASON_CHARS] if lines else ""\n',
+    ),
+    (
+        "OI12 the derived address is not compared with the recorded owner",
+        EL,
+        '        ("derived_address", owner, f"{name}\'s recorded owner"),\n',
+        "",
+    ),
+    (
+        "OI13 the stated address is not compared with the recorded owner",
+        EL,
+        '        ("stated_address", owner, f"{name}\'s recorded owner"),\n',
+        "",
+    ),
+    (
+        "OI14 the identity format in the report is not compared",
+        EL,
+        '        ("schema", OWNER_IDENTITY_SCHEMA, "the identity format of an offline owner"),\n',
+        "",
+    ),
+    (
+        "OI15 the network in the report is not compared",
+        EL,
+        '        ("global_id", network_id, f"this network\'s ({source})"),\n',
+        "",
+    ),
+    (
+        "OI16 the namespace in the report is not compared",
+        EL,
+        '        ("namespace", namespace, f"this network\'s AUTH tag ({source})"),\n',
+        "",
+    ),
+    (
+        "OI17 the workchain in the report is not compared",
+        EL,
+        '        ("workchain", 0, "the workchain of an offline owner"),\n',
+        "",
+    ),
+    (
+        "OI18 the pool the tool computes is not compared with the recorded one",
+        EL,
+        '            [{"name": name, "initial_operator": operator, "address": pool}],\n',
+        '            [dict(p, address=pool) for p in report["pools"]][:1] or [{}],\n',
+    ),
+    (
+        "OI19 more than the seat's one pool is accepted",
+        EL,
+        '            [{"name": name, "initial_operator": operator, "address": pool}],\n',
+        '            [{"name": name, "initial_operator": operator, "address": pool}] * len(report["pools"]),\n',
+    ),
+    (
+        "OI20 a wallet paid for the first time may have changed its authority",
+        EL,
+        '        wanted += [("initial_authority", True, unused), ("candidate", False, unused)]\n',
+        '        wanted += [("candidate", False, unused)]\n',
+    ),
+    (
+        "OI21 a wallet paid for the first time may have a pending change",
+        EL,
+        '        wanted += [("initial_authority", True, unused), ("candidate", False, unused)]\n',
+        '        wanted += [("initial_authority", True, unused)]\n',
+    ),
+    (
+        "OI22 a file or tool changed during the check passes",
+        EL,
+        "    if after != before:\n",
+        "    if False:\n",
+    ),
+    (
+        "OI23 the same success is written again by every run",
+        EL,
+        "    if entry not in owner_identity_checks(ceremony):\n",
+        "    if True:\n",
+    ),
+    (
+        "OI24 what was established for another content of the identity file still counts",
+        EL,
+        '            and line.get("identity_sha256") == digest\n',
+        "",
+    ),
+    (
+        "OI25 what was established for another record of the seat still counts",
+        EL,
+        "            and all(line.get(key) == seat[key] for key in OWNER_IDENTITY_CHECK_KEYS)\n",
+        '            and line.get("seat") == seat["seat"]\n',
+    ),
+    (
+        "OI26 a line whose report derives another address counts",
+        EL,
+        '            and report.get("derived_address") == seat["owner"]\n',
+        "",
+    ),
+    (
+        "OI27 the bootstrap wallet pays a typed address of an unestablished offline owner",
+        EL,
+        "    established_offline_owner(ceremony, to)\n",
+        "",
+    ),
+    (
+        "OI28 registration does not ask the owner's tool",
+        EL,
+        '        if not getattr(args, "owner_tosctl", None):\n',
+        "        if False:\n",
+    ),
+    (
+        "OI29 registration holds the wallet to no first payment's terms",
+        EL,
+        '            first_funding=True,\n            profile=getattr(args, "profile", None),\n',
+        '            first_funding=False,\n            profile=getattr(args, "profile", None),\n',
+    ),
+    (
+        "OI30 registration records nothing of what the tool derived",
+        EL,
+        "        record_owner_identity(ceremony, derived)\n",
+        "",
+    ),
+    (
+        "OI31 an onboarding over SSH asks the tool only after the operator was paid",
+        EL,
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, operations, name, owner_kind)\n',
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+    ),
+    (
+        "OI32 an onboarding without a host asks the tool only after the operator was paid",
+        EL,
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, operations, name, owner_kind)\n',
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+    ),
+    (
+        "OI33 the first funding itself does not ask the tool",
+        EL,
+        '    if not settled(f"fund-owner-{name}"):\n        # Before the bootstrap wallet signs: the tool derives the address from the\n        # identity file as it is now, whatever an earlier run established.\n        establish_owner_identity(args, seat, first_funding=True)\n    elif',
+        "    if False:\n        establish_owner_identity(args, seat, first_funding=True)\n    elif",
+    ),
+    (
+        "OI34 the first funding does not hold the wallet to a first payment's terms",
+        EL,
+        "        establish_owner_identity(args, seat, first_funding=True)\n    elif",
+        "        establish_owner_identity(args, seat, first_funding=False)\n    elif",
+    ),
+    (
+        "OI35 the entry of an onboarding does not hold the wallet to a first payment's terms",
+        EL,
+        "        establish_owner_identity(args, seat_owner(Path(args.ceremony), name), first_funding=True)\n",
+        "        establish_owner_identity(args, seat_owner(Path(args.ceremony), name), first_funding=False)\n",
+    ),
+    (
+        "OI36 the second payment does not ask the tool",
+        EL,
+        '    if owner_kind == ops.OWNER_KIND_OFFLINE and (\n        not settled(f"{SECOND_FUND_STEP}-{name}")\n',
+        '    if False and (\n        not settled(f"{SECOND_FUND_STEP}-{name}")\n',
+    ),
+    (
+        "OI37 an order after a rewritten identity file does not ask the tool",
+        EL,
+        "    if owner_identity_unestablished(ceremony, name) is not None:\n        # The identity file is not the one",
+        "    if False:\n        # The identity file is not the one",
+    ),
+    (
+        "OI38 a seat whose owner is not established counts as standing",
+        EL,
+        "                and owner_identity_unestablished(ceremony, name) is not None\n            ):\n",
+        "                and False\n            ):\n",
+    ),
+    (
+        "OI39 the manifest admits an owner whose address nobody derived",
+        CO,
+        "        elections.seat_owner(ceremony, seat, profile)\n        owner_address_established(ceremony, seat)\n",
+        "        elections.seat_owner(ceremony, seat, profile)\n",
+    ),
+    (
+        "OI40 a genesis admits an owner whose address is not established",
+        CO,
+        "        elections_module().seat_owner(ceremony, seat, args.profile)\n        owner_address_established(ceremony, seat)\n",
+        "        elections_module().seat_owner(ceremony, seat, args.profile)\n",
+    ),
+    (
+        "OI41 what a registration records of the tool's answer is refused before the manifest",
+        CO,
+        '    "owner-identity-checks.jsonl",\n',
+        "",
+    ),
+    (
+        "OI42 a later payment holds the owner to a first payment's terms",
+        EL,
+        "        establish_owner_identity(args, seat_owner(Path(args.ceremony), name), first_funding=False)\n",
+        "        establish_owner_identity(args, seat_owner(Path(args.ceremony), name), first_funding=True)\n",
+    ),
+    (
+        "OI43 the wallet version in the report is not compared",
+        EL,
+        '            "wallet_version",\n            owner_orders.IDENTITY_FORMATS[OWNER_IDENTITY_SCHEMA][0],\n            "the wallet version of that format",\n',
+        '            "wallet_version",\n            report["wallet_version"],\n            "the wallet version of that format",\n',
     ),
 ]
 
