@@ -4086,6 +4086,149 @@ M += [
     ),
 ]
 
+# The public files of an offline owner before a genesis: what the manifest step
+# admits and records, and what the genesis step compares again.
+M += [
+    (
+        "OM1 a ceremony with owner-wallets/ is refused before the manifest",
+        CO,
+        '    "secret",\n    OWNER_WALLETS_DIR,\n}',
+        '    "secret",\n}',
+    ),
+    (
+        "OM2 a directory no offline owner's seat names is admitted",
+        CO,
+        '    if unnamed:\n        raise lib.TestnetError(\n            f"{root} holds',
+        '    if False:\n        raise lib.TestnetError(\n            f"{root} holds',
+    ),
+    (
+        "OM3 a marked seat without its directory is admitted",
+        CO,
+        "        if directory.is_symlink() or not directory.is_dir():\n",
+        "        if directory.is_symlink():\n",
+    ),
+    (
+        "OM4 a linked directory of an offline owner is followed",
+        CO,
+        "        if directory.is_symlink() or not directory.is_dir():\n",
+        "        if not directory.is_dir():\n",
+    ),
+    (
+        "OM5 an offline owner's directory may hold other files than the two",
+        CO,
+        "        if names != sorted(OWNER_WALLET_FILES) or not plain:\n",
+        "        if not plain:\n",
+    ),
+    (
+        "OM6 a linked public file is followed",
+        CO,
+        "        if names != sorted(OWNER_WALLET_FILES) or not plain:\n",
+        "        if names != sorted(OWNER_WALLET_FILES):\n",
+    ),
+    (
+        "OM7 the manifest does not record the offline owners' files",
+        CO,
+        "    if owner_wallets:\n        # The first output",
+        "    if False:\n        # The first output",
+    ),
+    (
+        "OM8 the manifest does not check the public files against the seat",
+        CO,
+        "        elections.seat_owner(ceremony, seat)\n",
+        "",
+    ),
+    (
+        "OM9 the manifest admits an offline owner outside the genesis set",
+        CO,
+        '        if str(pools[seat].get("pool", "")).split(":")[-1].lower() not in team:\n',
+        "        if False:\n",
+    ),
+    (
+        "OM10 the genesis does not compare the offline owners' files again",
+        CO,
+        "    owner_wallets_unchanged(ceremony)\n",
+        "",
+    ),
+    (
+        "OM11 two seats may name one owner wallet",
+        CO,
+        "        if not isinstance(wallet, str) or not wallet or wallet in wallets:\n",
+        "        if not isinstance(wallet, str) or not wallet:\n",
+    ),
+    (
+        "OM12 the genesis compares the seats but not their files",
+        CO,
+        "    if now != recorded:\n",
+        "    if set(now) != set(recorded):\n",
+    ),
+    (
+        "OM13 the owner's address is not part of what the manifest records",
+        CO,
+        '            "owner": owner,\n            "owner_wallet": wallet,\n',
+        '            "owner_wallet": wallet,\n',
+    ),
+    (
+        "OM14 an unknown owner kind passes the manifest",
+        CO,
+        "        if kind not in (None, OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE):\n",
+        "        if False:\n",
+    ),
+    (
+        "OM15 a linked owner-wallets directory is followed",
+        CO,
+        "    if root.is_symlink() or (root.exists() and not root.is_dir()):\n",
+        "    if root.exists() and not root.is_dir():\n",
+    ),
+    (
+        "OM16 a public file larger than the owner's tool reads is admitted",
+        EL,
+        "    if len(content) > OWNER_FILE_MAX_BYTES:\n",
+        "    if False:\n",
+    ),
+    (
+        "OM17 the manifest hashes a public file without the size bound",
+        CO,
+        '                n: hashlib.sha256(read(directory / n, "the owner wallet file")).hexdigest()\n',
+        "                n: lib.sha256_file(directory / n)\n",
+    ),
+    (
+        "OM18 a public file in another encoding than UTF-8 is parsed",
+        EL,
+        '        text = content.decode("utf-8")\n        if text.startswith("\\ufeff"):\n            raise ValueError("a byte order mark")\n        value = json.loads(text, ',
+        "        value = json.loads(content, ",
+    ),
+    (
+        "OM19 a byte order mark before a public file's JSON is skipped",
+        EL,
+        '        if text.startswith("\\ufeff"):\n            raise ValueError("a byte order mark")\n',
+        '        text = text.removeprefix("\\ufeff")\n',
+    ),
+    (
+        "OM20 a key given twice in a public file is read as its last value",
+        EL,
+        "    if len(set(keys)) != len(keys):\n",
+        "    if False:\n",
+    ),
+    (
+        "OM21 NaN and Infinity are read from a public file",
+        EL,
+        "object_pairs_hook=_one_of_each_key, parse_constant=_no_constant)",
+        "object_pairs_hook=_one_of_each_key)",
+    ),
+    (
+        "OM22 half a surrogate pair is read from a public file",
+        EL,
+        '        value.encode("utf-8")\n    elif isinstance(value, (list, dict)):',
+        "        pass\n    elif isinstance(value, (list, dict)):",
+    ),
+    (
+        "OM23 a public file nested deeper than the owner's tool reads is admitted",
+        EL,
+        "        if depth > OWNER_JSON_MAX_DEPTH:\n",
+        "        if False:\n",
+    ),
+]
+
 
 def suite(env: dict) -> subprocess.CompletedProcess:
     return subprocess.run(

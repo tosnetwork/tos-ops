@@ -1052,13 +1052,73 @@ def owner_wallet_paths(ceremony: Path, wallet: str) -> dict[str, Path]:
     }
 
 
-def _public_json(path: Path, what: str) -> dict:
+# The most the owner's tool reads of one of its JSON files. A larger public file
+# would pass here and be refused there, so it is refused here too.
+OWNER_FILE_MAX_BYTES = 1 << 20
+
+
+def owner_public_bytes(path: Path, what: str) -> bytes:
+    """The content of one public file of an owner wallet, read up to the size the
+    owner's tool accepts and refused beyond it, before anything hashes or parses
+    it."""
     if path.is_symlink() or not path.is_file():
         raise lib.TestnetError(f"{what} {path} is missing (a regular file, placed by a person)")
+    with path.open("rb") as file:
+        content = file.read(OWNER_FILE_MAX_BYTES + 1)
+    if len(content) > OWNER_FILE_MAX_BYTES:
+        raise lib.TestnetError(
+            f"{what} {path} is larger than {OWNER_FILE_MAX_BYTES} bytes, the most the "
+            "owner's tool reads"
+        )
+    return content
+
+
+def _one_of_each_key(pairs: list[tuple[str, object]]) -> dict:
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("a key is given twice")
+    return dict(pairs)
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a JSON value")
+
+
+# How deep the owner's tool follows nested arrays and objects.
+OWNER_JSON_MAX_DEPTH = 127
+
+
+def _plain_value(value: object, depth: int = 1) -> None:
+    """Refuse a string that is not Unicode text (half of a surrogate pair) and a
+    value nested deeper than the owner's tool reads."""
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, (list, dict)):
+        if depth > OWNER_JSON_MAX_DEPTH:
+            raise ValueError("nested too deep")
+        for item in value:
+            _plain_value(item, depth + 1)
+        if isinstance(value, dict):
+            for item in value.values():
+                _plain_value(item, depth + 1)
+
+
+def _public_json(path: Path, what: str) -> dict:
+    """The JSON object in a public file of an owner wallet, read as the owner's tool
+    reads it, so that a file admitted here is one the tool can use: UTF-8 without a
+    byte order mark and nothing else, each key once, no NaN or Infinity, no half of
+    a surrogate pair, no deeper nesting, nothing after the value but white space."""
+    content = owner_public_bytes(path, what)
     try:
-        value = json.loads(path.read_text())
-    except ValueError as exc:
-        raise lib.TestnetError(f"{what} {path} is not JSON") from exc
+        text = content.decode("utf-8")
+        if text.startswith("\ufeff"):
+            raise ValueError("a byte order mark")
+        value = json.loads(text, object_pairs_hook=_one_of_each_key, parse_constant=_no_constant)
+        _plain_value(value)
+    except (ValueError, RecursionError) as exc:
+        raise lib.TestnetError(
+            f"{what} {path} is not JSON as the owner's tool reads it (UTF-8, each key once)"
+        ) from exc
     if not isinstance(value, dict):
         raise lib.TestnetError(f"{what} {path} is not a JSON object")
     return value
