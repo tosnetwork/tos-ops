@@ -5676,8 +5676,8 @@ M += [
     (
         "OF123 the owner is not told what to compare on the signing screen",
         OW,
-        '            "is run again." + self.recipient_note(op_id, generation, directory)\n',
-        '            "is run again."\n',
+        '"operator) have no counterpart here." + self.recipient_note(plan, request, directory)',
+        '"operator) have no counterpart here."',
     ),
     (
         "OF124 a planned transfer by identity cannot be given up",
@@ -6129,6 +6129,125 @@ M += [
         OPS,
         "        except (OSError, ValueError, lib.TestnetError):\n            pass\n        try:\n",
         "        except OSError:\n            pass\n        try:\n",
+    ),
+]
+
+
+# What the owner is handed to compare the signing screen with.
+M += [
+    (
+        "OH1 a withdrawal of all is printed as an amount",
+        OW,
+        "        if value == WITHDRAW_ALL_NANOTOS:\n",
+        "        if False:\n",
+    ),
+    (
+        "OH2 the deadline is printed in this machine's local time",
+        OW,
+        'time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(seconds))',
+        'time.strftime("%Y-%m-%d %H:%M:%S UTC", time.localtime(seconds))',
+    ),
+    (
+        "OH3 the sign command names paths of this machine",
+        OW,
+        'f"--owner-config owner-offline.json --request {REQUEST_DIR} --output {SIGNED_FILE}"',
+        'f"--owner-config owner-offline.json --request {self.identity.parent / REQUEST_DIR} "\n'
+        '            f"--output {self.identity.parent / SIGNED_FILE}"',
+    ),
+    (
+        "OH4 a withdrawal is said to send what it asks the pool for",
+        OW,
+        '        lines.append(("paid to", f"{wallet} (this wallet)"))\n'
+        '        value = order["attach_nanotos"]\n',
+        '        lines.append(("paid to", f"{wallet} (this wallet)"))\n',
+    ),
+    (
+        "OH5 a deployment is said to come back",
+        OW,
+        '        lines.append(("initial owner", f"{wallet} (this wallet)"))\n'
+        '        bounce = "not bounceable"\n',
+        '        lines.append(("initial owner", f"{wallet} (this wallet)"))\n',
+    ),
+    (
+        "OH6 a payment by identity is said to come back",
+        OW,
+        '        lines.append(("recipient birth rescue key", birth["rescue_key"]))\n'
+        '        bounce = "not bounceable"\n',
+        '        lines.append(("recipient birth rescue key", birth["rescue_key"]))\n',
+    ),
+    (
+        "OH7 the pool is not named",
+        OW,
+        '    if plan["order"] in POOL_ORDERS:\n        lines.append(("pool"',
+        '    if False:\n        lines.append(("pool"',
+    ),
+    (
+        "OH8 a transfer to the masterchain is named as one in workchain 0",
+        OW,
+        'SCREEN_TRANSFER_TITLES[order["recipient"].partition(":")[0]]',
+        'SCREEN_TRANSFER_TITLES["0"]',
+    ),
+    (
+        "OH9 the owner's wallet is not named",
+        OW,
+        '        ("wallet", wallet),\n',
+        "",
+    ),
+    (
+        "OH10 the place in the wallet's sequence is not named",
+        OW,
+        """        ("epoch and nonce", f"{terms['epoch']} {terms['nonce']}"),\n""",
+        "",
+    ),
+    (
+        "OH11 names are not aligned as on the screen",
+        OW,
+        "SCREEN_NAME_WIDTH = 20\n",
+        "SCREEN_NAME_WIDTH = 24\n",
+    ),
+    (
+        "OH12 an amount's nanotos are not padded",
+        OW,
+        "{nanotos % 10**9:09} TOS",
+        "{nanotos % 10**9} TOS",
+    ),
+    (
+        "OH13 the new operator is not named",
+        OW,
+        '        lines.append(("new operator", order["new_operator"]))\n',
+        "",
+    ),
+    (
+        "OH14 the text follows the request file beside the journal",
+        OW,
+        '        request = json.loads(generation.line["request_json"])\n        deadline',
+        "        request = json.loads((directory / REQUEST_DIR / REQUEST_FILE).read_text())\n"
+        "        deadline",
+    ),
+    (
+        "OH15 the deadline is printed in seconds only",
+        OW,
+        'f"deadline {deadline} ({screen_utc(deadline)}).\\n"',
+        'f"deadline {deadline}.\\n"',
+    ),
+    (
+        "OH16 the recipient of a typed transfer is not named",
+        OW,
+        '    elif key == "transfer":\n        lines.append(("recipient", destination))\n',
+        '    elif key == "transfer":\n        pass\n',
+    ),
+    (
+        "OH17 the request hash is not among the lines to compare",
+        OW,
+        '        ("request hash", digest),\n',
+        "",
+    ),
+    (
+        "OH18 the recipient's birth keys are not printed",
+        OW,
+        '        lines.append(("recipient birth daily key (SHA-256)", daily))\n'
+        '        lines.append(("recipient birth rescue key", birth["rescue_key"]))\n',
+        "",
     ),
 ]
 

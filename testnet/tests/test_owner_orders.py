@@ -347,8 +347,204 @@ def test_the_owner_is_told_what_to_sign_and_where_to_put_it(world):
     assert message == f"{STEP} waits for the owner's signature"
     directory = world.generation()
     note = world.notes[-1]
-    assert f"--request {directory / 'request'} --output {directory / 'signed.json'}" in note
-    assert "wallet owner sign" in note and world.request_hash() in note
+    assert note.startswith(
+        f"{STEP}: generation 1, request {world.request_hash()}, "
+        "deadline 1800001800 (2027-01-15 08:30:00 UTC).\n"
+    )
+    # One line says what is carried; the command names files as they are on the
+    # offline machine, and no path of this machine.
+    assert (
+        f"The owner carries {directory / 'request'} to the offline machine and runs there, "
+        "in the directory that now holds `request`:\n"
+        "  tosctl wallet owner sign --quantum-identity wallet-identity.json "
+        "--owner-config owner-offline.json --request request --output signed.json\n"
+        "The tool writes `signed.json` there. It is carried back, "
+        f"the signed order is placed at {directory / 'signed.json'} and this command is run "
+        "again.\n"
+    ) in note
+    command = next(line for line in note.splitlines() if "wallet owner sign" in line)
+    assert str(world.ceremony) not in command and "/" not in command
+    assert "compares the signing screen with these lines, name by name" in note
+    assert "means: do not sign" in note
+
+
+def screen(note: str) -> list[str]:
+    """The lines of a hand-over text that are written as the signing screen writes
+    them: from `operation` to `request hash`."""
+    lines = note.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.strip().startswith("operation  "))
+    last = next(i for i, line in enumerate(lines) if line.strip().startswith("request hash  "))
+    return lines[first : last + 1]
+
+
+# What every order's screen ends with here: the owner's wallet, the key, the place in
+# the wallet's sequence, the deadline, the request.
+def tail(world, step) -> list[str]:
+    return [
+        f"              wallet  {OWNER}",
+        "                 key  daily",
+        "     epoch and nonce  0 0",
+        "            deadline  2027-01-15 08:30:00 UTC",
+        f"        request hash  {world.request_hash(step)}",
+    ]
+
+
+SCREENS = {
+    "deploy-pool": [
+        "               order  deploy a pool with its first deposit",
+        f"                pool  {SEAT} {POOL}",
+        f"       initial owner  {OWNER} (this wallet)",
+        f"        wallet sends  5.000000000 TOS (5000000000 nanotos) to {POOL}, mode 3, "
+        "not bounceable",
+    ],
+    "deposit": [
+        "               order  deposit into the pool",
+        f"                pool  {SEAT} {POOL}",
+        f"        wallet sends  5.000000000 TOS (5000000000 nanotos) to {POOL}, mode 3, bounceable",
+    ],
+    "withdraw": [
+        "               order  withdraw from the pool",
+        f"                pool  {SEAT} {POOL}",
+        "    requested amount  5.000000000 TOS (5000000000 nanotos)",
+        f"             paid to  {OWNER} (this wallet)",
+        f"        wallet sends  0.500000000 TOS (500000000 nanotos) to {POOL}, mode 3, bounceable",
+    ],
+    "change-operator": [
+        "               order  change the pool's operator",
+        f"                pool  {SEAT} {POOL}",
+        f"        new operator  {NEW_OPERATOR}",
+        f"        wallet sends  0.200000000 TOS (200000000 nanotos) to {POOL}, mode 3, bounceable",
+    ],
+    "transfer": [
+        "               order  transfer in workchain 0",
+        f"           recipient  {RECIPIENT}",
+        f"        wallet sends  5.000000000 TOS (5000000000 nanotos) to {RECIPIENT}, mode 3, "
+        "bounceable",
+    ],
+}
+
+
+@pytest.mark.parametrize("order", sorted(SCREENS))
+def test_the_owner_is_given_the_lines_of_the_signing_screen_for_each_order(world, order):
+    step = f"op-{order}"
+    waits(world, step, plan(order))
+    note = world.notes[-1]
+    expected = [f"           operation  {step}", *SCREENS[order], *tail(world, step)]
+    assert screen(note) == expected
+    # Every later run that hands this request over says the same, word for word.
+    waits(world, step, plan(order))
+    assert world.notes == [note, note]
+
+
+def test_a_withdrawal_of_all_is_named_in_words_and_never_as_an_amount(world):
+    assert towner.WITHDRAW_ALL_NANOTOS == elections.WITHDRAW_ALL_NANOTOS
+    p = plan("withdraw", amount=towner.WITHDRAW_ALL_NANOTOS, intent="all")
+    waits(world, "all-1", p)
+    note = world.notes[-1]
+    assert (
+        "    requested amount  all the pool can pay (the screen shows one billion TOS, the "
+        "amount that stands for all)"
+    ) in screen(note)
+    assert str(towner.WITHDRAW_ALL_NANOTOS) not in note and "1000000000." not in note
+
+
+def test_one_nanotos_less_than_all_is_an_amount_like_any_other(world):
+    waits(world, "most-1", plan("withdraw", amount=towner.WITHDRAW_ALL_NANOTOS - 1))
+    assert (
+        "    requested amount  999999999.999999999 TOS (999999999999999999 nanotos)"
+        in world.notes[-1]
+    )
+
+
+def test_a_transfer_to_the_masterchain_is_named_as_the_screen_names_it(world):
+    waits(world, "pay-master", to_master())
+    assert screen(world.notes[-1])[1:4] == [
+        "               order  transfer to the masterchain (workchain -1)",
+        f"           recipient  {MASTER}",
+        f"        wallet sends  2.000000000 TOS (2000000000 nanotos) to {MASTER}, mode 3, "
+        "bounceable",
+    ]
+
+
+def test_amounts_and_times_are_written_as_the_screen_writes_them(monkeypatch):
+    assert towner.screen_tos(0) == "0.000000000 TOS (0 nanotos)"
+    assert towner.screen_tos(1) == "0.000000001 TOS (1 nanotos)"
+    assert towner.screen_tos(12 * NANO + 30) == "12.000000030 TOS (12000000030 nanotos)"
+    # The deadline is in UTC wherever this machine's clock is set to.
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        assert towner.screen_utc(0) == "1970-01-01 00:00:00 UTC"
+        assert towner.screen_utc(1_800_001_860) == "2027-01-15 08:31:00 UTC"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_the_lines_are_those_of_a_screen_the_tool_itself_printed():
+    """A screen the owner's tool printed for a transfer by identity, line for line:
+    every line that follows from the plan and the request is written here as there."""
+    recorded = (TRANSFERS / "results" / "screen-to-identity-with-reference.txt").read_text()
+    shown = [line for line in recorded.splitlines() if line.strip()]
+    wallet = "0:e2a408ac5b9857421f02806af34dbd0261c069a5faf9a78938823c2078d5a0e9"
+    paid = "0:cee10ddf18be88fe60ad8088911a183e91cb1b92993dc53cca8d72bf91c2c927"
+    p = by_identity(wallet=wallet, destination=paid)
+    birth = towner.expected_order(p)[towner.IDENTITY_ORDER]["recipient"]
+    request = {
+        "order": {towner.IDENTITY_ORDER: {"recipient": birth, "amount_nanotos": 5 * NANO}},
+        "terms": {"rescue": False, "epoch": 0, "nonce": 0, "deadline": 1_800_001_860},
+    }
+    ours = [
+        f"{name:>{towner.SCREEN_NAME_WIDTH}}  {value}"
+        for name, value in towner.screen_lines("first", p, request, "hash")
+    ]
+    names = [name for name, _ in towner.screen_lines("first", p, request, "hash")]
+    assert names == [
+        "operation",
+        "order",
+        "recipient",
+        "recipient birth daily key (SHA-256)",
+        "recipient birth rescue key",
+        "wallet sends",
+        "wallet",
+        "key",
+        "epoch and nonce",
+        "deadline",
+        "request hash",
+    ]
+    # The same lines in the same order as on the recorded screen, which has others
+    # between them.
+    found = []
+    for line in shown:
+        name = line.partition("  ")[0] if line.startswith("recipient birth") else None
+        name = name or line.strip().partition("  ")[0]
+        if name in names:
+            found.append(line)
+    assert [line.strip().partition("  ")[0] for line in found] == names
+    keys = ("recipient birth daily key (SHA-256)", "recipient birth rescue key")
+    for line, mine in zip(found, ours, strict=True):
+        if line.startswith(keys):
+            # The recorded wallet's keys are not this test's; the name and the two
+            # spaces after it are.
+            assert mine.startswith(line.partition("  ")[0] + "  ")
+        elif line.strip().startswith("deadline"):
+            assert line == mine + " (in 1800 s)"
+        else:
+            assert line == mine
+
+
+def test_the_text_follows_the_journaled_request_not_the_file_beside_it(world):
+    waits(world)
+    note = world.notes[-1]
+    # The request file on this machine is replaced after it was journaled: the owner
+    # is still told what the journal holds, which is what was compared with the plan.
+    path = world.generation() / "request" / "request.json"
+    other = json.loads(path.read_text())
+    other["terms"]["nonce"] = 9
+    other["order"]["deposit"]["amount_nanotos"] = 6 * NANO
+    path.write_text(json.dumps(other))
+    waits(world)
+    assert world.notes[-1] == note
 
 
 # ---------------------------------------------------------------- the journal lines
@@ -2571,10 +2767,20 @@ def test_a_transfer_by_identity_gives_the_tool_a_copy_of_the_identity_file(world
     # What the owner compares on the signing screen, and with what.
     daily = towner.hashlib.sha256(bytes.fromhex(file["primary_key"])).hexdigest()
     note = world.notes[-1]
-    for shown in (
-        f"recipient                            {file['address']}",
+    assert screen(note) == [
+        f"           operation  {step}",
+        "               order  transfer to a wallet named by its birth identity (workchain 0)",
+        f"           recipient  {file['address']}",
         f"recipient birth daily key (SHA-256)  {daily}",
-        f"recipient birth rescue key           {file['rescue_key']}",
+        f"recipient birth rescue key  {file['rescue_key']}",
+        f"        wallet sends  5.000000000 TOS (5000000000 nanotos) to {file['address']}, "
+        "mode 3, not bounceable",
+        *tail(world, step),
+    ]
+    # The recipient's lines are printed in that one place only.
+    assert note.count(daily) == 1 and note.count(file["rescue_key"]) == 1
+    for shown in (
+        "The three lines of the recipient above are the exception",
         "a reference obtained independently of this machine",
         "not with this printout or the copied file",
         "`--recipient-identity FILE`",
@@ -2594,7 +2800,11 @@ def test_a_transfer_by_identity_gives_the_tool_a_copy_of_the_identity_file(world
 
 def test_a_typed_transfer_is_handed_over_without_the_words_for_an_identity(world):
     waits(world, "op-1", plan("transfer"))
-    assert "recipient" not in world.notes[-1]
+    note = world.notes[-1]
+    assert f"           recipient  {RECIPIENT}" in screen(note)
+    assert note.count("recipient") == 1
+    for words in ("identity file", "--recipient-identity", "does not come back"):
+        assert words not in note, words
 
 
 @pytest.mark.parametrize(

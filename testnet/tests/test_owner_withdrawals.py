@@ -903,6 +903,11 @@ def test_all_asks_for_more_than_any_pool_holds_and_settles_with_what_the_pool_pa
     s = seat
     pool, owner = s.balance(s.pool), s.balance(OWNER)
     waits(lambda: take(s, all=True))
+    # The owner reads "all" in words; the amount that stands for it is not printed.
+    handed = capsys.readouterr().out
+    assert "    requested amount  all the pool can pay (the screen shows one billion TOS" in handed
+    assert "1000000000000000000" not in handed and "1000000000." not in handed
+    assert f"             paid to  {OWNER} (this wallet)\n" in handed
     argv = s.calls()[-1]
     assert argv[argv.index("withdraw") :] == [
         "withdraw",
