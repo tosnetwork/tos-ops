@@ -44,7 +44,7 @@ def host(tmp_path):
     (etc / "default/ntpsec").write_text('NTPD_OPTS="-g -N"\n')
     (tmp_path / "reach").write_text("377")
     fakes = {"ntpq": NTPQ, "id": "#!/bin/sh\necho 0\n", "systemctl": '#!/bin/sh\n[ "$1" != is-enabled ] && [ "$1" != is-active ]\n'}
-    fakes["getent"] = "#!/bin/sh\ncase $2 in\n192.*) echo \"$2 STREAM\" ;;\npooled.example) echo '192.0.2.9 STREAM' ;;\n*) exit 2 ;;\nesac\n"
+    fakes["getent"] = "#!/bin/sh\n[ -z \"$(find \"$FAKE/slow-names\" 2>/dev/null)\" ] || exec /bin/sleep 20\ncase $2 in\n192.*) echo \"$2 STREAM\" ;;\npooled.example) echo '192.0.2.9 STREAM' ;;\n*) exit 2 ;;\nesac\n"
     fakes |= {"ntpd": "#!/bin/sh\n", "sleep": "#!/bin/sh\nexec /bin/sleep 0.2\n"}
     for name, text in fakes.items():
         (tools / name).write_text(text)
@@ -152,6 +152,15 @@ def test_the_limit_counts_slow_queries(host):
     result, _ = host("", "near.example")
     assert result.returncode == 0 and "ntpd did not say whether near.example answered" in result.stderr
     assert time.monotonic() - started < 10  # one query alone would take 20 s
+
+
+def test_a_name_lookup_that_hangs_is_not_reported_as_a_silent_server(host):
+    (host.dir / "slow-names").touch()
+    started = time.monotonic()
+    result, _ = host("", "pooled.example", "near.example")
+    assert result.returncode == 0 and "ntpd did not say whether" in result.stderr
+    assert "no answer from" not in result.stderr
+    assert time.monotonic() - started < 10
 
 
 def test_no_selected_server_is_a_failure(host):

@@ -104,7 +104,10 @@ silent_servers() {
   # ntpd asks an address only once: when the pool already uses the address of a named server,
   # the name's own association stays empty. So the name's addresses count as well.
   for server in "${SERVERS[@]}"; do
-    addresses=$(timeout "$(left)" getent ahostsv4 "$server" | awk '{print $1}' | sort -u | tr '\n' ' ') || addresses=""
+    ! expired || return 1
+    # A lookup cut off by the limit says nothing; any other failure means no such name.
+    addresses=$(timeout "$(left)" getent ahostsv4 "$server" | awk '{print $1}' | sort -u | tr '\n' ' ') \
+      || { [ $? -ne 124 ] || return 1; addresses=""; }
     awk -v name="srchost=\"$server\"" -v addresses="$addresses" '
       BEGIN { split(addresses, list, " "); for (i in list) wanted["srcadr=" list[i] ","] }
       /reach=0+([, ]|$)/ { next }
@@ -134,5 +137,5 @@ while :; do
   ! expired || break
 done
 echo "setup-time: ntpd selected no server within 90 s; check outbound UDP 123 and DNS:" >&2
-ntpq -pn "$NTPQ_HOST" >&2 || true
+ask -pn >&2 || true
 exit 1
