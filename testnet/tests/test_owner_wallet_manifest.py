@@ -157,6 +157,53 @@ def test_a_genesis_refuses_a_public_file_grown_beyond_the_tools_size(tmp_path, m
     assert runs == []
 
 
+def rewritten(path, change) -> None:
+    path.write_bytes(change(path.read_bytes()))
+
+
+def nested(content: bytes, arrays: int) -> bytes:
+    """The object with one more field: `arrays` arrays inside one another."""
+    return content.replace(b"{", b'{"x": ' + b"[" * arrays + b"]" * arrays + b", ", 1)
+
+
+NOT_AS_THE_TOOL_READS = {
+    "utf-16 with a mark": lambda b: b.decode().encode("utf-16"),
+    "utf-16 without a mark": lambda b: b.decode().encode("utf-16-le"),
+    "utf-32 with a mark": lambda b: b.decode().encode("utf-32"),
+    "utf-32 without a mark": lambda b: b.decode().encode("utf-32-be"),
+    "utf-8 with a mark": lambda b: b"\xef\xbb\xbf" + b,
+    "not utf-8": lambda b: b.replace(b"{", b'{"note": "\xff", ', 1),
+    "a key twice": lambda b: b.replace(b"{", b'{"schema": "tos-other", ', 1),
+    "a key twice, nested": lambda b: b.replace(b"{", b'{"x": {"a": 1, "a": 1}, ', 1),
+    "NaN": lambda b: b.replace(b"{", b'{"x": NaN, ', 1),
+    "Infinity": lambda b: b.replace(b"{", b'{"x": -Infinity, ', 1),
+    "half a surrogate pair": lambda b: b.replace(b"{", b'{"x": "\\ud800", ', 1),
+    "something after the value": lambda b: b + b" {}",
+    "too deep": lambda b: nested(b, 127),
+    "far too deep": lambda b: nested(b, 100000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NOT_AS_THE_TOOL_READS))
+@pytest.mark.parametrize("name", ["owner-online.json", "wallet-identity.json"])
+def test_the_manifest_refuses_a_public_file_the_owners_tool_would_not_read(tmp_path, name, case):
+    ceremony, directory = marked_ceremony(tmp_path)
+    rewritten(directory / name, NOT_AS_THE_TOOL_READS[case])
+    refused_manifest(tmp_path, ceremony, f"{name} is not JSON as the owner's tool reads it")
+
+
+def test_a_field_the_checks_do_not_read_is_still_only_given_once_and_in_utf8(tmp_path):
+    # A UTF-8 file with text outside ASCII and white space after the value passes.
+    ceremony, directory = marked_ceremony(tmp_path)
+    path = directory / "wallet-identity.json"
+    value = json.loads(path.read_text())
+    value["name"] = "caf\u00e9 \U0001f511"
+    content = json.dumps(value, ensure_ascii=False).encode() + b"\n \t\r\n"
+    # As deep as the tool follows: the object and 126 arrays in it.
+    path.write_bytes(nested(content, 126))
+    twi.manifest(tmp_path, ceremony)
+
+
 def test_the_manifest_refuses_a_public_file_that_is_a_link(tmp_path):
     ceremony, directory = marked_ceremony(tmp_path)
     target = tmp_path / "elsewhere.json"

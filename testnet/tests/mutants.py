@@ -4191,6 +4191,42 @@ M += [
         '                n: hashlib.sha256(read(directory / n, "the owner wallet file")).hexdigest()\n',
         "                n: lib.sha256_file(directory / n)\n",
     ),
+    (
+        "OM18 a public file in another encoding than UTF-8 is parsed",
+        EL,
+        '        text = content.decode("utf-8")\n        if text.startswith("\\ufeff"):\n            raise ValueError("a byte order mark")\n        value = json.loads(text, ',
+        "        value = json.loads(content, ",
+    ),
+    (
+        "OM19 a byte order mark before a public file's JSON is skipped",
+        EL,
+        '        if text.startswith("\\ufeff"):\n            raise ValueError("a byte order mark")\n',
+        '        text = text.removeprefix("\\ufeff")\n',
+    ),
+    (
+        "OM20 a key given twice in a public file is read as its last value",
+        EL,
+        "    if len(set(keys)) != len(keys):\n",
+        "    if False:\n",
+    ),
+    (
+        "OM21 NaN and Infinity are read from a public file",
+        EL,
+        "object_pairs_hook=_one_of_each_key, parse_constant=_no_constant)",
+        "object_pairs_hook=_one_of_each_key)",
+    ),
+    (
+        "OM22 half a surrogate pair is read from a public file",
+        EL,
+        '        value.encode("utf-8")\n    elif isinstance(value, (list, dict)):',
+        "        pass\n    elif isinstance(value, (list, dict)):",
+    ),
+    (
+        "OM23 a public file nested deeper than the owner's tool reads is admitted",
+        EL,
+        "        if depth > OWNER_JSON_MAX_DEPTH:\n",
+        "        if False:\n",
+    ),
 ]
 
 
