@@ -2,7 +2,10 @@
 # Make the host's clock follow NTP over IPv4, and prove it does. Run as root, first, on every
 # testnet or production host (install-node.sh prepare calls it before anything else).
 #
-#   setup-time.sh [EXTRA_SERVER ...]      default extra server: ntp.nict.jp
+#   setup-time.sh [EXTRA_SERVER ...]
+#
+# Without an argument the extra servers are those an earlier run added, or ntp.nict.jp on the
+# first run, so install-node.sh prepare keeps the servers the operator chose.
 #
 # Why: on the first testnet hosts ntpsec was installed and "active", and the kernel reported
 # NTPSynchronized=yes, but ntpd had no server at all. The VMs carry IPv6 addresses without a
@@ -24,9 +27,16 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "setup-time: run as root" >&2; exit 1; }
 SERVERS=("$@")
-[ ${#SERVERS[@]} -gt 0 ] || SERVERS=(ntp.nict.jp)
 DEFAULTS=/etc/default/ntpsec
 CONF=/etc/ntpsec/ntp.conf
+ADDED="# Nearby servers added by setup-time.sh (IPv4)"
+if [ ${#SERVERS[@]} -eq 0 ] && [ -f "$CONF" ]; then
+  while read -r server; do SERVERS+=("$server"); done < <(awk -v added="$ADDED" '
+    $0 == added { on = 1; next }
+    on && $1 == "server" { print ($2 == "-4" ? $3 : $2); next }
+    { on = 0 }' "$CONF" | sort -u)
+fi
+[ ${#SERVERS[@]} -gt 0 ] || SERVERS=(ntp.nict.jp)
 
 if ! command -v ntpd >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ntpsec >/dev/null
@@ -40,12 +50,12 @@ done
 
 [ -f "$DEFAULTS.orig" ] || cp "$DEFAULTS" "$DEFAULTS.orig"
 [ -f "$CONF.orig" ] || cp "$CONF" "$CONF.orig"
-python3 - "$DEFAULTS" "$CONF" "${SERVERS[@]}" <<'EOF'
+python3 - "$DEFAULTS" "$CONF" "$ADDED" "${SERVERS[@]}" <<'EOF'
 import re
 import sys
 from pathlib import Path
 
-defaults, conf, servers = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+defaults, conf, added, servers = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
 text = defaults.read_text()
 match = re.search(r'^NTPD_OPTS="([^"]*)"', text, re.M)
 if match is None:
@@ -56,10 +66,10 @@ defaults.write_text(text)
 
 lines = conf.read_text()
 # A line that already chooses its address family, or names an IPv6 address, stays as it is.
-lines = re.sub(r"^(server[ \t]+)(?!-|\S*:)(?=\S)", r"\1-4 ", lines, flags=re.M)
-missing = [s for s in servers if not re.search(rf"^server[ \t]+-4[ \t]+{re.escape(s)}(?!\S)", lines, re.M)]
+lines = re.sub(r"^([ \t]*server[ \t]+)(?!-|\S*:)(?=\S)", r"\1-4 ", lines, flags=re.M)
+missing = [s for s in servers if not re.search(rf"^[ \t]*server[ \t]+-4[ \t]+\"?{re.escape(s)}\"?(?!\S)", lines, re.M)]
 if missing:
-    lines = lines.rstrip("\n") + "\n\n# Nearby servers added by setup-time.sh (IPv4)\n"
+    lines = lines.rstrip("\n") + f"\n\n{added}\n"
     lines += "".join(f"server -4 {s} iburst\n" for s in missing)
 conf.write_text(lines)
 EOF
@@ -69,27 +79,42 @@ systemctl restart ntpsec
 # Ask ntpd over IPv4 loopback: with -4 it does not listen on ::1, and "localhost" (ntpq's
 # default host) may resolve to ::1 first.
 NTPQ_HOST=127.0.0.1
-# The extra servers, by name or address, that have not answered a single request yet.
+# The extra servers, by name or address, that have not answered a single request yet. Fails if
+# ntpd could not be asked about every association: that says nothing about the servers.
 silent_servers() {
-  local assoc answers="" server
-  for assoc in $(ntpq -c associations "$NTPQ_HOST" 2>/dev/null | awk '$2 ~ /^[0-9]+$/ {print $2}'); do
-    answers+=$(ntpq -c "rv $assoc srchost,srcadr,reach" "$NTPQ_HOST" 2>/dev/null | tr '\n' ' ' || true)$'\n'
+  local list assoc answer answers="" server
+  list=$(ntpq -c associations "$NTPQ_HOST" 2>/dev/null | awk '$2 ~ /^[0-9]+$/ {print $2}') || return 1
+  [ -n "$list" ] || return 1
+  for assoc in $list; do
+    answer=$(ntpq -c "rv $assoc srchost,srcadr,reach" "$NTPQ_HOST" 2>/dev/null | tr '\n' ' ') || return 1
+    [[ "$answer" == *reach=* ]] || return 1
+    answers+=$answer$'\n'
   done
   for server in "${SERVERS[@]}"; do
-    grep -F -e "srchost=\"$server\"" -e "srcadr=$server," <<<"$answers" | grep -qvE 'reach=0+([, ]|$)' || echo "$server"
+    awk -v name="srchost=\"$server\"" -v address="srcadr=$server," '
+      (index($0, name) || index($0, address)) && $0 !~ /reach=0+([, ]|$)/ { found = 1 }
+      END { exit !found }' <<<"$answers" || echo "$server"
   done
 }
-for attempt in $(seq 1 18); do
+# The limit counts the time the queries take, too; ntpq itself can wait several seconds.
+deadline=$((SECONDS + 90))
+while :; do
   sleep 5
-  selected=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk '/^\*/ {print $1 " offset " $9 " ms"}')
+  selected=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk '/^\*/ {print $1 " offset " $9 " ms"}') || selected=""
   if [ -n "$selected" ]; then
-    silent=$(silent_servers | paste -sd ' ')
-    if [ -n "$silent" ] && [ "$attempt" -lt 18 ]; then continue; fi
-    reachable=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l)
+    asked=1
+    silent=$(silent_servers) || asked=0
+    if { [ "$asked" = 0 ] || [ -n "$silent" ]; } && [ "$SECONDS" -lt "$deadline" ]; then continue; fi
+    reachable=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l) || reachable="?"
     echo "setup-time: ntpd IPv4, $reachable reachable servers, selected ${selected#\*}"
-    [ -z "$silent" ] || echo "setup-time: WARNING: no answer from $silent; the clock follows other servers. Check the name and outbound UDP 123, or name another nearby server" >&2
+    if [ "$asked" = 0 ]; then
+      echo "setup-time: WARNING: ntpd did not say whether ${SERVERS[*]} answered; look at: ntpq -pn $NTPQ_HOST" >&2
+    elif [ -n "$silent" ]; then
+      echo "setup-time: WARNING: no answer from ${silent//$'\n'/ }; the clock follows other servers. Check the name and outbound UDP 123, or name another nearby server" >&2
+    fi
     exit 0
   fi
+  [ "$SECONDS" -lt "$deadline" ] || break
 done
 echo "setup-time: ntpd selected no server within 90 s; check outbound UDP 123 and DNS:" >&2
 ntpq -pn "$NTPQ_HOST" >&2 || true

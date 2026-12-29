@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,10 @@ case "$1 $2" in
     printf 'remote refid st t when poll reach delay offset jitter\\n====\\n'
     [ -e "$FAKE/unselected" ] || echo '*192.0.2.9 .GPS. 1 u 1 64 377 9.3 -0.14 0.04' ;;
   "-c associations") printf 'ind assid status\\n====\\n  1 101 8011\\n  2 102 363a\\n' ;;
-  "-c rv 101 "*) printf 'srcadr=192.0.2.1, reach=%s,\\nsrchost="near.example"\\n' "$(cat "$FAKE/reach")" ;;
+  "-c rv 101 "*)
+    [ ! -e "$FAKE/slow" ] || /bin/sleep 1
+    [ ! -e "$FAKE/mute" ] || exit 1
+    printf 'srcadr=192.0.2.1, reach=%s,\\nsrchost="near.example"\\n' "$(cat "$FAKE/reach")" ;;
   "-c rv 102 "*) printf 'srcadr=192.0.2.9, reach=377\\n' ;;
   *) exit 1 ;;
 esac
@@ -31,12 +35,14 @@ def host(tmp_path):
     (etc / "default/ntpsec").write_text('NTPD_OPTS="-g -N"\n')
     (tmp_path / "reach").write_text("377")
     fakes = {"ntpq": NTPQ, "id": "#!/bin/sh\necho 0\n", "systemctl": '#!/bin/sh\n[ "$1" != is-enabled ] && [ "$1" != is-active ]\n'}
-    fakes |= {"ntpd": "#!/bin/sh\n", "sleep": '#!/bin/sh\necho x >> "$FAKE/sleeps"\n'}
+    fakes |= {"ntpd": "#!/bin/sh\n", "sleep": "#!/bin/sh\nexec /bin/sleep 0.2\n"}
     for name, text in fakes.items():
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
     script = tmp_path / "setup-time.sh"
-    script.write_text(SCRIPT.read_text().replace("=/etc/", f"={etc}/"))
+    text = SCRIPT.read_text().replace("=/etc/", f"={etc}/")
+    assert text.count("SECONDS + 90") == 1
+    script.write_text(text.replace("SECONDS + 90", "SECONDS + 2"))
     conf = etc / "ntpsec/ntp.conf"
 
     def run(text, *servers):
@@ -82,7 +88,6 @@ def test_a_silent_extra_server_is_named_and_the_run_still_succeeds(host):
     result, _ = host("", "near.example")
     assert result.returncode == 0
     assert "WARNING: no answer from near.example;" in result.stderr
-    assert len((host.dir / "sleeps").read_text().split()) == 18
 
 
 def test_an_extra_server_that_ntpd_does_not_have_is_named(host):
@@ -95,6 +100,36 @@ def test_an_extra_server_given_by_address_is_recognized(host):
     result, conf = host("", "192.0.2.1")
     assert result.returncode == 0 and result.stderr == ""
     assert "server -4 192.0.2.1 iburst\n" in conf
+
+
+@pytest.mark.parametrize("line", ["  server near.example iburst\n", '\tserver -4 "near.example" prefer\n'])
+def test_an_indented_or_quoted_line_is_not_duplicated(host, line):
+    _, conf = host(line, "near.example")
+    assert conf.count("near.example") == 1 and "server -4 " in conf
+
+
+def test_a_run_without_a_name_keeps_the_servers_an_earlier_run_added(host):
+    _, conf = host("", "near.example")
+    result, again = host(conf)
+    assert again == conf and result.stderr == ""
+    assert "ntp.nict.jp" in host("")[1]
+
+
+def test_a_failed_query_is_not_reported_as_a_silent_server(host):
+    (host.dir / "mute").touch()
+    result, _ = host("", "near.example")
+    assert result.returncode == 0
+    assert "ntpd did not say whether near.example answered" in result.stderr
+    assert "no answer from" not in result.stderr
+
+
+def test_the_limit_counts_slow_queries(host):
+    (host.dir / "slow").touch()
+    (host.dir / "reach").write_text("000")
+    started = time.monotonic()
+    result, _ = host("", "near.example")
+    assert result.returncode == 0 and "no answer from near.example;" in result.stderr
+    assert time.monotonic() - started < 6
 
 
 def test_no_selected_server_is_a_failure(host):

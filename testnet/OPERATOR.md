@@ -340,7 +340,9 @@ production capacity guarantee. See [profile](network/profile.json) and
    bare `ntpq` reports "Socket error" even though ntpd is running. `NTPSynchronized=yes` alone is insufficient. On failure fix clock/network
    reachability; do not prepare a node with an unproven clock. `setup-time.sh`
    adds `ntp.nict.jp` beside the Ubuntu pool; on another continent pass a
-   nearby server instead, for example `setup-time.sh time.cloudflare.com`.
+   nearby server instead, for example `setup-time.sh time.cloudflare.com`; later
+   runs without a name keep that choice. A warning names an added server that does
+   not answer.
 
    **Keep the clock disciplined by NTP at all times, not only now.** Consensus
    reads the local clock: a validator validates a candidate no earlier than 300 ms after its
@@ -1603,7 +1605,7 @@ post a key, a seed or a token in either place.
 | Symptom | You, on your host | The coordinator, from its own nodes |
 | --- | --- | --- |
 | Node down | Inspect `systemctl status` and journal; exit 2 is a refusal, not a retry instruction. Check clock, disk, config identity and custody. Ask before a restart (see below the table). | Checks quorum and your pool's place in the current and next set; schedules a restart slot when one is needed. |
-| Head stuck / peers timing out | Read your local head twice (§7) and compare it with the network height the explorer shows. If the explorer rises and your head does not, the fault is on your side; if both stand still, tell the coordinator at once. Note head age, shard-client lag and memory (`check-host-disk.py`). Keep logs. Do not reset to cure lag. | Compares fresh full block IDs on two team nodes and checks the UDP mesh between hosts; you cannot run either. |
+| Head stuck / peers timing out | Read your local head twice (§7) and compare it with the network height the explorer shows. If the explorer rises and your head does not, your node is behind; check your host and its network first, but a peer or a network split can also cause it. If both stand still, tell the coordinator at once. Note head age, shard-client lag and memory (`check-host-disk.py`). Keep logs. Do not reset to cure lag. | Compares fresh full block IDs on two team nodes and checks the UDP mesh between hosts; you cannot run either. |
 | Disk filling | Inspect GC progress, key-block/election progress, consensus deletion logs and growth. Escalate before exhaustion, at the latest before free space falls below 20 GiB; never delete live DB/consensus directories. | Says whether an election or key block is overdue, which is what stops cleanup. |
 | Wrong network / zero state | Stop and ask; preserve DB/config. Never overwrite config and reuse keys as a shortcut to another genesis. | Confirms the published zero state and what to do next. |
 | Stake refused or not confirmed | Retain the query/transaction evidence; inspect the Elector result, the pool balance, the operator wallet's fee balance and the node's custody line (validator id = the pool). Do not resend or clear journals to force acceptance. | Confirms from its own nodes whether the Elector holds your pool's stake for that election ID. |
