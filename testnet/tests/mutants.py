@@ -5676,8 +5676,8 @@ M += [
     (
         "OF123 the owner is not told what to compare on the signing screen",
         OW,
-        '"operator) have no counterpart here." + self.recipient_note(plan, request, directory)',
-        '"operator) have no counterpart here."',
+        '"screen-only lines." + self.recipient_note(plan, request, directory)',
+        '"screen-only lines."',
     ),
     (
         "OF124 a planned transfer by identity cannot be given up",

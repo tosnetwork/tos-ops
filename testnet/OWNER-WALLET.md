@@ -256,7 +256,7 @@ Before typing the operation id, the owner compares the signing screen with these
      epoch and nonce  0 1
             deadline  2027-01-15 08:30:00 UTC
         request hash  <64 hex digits>
-After `deadline` the screen also says how many seconds are left. Its other lines (the network, the state the request was prepared on, the pool's operator) have no counterpart here.
+After `deadline` the screen also says how many seconds are left. The screen has more lines without a counterpart here, including the network, the state the request was prepared on and the pool's operator; the manual lists all screen-only lines.
 testnet-elections: waiting for the owner: principal-node-1 waits for the owner's signature
 ```
 
@@ -317,8 +317,8 @@ comparison of the printed lines; each has its own check:
 | `wallet balance then` | every order | the owner wallet's balance in that state. It must cover what `wallet sends`; a balance the owner did not expect is a reason to stop and ask |
 | `first use` | the wallet's first order | `this order also activates the wallet`. Expected exactly once, for the first order the wallet ever runs (the first deposit or the pool deployment); on a later order, stop |
 | `pool balance then`, `pool operator then` | orders to an existing pool | the pool as it was in that state. The operator must be the one the owner knows to hold the validator role now |
-| `pool can pay` | withdrawal | what the pool could pay in that state. With `NOTE  the pool will pay less than requested` a fixed amount will be paid short (section 5) |
-| `pool state` | pool deployment | `not proven; expected before a deployment`: the pool does not exist yet. On any other order, stop |
+| `pool can pay` | withdrawal | what the pool could pay in that state. With `NOTE  the pool will pay less than requested` a fixed amount could be paid short, judged by that earlier state; what the pool pays is decided when the order arrives (section 5) |
+| `pool state` | pool deployment | `not proven; expected before a deployment`: the signing machine has no proof of the pool's state. The line does not show that the pool does not exist: a pool can also be deployed after the request was prepared, and a signed deployment that reaches an existing pool is a further deposit into it. On any other order, stop |
 | `recipient state`, `recipient check` | transfer by identity | what the online machine reported of the recipient (not verified), and whether a trusted recipient file was given (section 6) |
 | `NOTE`, `WARNING` | when the tool has one | read it; it states a consequence of this order |
 
@@ -436,7 +436,9 @@ and **no** `online` section).
 ledger or a configuration in a directory that others could change. Each such
 directory, and every directory above it, must belong to the user who runs the
 tool (above it: to that user or to root) and must not be writable by its group
-or by others. On the signing machine and on the coordinator alike:
+or by others. One exception is accepted, for a directory above only: one that
+belongs to root and has the sticky bit, such as `/tmp`. On the signing machine
+and on the coordinator alike:
 
 ```bash
 chmod go-w <DIRECTORY>      # for example mode 0700 or 0755, never 0775 or 0777
@@ -1338,8 +1340,8 @@ another run, or a signing tool that a run started and that is still running, hol
 A command that is still alive ends its tool by itself: 180 s for a look, 300 s
 for `prepare`, 420 s for a sending run (`the owner's tool did not answer within
 N s ...; nothing was recorded from this run: run the command again`). On Linux
-the tool is also sent a termination signal when its command dies. A tool that
-survives both keeps the lock.
+the tool is also sent a termination signal when its command dies; the tool
+need not end on it. A tool that survives both keeps the lock.
 
 **See who holds it:**
 
@@ -1355,29 +1357,41 @@ wait for it. Look at a listed process before touching it:
 ps -o pid,ppid,etime,args -p <PID>
 ```
 
-**The fix is to end that process by its id**, and only when it is the owner's
-tool (or a program it started) left over from a command that is gone:
+**The fix is to end that process by its id, by force**, and only when it is
+positively the owner's tool (or a program it started) left over from a command
+that is gone:
 
 ```bash
-kill <PID>
+kill -KILL <PID>
 ```
 
-A process that is **stopped** (state `T` in `ps -o pid,stat,args -p <PID>`: it
-was suspended, for example with Ctrl-Z or by a debugger) does not act on that
-signal until it is continued, and keeps the lock meanwhile. End it and then
-continue it, in this order:
+Only the forced signal is used. On the plain termination signal the tool need
+not end: it can go on with the operation it was in, and a tool that was waiting
+for an answer can then still send its message. The same holds for a process
+that is **stopped** (state `T` in `ps -o pid,stat,args -p <PID>`: it was
+suspended, for example with Ctrl-Z or by a debugger): never continue it first.
+The forced signal ends a stopped process as it is; one that is continued
+resumes its work.
+
+A program the tool had started is not ended with it and holds the lock on its
+own; it is listed by `fuser` and ended the same way, by its id.
+
+**Check that it is gone and the lock is free**, without touching the lock file:
 
 ```bash
-kill <PID>
-kill -CONT <PID>
+ps -p <PID>
+fuser -v ./ceremony/operations/.lock
 ```
 
-It then takes the termination first and does no further work. Check with
-`fuser -v` that the lock is free.
+`ps` lists no process and `fuser` prints nothing once no process has the file
+open. Both only look.
 
-Then run the operation's own command again. It starts with the look, so whatever
-the ended tool had or had not done is read from the tool and the chain, not
-assumed.
+**Then settle the operation through its own command**: run it again. It starts
+with the look, so what the ended tool had or had not done is read from the tool
+and the chain. Until that look has recorded a result, **the outcome is unknown,
+never "not sent"**: a tool that was ended during a sending run may have put its
+message out before it died. Do not send it another way, prepare the business
+under another name or `retry` it (section 7, "The result is `unknown`").
 
 **Never delete, move, replace or recreate the lock file.** The lock is on the
 open file. A new file at the same path is a different lock: the next command
