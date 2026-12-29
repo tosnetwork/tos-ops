@@ -6,8 +6,11 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import stat
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -1226,11 +1229,152 @@ def test_only_a_signed_order_is_sent_and_a_submit_names_one_file(world, tmp_path
         dict(send=False),
         dict(signed=tmp_path / "s", request=tmp_path, send=False),
     ):
-        with pytest.raises(ops.OperationRefused):
-            tool.submit("ab" * 32, **kw)
-    with pytest.raises(ops.OperationRefused):
-        tool.submit("AB" * 32, signed=tmp_path / "s", send=False)
+        with world.journal.lock(), pytest.raises(ops.OperationRefused):
+            tool.submit("ab" * 32, hold=world.journal.lock_fd, **kw)
+    with world.journal.lock(), pytest.raises(ops.OperationRefused):
+        tool.submit("AB" * 32, signed=tmp_path / "s", send=False, hold=world.journal.lock_fd)
     assert world.calls() == []
+
+
+# ---------------------------------------------------------------- a tool that outlives its run
+
+
+def test_the_tool_is_run_only_under_the_journal_lock(world, tmp_path):
+    tool = world.tool()
+    with pytest.raises(ops.OperationRefused, match="only under the journal lock"):
+        tool.prepare(STEP, tmp_path / "request", plan(), hold=None)
+    with pytest.raises(ops.OperationRefused, match="only under the journal lock"):
+        tool.submit("ab" * 32, request=tmp_path, send=False, hold=world.journal.lock_fd)
+    assert world.calls() == [] and world.journal.lock_fd is None
+
+
+PARENT = """
+import json, sys
+sys.path.insert(0, {scripts!r})
+import testnet_ops as ops
+import testnet_owner as towner
+orders = towner.OwnerOrders({ceremony!r}, notify=lambda text: None)
+tool = towner.Tool({executable!r}, {identity!r}, {config!r}, die_with_parent={die!r})
+try:
+    orders.run({step!r}, json.loads({plan!r}), tool)
+except ops.OperationRefused:
+    pass
+"""
+
+
+def alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def until(condition, seconds=20.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+def killed_run(world, tmp_path, where, delay, die_with_parent, step=STEP, p=None) -> int:
+    """Another process runs the operation, its tool stays `delay` seconds before
+    it puts out the request (or the message), and the process is killed while the
+    tool is there. Returns the tool's process id."""
+    pid_file = tmp_path / "tool.pid"
+    world.edit(lambda state: state.update(delay={where: delay}, pid_file=str(pid_file)))
+    script = PARENT.format(
+        scripts=str(Path(towner.__file__).parent),
+        ceremony=str(world.ceremony),
+        executable=str(world.executable),
+        identity=str(world.identity),
+        config=str(world.config),
+        die=die_with_parent,
+        step=step,
+        plan=json.dumps(p or plan()),
+    )
+    parent = subprocess.Popen([sys.executable, "-c", script])
+    try:
+        assert until(pid_file.is_file) and until(lambda: pid_file.read_text() != "")
+    finally:
+        parent.kill()
+        parent.wait()
+    return int(pid_file.read_text())
+
+
+def no_delay(world) -> None:
+    world.edit(lambda state: state.pop("delay", None))
+
+
+STILL_RUNNING = "a signing tool that a run started and that is still running"
+
+
+def test_a_prepare_that_outlives_its_killed_run_keeps_the_journal_lock(world, tmp_path, capsys):
+    register(world)
+    step, p = "op-1", plan("transfer")
+    child = killed_run(world, tmp_path, "prepare", 3, False, step, p)
+    # The run is dead, its tool is not: the request directory is still empty, and
+    # nothing may conclude from that.
+    assert alive(child) and world.view(step).state == "planned"
+    assert list(world.generation(step).iterdir()) == []
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match=STILL_RUNNING):
+        abandon(world, step)
+    with pytest.raises(ops.OperationRefused, match=STILL_RUNNING):
+        run(world, step, p)
+    with pytest.raises(ops.OperationRefused, match=STILL_RUNNING):
+        close(world, NOT_EXECUTED, step)
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
+    assert STILL_RUNNING in capsys.readouterr().err
+    assert alive(child) and world.journal_files() == files_before
+    # The tool ends and has put the request out: it is found, not given up.
+    assert until(lambda: not alive(child))
+    assert (world.generation(step) / "request" / "request.json").is_file()
+    with pytest.raises(ops.OperationRefused, match="g1 holds something"):
+        abandon(world, step)
+    assert world.orders.open_generations(OWNER)[0]["request_published"] is True
+    no_delay(world)
+    waits(world, step, p)
+    assert world.view(step).state == "prepared"
+
+
+def test_a_prepare_that_is_killed_with_its_run_leaves_an_operation_that_may_be_given_up(
+    world, tmp_path
+):
+    child = killed_run(world, tmp_path, "prepare", 60, False)
+    with pytest.raises(ops.OperationRefused, match=STILL_RUNNING):
+        abandon(world)
+    os.kill(child, signal.SIGKILL)
+    assert until(lambda: not alive(child))
+    assert list(world.generation().iterdir()) == []
+    assert abandon(world)["state"] == "closed-manual"
+    assert world.orders.open_generations(OWNER) == []
+
+
+def test_the_tool_is_ended_when_its_run_dies(world, tmp_path):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("only Linux ends a program with the one that started it")
+    child = killed_run(world, tmp_path, "prepare", 60, True)
+    assert until(lambda: not alive(child), 10)
+    assert list(world.generation().iterdir()) == []
+    assert abandon(world)["state"] == "closed-manual"
+
+
+def test_a_sending_run_that_outlives_its_killed_run_keeps_the_journal_lock(world, tmp_path):
+    open_with_signed(world)
+    child = killed_run(world, tmp_path, "send", 3, False)
+    assert alive(child) and world.state()["sent"] == []
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match=STILL_RUNNING):
+        run(world)
+    assert world.journal_files() == files_before
+    assert until(lambda: not alive(child))
+    no_delay(world)
+    # It sent; the next run looks first and sends nothing again.
+    assert world.state()["sent"] == [world.request_hash()]
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [world.request_hash()]
 
 
 # ---------------------------------------------------------------- a plan given up
@@ -2098,7 +2242,8 @@ def test_the_stand_in_prints_the_fields_the_tool_prints(world):
     world.sign("t-1")
 
     def look() -> dict:
-        return json.loads(world.orders.observation(world.view("t-1"), world.tool())[0].raw)
+        with world.journal.lock():
+            return json.loads(world.orders.observation(world.view("t-1"), world.tool())[0].raw)
 
     made["open"] = look()
     for fate in ("unknown", "failed", "expired"):

@@ -938,6 +938,7 @@ class Journal:
 
     def __init__(self, ceremony: Path):
         self.dir = Path(ceremony) / OPERATIONS_DIR
+        self.lock_fd: int | None = None
 
     def ensure(self) -> Path:
         lib.private_dir(self.dir)
@@ -1021,7 +1022,12 @@ class Journal:
 
     @contextlib.contextmanager
     def lock(self, wallet: str | None = None):
-        """The journal lock; `wallet` is only named in the refusal."""
+        """The journal lock; `wallet` is only named in the refusal.
+
+        While it is held, `lock_fd` is its descriptor. The lock belongs to the open
+        file, not to the process: a program started with that descriptor passed on
+        keeps the lock until it ends too, also when this process is killed first.
+        Leaving the block therefore only closes the descriptor here."""
         self.ensure()
         fd = os.open(self.dir / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -1029,13 +1035,15 @@ class Journal:
         except OSError as exc:
             os.close(fd)
             raise OperationRefused(
-                f"another run holds the operations journal lock ({wallet or 'journal'}); "
+                f"another run, or a signing tool that a run started and that is still "
+                f"running, holds the operations journal lock ({wallet or 'journal'}); "
                 "wait for it, then run again"
             ) from exc
+        self.lock_fd = fd
         try:
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            self.lock_fd = None
             os.close(fd)
 
     def baseline(self, wallet: str) -> dict | None:

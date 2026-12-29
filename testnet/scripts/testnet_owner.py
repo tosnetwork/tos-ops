@@ -39,9 +39,11 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import ctypes
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -313,6 +315,26 @@ def plan_mismatch(request: dict, plan: dict) -> str | None:
     return None
 
 
+def die_with(parent: int):
+    """What a started tool does before it becomes the tool: ask the system to end it
+    when the process that started it dies. Only Linux offers this; elsewhere, and
+    when it fails, nothing is done here and the inherited journal lock alone keeps
+    every other run out while the tool lives."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return None
+
+    def ask() -> None:
+        # PR_SET_PDEATHSIG. A parent that died before this line is noticed after it.
+        if libc.prctl(1, signal.SIGTERM, 0, 0, 0) == 0 and os.getppid() != parent:
+            os._exit(1)
+
+    return ask
+
+
 class Tool:
     """The owner wallet's command-line tool on this machine, for one wallet: the
     executable, the wallet's public identity file and the online owner
@@ -327,12 +349,14 @@ class Tool:
         tosctl_config: Path | None = None,
         valid_for: int | None = None,
         new_ledger: bool = False,
+        die_with_parent: bool = True,
         runner=subprocess.run,
     ):
         self.executable = Path(executable).resolve()
         self.identity, self.config = Path(identity).resolve(), Path(config).resolve()
         self.tosctl_config = Path(tosctl_config).resolve() if tosctl_config else None
         self.valid_for, self.new_ledger, self.runner = valid_for, new_ledger, runner
+        self.die_with_parent = die_with_parent
 
     def sha256(self) -> str:
         if not self.executable.is_file():
@@ -342,14 +366,33 @@ class Tool:
     def files(self) -> list[str]:
         return ["--quantum-identity", str(self.identity), "--owner-config", str(self.config)]
 
-    def call(self, argv: list[str], timeout: int) -> subprocess.CompletedProcess:
+    def call(self, argv: list[str], timeout: int, hold: int | None) -> subprocess.CompletedProcess:
+        """One run of the tool. `hold` is the descriptor of the journal lock the
+        caller holds: the tool inherits it, so the lock stays held until the tool has
+        ended, also when this process is killed while the tool still runs. Nothing
+        else can then give the operation up, call the wallet idle or start another
+        run before a request or a message the tool is about to put out exists."""
+        if hold is None:
+            raise ops.OperationRefused(
+                "the owner's tool is run only under the journal lock; nothing was run"
+            )
         # The tool gets no vault and no key from this machine's environment.
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
         if self.tosctl_config is not None:
             env["CONFIG_PATH"] = str(self.tosctl_config)
         command = [str(self.executable), "wallet", "owner", *argv]
         try:
-            return self.runner(command, capture_output=True, text=True, env=env, timeout=timeout)
+            return self.runner(
+                command,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=timeout,
+                pass_fds=(hold,),
+                # A second line only: where the system offers it, the tool is ended
+                # when this process dies.
+                preexec_fn=die_with(os.getpid()) if self.die_with_parent else None,
+            )
         except subprocess.TimeoutExpired as exc:
             raise OwnerWaiting(
                 f"the owner's tool did not answer within {timeout} s ({argv[0]}); nothing was "
@@ -358,16 +401,24 @@ class Tool:
         except OSError as exc:
             raise ops.OperationRefused(f"the owner's tool cannot be run: {exc}") from exc
 
-    def prepare(self, op_id: str, output: Path, plan: dict) -> subprocess.CompletedProcess:
+    def prepare(
+        self, op_id: str, output: Path, plan: dict, *, hold: int | None
+    ) -> subprocess.CompletedProcess:
         argv = ["prepare", *self.files(), "--operation", op_id, "--output", str(output)]
         if self.valid_for is not None:
             argv += ["--valid-for", str(self.valid_for)]
         if self.new_ledger:
             argv.append("--new-ledger")
-        return self.call(argv + order_arguments(plan), PREPARE_TIMEOUT)
+        return self.call(argv + order_arguments(plan), PREPARE_TIMEOUT, hold)
 
     def submit(
-        self, expected: str, *, signed: Path | None = None, request: Path | None = None, send: bool
+        self,
+        expected: str,
+        *,
+        signed: Path | None = None,
+        request: Path | None = None,
+        send: bool,
+        hold: int | None,
     ) -> subprocess.CompletedProcess:
         """One `submit` for the request `expected`. Only a call with `send` may put
         a message on the network, and it needs the signed file."""
@@ -380,7 +431,7 @@ class Tool:
         argv += ["--expect-request", expected]
         if not send:
             argv.append("--no-broadcast")
-        return self.call(argv, SEND_TIMEOUT if send else OBSERVE_TIMEOUT)
+        return self.call(argv, SEND_TIMEOUT if send else OBSERVE_TIMEOUT, hold)
 
     def sign_command(self, request: Path, signed: Path) -> str:
         """What the owner runs on the offline machine. Its two trusted files are the
@@ -834,7 +885,7 @@ class OwnerOrders:
             for path in (self.ceremony / REQUESTS_DIR, directory.parent, directory):
                 lib.private_dir(path)
             ops.crash_point(op_id, "prepare")
-            done = tool.prepare(op_id, request_dir, plan)
+            done = tool.prepare(op_id, request_dir, plan, hold=self.journal.lock_fd)
             ops.crash_point(op_id, "request")
             if not os.path.lexists(request_dir):
                 tail = " ".join((done.stderr or "").split())[-300:]
@@ -906,10 +957,17 @@ class OwnerOrders:
         op_id, generation = view.op_id, view.current
         signed = self.signed_file(op_id, generation)
         if signed is not None:
-            done = tool.submit(generation.request_hash, signed=signed, send=False)
+            done = tool.submit(
+                generation.request_hash, signed=signed, send=False, hold=self.journal.lock_fd
+            )
         else:
             with self.request_source(op_id, generation) as directory:
-                done = tool.submit(generation.request_hash, request=directory, send=False)
+                done = tool.submit(
+                    generation.request_hash,
+                    request=directory,
+                    send=False,
+                    hold=self.journal.lock_fd,
+                )
         result = read_result(
             done, op_id, generation, view.plan, signed=signed is not None, send=False
         )
@@ -939,7 +997,9 @@ class OwnerOrders:
             },
         )
         ops.crash_point(op_id, "broadcast")
-        done = tool.submit(generation.request_hash, signed=signed, send=True)
+        done = tool.submit(
+            generation.request_hash, signed=signed, send=True, hold=self.journal.lock_fd
+        )
         ops.crash_point(op_id, "sent")
         result = read_result(done, op_id, generation, view.plan, signed=True, send=True)
         return self.record_result(view, result, observe, sent=True)

@@ -4782,6 +4782,30 @@ M += [
         '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not an offline owner\'s order; owner-abandon',
         "    if False:\n        raise lib.TestnetError(\n            f\"operation {args.id} is not an offline owner's order; owner-abandon",
     ),
+    (
+        "OO93 the tool does not inherit the journal lock",
+        OW,
+        "                pass_fds=(hold,),\n",
+        "                pass_fds=(),\n",
+    ),
+    (
+        "OO94 the tool is run without the journal lock held",
+        OW,
+        "        if hold is None:\n            raise ops.OperationRefused(\n                \"the owner's tool is run only",
+        "        if False:\n            raise ops.OperationRefused(\n                \"the owner's tool is run only",
+    ),
+    (
+        "OO95 the tool is not ended when its run dies",
+        OW,
+        "if self.die_with_parent else None",
+        "if False else None",
+    ),
+    (
+        "OO96 the held journal lock is not made known to a run",
+        OPS,
+        "        self.lock_fd = fd\n        try:\n",
+        "        self.lock_fd = None\n        try:\n",
+    ),
 ]
 
 

@@ -23,6 +23,8 @@ STATE:
             after the request is written)
   submit    a one-time answer of the next submit: {"stdout", "stderr", "returncode"}
   silent_send  one time: the next sending run sends and ends without a result line
+  delay     {"prepare" or "send": seconds} to stay before the request or the
+            message is put out; the process id is then written to "pid_file"
   sent      request hashes in the order their messages were sent
 """
 
@@ -33,6 +35,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -146,6 +149,15 @@ def trusted(args: argparse.Namespace, state: dict) -> None:
         raise Refused("this machine's owner configuration has no online section")
 
 
+def linger(state: dict, where: str) -> None:
+    """Stay for a while before the request or the message is put out, as the real
+    tool does while it reads proofs; the process id is left beside the state file."""
+    delay = (state.get("delay") or {}).get(where)
+    if delay:
+        Path(state["pid_file"]).write_text(str(os.getpid()))
+        time.sleep(delay)
+
+
 def prepare(args: argparse.Namespace, state: dict) -> int:
     trusted(args, state)
     if not NAME.match(args.operation):
@@ -156,6 +168,7 @@ def prepare(args: argparse.Namespace, state: dict) -> int:
     if os.path.lexists(output):
         raise Refused(f"{output} exists already")
     change = state.pop("prepare", None) or {}
+    linger(state, "prepare")
     if "fail" in change:
         raise Refused(change["fail"])
     order = change.get("order") or order_of(args)
@@ -262,6 +275,7 @@ def submit(args: argparse.Namespace, state: dict) -> int:
     )
     fate = known["fate"]
     if fate == "open" and not args.no_broadcast:
+        linger(state, "send")
         state["sent"].append(digest)
         fate = known["fate"] = state.get("on_send", "confirmed")
         if state.pop("silent_send", False):
