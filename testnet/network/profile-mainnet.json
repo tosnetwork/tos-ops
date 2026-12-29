@@ -28,10 +28,10 @@
     "basechain_gas_credit": 32000,
     "basechain_gas_credit_note": "The gas_credit field of ConfigParam 21: the gas an external message may use before the contract accepts it. 32,000 because the version-17 quantum wallets verify their signature before accepting; the template's 20,000 is too little for them.",
     "tos_revision": {
-      "value": "3e98ab58541868c2ca6d89a8d5d973d2890e294d",
+      "value": "e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07",
       "status": "CONFIRMED",
-      "confirmed": "2026-12-27",
-      "note": "Chosen by the owner. The node's own sources are those of 68fd7a20b, which the public testnet's last term and both mainnet rehearsals ran; the later changes are in tosctl's network library, the proofs and CI."
+      "confirmed": "2026-12-30",
+      "note": "Chosen by the owner. It replaces 3e98ab585, whose node restarted a state download from the beginning when one response over QUIC timed out. A rehearsal chain of three validators in France and Japan ran it from 2026-12-29 on, across six elections."
     },
     "initial_set_valid_for_seconds": 65536,
     "election_params": {
