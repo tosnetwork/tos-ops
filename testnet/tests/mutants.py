@@ -4719,8 +4719,8 @@ M += [
     (
         "OO82 owner-idle exits 0 with a request open",
         EL,
-        '    if found:\n        print(\n            f"testnet-elections: {seat.address} has',
-        '    if False:\n        print(\n            f"testnet-elections: {seat.address} has',
+        '    if found:\n        print(\n            f"testnet-elections: {seat.address} is not idle',
+        '    if False:\n        print(\n            f"testnet-elections: {seat.address} is not idle',
     ),
     (
         "OO83 an operation is available to an offline owner",
