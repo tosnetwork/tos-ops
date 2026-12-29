@@ -14,22 +14,12 @@ from testnet_support import SCRIPTS
 ops = elections.ops
 TESTNET = SCRIPTS.parent
 MANUAL = TESTNET / "OWNER-WALLET.md"
-
-# Named by the manual from steps that are not in this branch yet. A subcommand or
-# an option listed here is not looked for in the parser; everything else the manual
-# runs must be there. Remove an entry when its step is merged.
-NOT_MERGED_COMMANDS = {"fee-wallet"}
+# The options that name and steer the owner's tool on a command.
 OWNER_TOOL_FLAGS = {
     "--owner-tosctl",
     "--owner-tosctl-config",
     "--valid-for",
     "--owner-new-ledger",
-}
-NOT_MERGED_OPTIONS = {
-    "withdraw": OWNER_TOOL_FLAGS,
-    "return-principal": OWNER_TOOL_FLAGS,
-    "change-validator": OWNER_TOOL_FLAGS,
-    "owner-fund": OWNER_TOOL_FLAGS | {"--to-wallet", "--to-fee-wallet"},
 }
 
 
@@ -129,10 +119,8 @@ def test_every_run_in_the_manual_is_one_the_script_takes(commands):
     for words in runs:
         name = words[0]
         seen.add(name)
-        if name in NOT_MERGED_COMMANDS:
-            continue
         assert name in commands, f"the manual runs {name!r}, which the script does not have"
-        known = commands[name] | NOT_MERGED_OPTIONS.get(name, set())
+        known = commands[name]
         for word in words[1:]:
             if word == "${C[@]}":
                 assert "--confirm-rpc" in commands[name], f"{name} takes no node options"
@@ -143,6 +131,8 @@ def test_every_run_in_the_manual_is_one_the_script_takes(commands):
                 assert flag in known, f"the manual gives {name} the option {flag}"
     assert {"pool", "onboard", "second-unit", "retry", "reconcile"} <= seen
     assert {"owner-idle", "owner-seen", "owner-close", "owner-abandon"} <= seen
+    assert {"withdraw", "return-principal", "change-validator"} <= seen
+    assert {"owner-fund", "fee-wallet", "top-up"} <= seen
 
 
 def test_the_names_the_manual_quotes_are_the_scripts():
@@ -167,10 +157,41 @@ def test_the_names_the_manual_quotes_are_the_scripts():
     for seconds in (towner.OBSERVE_TIMEOUT, towner.PREPARE_TIMEOUT, towner.SEND_TIMEOUT):
         assert f"{seconds} s" in text, seconds
     tool = towner.Tool(SCRIPTS / "tosctl", SCRIPTS / "identity", SCRIPTS / "config")
-    command = tool.sign_command("REQUEST", "SIGNED")
-    shown = command.replace("REQUEST", "ceremony/owner-requests/principal-node-1/g1/request")
-    shown = shown.replace("SIGNED", "ceremony/owner-requests/principal-node-1/g1/signed.json")
-    assert shown in text
+    assert f"\n  {tool.sign_command()}\n" in text
+
+
+def test_the_printed_example_is_written_as_the_script_writes_it():
+    """The block of the signing screen's lines in the manual's example, and the
+    table of what each order prints, against the function that makes the lines."""
+    text = manual()
+    digits = "<64 hex digits>"
+    plan = {
+        "order": "deposit",
+        "wallet": f"0:{digits}",
+        "destination": f"-1:{digits}",
+        "order_args": {"pool": "node-1", "amount_nanotos": 10_000 * 10**9},
+    }
+    request = {
+        "order": {"deposit": {"pool": "node-1", "amount_nanotos": 10_000 * 10**9}},
+        "terms": {"rescue": False, "epoch": 0, "nonce": 1, "deadline": 1_800_001_800},
+    }
+    lines = towner.screen_lines("principal-node-1", plan, request, digits)
+    block = "".join(f"{name:>{towner.SCREEN_NAME_WIDTH}}  {value}\n" for name, value in lines)
+    assert block in text
+    assert f"deadline 1800001800 ({towner.screen_utc(1_800_001_800)})." in text
+    for title in (*towner.SCREEN_TITLES.values(), *towner.SCREEN_TRANSFER_TITLES.values()):
+        assert f"`{title}`" in text, title
+    assert f"`{towner.screen_tos(5 * 10**9)}`" in text
+    # The words for a withdrawal of all, as the script prints them.
+    request["order"] = {
+        "withdraw": {
+            "pool": "node-1",
+            "amount_nanotos": towner.WITHDRAW_ALL_NANOTOS,
+            "attach_nanotos": towner.WITHDRAW_ATTACH_NANOTOS,
+        }
+    }
+    asked = dict(towner.screen_lines("w", dict(plan, order="withdraw"), request, digits))
+    assert f"    requested amount  {asked['requested amount']}\n" in text
 
 
 @pytest.mark.parametrize(
@@ -190,6 +211,17 @@ def test_the_names_the_manual_quotes_are_the_scripts():
         "whether the message was sent is unknown",
         "the owner's tool did not answer within",
         "the owner's tool prepared no request for",
+        "name by name. A line that differs, or one of these that the",
+        "After `deadline` the screen also says how many seconds are left",
+        "The three lines of the recipient above are the exception",
+        "--new needs a new id. To go on with",
+        "another amount or another target is another operation, under a name of its own",
+        "it is settled with what the pool paid and is not sent again",
+        "A person starts another attempt with `retry --step",
+        "its address is never typed, name it with",
+        "nothing is paid into the fee wallet without its cap",
+        "this one was put here by hand",
+        "it would hold more than its cap of",
     ],
 )
 def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):

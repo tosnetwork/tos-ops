@@ -49,17 +49,17 @@ it with the script, so it cannot stay behind.
 | `onboard` | 4 | yes |
 | `onboard --no-host` | 4 | yes |
 | `second-unit` | 4 | yes |
-| `withdraw` | 5 | no |
-| `return-principal` | 5 | no |
-| `change-validator` | 5 | no |
-| `owner-fund` | 6 | no |
-| `top-up` | 6 | no |
+| `withdraw` | 5 | yes |
+| `return-principal` | 5 | yes |
+| `change-validator` | 5 | yes |
+| `owner-fund` | 6 | yes |
+| `top-up` | 6 | yes |
 
 <!-- /enabled-operations -->
 
-A row with `no` is refused with `... is not available yet for a seat with an
-offline owner ...; nothing was signed, sent or recorded`. Sections 5 and 6 are
-written from the steps that add those operations and are marked as such.
+An owner operation that is not in the table is refused with `... is not
+available yet for a seat with an offline owner ...; nothing was signed, sent or
+recorded`.
 
 `vacate` and `promote` are not available for such a seat at all, and only the
 team's own pool may have an offline owner: see [Limits](#9-limits).
@@ -233,19 +233,70 @@ with an error and is never taken for success:
 
 ### What the first run prints
 
+For the first deposit of the seat `node-1` (the amounts and addresses are
+examples):
+
 ```text
-principal-node-1: generation 1, request <64 hex digits>, deadline <unix seconds>.
-The owner carries ceremony/owner-requests/principal-node-1/g1/request to the offline machine and runs there:
-  tosctl wallet owner sign --quantum-identity wallet-identity.json --owner-config owner-offline.json --request ceremony/owner-requests/principal-node-1/g1/request --output ceremony/owner-requests/principal-node-1/g1/signed.json
-then the signed order is placed at ceremony/owner-requests/principal-node-1/g1/signed.json and this command is run again.
+principal-node-1: generation 1, request <64 hex digits>, deadline 1800001800 (2027-01-15 08:30:00 UTC).
+The owner carries ceremony/owner-requests/principal-node-1/g1/request to the offline machine and runs there, in the directory that now holds `request`:
+  tosctl wallet owner sign --quantum-identity wallet-identity.json --owner-config owner-offline.json --request request --output signed.json
+The tool writes `signed.json` there. It is carried back, the signed order is placed at ceremony/owner-requests/principal-node-1/g1/signed.json and this command is run again.
+Before typing the operation id, the owner compares the signing screen with these lines, name by name. A line that differs, or one of these that the screen does not show, means: do not sign.
+           operation  principal-node-1
+               order  deposit into the pool
+                pool  node-1 -1:<64 hex digits>
+        wallet sends  10000.000000000 TOS (10000000000000 nanotos) to -1:<64 hex digits>, mode 3, bounceable
+              wallet  0:<64 hex digits>
+                 key  daily
+     epoch and nonce  0 1
+            deadline  2027-01-15 08:30:00 UTC
+        request hash  <64 hex digits>
+After `deadline` the screen also says how many seconds are left. Its other lines (the network, the state the request was prepared on, the pool's operator) have no counterpart here.
 testnet-elections: waiting for the owner: principal-node-1 waits for the owner's signature
 ```
 
-The paths after `--request` and `--output` are the coordinator's. On the signing
-machine the owner replaces them with where the carried directory is and where
-the signed file is to be written. `wallet-identity.json` and
-`owner-offline.json` are the owner's own trusted files on that machine; they are
-never carried with a request.
+- **The first line** names the operation, the generation, the request hash and
+  the deadline, in Unix seconds and as the UTC time the screen shows.
+- **The second line names the one directory that is carried**, by its path on
+  the coordinator. The `sign` command below it names every file as it is on the
+  signing machine, in the directory into which `request` was copied: no path of
+  the coordinator appears in it. `wallet-identity.json` and `owner-offline.json`
+  are the owner's own trusted files on that machine; they are never carried with
+  a request.
+- **The block of right-aligned lines** is written exactly as the tool's signing
+  screen writes them: the same names, the same order, the same formats, two
+  spaces after the name. The owner takes the printout along (on paper, or as a
+  photograph of the coordinator's screen; not on the medium that carries the
+  request) and compares line by line.
+
+All of this text follows from the operation's plan and from the request as the
+journal holds it, which was compared with the plan when it was prepared. Nothing
+of it comes from the command line of the run that prints it, so **every later
+run that hands the same generation over prints the same text**, word for word.
+
+Which lines the block holds, by order:
+
+| Order | `order` line | Lines of its own |
+| --- | --- | --- |
+| deploy-pool | `deploy a pool with its first deposit` | `pool`, `initial owner` (this wallet), `wallet sends` (the deposit to the pool, `not bounceable`) |
+| deposit | `deposit into the pool` | `pool`, `wallet sends` (the amount to the pool) |
+| withdraw | `withdraw from the pool` | `pool`, `requested amount`, `paid to` (this wallet), `wallet sends` (the 0.5 TOS the order carries to the pool) |
+| change-operator | `change the pool's operator` | `pool`, `new operator`, `wallet sends` (the 0.2 TOS the order carries to the pool) |
+| transfer to a typed address | `transfer in workchain 0` or `transfer to the masterchain (workchain -1)` | `recipient`, `wallet sends` (the amount to the recipient) |
+| transfer by identity | `transfer to a wallet named by its birth identity (workchain 0)` | `recipient`, `recipient birth daily key (SHA-256)`, `recipient birth rescue key`, `wallet sends` (`not bounceable`) |
+
+Every block begins with `operation` and ends with `wallet` (the owner wallet's
+address), `key`, `epoch and nonce`, `deadline` and `request hash`.
+
+An amount is written as `5.000000000 TOS (5000000000 nanotos)`. The one
+exception is a withdrawal with `--all`: the printout says
+
+```text
+    requested amount  all the pool can pay (the screen shows one billion TOS, the amount that stands for all)
+```
+
+and the screen shows that amount as a number. One billion TOS is more than any
+pool holds; the pool pays what it can.
 
 ### What is carried
 
@@ -256,12 +307,11 @@ never carried with a request.
 
 ### What the owner compares on the signing machine
 
-On the signing machine:
+On the signing machine, in the directory into which `request` was copied:
 
 ```bash
 tosctl wallet owner sign --quantum-identity wallet-identity.json \
-  --owner-config owner-offline.json \
-  --request <CARRIED_REQUEST_DIRECTORY> --output <SIGNED_FILE>
+  --owner-config owner-offline.json --request request --output signed.json
 ```
 
 `sign` checks the proofs against its own anchor, rebuilds the request from its
@@ -269,29 +319,24 @@ own identity file and shows every value it is about to sign. It then asks:
 `Type the operation id to sign, or anything else to stop.` There is no option
 that skips the question.
 
-The owner **must** compare these lines of the screen before typing. The
-reference for each is on the right; it must reach the owner by a way other than
-the carried directory.
+The owner **must** compare the screen with the coordinator's printout before
+typing: every line of the printed block must be on the screen with the same
+value. For the lines that carry the money the printout alone is not the
+reference, because it comes from the machine the owner does not trust with
+their keys:
 
-| Screen line | Must equal | Where the reference is |
-| --- | --- | --- |
-| `operation` | the operation name | the first printed line on the coordinator |
-| `request hash` | the request hash | the first printed line on the coordinator |
-| `deadline` | the deadline | the first printed line on the coordinator, in Unix seconds; convert it (below) |
-| `pool` (orders to the pool) | the seat's name and pool address | what `pool` printed at registration; `pools.json` |
-| `wallet sends` | the amount and the destination | the amount the operator asked for; for onboarding the line `== <name>: the pool owner sends ...` |
-| `requested amount`, `paid to` (withdrawal) | the amount; this wallet | the operator's `--amount` (`--all` asks for 1000000000 TOS: more than any pool holds) |
-| `new operator` (change of operator) | the new operator wallet | the operator's `--to` |
-| `initial owner`, `initial operator` (pool deployment) | this wallet; the seat's recorded operator | `pools.json` |
-| `recipient` (transfer) | the address to pay | a reference of the owner's own (section 6) |
-| `wallet`, `network`, `key` | this wallet; this network; `daily` | the owner's own records. `key` is never `rescue` for a request from these commands |
-
-The deadline on the coordinator is in Unix seconds; the screen shows it as a UTC
-time:
-
-```bash
-date -u -d @<DEADLINE> '+%Y-%m-%d %H:%M:%S UTC'
-```
+| Screen line | Must equal the printout, and |
+| --- | --- |
+| `operation`, `request hash`, `epoch and nonce` | nothing more: they tie the screen to this request |
+| `deadline` | the screen adds `(in N s)` after the same UTC time |
+| `pool` (orders to the pool) | the seat's name and pool address the owner knows from registration (`pools.json`) |
+| `wallet sends` | the amount the owner agreed to, and the destination |
+| `requested amount`, `paid to` (withdrawal) | the amount the owner agreed to; this wallet |
+| `new operator` (change of operator) | the address the host's operator gave the owner |
+| `initial owner` (pool deployment) | this wallet. The screen also shows `initial operator`, which the printout does not: the seat's recorded operator |
+| `recipient` (transfer) | the address the owner means to pay, from a reference of the owner's own (section 6) |
+| `wallet`, `key` | this wallet; `daily`. `key` is never `rescue` for a request from these commands |
+| `network` (screen only) | this network, from the owner's own records |
 
 The plan as the journal holds it (the order, its amount in nanotos, the
 destination):
@@ -447,11 +492,6 @@ command again is not sent (section 7).
 
 ## 5. Withdraw, return principal, change the operator
 
-> **Status: not in this branch.** These three operations are added by a separate
-> step that was still in review when this was written; the table at the top
-> shows `no` until it is merged. The text below is written from that step and
-> must be checked against it when it lands.
-
 The ids, amounts and refusals are those of a seat whose key is on the
 coordinator ([CEREMONY.md §8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)).
 Each is one order of the tool and one signing trip, run as in section 2:
@@ -462,11 +502,27 @@ Each is one order of the tool and one signing trip, run as in section 2:
 | `return-principal --name NAME` | `return-NAME-N` | `deposit` | the amount itself |
 | `change-validator --id ID --to ADDR` | `ID` | `change-operator` | 0.2 TOS |
 
-`--new` creates the operation `ID` and never continues one. The second and third
-run of the same business are **the same command without `--new`**. An id never
-changes its parameters: another amount or another target is another operation
-under an id of its own. `--dry-run` checks the conditions, asks the tool nothing
-and records nothing.
+`--new` creates the operation `ID` and never continues one: on an existing id
+it refuses with `operation ID exists; --new needs a new id. To go on with ID, run
+this command again without --new`. The second and third run of the same business
+are **the same command without `--new`**. `--dry-run` checks the conditions,
+asks the tool nothing and records nothing.
+
+**An operation never changes its parameters.** A run that names an existing
+operation with another amount, another target, `--all` in place of an amount or
+another purpose is refused, for every operation of sections 5 and 6, and also
+while the request waits for the owner (the request is then not handed over
+again):
+
+```text
+operation ID exists with another plan (differing: [...]); another amount or another target is another operation, under a name of its own: nothing was prepared or sent
+```
+
+For a transfer the message also says what the operation is as planned (its
+kind, amount, destination and purpose): that, and not what the command named, is
+what is out or goes out under this name. The way to other parameters is a new
+operation under an id of its own; the old plan, once every request of it is
+proven expired, is given up with `owner-abandon` (section 7).
 
 ### Withdraw
 
@@ -489,9 +545,14 @@ three amounts in nanotos:
 
 | Field | Meaning |
 | --- | --- |
-| `requested_nanotos` | what the order asked the pool for |
+| `requested_nanotos` | what the order asked the pool for; `null` for `--all` |
 | `pool_paid_nanotos` | what the pool took from its own balance |
 | `arrived_nanotos` | what the owner wallet was credited. The difference to `pool_paid_nanotos` is the unspent part of the attached value and the fees; it is not a short payment |
+| `short_nanotos` | what a fixed `--amount` asked for and the pool did not pay; 0 for `--all` |
+
+A withdrawal that the owner closed as executed with `owner-close` (section 7)
+is recorded with `closed_by` `owner-close` and without amounts: the tool gave
+none.
 
 **`--all`** takes the principal too. It asks the pool for 1,000,000,000 TOS,
 more than any pool holds, and the pool pays what it has above its reserve of
@@ -504,11 +565,16 @@ python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-2 --all "${O[
 ```
 
 **A pool that paid less than a fixed `--amount`** ran the request all the same.
-The tool confirms it, the journal records it `settled` with the three amounts,
-and `withdrawals.jsonl` also records `short_nanotos`. The command then **ends
-with an error (exit status 1), every time it is run for that id**, naming what
-was paid and what is missing. It is never recorded as the full withdrawal and is
-never sent again. Do not `retry` it. The rest is a new withdrawal:
+The tool confirms it, the journal records it `settled`, and `withdrawals.jsonl`
+records what was paid and, in `short_nanotos`, what is missing. The command then
+**ends with an error (exit status 1), every time it is run for that id**:
+
+```text
+withdrawal ID: the pool paid P nanotos, S less than the R asked for (staked funds return to the pool after the Elector releases them). The request ran: it is settled with what the pool paid and is not sent again. To take the rest, start another withdrawal under a new --id
+```
+
+It is never recorded as the full withdrawal and is never sent again. Do not
+`retry` it. The rest is a new withdrawal:
 
 ```bash
 python3 "$S" withdraw "${C[@]}" --name node-1 --id withdraw-node-1-3 --new --amount <REST> "${O[@]}"
@@ -535,8 +601,23 @@ is sent. The request is left to expire; after the tool has proven it expired the
 plan is given up with `owner-abandon` (section 7), and the next run plans the
 next return with the amount that is missing then.
 
-A return that the tool reports as `failed` is never followed by another one by
-itself: a person starts the next attempt with `retry --step return-<name>-<N>`.
+A return that the tool reports as `failed` **blocks every further return of
+that seat** until a person acts. `return-principal` then refuses, before it
+reads the chain:
+
+```text
+return-NAME-N failed and the wallet used its request: no other return is planned by itself. A person starts another attempt with `retry --step return-NAME-N --reason TEXT`; if its amount no longer fits what the pool lacks, that attempt is given up with owner-abandon and this command is run again
+```
+
+```bash
+python3 "$S" retry "${C[@]}" --step return-node-1-1 --reason "<TEXT>"
+python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
+```
+
+Another seat that names this one in its `--group` is answered from the same
+reading: while this seat's return is failed, out, or held back by another
+unfinished order of the owner wallet, it does not count as one that can return
+its principal now.
 
 ### Change of operator
 
@@ -562,12 +643,6 @@ address. Never edit either to follow a change.
 
 ## 6. Owner transfers, the fee wallet and top-ups
 
-> **Status: not in this branch.** `owner-fund` for such a seat (with `--to`,
-> `--to-wallet`, `--to-fee-wallet`), the `fee-wallet` command and a `top-up` paid
-> by the fee wallet are added by a separate step that was still in review when
-> this was written; the table at the top shows `no` until it is merged. The text
-> below is written from that step and must be checked against it when it lands.
-
 Money leaves the owner wallet in one way only: a `transfer` order that the owner
 signs on the offline machine. There is no online wallet in between for principal
 or rewards.
@@ -580,10 +655,11 @@ python3 "$S" owner-fund "${C[@]}" --name node-1 --id <ID> --new \
 ```
 
 `--purpose` is a short lower-case label that is written into the record.
-`--new`, the id and `--dry-run` are as in section 5. The business check, asked
-when the transfer is planned, before a request is prepared and again before the
-signed order is sent: the owner keeps the value, a withdrawal message and its
-fee, and the second unit that still waits.
+`--new`, the id, `--dry-run` and the refusal of other parameters under an
+existing id are as in section 5. The business check, asked when the transfer is
+planned, before a request is prepared and again before the signed order is sent:
+the owner keeps the value, a withdrawal message and its fee, and the second unit
+that still waits.
 
 Exactly one recipient option:
 
@@ -593,10 +669,17 @@ Exactly one recipient option:
 | `--to-wallet <WALLET>` | another wallet of the owner's kind, **active or not**, by its public identity file: the name of a recorded owner wallet, or the absolute path of the file | **no: this payment does not come back** | the tool confirms the credit (`settlement` `credit-only`) |
 | `--to-fee-wallet` | the fee wallet, at the address its key derives | yes | as `--to` |
 
-`--to` never pays a recorded pool or pool owner, the blackhole, the Elector, the
-owner itself or the fee wallet (its address is never typed). The tool pays a
-typed address only when it proves the account active; a wallet that is not
-active yet is paid by `--to-wallet` and in no other way.
+`--to` never pays a recorded pool or pool owner, the blackhole, the Elector or
+the owner itself. **The fee wallet is named with `--to-fee-wallet` only**: its
+typed address is refused with `... is the fee wallet: its address is never
+typed, name it with --to-fee-wallet`. The tool pays a typed address only when it
+proves the account active; a wallet that is not active yet is paid by
+`--to-wallet` and in no other way.
+
+`--to-wallet` takes either the name of an owner wallet that a seat of this
+ceremony records (never the seat's own), or the **absolute** path of a wallet's
+public identity file; anything else is refused. The file must be of this
+network.
 
 **Rewards out of the team pool:** `withdraw` (pool → owner wallet), then
 `owner-fund --to <ADDRESS>`.
@@ -621,25 +704,28 @@ The identity file is copied beside the request, as
 recipient's whole birth identity; the signing machine computes the address from
 it. That proves that the address belongs to that identity. **It does not prove
 that this identity is the wallet the owner means to pay**: a whole file swapped
-for another valid one passes. Only the owner can catch that. After the sign
-command the first run prints three lines:
+for another valid one passes. Only the owner can catch that. The printed block
+(section 2) holds the recipient's three lines, in this one place:
 
 ```text
-  recipient                            0:<64 hex digits>
-  recipient birth daily key (SHA-256)  <64 hex digits>
-  recipient birth rescue key           <64 hex digits>
+           recipient  0:<64 hex digits>
+recipient birth daily key (SHA-256)  <64 hex digits>
+recipient birth rescue key  <64 hex digits>
 ```
 
-Before typing the operation id, the owner compares the same three lines of the
-signing screen with **a reference obtained independently of the coordinator**
-(from the recipient wallet's own owner, by another way), not with that printout
-and not with the copied file. If the signing machine holds the recipient's
-identity file from a way the owner trusts, add it to the sign command:
+and the text after the block says how they differ from every other line:
+
+```text
+The three lines of the recipient above are the exception: the owner compares them on the signing screen with a reference obtained independently of this machine (the wallet's own owner, by another way), not with this printout or the copied file.
+```
+
+If the signing machine holds the recipient's identity file from a way the owner
+trusts, add it to the sign command:
 
 ```bash
 tosctl wallet owner sign --quantum-identity wallet-identity.json \
   --owner-config owner-offline.json --recipient-identity <TRUSTED_RECIPIENT_FILE> \
-  --request <CARRIED_REQUEST_DIRECTORY> --output <SIGNED_FILE>
+  --request request --output signed.json
 ```
 
 The tool then compares and refuses a request that pays another wallet. Without
@@ -653,6 +739,22 @@ The result reports `credited_nanotos` and `sent_nanotos` apart, with
 (a storage debt of the recipient was taken from it) still settles, with a
 warning: the money is out.
 
+**A payment by identity whose result stays `unknown` has no manual close.** The
+tool cannot tell, for example, a credit that a storage debt took whole from no
+credit at all. `owner-close` is for a changed authority only (section 7), and
+nothing else closes it: the operation stays open, it is never paid again by
+these commands, and it keeps every other operation of the owner wallet out for
+as long as the tool answers `unknown`. Plan the first money of a wallet with
+that in mind: an amount well above any storage debt, and a recipient whose
+identity file was checked.
+
+**A transfer by identity whose `prepare` was refused** (the tool refuses a
+frozen recipient, a payment below the recipient's storage debt, a file of
+another network) leaves a `planned` operation with the copied identity file in
+its first generation's directory and no request. `owner-abandon` (section 7)
+gives such a plan up: the copy alone, unchanged, does not count as a request
+that may be in the owner's hands.
+
 ### The fee wallet
 
 The operator wallets' fee money is small and frequent, so it does not come from
@@ -665,26 +767,68 @@ the **fee wallet**:
   `fee-wallet` in `wallets.json`;
 - it is no owner and never holds principal;
 - it never holds more than its cap, the network profile's
-  `elections.fee_wallet_max_tos` (a positive whole number of TOS). What
-  unfinished operations may still pay into it counts against the cap;
+  `elections.fee_wallet_max_tos` (a positive whole number of TOS);
 - it pays top-ups only, and only to the wallet that holds the validator role of
   a recorded pool.
 
-**Nothing works until the cap is set.** No profile in the repository sets
-`elections.fee_wallet_max_tos`. Until the network's profile does, `fee-wallet`
-and every payment into the fee wallet refuse with `... nothing is paid into the
-fee wallet without its cap; set it in the network's profile`. Setting it is a
-decision about how much may sit under an online key. Set it first: a `fee-wallet`
-run without the cap still makes the key and its files before it refuses.
+**Nothing is made or paid until the cap is set.** No profile in the repository
+sets `elections.fee_wallet_max_tos`. Until the network's profile does,
+`fee-wallet` and `owner-fund --to-fee-wallet` refuse, before a key or a file is
+made, with `... nothing is paid into the fee wallet without its cap; set it in
+the network's profile`. Setting it is a decision about how much may sit under an
+online key.
 
-Show it (the first run makes it):
+**How the cap is held.** The journal holds it, for every message that is signed
+on the coordinator and pays an address this ceremony records for the fee wallet,
+whatever command made the message and however its destination was named: the
+bootstrap wallet's `fund` included. Before such a message is signed, with the
+journal lock held, what the fee wallet holds now (as both validators report it),
+what other unfinished operations may still pay into it, and this payment must
+stay within the cap together; a balance that cannot be read refuses the payment.
+A sweep into the fee wallet is refused outright. For an owner transfer, which
+is signed elsewhere, the same question is asked when it is planned, before its
+request is prepared and again before the signed order is sent. The refusal
+names what still fits:
+
+```text
+the fee wallet ADDRESS holds B nanotos and C more may be on their way: with V nanotos it would hold more than its cap of M nanotos (elections.fee_wallet_max_tos); at most R nanotos fit now
+```
+
+Show it (the first run makes it; a first `owner-fund --to-fee-wallet` makes it
+as well):
 
 ```bash
 python3 "$S" fee-wallet "${C[@]}"
 ```
 
 It prints the address, state, balance and cap (`fee_wallet`, `state`,
-`nanotos`, `max_nanotos`).
+`nanotos`, `max_nanotos`). Nobody ever types the fee wallet's address: it is
+derived from the key on every call and compared with the recorded one.
+
+**The order in which it is made** keeps a key from being usable before the
+journal knows its address. The key is first kept as `secret/fee-wallet.pk.new`;
+then the self-deploy message and the address file are written and the address is
+recorded in `wallets.json`; only then the key gets its name. What a later run
+does after an interruption:
+
+| The run stopped | The next run |
+| --- | --- |
+| before the address was recorded anywhere | starts over with a **new key**: the old one never had an address anyone knew |
+| after the address was recorded, before the key had its name | finishes from the key that waits, which must derive the recorded address |
+| after the key had its name | finds the wallet and makes nothing |
+
+Refused, with nothing changed: a recorded fee wallet whose key is missing (no
+second fee wallet is made); a waiting or named key that does not derive the
+recorded address; and a key under its final name without its address file and
+record, which no run leaves behind (`... so this one was put here by hand.
+Nothing is paid from it or into it; restore its address file and its record, or
+take the key away`).
+
+**What the cap does not cover.** The cap is held for the addresses the ceremony
+records. A key that a person puts on the coordinator by hand, with no address
+file and no record, has an address the journal does not know: these commands
+pay nothing from it or into it, but a payment that some other message makes to
+that address is not counted against the cap. Do not place keys by hand.
 
 **Activation.** The tool pays a typed address only when it is active, and a
 wallet v3 has no identity file, so the owner cannot make the fee wallet's first
@@ -696,8 +840,12 @@ the coordinator):
 python3 "$S" fee-wallet "${C[@]}" --activate --amount <TOS>
 ```
 
-A second run sends nothing. A fee wallet that was not activated before the
-bootstrap wallet is retired has no way to its first money.
+A second run sends nothing; a run with another `--amount` than the planned
+first money is refused and names the planned amount. **Activate the fee wallet
+before the bootstrap wallet is retired** (its sweep): afterwards a fee wallet
+that is not active has no way to its first money, because the owner's tool does
+not pay a typed address that is not active and nothing else on the coordinator
+holds money.
 
 **Adding to it** afterwards is an owner transfer, one signing trip:
 
@@ -706,9 +854,9 @@ python3 "$S" owner-fund "${C[@]}" --name node-1 --id fee-wallet-1 --new \
   --to-fee-wallet --amount <TOS> --purpose fee-wallet "${O[@]}"
 ```
 
-Refused unless the fee wallet is active with the code and key of the key held on
-the coordinator, and stays within its cap; both are asked again before the signed
-order is sent.
+Refused unless the fee wallet is active with the code, key and subwallet of the
+key held on the coordinator, and stays within its cap; both are asked again
+before the signed order is sent.
 
 ### Top-up
 
@@ -721,8 +869,8 @@ For a seat with an offline owner **the owner signs nothing and no option of the
 tool is given**: the fee wallet pays, signed on the coordinator with the fee
 wallet's key, as an operation of kind `fund` in the ordinary journal. The payee
 is never a parameter: it is the wallet holding the validator role of the seat's
-recorded pool on chain, which may be active or not deployed yet, as for every
-top-up ([CEREMONY.md, "Topping up an operator
+recorded pool on chain, read again where the message is signed, which may be
+active or not deployed yet, as for every top-up ([CEREMONY.md, "Topping up an operator
 wallet"](CEREMONY.md#topping-up-an-operator-wallet)). The fee wallet must hold
 the value and a fee.
 
@@ -810,7 +958,7 @@ python3 "$S" retry "${C[@]}" --step <STEP> --reason "<TEXT>"
 ```
 
 - **`failed` with a positive credit is never paid again under the same name**
-  (transfers by identity; depends on the step of section 6). A payment that
+  (transfers by identity, section 6). A payment that
   credited an account which the crediting transaction left frozen is `failed`
   with `credited_nanotos` above 0: the money is out. `retry` is refused for it.
   A person looks at the recipient's account; a further payment is another
@@ -931,7 +1079,9 @@ python3 "$S" owner-close --ceremony ./ceremony "${O[@]}" --id <OPERATION> \
 For an operation that is `planned`, whose every request ever written is recorded
 as proven expired (or none was written), and whose next generation's directory
 holds nothing. Typical: the amount is no longer the right one; a return of
-principal whose gap changed.
+principal whose gap changed; a transfer by identity whose `prepare` the tool
+refused (the copy of the recipient's identity file in the generation's
+directory, unchanged, is not in the way).
 
 ```bash
 python3 "$S" owner-abandon --ceremony ./ceremony --id <OPERATION> \
