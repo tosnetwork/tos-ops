@@ -122,6 +122,10 @@ COORDINATOR_KINDS = (
 HOST_KINDS = ("deploy-pool",)
 KINDS = COORDINATOR_KINDS + HOST_KINDS
 STATES = ("planned", "signed", "broadcast", "settled", "failed")
+# Two more that only the record of an offline owner's order has (testnet_owner.py):
+# a request was written for the owner to sign, and a person closed the operation
+# as not executed. No path of a key held here acts on either.
+OFFLINE_STATES = ("prepared", "closed-manual")
 # Test hook: TESTNET_OPS_CRASH_AT=<id>:<point> makes the process exit at that
 # point, as a crash would, so the rehearsal can kill a run at each boundary.
 CRASH_ENV = "TESTNET_OPS_CRASH_AT"
@@ -957,7 +961,7 @@ class Journal:
                 entry = json.loads(line)
             except ValueError as exc:
                 raise OperationRefused(f"{path} line {number} is not JSON") from exc
-            if entry.get("state") not in STATES:
+            if entry.get("state") not in STATES + OFFLINE_STATES:
                 raise OperationRefused(f"{path} line {number} has no known state")
             out.append(entry)
         return out
@@ -1980,6 +1984,12 @@ class Operations:
                 raise OperationRefused(
                     f"operation {op_id} is open ({record['state']}); run reconcile, then record or resubmit"
                 )
+            if state_of(record) != "planned":
+                # A state of another signer's record: nothing is signed over it.
+                raise OperationRefused(
+                    f"operation {op_id} is {record['state']}, which is not a state of a message "
+                    "signed here; nothing was signed"
+                )
             if prerequisites:
                 prerequisites()
             witness = self.gate(wallet, op_id) if self.bootstrap_identity(wallet) else None
@@ -2876,6 +2886,10 @@ class Operations:
                 # Listed as the journal has it: its outcome is the signing tool's
                 # answer, never a settlement read here.
                 row["signer"] = record.get("signer")
+                answer = record.get("result") if isinstance(record.get("result"), dict) else {}
+                row["generation"] = record.get("generation")
+                row["request_hash"] = record.get("request_hash")
+                row["result"] = answer.get("result")
             elif state_of(record) in ("signed", "broadcast"):
                 try:
                     row["chain"] = self.settle(record)
