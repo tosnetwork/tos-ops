@@ -1271,6 +1271,19 @@ class Journal:
         else:
             publish_new(path, entry)
 
+    def appendable(self, op_id: str) -> None:
+        """Refuse an operation whose next line could not be written: its record is
+        a symlink, which append never follows, or it has no record yet and a
+        symlink stands where the first line is written before it gets its name.
+        It reads the two directory entries and changes nothing."""
+        path = self.path(op_id)
+        tmp = path.with_name(f".{path.name}.tmp")
+        for entry in (path,) if path.exists() else (path, tmp):
+            if entry.is_symlink():
+                raise OperationRefused(
+                    f"{entry} is a symlink; a record is never written through one"
+                )
+
     def all(self) -> list[dict]:
         if not self.dir.is_dir():
             return []
@@ -2459,6 +2472,7 @@ class Operations:
         if state in (None, "planned"):
             self.gate(wallet, op_id)
             self.fee_wallet_guard(op_id, params)
+            self.journal.appendable(op_id)
         if record is None:
             return True
         other = plan_differences(record, params)

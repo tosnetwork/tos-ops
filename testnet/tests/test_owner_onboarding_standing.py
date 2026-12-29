@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from typing import NamedTuple
 
+import fakechain
 import pytest
 import test_owner_onboarding as boarding_tests
 import testnet_lib as lib
@@ -49,6 +50,28 @@ UNIT = int(PROFILE["elections"]["stake_tos"]) * NANO
 
 class Crash(BaseException):
     """A run that stops where it stands."""
+
+
+def earlier_ceremony(s, name, wallets) -> str:
+    """The directory of an earlier epoch's ceremony that records these wallets."""
+    directory = s.ceremony.parent / name
+    directory.mkdir()
+    (directory / lib.WALLETS_FILE).write_text(json.dumps(wallets))
+    return str(directory)
+
+
+@pytest.fixture(autouse=True)
+def an_earlier_epoch(request):
+    """The seat's onboarding is told one earlier epoch, which used other wallets:
+    its first run records it, and the answer is given with that record."""
+    if "seat" in request.fixturenames:
+        s = request.getfixturevalue("seat")
+        s.args.previous_ceremony = [earlier_ceremony(s, "earlier", {"op-old": "-1:" + "0e" * 32})]
+
+
+def history_is_recorded(s) -> None:
+    """As the first lines of the seat's own onboarding record it."""
+    elections.seat_history(s.ceremony, elections.previous_wallets(s.args))
 
 
 class Case(NamedTuple):
@@ -349,7 +372,8 @@ def asks(s, case) -> set[str]:
     before = len(s.calls())
     try:
         run(s, case)
-    except lib.TestnetError:
+    except (lib.TestnetError, OSError):
+        # A refusal, or a write that the system refused: nothing went on.
         pass
     mine = [argv for argv in s.calls()[before:] if any(case.step in word for word in argv)]
     asked = {"prepare" for argv in mine if "prepare" in argv}
@@ -680,9 +704,12 @@ def test_the_standing_names_each_step_of_the_onboarding_in_the_commands_order(se
         now = standing(s, first)
         assert now.refusal is None
         if (now.step, now.order, now.value) not in seen:
-            # One run funds both wallets and prepares the order after them: an
-            # order is first seen here with its request out.
-            assert now.proceeds == (now.step == FUND_OP)
+            # Before the first run the ceremony records no earlier epochs. That run
+            # funds both wallets and prepares the order after them: an order is
+            # first seen here with its request out.
+            assert not now.proceeds
+            if now.step == FUND_OP:
+                assert "records no earlier epochs" in now.held_back
             seen.append((now.step, now.order, now.value))
         if now.step is None:
             break
@@ -922,32 +949,283 @@ def test_a_pool_that_is_deployed_already_has_its_principal_next(seat):  # noqa: 
     assert not goes_on(s, case) and not goes_on(s, CASES["principal"])
 
 
-@pytest.mark.parametrize("funding,label", [("fund-op", "op"), ("fund-owner", "pool-owner")])
-def test_a_wallet_this_ceremony_has_not_recorded_is_not_about_to_be_funded(  # noqa: PLR0913
-    seat,  # noqa: F811
-    monkeypatch,
-    funding,
-    label,
-):
-    """Whether an earlier epoch used a wallet is told only to the seat's own command,
-    which records the wallet before it funds it. The answer never reads an earlier
-    ceremony: while the wallet is not recorded here it says "not now"."""
-    s, case = seat, FUNDINGS[funding]
-    funding_turn(s, case)
+# ---------------------------------------------------------------- the earlier epochs
+#
+# Every run of the first unit checks the seat's two wallets against the earlier
+# epochs. The ceremony records the epochs a run was told; the answer reads that
+# record and nothing else.
+
+
+def forget_the_history(s) -> None:
+    (s.ceremony / elections.HISTORY_FILE).unlink()
+    s.args.previous_ceremony = []
+
+
+FIRST_UNIT_STEPS = {**{k: v for k, v in CASES.items() if v.unit == FIRST}, **FUNDINGS}
+del FIRST_UNIT_STEPS["fund-second"]
+
+
+def turn_of(s, name) -> Case:
+    case = FIRST_UNIT_STEPS[name]
+    (its_turn if name in CASES else funding_turn)(s, case)
+    return case
+
+
+def acts(s, name, case) -> bool:
+    return goes_on(s, case) if name in CASES else funds(s, case)
+
+
+@pytest.mark.parametrize("name", sorted(FIRST_UNIT_STEPS))
+def test_without_recorded_epochs_every_step_of_the_first_unit_is_not_now(seat, name):  # noqa: F811
+    """A ceremony that records no earlier epochs: whether one of them used the
+    seat's wallets is told only to its own command. The answer is "not now" for
+    every step; the command, told none, goes on. No cell differs the other way."""
+    s = seat
+    case = turn_of(s, name)
     assert answer(s, case)
-    path = s.ceremony / lib.WALLETS_FILE
-    recorded = json.loads(path.read_text())
-    del recorded[f"{label}-{SEAT}"]
-    path.write_text(json.dumps(recorded))
+    forget_the_history(s)
     with pytest.MonkeyPatch.context() as m:
         m.setattr(elections, "previous_wallets", lambda args: pytest.fail("an earlier ceremony"))
         now = standing(s, case)
     assert (now.step, now.refusal) == (case.step, None)
-    assert f"the wallet {label}-{SEAT}" in now.held_back
-    assert "has not recorded it yet" in now.held_back
+    assert "records no earlier epochs" in now.held_back
+    assert not answer(s, case) and counted(s) == 0
+    assert acts(s, name, case)
+    assert not (s.ceremony / elections.HISTORY_FILE).exists()
+
+
+def test_the_second_unit_does_not_wait_for_recorded_epochs(seat):  # noqa: F811
+    s, case = seat, CASES["principal2"]
+    its_turn(s, case)
+    forget_the_history(s)
+    assert answer(s, case) and goes_on(s, case)
+
+
+@pytest.mark.parametrize("wallet", ["operator", "owner"])
+@pytest.mark.parametrize("name", sorted(FIRST_UNIT_STEPS))
+def test_a_wallet_of_a_recorded_earlier_epoch_is_a_refusal_at_every_step(seat, name, wallet):  # noqa: F811
+    s = seat
+    case = turn_of(s, name)
+    assert answer(s, case)
+    used = {"op-before": getattr(s, wallet)}
+    path = s.ceremony / elections.HISTORY_FILE
+    recorded = json.loads(path.read_text())
+    path.write_text(json.dumps({"epochs": [*recorded["epochs"], used]}))
+    now = standing(s, case)
+    assert "of an earlier testnet" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not acts(s, name, case)
+
+
+@pytest.mark.parametrize("state", ["nothing yet", "stopped at planned", "stopped at closed"])
+def test_an_earlier_epoch_first_told_to_a_later_run_is_recorded_by_it(seat, monkeypatch, state):  # noqa: F811
+    """The owner is funded, the pool deployed, the principal not prepared; then the
+    seat's command is given an earlier ceremony that used this operator wallet. It
+    refuses before it prepares anything and records the epoch, so from then on
+    the answer is that refusal too. Until a run was told, nothing on this
+    machine knew of that epoch."""
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    ORDER_STATES[state][0](s, monkeypatch, case)
+    assert answer(s, case) and counted(s) == 1
+    before = len(s.calls())
+    s.args.previous_ceremony = [
+        *s.args.previous_ceremony,
+        earlier_ceremony(s, "another", {"op-before": s.operator}),
+    ]
+    with pytest.raises(lib.TestnetError, match="of an earlier testnet") as refused:
+        run(s, case)
+    assert s.calls()[before:] == []
+    assert len(elections.recorded_history(s.ceremony)) == 2
+    now = standing(s, case)
+    assert str(now.refusal) == str(refused.value)
+    assert not answer(s, case) and counted(s) == 0
+    # A run that is not told again reads the record.
+    s.args.previous_ceremony = []
+    with pytest.raises(lib.TestnetError, match="of an earlier testnet"):
+        run(s, case)
+    assert s.calls()[before:] == []
+
+
+def test_the_recorded_epochs_only_grow_and_are_told_once(seat):  # noqa: F811
+    s = seat
+    history_is_recorded(s)
+    first = elections.recorded_history(s.ceremony)
+    assert first == [{"op-old": "-1:" + "0e" * 32}]
+    assert elections.seat_history(s.ceremony, []) == first
+    text = (s.ceremony / elections.HISTORY_FILE).read_bytes()
+    history_is_recorded(s)
+    assert (s.ceremony / elections.HISTORY_FILE).read_bytes() == text
+    more = {"op-other": "-1:" + "0f" * 32}
+    assert elections.seat_history(s.ceremony, [more, more, first[0]]) == [*first, more]
+    assert elections.recorded_history(s.ceremony) == [*first, more]
+
+
+def test_the_first_run_over_ssh_records_the_epochs_too(seat):  # noqa: F811
+    s = seat
+    assert elections.recorded_history(s.ceremony) is None
+    try:
+        ssh(s)
+    except lib.TestnetError:
+        pass
+    assert elections.recorded_history(s.ceremony) == [{"op-old": "-1:" + "0e" * 32}]
+
+
+def test_a_seat_whose_key_is_held_here_records_no_epochs(boarding):  # noqa: F811
+    assert not (boarding["ceremony"] / elections.HISTORY_FILE).exists()
+
+
+def unreadable_record(s, path):
+    path.write_text("{}")
+
+
+def linked_record(s, path):
+    kept = path.with_name("kept.json")
+    path.rename(kept)
+    path.symlink_to(kept)
+
+
+def record_of_nothing(s, path):
+    path.write_text(json.dumps({"epochs": [{}]}))
+
+
+@pytest.mark.parametrize("damage", [unreadable_record, linked_record, record_of_nothing])
+def test_a_record_of_earlier_epochs_that_cannot_be_read_is_a_refusal(seat, damage):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    damage(s, s.ceremony / elections.HISTORY_FILE)
+    now = standing(s, case)
+    assert now.refusal is not None
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not goes_on(s, case)
+
+
+def test_the_lock_of_the_wallet_records_must_be_one_the_command_can_take(seat):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    lock = s.ceremony / f".{lib.WALLETS_FILE}.lock"
+    if os.path.lexists(lock):
+        lock.unlink()
+    lock.symlink_to(s.ceremony / "elsewhere")
+    now = standing(s, case)
+    assert "cannot lock" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError, match="cannot lock"):
+        run(s, case)
+    assert not goes_on(s, case)
+
+
+# ---------------------------------------------------------------- what already stands where a run writes
+#
+# The command refuses a request directory that is there and is not a private
+# directory of this user, before it asks the tool; and it cannot write a record
+# through a symlink. The answer checks the same of what exists, and creates
+# nothing.
+
+
+def open_to_others(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    path.chmod(0o755)
+
+
+def a_file(path):
+    assert not os.path.lexists(path)
+    path.write_text("")
+
+
+def a_link(path):
+    assert not os.path.lexists(path)
+    kept = path.with_name(f"kept-{path.name}")
+    kept.mkdir(mode=0o700)
+    path.symlink_to(kept)
+
+
+@pytest.mark.parametrize("damage", [open_to_others, a_file, a_link])
+@pytest.mark.parametrize("which", ["all requests", "the operation", "the generation"])
+@pytest.mark.parametrize("order", sorted(CASES))
+def test_a_request_directory_that_is_not_private_is_not_prepared_in(seat, order, which, damage):  # noqa: F811
+    s, case = seat, CASES[order]
+    its_turn(s, case)
+    assert answer(s, case)
+    root, operation, generation = s.orders.request_dirs(case.step, 1)
+    path = {"all requests": root, "the operation": operation, "the generation": generation}[which]
+    if damage is not open_to_others and os.path.lexists(path):
+        pytest.skip("the directory is there already, with what earlier steps left in it")
+    for parent in (root, operation):
+        if parent != path and path != root and not parent.exists():
+            parent.mkdir(mode=0o700)
+        if parent == path:
+            break
+    damage(path)
+    now = standing(s, case)
+    assert now.refusal is None and now.held_back is not None
     assert not answer(s, case)
-    assert funds(s, case)
-    assert f"{label}-{SEAT}" in json.loads(path.read_text())
+    if case.step == PRINCIPAL:
+        assert counted(s) == 0
+    with pytest.raises((lib.TestnetError, OSError)) as refused:
+        run(s, case)
+    assert not goes_on(s, case)
+    if damage is open_to_others:
+        assert now.held_back == f"{path} is accessible to group or others"
+    if damage is a_link and which != "the generation":
+        # A link where the generation's own directory would be is "something the
+        # journal does not know" to the answer; a file where a directory is made
+        # is refused by the system itself.
+        assert str(refused.value) == now.held_back == f"{path} is a symlink"
+
+
+@pytest.mark.parametrize("entry", ["the record", "where its first line is written"])
+@pytest.mark.parametrize("name", sorted(set(CASES) | set(FUNDINGS)))
+def test_a_record_is_not_written_through_a_symlink(seat, name, entry):  # noqa: F811
+    s = seat
+    case = (CASES | FUNDINGS)[name]
+    (its_turn if name in CASES else funding_turn)(s, case)
+    assert answer(s, case)
+    path = s.journal.path(case.step)
+    if entry != "the record":
+        path = path.with_name(f".{path.name}.tmp")
+    path.symlink_to(s.journal.dir / "nowhere")
+    now = standing(s, case)
+    assert "is a symlink" in str(now.refusal or now.held_back)
+    assert not answer(s, case)
+    if case.step == PRINCIPAL:
+        assert counted(s) == 0
+    before = len(s.calls())
+    with pytest.raises((lib.TestnetError, OSError)):
+        run(s, case)
+    assert s.calls()[before:] == []
+    assert s.states().get(case.step) is None
+
+
+def test_a_request_the_journal_does_not_know_holds_back_a_step_that_is_not_journaled(seat):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    root, operation, generation = s.orders.request_dirs(case.step, 1)
+    for path in (operation, generation, generation / towner.REQUEST_DIR):
+        path.mkdir(mode=0o700)
+    now = standing(s, case)
+    assert "holds something the journal does not know" in now.held_back
+    assert not answer(s, case) and counted(s) == 0
+    assert not goes_on(s, case)
+
+
+def test_a_plan_that_is_no_plan_of_an_order_is_refused_as_by_the_command(seat, monkeypatch):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    assert answer(s, case)
+    monkeypatch.setattr(towner, "MAX_NANOTOS", AMOUNTS["principal"] - 1)
+    now = standing(s, case)
+    assert "not an amount of an order" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError, match="not an amount of an order"):
+        run(s, case)
+    assert not goes_on(s, case)
 
 
 @pytest.mark.parametrize("label", [f"op-{SEAT}", f"pool-owner-{SEAT}"])
@@ -990,6 +1268,23 @@ def test_the_bootstrap_wallet_must_hold_what_a_funding_sends(seat):  # noqa: F81
     assert not funds(s, case)
 
 
+def test_a_funding_waits_for_an_unexplained_message_of_the_bootstrap_wallet(seat):  # noqa: F811
+    s, case = seat, FUNDINGS["fund-owner"]
+    funding_turn(s, case)
+    assert answer(s, case)
+    wallet = elections.BOOTSTRAP_WALLET
+    stray = fakechain.internal_message("-1:" + "0f" * 32, NANO, False)
+    s.chain.send(fakechain.build_external(wallet, 2, s.ops.seqno(wallet), s.chain.now + 300, stray))
+    s.chain.settle_all()
+    now = standing(s, case)
+    assert now.step == FUND_OWNER and now.refusal is not None
+    assert not answer(s, case)
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not funds(s, case)
+
+
 def test_a_funding_waits_for_another_message_of_the_bootstrap_wallet(seat):  # noqa: F811
     s, case = seat, FUNDINGS["fund-owner"]
     funding_turn(s, case)
@@ -1007,6 +1302,7 @@ def test_in_a_ceremony_without_a_journal_the_question_leaves_only_its_empty_lock
     command reads either as anything but an empty journal."""
     s, case = seat, FUNDINGS["fund-op"]
     operator_is_ready(s)
+    history_is_recorded(s)
     assert not s.journal.dir.exists()
     before = everything_in(s.ceremony)
     now = standing(s, case)
@@ -1028,6 +1324,34 @@ def test_the_fee_wallets_cap_holds_a_funding_for_the_answer_as_for_the_command(s
     now = standing(s, case)
     assert now.step == FUND_OP and "fee wallet" in str(now.refusal)
     assert not answer(s, case) and not funds(s, case)
+
+
+def test_the_bootstrap_wallets_address_file_must_be_here_to_sign_a_funding(seat):  # noqa: F811
+    s, case = seat, FUNDINGS["fund-owner"]
+    funding_turn(s, case)
+    assert answer(s, case)
+    (s.ceremony / "main-wallet.addr").rename(s.ceremony / "elsewhere.addr")
+    now = standing(s, case)
+    assert "the bootstrap wallet's message cannot be signed" in str(now.refusal)
+    assert not answer(s, case)
+    sent = list(s.chain.sent)
+    with pytest.raises((lib.TestnetError, OSError)):
+        run(s, case)
+    assert s.states().get(FUND_OWNER) in (None, "planned") and s.chain.sent == sent
+
+
+def test_a_journal_directory_open_to_others_is_refused_before_anything_is_read(seat):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    s.journal.dir.chmod(0o755)
+    now = standing(s, case)
+    assert str(now.refusal) == f"{s.journal.dir} is accessible to group or others"
+    assert not answer(s, case)
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not goes_on(s, case)
+    s.journal.dir.chmod(0o700)
 
 
 def test_the_bootstrap_key_must_be_here_for_a_funding(seat):  # noqa: F811

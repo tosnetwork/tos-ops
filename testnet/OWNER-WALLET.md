@@ -775,6 +775,21 @@ owner's tool, and everything that cannot be known that way counts as "not now":
   read it, what the owner holds);
 - a pool that its team host deployed (`onboard --host`): whether that host is
   ready for the principal is seen only by a run of `onboard` on it;
+- a ceremony that records no earlier epochs. Every run of `onboard` checks the
+  seat's operator and owner wallets against the earlier epochs it is told with
+  `--previous-ceremony`. For a seat with an offline owner the run writes those
+  epochs to `previous-epochs.json` in the ceremony directory; the record only
+  grows, and a later run reads it also when it is not told again. Whoever
+  counts the seat for another seat reads that record and nothing else. Give
+  `--previous-ceremony` once for every earlier epoch at the seat's first
+  `onboard`. Where no earlier epoch exists there is nothing to record, and the
+  seat counts for the others only once its first principal has settled;
+- a wallet of the seat that a recorded earlier epoch used: `onboard` refuses
+  it, whether this run is told that epoch again or not;
+- a request directory under `owner-requests/` that exists and is not a private
+  directory of the coordinator's user (mode 0700, no link), for instance after
+  a restore: `onboard` refuses it before it asks the tool. Restore the
+  ceremony directory with its modes;
 - a step of the onboarding that is journaled with another amount or another
   wallet than the profile and the seat's records give it now, whether that step
   is settled or not. `onboard` refuses such a step ("exists with other

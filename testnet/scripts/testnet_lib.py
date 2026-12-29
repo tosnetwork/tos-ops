@@ -1486,20 +1486,39 @@ def write_new_json(path: Path, value: Any, mode: int = 0o644) -> None:
     write_new(path, (json.dumps(value, indent=2, sort_keys=False) + "\n").encode(), mode)
 
 
-def private_dir(path: Path) -> Path:
-    """Create (or accept) a directory that only its owner can enter."""
-    path = Path(path)
-    if path.is_symlink():
-        raise TestnetError(f"{path} is a symlink")
-    path.mkdir(mode=0o700, parents=False, exist_ok=True)
-    info = path.lstat()
+def check_private_dir(path: Path) -> None:
+    """Refuse what stands at `path` unless it is a directory of this user that only
+    its owner can enter. It reads the path's own entry and changes nothing."""
+    info = Path(path).lstat()
     if not stat.S_ISDIR(info.st_mode):
         raise TestnetError(f"{path} is not a directory")
     if info.st_uid != os.geteuid():
         raise TestnetError(f"{path} is owned by another user")
     if info.st_mode & 0o077:
         raise TestnetError(f"{path} is accessible to group or others")
+
+
+def private_dir(path: Path) -> Path:
+    """Create (or accept) a directory that only its owner can enter."""
+    path = Path(path)
+    if path.is_symlink():
+        raise TestnetError(f"{path} is a symlink")
+    path.mkdir(mode=0o700, parents=False, exist_ok=True)
+    check_private_dir(path)
     return path
+
+
+def private_dir_if_any(path: Path) -> bool:
+    """What private_dir would refuse of a path as it stands, refused without
+    creating anything: a symlink, or something there that is not a directory of
+    this user that only its owner can enter. Whether the path exists."""
+    path = Path(path)
+    if path.is_symlink():
+        raise TestnetError(f"{path} is a symlink")
+    if not os.path.lexists(path):
+        return False
+    check_private_dir(path)
+    return True
 
 
 def empty_dir(path: Path) -> Path:
@@ -1898,6 +1917,14 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
 
 
 _HELD_RECORD_LOCKS = threading.local()
+
+
+def wallet_records_lockable(ceremony: Path) -> None:
+    """Refuse where wallet_records_lock could not open its lock file: a symlink
+    stands at its name. It reads one directory entry and changes nothing."""
+    lock_path = Path(ceremony) / f".{WALLETS_FILE}.lock"
+    if lock_path.is_symlink():
+        raise TestnetError(f"cannot lock {lock_path}: it is a symlink")
 
 
 @contextmanager

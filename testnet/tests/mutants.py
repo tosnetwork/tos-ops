@@ -4992,8 +4992,8 @@ M += [
     (
         "OA7 an offline owner's deployment or principal is planned before the owner was funded",
         EL,
-        '            for which, label in (("fund-op", f"op-{name}"), ("fund-owner", f"pool-owner-{name}")):',
-        '            for which, label in (("fund-op", f"op-{name}"),):',
+        '            for which in ("fund-op", "fund-owner"):',
+        '            for which in ("fund-op",):',
     ),
     (
         "OA9 a deposit settles whatever amount the tool reports as credited",
@@ -5401,8 +5401,8 @@ M += [
     (
         "OX49 an offline seat's return counts while another order of the owner is open",
         OW,
-        "        try:\n            self.fence(wallet, op_id)\n        except ops.OperationRefused as exc:\n            return str(exc)\n        return None",
-        "        return None",
+        "        try:\n            self.fence(wallet, op_id)\n            # What stands",
+        "        try:\n            # What stands",
     ),
     (
         "OX50 the group of an offline owner's return is not read from its plan",
@@ -5461,14 +5461,14 @@ M += [
     (
         "OX59 others count a return whose next request directory holds something",
         OW,
-        "            if self.holds_something(directory):\n                return (",
-        "            if False:\n                return (",
+        "        if self.holds_something(directory):\n            return (",
+        "        if False:\n            return (",
     ),
     (
         "OX60 others count a return with a request out",
         OW,
-        '            if view.state != "planned":\n                return (',
-        "            if False:\n                return (",
+        '        if view is not None and view.state != "planned":\n            return (',
+        "        if False:\n            return (",
     ),
     (
         "OX61 the answer about a return is given without the journal lock",
@@ -5563,8 +5563,8 @@ M += [
     (
         "OS6 the owner's orders are not asked whether the step would be prepared",
         EL,
-        "                return answer(held_back=orders.standing(step, owner))",
-        "                return answer()",
+        "                return answer(held_back=unchecked or orders.standing(step, owner))",
+        "                return answer(held_back=unchecked)",
     ),
     (
         "OS8 a funding that is signed, sent or failed counts as going on",
@@ -5575,8 +5575,8 @@ M += [
     (
         "OS9 a funding counts as going on past the bootstrap wallet's gate",
         OPS,
-        "            self.gate(wallet, op_id)\n            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
-        "            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
+        "            self.gate(wallet, op_id)\n            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
+        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
     ),
     (
         "OS10 a funding counts as going on from a bootstrap wallet that cannot pay it",
@@ -5627,15 +5627,15 @@ M += [
         "",
     ),
     (
-        "OS18 a wallet this ceremony has not recorded is answered as about to be funded",
+        "OS18 a funding is answered as going on while the ceremony records no earlier epochs",
         EL,
-        "                    if label not in recorded_wallets(ceremony):\n                        return answer(",
-        "                    if False:\n                        return answer(",
+        "                    return answer(held_back=unchecked)",
+        "                    return answer()",
     ),
     (
-        "OS19 a wallet this ceremony records as another one is about to be funded",
+        "OS19 a wallet of a recorded earlier epoch, or recorded as another one, is gone on with",
         EL,
-        "            wallets_recordable(ceremony, labels, [])\n",
+        "            wallets_recordable(ceremony, labels, history or [])\n",
         "",
     ),
     (
@@ -5767,8 +5767,8 @@ M += [
     (
         "OS41 the answer passes over the operator's funding",
         EL,
-        '            for which, label in (("fund-op", f"op-{name}"), ("fund-owner", f"pool-owner-{name}")):',
-        '            for which, label in (("fund-owner", f"pool-owner-{name}"),):',
+        '            for which in ("fund-op", "fund-owner"):',
+        '            for which in ("fund-owner",):',
     ),
     (
         "OS42 the answer for the form without a host ignores that form's factor condition",
@@ -5779,8 +5779,8 @@ M += [
     (
         "OS44 a funding is answered past the fee wallet's cap",
         OPS,
-        "            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
-        "            pass\n        if record is None:\n            return True",
+        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
+        "            self.journal.appendable(op_id)",
     ),
     (
         "OS45 a settled funding is answered as one to sign",
@@ -5793,6 +5793,96 @@ M += [
         OW,
         "        if view is not None:\n            self.same_plan(view, plan)\n",
         "",
+    ),
+    (
+        "OS62 a funding is answered as one to sign without the bootstrap wallet's address file",
+        EL,
+        '                if not (ceremony / "main-wallet.addr").is_file():',
+        "                if False:",
+    ),
+    (
+        "OS47 an order is answered as going on while the ceremony records no earlier epochs",
+        EL,
+        "                return answer(held_back=unchecked or orders.standing(step, owner))",
+        "                return answer(held_back=orders.standing(step, owner))",
+    ),
+    (
+        "OS48 the answer checks the seat's wallets against no earlier epoch",
+        EL,
+        "            wallets_recordable(ceremony, labels, history or [])\n",
+        "            wallets_recordable(ceremony, labels, [])\n",
+    ),
+    (
+        "OS49 the answer passes a lock of the wallet records that the command cannot take",
+        EL,
+        "            lib.wallet_records_lockable(ceremony)\n",
+        "",
+    ),
+    (
+        "OS50 a request directory that is not private is answered as one to prepare in",
+        OW,
+        "            for path in self.request_dirs(op_id, number):\n                lib.private_dir_if_any(path)\n",
+        "",
+    ),
+    (
+        "OS51 an order whose record is a symlink is answered as going on",
+        OW,
+        "                lib.private_dir_if_any(path)\n            self.journal.appendable(op_id)\n",
+        "                lib.private_dir_if_any(path)\n",
+    ),
+    (
+        "OS52 a funding whose record is a symlink is answered as going on",
+        OPS,
+        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)\n",
+        "            self.fee_wallet_guard(op_id, params)\n",
+    ),
+    (
+        "OS53 the answer compares a plan that is no plan of an order",
+        OW,
+        "        check_plan(plan)\n        view = self.view(check_name(self.journal.newest(step)))\n",
+        "        view = self.view(check_name(self.journal.newest(step)))\n",
+    ),
+    (
+        "OS54 the onboarding without a host checks an offline seat against the epochs of its run only",
+        EL,
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if False:\n',
+    ),
+    (
+        "OS55 the onboarding over SSH checks an offline seat against the epochs of its run only",
+        EL,
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if False:\n',
+    ),
+    (
+        "OS56 the epochs a run is told are not added to the ceremony's record",
+        EL,
+        "        if added:\n            path = ceremony / HISTORY_FILE\n",
+        "        if False:\n            path = ceremony / HISTORY_FILE\n",
+    ),
+    (
+        "OS58 a record of earlier epochs behind a symlink is read",
+        EL,
+        "    path = Path(ceremony) / HISTORY_FILE\n    if path.is_symlink():\n",
+        "    path = Path(ceremony) / HISTORY_FILE\n    if False:\n",
+    ),
+    (
+        "OS59 a step that is not journaled is answered past a request the journal does not know",
+        OW,
+        "        number = 1 if view is None else self.next_generation(op_id)[0]\n        directory = self.generation_dir(op_id, number)\n        if self.holds_something(directory):",
+        "        number = 1 if view is None else self.next_generation(op_id)[0]\n        directory = self.generation_dir(op_id, number)\n        if view is not None and self.holds_something(directory):",
+    ),
+    (
+        "OS60 a private directory that is checked without being made passes one open to others",
+        LIB,
+        "    if not os.path.lexists(path):\n        return False\n    check_private_dir(path)\n    return True\n",
+        "    if not os.path.lexists(path):\n        return False\n    return True\n",
+    ),
+    (
+        "OS61 a private directory that is checked without being made passes a symlink",
+        LIB,
+        '    path = Path(path)\n    if path.is_symlink():\n        raise TestnetError(f"{path} is a symlink")\n    if not os.path.lexists(path):',
+        "    path = Path(path)\n    if not os.path.lexists(path):",
     ),
     (
         "OX71 the answer for a return goes on with another plan than the one journaled",

@@ -581,6 +581,57 @@ def record_fresh_wallets(
     lib.record_wallets(ceremony, lib.check_fresh_wallets(wallets, previous))
 
 
+# The earlier epochs whose wallets a seat with an offline owner was checked against:
+# one label -> identity map per epoch, public, kept in the ceremony.
+HISTORY_FILE = "previous-epochs.json"
+
+
+def recorded_history(ceremony: Path) -> list[dict[str, str]] | None:
+    """The earlier epochs this ceremony records (HISTORY_FILE), or None when it
+    records none. A record that is not a regular file holding at least one epoch,
+    each a map of wallet identities, is refused. It reads one file and changes
+    nothing."""
+    path = Path(ceremony) / HISTORY_FILE
+    if path.is_symlink():
+        raise lib.TestnetError(f"{path} is a symlink")
+    if not os.path.lexists(path):
+        return None
+    if not path.is_file():
+        raise lib.TestnetError(f"{path} is not a regular file")
+    try:
+        epochs = json.loads(path.read_text())["epochs"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise lib.TestnetError(f"{path} is not a record of earlier epochs ({exc!r})") from exc
+    if not isinstance(epochs, list) or not epochs:
+        raise lib.TestnetError(f"{path} records no earlier epoch")
+    # An epoch without a wallet is refused where the wallets are checked against
+    # it (lib.check_fresh_wallets), for the command and for whoever only asks.
+    return [lib.check_wallet_map(epoch, f"{path}, epoch {n}") for n, epoch in enumerate(epochs, 1)]
+
+
+def seat_history(ceremony: Path, given: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The earlier epochs a seat with an offline owner is checked against: those the
+    ceremony records and those this run was given (--previous-ceremony), which are
+    added to the record before anything is checked against them. The record only
+    grows: whoever asks about the seat later, for its own sake or another seat's,
+    reads the same epochs (recorded_history), also when this run then refuses.
+    Without a record and without --previous-ceremony there are none, and nothing
+    is recorded."""
+    ceremony = Path(ceremony)
+    with lib.wallet_records_lock(ceremony):
+        recorded = recorded_history(ceremony) or []
+        named = [lib.check_wallet_map(epoch, "a previous epoch's wallet record") for epoch in given]
+        added = [epoch for n, epoch in enumerate(named) if epoch not in recorded + named[:n]]
+        if added:
+            path = ceremony / HISTORY_FILE
+            tmp = ceremony / f".{HISTORY_FILE}.{os.getpid()}.tmp"
+            if tmp.exists() or tmp.is_symlink():
+                tmp.unlink()
+            lib.write_new_json(tmp, {"epochs": recorded + added})
+            os.replace(tmp, path)
+        return recorded + added
+
+
 def recorded_wallets(ceremony: Path) -> dict[str, str]:
     """This epoch's wallets.json, label -> identity; empty before the first record."""
     path = Path(ceremony) / lib.WALLETS_FILE
@@ -5857,10 +5908,11 @@ def offline_onboarding_standing(
     command does, and nothing else.
 
     What cannot be known that way is answered as "not now" (`held_back`): what
-    became of a request that is out, whether an owner wallet that this ceremony
-    has not recorded yet was used by an earlier epoch (the seat's own command is
-    told the earlier ceremonies), and whether a team host that deployed the pool
-    itself is ready for the principal. The command's own run holds the lock, has
+    became of a request that is out; every step of the first unit while the
+    ceremony records no earlier epochs (recorded_history), because the command
+    checks the seat's wallets against them on every run and is told them only on
+    its command line; and whether a team host that deployed the pool itself is
+    ready for the principal. The command's own run holds the lock, has
     done the steps before and knows what it is about to prepare or send: its check
     (offline_onboarding_check) goes by `step`, `value` and `refusal` alone.
 
@@ -5898,6 +5950,7 @@ def offline_onboarding_standing(
                 profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
             amounts = lib.pool_amounts(profile, True, False)
             orders = owner_orders.OwnerOrders(ceremony)
+            unchecked = None
 
             def funding(which: str) -> bool:
                 """Whether this funding is the step that is next. A funding that is
@@ -5913,6 +5966,12 @@ def offline_onboarding_standing(
                 bootstrap_not_swept(operations)
                 if not operations.would_sign(step, bootstrap_fund_plan(to, value, label)):
                     return False
+                if not (ceremony / "main-wallet.addr").is_file():
+                    # Read when the message is signed, after everything else.
+                    raise lib.TestnetError(
+                        f"{ceremony / 'main-wallet.addr'} is missing: the bootstrap wallet's "
+                        "message cannot be signed"
+                    )
                 balance = operations.balance(BOOTSTRAP_WALLET)
                 if balance < value + ops.FEE_ALLOWANCE_NANOTOS:
                     raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")
@@ -5928,7 +5987,7 @@ def offline_onboarding_standing(
                 return wanted
 
             def from_the_owner() -> OnboardingStanding:
-                return answer(held_back=orders.standing(step, owner))
+                return answer(held_back=unchecked or orders.standing(step, owner))
 
             if unit == SECOND_UNIT:
                 if not settled(f"principal-{name}"):
@@ -5956,20 +6015,24 @@ def offline_onboarding_standing(
                 step, order, value = None, None, 0
                 return answer()
 
-            # A wallet that this epoch records under another identity is refused
-            # by the command before anything is funded.
+            # Every run of the command checks the seat's two wallets against the
+            # earlier epochs before anything else: one that an earlier epoch used,
+            # or that this epoch records under another identity, is refused.
+            # Without recorded epochs the check cannot be made here, and every
+            # step is "not now".
+            history = recorded_history(ceremony)
             labels = {f"op-{name}": operator, f"pool-owner-{name}": owner}
-            wallets_recordable(ceremony, labels, [])
-            for which, label in (("fund-op", f"op-{name}"), ("fund-owner", f"pool-owner-{name}")):
+            wallets_recordable(ceremony, labels, history or [])
+            lib.wallet_records_lockable(ceremony)
+            if history is None:
+                unchecked = (
+                    f"this ceremony records no earlier epochs ({HISTORY_FILE}): whether one "
+                    f"of them used a wallet of {name} is told only to its own onboarding "
+                    "(--previous-ceremony), which records them"
+                )
+            for which in ("fund-op", "fund-owner"):
                 if funding(which):
-                    if label not in recorded_wallets(ceremony):
-                        return answer(
-                            held_back=f"whether an earlier epoch used the wallet {label} is "
-                            "told to the seat's own onboarding (--previous-ceremony), which "
-                            "records the wallet before it funds it; this ceremony has not "
-                            "recorded it yet"
-                        )
-                    return answer()
+                    return answer(held_back=unchecked)
             step, order, value = f"deploy-pool-{name}", "deploy-pool", amounts["deploy"]
             earlier = journal.record(journal.newest(step))
             from_its_host = earlier is not None and earlier.get("kind") != OWNER_DEPLOY_KIND
@@ -6003,7 +6066,8 @@ def offline_onboarding_standing(
             owner_holds(operations, owner, value, "the principal")
             if from_its_host:
                 return answer(
-                    held_back=f"{name}'s pool was deployed from its team host: whether that "
+                    held_back=unchecked
+                    or f"{name}'s pool was deployed from its team host: whether that "
                     "host is ready for the principal is seen only by a run of onboard on it"
                 )
             return from_the_owner()
@@ -6137,6 +6201,8 @@ def onboard(
     )
     before_an_offline_owner_is_funded(args, name, owner_kind)
     previous = previous_wallets(args)
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        previous = seat_history(ceremony, previous)
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)
@@ -6496,6 +6562,8 @@ def onboard_external(
     )
     before_an_offline_owner_is_funded(args, name, owner_kind)
     previous = previous_wallets(args)
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        previous = seat_history(ceremony, previous)
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)

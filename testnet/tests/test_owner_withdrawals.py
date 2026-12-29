@@ -2479,6 +2479,32 @@ def test_a_return_journaled_with_any_other_field_is_refused_as_by_its_command(
         assert f"exists with another plan (differing: ['{field}'])" in str(refused.value)
 
 
+@pytest.mark.parametrize("which", ["all requests", "the operation", "the generation"])
+def test_a_return_is_not_counted_where_its_request_directory_is_not_private(seat, which):
+    """A request directory that is there and open to others, as after a restore:
+    the command refuses it before it asks the tool, and the answer for others
+    checks the same without creating anything."""
+    s = seat
+    emptied(s)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    paths = dict(
+        zip(["all requests", "the operation", "the generation"], s.orders.request_dirs(RETURN, 1))
+    )
+    for name, path in paths.items():
+        path.mkdir(mode=0o700, exist_ok=True)
+        if name == which:
+            path.chmod(0o755)
+            break
+    now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+    assert now.held_back == f"{paths[which]} is accessible to group or others"
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    # The command plans the return, then refuses the directory: nothing is asked.
+    asked = s.calls()
+    with pytest.raises(lib.TestnetError, match="is accessible to group or others"):
+        back(s)
+    assert s.calls() == asked and not goes_on(s, lambda: back(s))
+
+
 def test_the_fields_of_a_return_that_are_not_read_from_its_journal_are_all_rows():
     # The amount, the group and the signer of an open return are read from its
     # journal by the command and by the answer alike (next_return, return_group).
