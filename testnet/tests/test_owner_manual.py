@@ -272,6 +272,9 @@ def test_the_manual_ends_a_left_over_tool_by_force_only():
     assert "the tool need not end on it" in flat(text)
     # After the forced end: the lock is looked at, never touched, and nothing is assumed unsent.
     assert "fuser -v ./ceremony/operations/.lock" in text
+    # That look is a diagnostic; the rerun taking the lock is what shows it free.
+    assert "does not establish that the lock is free" in flat(text)
+    assert "is the operation's own command taking it when it is run again" in flat(text)
     assert 'the outcome is unknown, never "not sent"' in flat(text)
     assert "**Never delete, move, replace or recreate the lock file.**" in text
 

@@ -1376,15 +1376,20 @@ resumes its work.
 A program the tool had started is not ended with it and holds the lock on its
 own; it is listed by `fuser` and ended the same way, by its id.
 
-**Check that it is gone and the lock is free**, without touching the lock file:
+**Look whether it is gone**, without touching the lock file:
 
 ```bash
 ps -p <PID>
 fuser -v ./ceremony/operations/.lock
 ```
 
-`ps` lists no process and `fuser` prints nothing once no process has the file
-open. Both only look.
+Both only look, and both are a diagnostic, not a proof. `ps` lists no process
+once it is gone. An empty answer of `fuser` does not establish that the lock is
+free: a user who may not see every process is not shown a file that such a
+process has open, and a permission error is not "free" either. What establishes
+that the lock is free is the operation's own command taking it when it is run
+again. That command refuses with the text above while anything holds the lock,
+so a wrong reading of `fuser` cannot lead to two runs at once.
 
 **Then settle the operation through its own command**: run it again. It starts
 with the look, so what the ended tool had or had not done is read from the tool
