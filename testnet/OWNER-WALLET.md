@@ -757,6 +757,32 @@ either.
 A signed order whose conditions no longer hold when the operator runs the
 command again is not sent (section 7).
 
+### What other seats see of this seat's onboarding
+
+Before a principal goes to a seat that joined after genesis, or back to a
+returning group, the coordinator counts the seats that can stand in the next
+election. A seat whose pool is deployed and whose first principal has not
+settled is part of that count only while its own onboarding, run now, would ask
+the owner for exactly that deposit. For a seat with an offline owner this is
+read from the journal, the request directories and the chain, without the
+owner's tool, and everything that cannot be known that way counts as "not now":
+
+- a `principal-<name>` whose request is out, signed or not, or whose result is
+  `unknown` or `failed`;
+- a request directory that holds something the journal does not know;
+- another unfinished order of the owner wallet, a planned one included;
+- a condition of the deposit that does not hold (the pool as both validators
+  read it, what the owner holds);
+- a pool that its team host deployed (`onboard --host`): whether that host is
+  ready for the principal is seen only by a run of `onboard` on it.
+
+`onboard` prepares the principal's request in the same run that settles the
+step before it. In practice such a seat therefore counts for the others from
+the moment its first principal has **settled**: finish the team seat's
+onboarding, the owner's signing trip included, before the principals of seats
+that wait for a full group. Their commands end with exit status 3 until then
+and are run again.
+
 ## 5. Withdraw, return principal, change the operator
 
 The ids, amounts and refusals are those of a seat whose key is on the
@@ -884,7 +910,8 @@ python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
 Another seat that names this one in its `--group` is answered from the same
 reading: while this seat's return is failed, out, or held back by another
 unfinished order of the owner wallet, it does not count as one that can return
-its principal now.
+its principal now. Nor does a pool with an offline owner that is not the team's
+own: it is no pool to refill, for its own command or for a group.
 
 ### Change of operator
 

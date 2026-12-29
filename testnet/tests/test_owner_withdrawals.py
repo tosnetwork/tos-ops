@@ -2447,6 +2447,19 @@ def test_a_return_does_not_count_while_another_process_holds_the_journal(seat):
     assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
 
 
+def test_only_the_teams_own_pool_is_one_an_offline_owner_refills(seat):
+    """A pool outside the genesis set that is recorded with an offline owner is no
+    pool to refill, for its own command and for whoever counts it in a group."""
+    s = seat
+    emptied(s)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    (s.ceremony / "genesis-set.json").write_text("[]")
+    with pytest.raises(lib.TestnetError, match="only the team's own pool may have one"):
+        elections.pool_to_refill(s.args, s.ops, SEAT)
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    assert not goes_on(s, lambda: back(s))
+
+
 def test_the_answer_is_given_within_a_run_that_holds_the_journal(seat):
     s = seat
     emptied(s)
