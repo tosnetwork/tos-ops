@@ -81,7 +81,7 @@ ceremony has set elections.external_validators.
       and signs nothing.
 
   pool    --name NAME --operator ADDRESS --ceremony DIR --tos-root DIR --fift PATH
-          [--previous-ceremony DIR]...
+          [--previous-ceremony DIR]... [--quantum-owner ADDRESS --owner-wallet WALLET]
       Before genesis, for one validator, team or external: record ADDRESS, the operator
       wallet `init-operator.sh --wallet-only` printed on the host, as op-NAME
       in DIR/wallets.json; make the pool owner, a wallet v3 in the masterchain
@@ -94,6 +94,19 @@ ceremony has set elections.external_validators.
       names and the node is bound to. Records pool, owner and operator in
       DIR/pools.json and prints them. Refuses a wallet an earlier epoch's
       ceremony recorded (see "Resets" below). Moves no value, reads no node.
+      With --quantum-owner and --owner-wallet no owner key is made: the pool
+      owner is ADDRESS, an existing workchain-0 wallet whose keys stay on its
+      owner's offline machine, and pools.json records it with owner_kind
+      "quantum-offline" and owner_wallet WALLET. A person first places that
+      wallet's public identity file and online owner configuration in
+      DIR/owner-wallets/WALLET/ (wallet-identity.json, owner-online.json); the
+      identity must name this network, ADDRESS, and exactly one pool: NAME, with
+      the operator given here. One owner wallet owns one seat, who signs for a
+      seat's owner never changes, and only the team's own pool may have such an
+      owner. Every owner operation of such a seat (onboard, withdraw,
+      change-validator, top-up, owner-fund, second-unit, return-principal,
+      vacate, promote) and every manual journal command for its records is
+      refused: none is available yet.
 
   onboard --name NAME --host HOST --ssh-key FILE --ceremony DIR
           --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
