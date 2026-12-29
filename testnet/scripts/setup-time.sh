@@ -33,7 +33,7 @@ ADDED="# Nearby servers added by setup-time.sh (IPv4)"
 if [ ${#SERVERS[@]} -eq 0 ] && [ -f "$CONF" ]; then
   while read -r server; do SERVERS+=("$server"); done < <(awk -v added="$ADDED" '
     $0 == added { on = 1; next }
-    on && $1 == "server" { print ($2 == "-4" ? $3 : $2); next }
+    on && $1 == "server" { gsub(/"/, ""); print ($2 == "-4" ? $3 : $2); next }
     { on = 0 }' "$CONF" | sort -u)
 fi
 [ ${#SERVERS[@]} -gt 0 ] || SERVERS=(ntp.nict.jp)
@@ -79,33 +79,50 @@ systemctl restart ntpsec
 # Ask ntpd over IPv4 loopback: with -4 it does not listen on ::1, and "localhost" (ntpq's
 # default host) may resolve to ::1 first.
 NTPQ_HOST=127.0.0.1
+# The time limit runs on the uptime: ntpd may step the wall clock while this waits. `left` is
+# never 0, so that a last query still gets a second.
+uptime_seconds() { cut -d. -f1 /proc/uptime; }
+deadline=$(($(uptime_seconds) + 90))
+expired() { [ "$(uptime_seconds)" -ge "$deadline" ]; }
+left() {
+  local seconds=$((deadline - $(uptime_seconds)))
+  echo $((seconds > 0 ? seconds : 1))
+}
+ask() { timeout "$(left)" ntpq "$@" "$NTPQ_HOST" 2>/dev/null; }
 # The extra servers, by name or address, that have not answered a single request yet. Fails if
 # ntpd could not be asked about every association: that says nothing about the servers.
 silent_servers() {
-  local list assoc answer answers="" server
-  list=$(ntpq -c associations "$NTPQ_HOST" 2>/dev/null | awk '$2 ~ /^[0-9]+$/ {print $2}') || return 1
+  local list assoc answer answers="" server addresses
+  list=$(ask -c associations | awk '$2 ~ /^[0-9]+$/ {print $2}') || return 1
   [ -n "$list" ] || return 1
   for assoc in $list; do
-    answer=$(ntpq -c "rv $assoc srchost,srcadr,reach" "$NTPQ_HOST" 2>/dev/null | tr '\n' ' ') || return 1
+    ! expired || return 1
+    answer=$(ask -c "rv $assoc srchost,srcadr,reach" | tr '\n' ' ') || return 1
     [[ "$answer" == *reach=* ]] || return 1
     answers+=$answer$'\n'
   done
+  # ntpd asks an address only once: when the pool already uses the address of a named server,
+  # the name's own association stays empty. So the name's addresses count as well.
   for server in "${SERVERS[@]}"; do
-    awk -v name="srchost=\"$server\"" -v address="srcadr=$server," '
-      (index($0, name) || index($0, address)) && $0 !~ /reach=0+([, ]|$)/ { found = 1 }
+    addresses=$(timeout "$(left)" getent ahostsv4 "$server" | awk '{print $1}' | sort -u | tr '\n' ' ') || addresses=""
+    awk -v name="srchost=\"$server\"" -v addresses="$addresses" '
+      BEGIN { split(addresses, list, " "); for (i in list) wanted["srcadr=" list[i] ","] }
+      /reach=0+([, ]|$)/ { next }
+      index($0, name) { found = 1 }
+      { for (i = 1; i <= NF; i++) if ($i in wanted) found = 1 }
       END { exit !found }' <<<"$answers" || echo "$server"
   done
 }
-# The limit counts the time the queries take, too; ntpq itself can wait several seconds.
-deadline=$((SECONDS + 90))
+# What the last complete round of queries showed; a round that the limit cuts short adds nothing.
+asked=0 silent=""
 while :; do
-  sleep 5
-  selected=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk '/^\*/ {print $1 " offset " $9 " ms"}') || selected=""
+  pause=$(left)
+  sleep $((pause < 5 ? pause : 5))
+  selected=$(ask -pn | awk '/^\*/ {print $1 " offset " $9 " ms"}') || selected=""
   if [ -n "$selected" ]; then
-    asked=1
-    silent=$(silent_servers) || asked=0
-    if { [ "$asked" = 0 ] || [ -n "$silent" ]; } && [ "$SECONDS" -lt "$deadline" ]; then continue; fi
-    reachable=$(ntpq -pn "$NTPQ_HOST" 2>/dev/null | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l) || reachable="?"
+    if answer=$(silent_servers); then asked=1 silent=$answer; fi
+    if { [ "$asked" = 0 ] || [ -n "$silent" ]; } && ! expired; then continue; fi
+    reachable=$(ask -pn | awk 'NR > 2 && $1 !~ /POOL|DNS/ && $7 != "0"' | wc -l) || reachable="?"
     echo "setup-time: ntpd IPv4, $reachable reachable servers, selected ${selected#\*}"
     if [ "$asked" = 0 ]; then
       echo "setup-time: WARNING: ntpd did not say whether ${SERVERS[*]} answered; look at: ntpq -pn $NTPQ_HOST" >&2
@@ -114,7 +131,7 @@ while :; do
     fi
     exit 0
   fi
-  [ "$SECONDS" -lt "$deadline" ] || break
+  ! expired || break
 done
 echo "setup-time: ntpd selected no server within 90 s; check outbound UDP 123 and DNS:" >&2
 ntpq -pn "$NTPQ_HOST" >&2 || true

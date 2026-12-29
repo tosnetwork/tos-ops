@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -16,12 +17,20 @@ case "$1 $2" in
     [ -e "$FAKE/unselected" ] || echo '*192.0.2.9 .GPS. 1 u 1 64 377 9.3 -0.14 0.04' ;;
   "-c associations") printf 'ind assid status\\n====\\n  1 101 8011\\n  2 102 363a\\n' ;;
   "-c rv 101 "*)
-    [ ! -e "$FAKE/slow" ] || /bin/sleep 1
+    [ ! -e "$FAKE/slow" ] || exec /bin/sleep 20
     [ ! -e "$FAKE/mute" ] || exit 1
     printf 'srcadr=192.0.2.1, reach=%s,\\nsrchost="near.example"\\n' "$(cat "$FAKE/reach")" ;;
   "-c rv 102 "*) printf 'srcadr=192.0.2.9, reach=377\\n' ;;
   *) exit 1 ;;
 esac
+"""
+
+TIMEOUT = """#!PYTHON
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
 """
 
 
@@ -35,14 +44,20 @@ def host(tmp_path):
     (etc / "default/ntpsec").write_text('NTPD_OPTS="-g -N"\n')
     (tmp_path / "reach").write_text("377")
     fakes = {"ntpq": NTPQ, "id": "#!/bin/sh\necho 0\n", "systemctl": '#!/bin/sh\n[ "$1" != is-enabled ] && [ "$1" != is-active ]\n'}
+    fakes["getent"] = "#!/bin/sh\ncase $2 in\n192.*) echo \"$2 STREAM\" ;;\npooled.example) echo '192.0.2.9 STREAM' ;;\n*) exit 2 ;;\nesac\n"
     fakes |= {"ntpd": "#!/bin/sh\n", "sleep": "#!/bin/sh\nexec /bin/sleep 0.2\n"}
     for name, text in fakes.items():
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
     script = tmp_path / "setup-time.sh"
     text = SCRIPT.read_text().replace("=/etc/", f"={etc}/")
-    assert text.count("SECONDS + 90") == 1
-    script.write_text(text.replace("SECONDS + 90", "SECONDS + 2"))
+    for shipped, faked in (("+ 90))", "+ 4))"), ("cut -d. -f1 /proc/uptime", f"'{sys.executable}' '{tmp_path}/uptime.py'")):
+        assert text.count(shipped) == 1
+        text = text.replace(shipped, faked)
+    (tmp_path / "uptime.py").write_text("import time\nprint(int(time.monotonic()))\n")
+    (tools / "timeout").write_text(TIMEOUT.replace("PYTHON", sys.executable))
+    (tools / "timeout").chmod(0o755)
+    script.write_text(text)
     conf = etc / "ntpsec/ntp.conf"
 
     def run(text, *servers):
@@ -113,6 +128,14 @@ def test_a_run_without_a_name_keeps_the_servers_an_earlier_run_added(host):
     result, again = host(conf)
     assert again == conf and result.stderr == ""
     assert "ntp.nict.jp" in host("")[1]
+    quoted = conf.replace("near.example", '"near.example"')
+    result, again = host(quoted)
+    assert again == quoted and result.stderr == ""
+
+
+def test_a_server_whose_address_the_pool_already_uses_is_not_silent(host):
+    result, _ = host("", "pooled.example")
+    assert result.returncode == 0 and result.stderr == ""
 
 
 def test_a_failed_query_is_not_reported_as_a_silent_server(host):
@@ -125,11 +148,10 @@ def test_a_failed_query_is_not_reported_as_a_silent_server(host):
 
 def test_the_limit_counts_slow_queries(host):
     (host.dir / "slow").touch()
-    (host.dir / "reach").write_text("000")
     started = time.monotonic()
     result, _ = host("", "near.example")
-    assert result.returncode == 0 and "no answer from near.example;" in result.stderr
-    assert time.monotonic() - started < 6
+    assert result.returncode == 0 and "ntpd did not say whether near.example answered" in result.stderr
+    assert time.monotonic() - started < 10  # one query alone would take 20 s
 
 
 def test_no_selected_server_is_a_failure(host):
