@@ -17,7 +17,9 @@ ceremony has set elections.external_validators.
       to the testnet global id. Non-bounce, the sender pays fees, 300 s
       expiry. It is operation ID (default: the label; see onboard) and returns
       when both validators show it delivered. Refused once the bootstrap wallet
-      has been swept (below), also with --dry-run.
+      has been swept (below), also with --dry-run. When ADDRESS is the fee
+      wallet (fee-wallet, below) the payment is held to its cap, like every
+      message signed here that pays it, whatever command made it.
 
   sweep   --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
           [--id ID] [--dry-run] [--exclude NAME ... --reason TEXT]
@@ -65,6 +67,12 @@ ceremony has set elections.external_validators.
       dry run and the result name the state. Refused for a frozen wallet or any
       other state, and unless the owner keeps the value, a withdrawal message and
       its fee. --dry-run checks and signs nothing.
+      For a seat with an offline owner the owner signs nothing: the fee wallet
+      (see fee-wallet) pays, as operation ID of kind fund, signed here with the
+      fee wallet's key, under the same conditions with the fee wallet in the
+      owner's place (it must hold the value and a fee). It pays only the wallet
+      holding the validator role of NAME's recorded pool, never a pool, a pool
+      owner, the blackhole, the Elector, the bootstrap wallet or itself.
 
   owner-fund --name NAME --id ID [--new] --to ADDRESS --amount TOS --purpose LABEL
           --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL [--dry-run]
@@ -79,6 +87,60 @@ ceremony has set elections.external_validators.
       operation of the owner open, its history explained), run before the
       record is created, so a refused run leaves nothing open. --dry-run checks
       and signs nothing.
+      For a seat with an offline owner (add --owner-tosctl PATH; one of --to,
+      --to-wallet, --to-fee-wallet) the transfer is one order of the owner's own
+      tool: the first run prepares a request and prints what the owner signs on
+      the offline machine, and the command is run again (exit status 3 while it
+      waits) until the tool reports what became of the request. Each run first
+      looks at the open request, then checks what the owner must keep, then
+      prepares or sends. An operation never changes under its name: a run that
+      names another amount, recipient or purpose than ID was planned with is
+      refused, also while the request waits for the owner, and says what is out;
+      another payment is another operation (--new with a new --id). The
+      recipient is given to the tool as it is named:
+        --to ADDRESS        an account of workchain 0 or of the masterchain, which
+                            the tool pays only when it proves it active (a wallet
+                            that is not active yet is not paid this way); never a
+                            recorded pool or pool owner, the blackhole, the
+                            Elector, the owner itself or the fee wallet
+        --to-wallet WALLET  another wallet of the owner's kind, active or not, by
+                            its public identity file: the name of a recorded owner
+                            wallet, or the absolute path of the file. The file is
+                            copied beside the request, and the run prints the
+                            address and the two birth keys the owner compares on
+                            the signing screen with a reference of their own. The
+                            payment is not bounceable and settles by its credit
+                            alone; one that failed or whose outcome stays unknown
+                            is never paid again by this tool: a person looks at
+                            the recipient first
+        --to-fee-wallet     the fee wallet, at the address its key derives, while
+                            it is active and stays within elections.fee_wallet_max_tos
+
+  fee-wallet [--activate --amount TOS] [--previous-ceremony DIR]... --ceremony DIR
+          --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
+      The wallet that pays the operators' fee money for seats with an offline
+      owner: a wallet v3 in the masterchain (subwallet 0x46454557) whose key is
+      created here once, in DIR/secret/fee-wallet.pk (address and self-deploy
+      message in DIR/fee-wallet/, label fee-wallet in wallets.json). Prints its
+      address, state and balance, and the most it may ever hold (the profile's
+      elections.fee_wallet_max_tos, without which nothing is paid into it and
+      no key or file is made).
+      The key is kept as DIR/secret/fee-wallet.pk.new until the address file and
+      the wallets.json record are written, and gets its name last: a run that
+      was stopped is finished by running fee-wallet again (with the same address
+      once it was recorded, with a new key before that), and it never keeps any
+      other operation waiting. A key found under the final name without its
+      recorded address was put there by hand: the commands that name the fee
+      wallet refuse it, and the cap, which knows recorded addresses only, does
+      not cover it.
+      --activate gives it its first money from the bootstrap wallet
+      (fund-fee-wallet) and its code (activate-fee-wallet); afterwards an offline
+      owner adds to it with owner-fund --to-fee-wallet. A second run sends nothing.
+      The cap holds for what the wallet has, what unfinished operations may still
+      pay into it and the payment asked for, together; it is asked with the
+      journal lock held before any message that pays the fee wallet is signed
+      here, and for an offline owner's order when it is planned, before its
+      request is prepared and before the signed order is sent.
 
   pool    --name NAME --operator ADDRESS --ceremony DIR --tos-root DIR --fift PATH
           [--previous-ceremony DIR]... [--quantum-owner ADDRESS --owner-wallet WALLET]
@@ -104,9 +166,11 @@ ceremony has set elections.external_validators.
       the operator given here. One owner wallet owns one seat, who signs for a
       seat's owner never changes, and only the team's own pool may have such an
       owner. Such a seat is onboarded and given its second unit (onboard,
-      second-unit; see "A seat with an offline owner" below). Every other owner
-      operation of it (withdraw, change-validator, top-up, owner-fund,
-      return-principal, vacate, promote) is refused: none is available yet.
+      second-unit; see "A seat with an offline owner" below), withdraws, returns
+      its principal and changes its validator (withdraw, return-principal,
+      change-validator), transfers with owner-fund and is topped up from the fee
+      wallet (top-up). The other owner operations of it (vacate, promote) are
+      refused: they are not available yet.
 
   onboard --name NAME --host HOST --ssh-key FILE --ceremony DIR
           --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
@@ -763,6 +827,10 @@ def fund(args: argparse.Namespace, operations: ops.Operations, global_id: int) -
         )
 
     if args.dry_run:
+        # A dry run signs too: it is held to the fee wallet's cap like a run.
+        operations.fee_wallet_guard(
+            op_id, {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}
+        )
         seqno = operations.seqno(BOOTSTRAP_WALLET)
         boc = sign(seqno)
         sent = lib.private_dir(ceremony / "sent")
@@ -1358,6 +1426,9 @@ def seat_owner(ceremony: Path, name: str) -> SeatOwner:
 # paths of a coordinator-held key.
 OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset(
     {
+        # The owner's transfers, and the top-up the fee wallet pays.
+        "owner-fund",
+        "top-up",
         # The onboarding deposits: the pool's deployment and its two units.
         "onboard",
         "onboard --no-host",
@@ -2313,20 +2384,35 @@ def offline_look(
 
 
 def offline_same_plan(
-    journal: ops.Journal, step: str, order_args: dict, intent: str | None = None
+    journal: ops.Journal,
+    step: str,
+    order_args: dict,
+    intent: str | None = None,
+    also: dict | None = None,
 ) -> None:
     """Refuse a command that names an existing operation with other parameters: a
-    plan never changes under its name. `intent` is compared when it is given."""
+    plan never changes under its name. `intent` is compared when it is given, and
+    so is every field of `also` (the signer, the kind, the wallet, the destination
+    and the value of a transfer), with which the refusal also says what the
+    operation is as planned."""
     record = journal.record(journal.newest(step))
     if record is None:
         return
-    given = {"order_args": order_args, "intent": intent}
+    given = {"order_args": order_args, "intent": intent, **(also or {})}
     differing = sorted(
         key for key, value in given.items() if value is not None and record.get(key) != value
+    )
+    planned = (
+        f"as planned it is {record.get('kind')} of {record.get('value')} nanotos to "
+        f"{record.get('destination')} ({record.get('intent')!r}), and that, not what this "
+        "command names, is what is out or goes out under this name; "
+        if also
+        else ""
     )
     if differing:
         raise lib.TestnetError(
             f"operation {record['id']} exists with another plan (differing: {differing}); "
+            f"{planned}"
             "another amount or another target is another operation, under a name of its own: "
             "nothing was prepared or sent"
         )
@@ -2956,6 +3042,9 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
     name = args.name
     ceremony = Path(args.ceremony)
     owner_operation(ceremony, name, "top-up")
+    if seat_owner_kind(ceremony, name) == ops.OWNER_KIND_OFFLINE:
+        # An offline owner signs nothing for fee money: the fee wallet pays it.
+        return fee_wallet_top_up(args, operations, global_id)
     pool_record = read_pools(ceremony).get(name)
     if not pool_record or not all(pool_record.get(k) for k in ("pool", "owner", "operator")):
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
@@ -3029,6 +3118,8 @@ def top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int)
 
 
 PURPOSE = re.compile(r"[a-z0-9][a-z0-9 ._-]{0,79}")
+# An operation id that may be looked up in the journal as a step of its own.
+OWNER_FUND_ID = re.compile(r"^(?!.*\.attempt-)(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,80}$")
 
 
 def owner_fund_destination(ceremony: Path, to: str) -> str:
@@ -3071,7 +3162,23 @@ def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: 
     bootstrap wallet for the next seats, as operation --id."""
     name = args.name
     ceremony = Path(args.ceremony)
-    owner_operation(ceremony, name, "owner-fund")
+    # Before any condition of the command: what became of this transfer's open
+    # request, for a seat whose owner signs on an offline machine.
+    looked = [args.id] if isinstance(args.id, str) and OWNER_FUND_ID.match(args.id) else []
+    waiting = None
+    try:
+        owner_kind = offline_owner_look(args, operations, name, "owner-fund", looked)
+    except owner_orders.OwnerWaiting as exc:
+        # Reported only after the command was compared with what is out: a person
+        # who typed another amount or recipient is told so, not handed the request.
+        owner_kind, waiting = ops.OWNER_KIND_OFFLINE, exc
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        return offline_owner_fund(args, operations, global_id, waiting)
+    if getattr(args, "to_wallet", None) or getattr(args, "to_fee_wallet", False) or not args.to:
+        raise lib.TestnetError(
+            f"{name}'s owner key is held on this machine: its owner-fund takes --to ADDRESS, "
+            "and neither --to-wallet nor --to-fee-wallet"
+        )
     pool_record = read_pools(ceremony).get(name)
     if not pool_record or not pool_record.get("pool"):
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
@@ -3153,6 +3260,722 @@ def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: 
         "destination_tx": record["evidence"]["destination_tx"],
     }
     print(json.dumps(result, indent=2))
+    return result
+
+
+# ---------------------------------------------------------------- the fee wallet
+
+# The wallet that pays the operators' fee money for seats with an offline owner: a
+# wallet v3 in the masterchain whose key is held here, as the bootstrap wallet's
+# is. It is no owner and never holds principal: an offline owner adds to it with
+# owner-fund --to-fee-wallet, never above elections.fee_wallet_max_tos, and it pays
+# only top-ups, to the wallet holding a pool's validator role.
+FEE_WALLET_LABEL = ops.FEE_WALLET_LABEL
+FEE_WALLET_SUBWALLET = 0x46454557
+FEE_WALLET_FUND_STEP = "fund-fee-wallet"
+FEE_WALLET_ACTIVATE_STEP = "activate-fee-wallet"
+
+
+def fee_wallet_paths(ceremony: Path) -> dict[str, Path]:
+    return ops.fee_wallet_files(ceremony)
+
+
+# The name the fee wallet's key has until its address is recorded.
+FEE_WALLET_KEY_BEING_MADE = "fee-wallet.pk.new"
+
+
+def place_file(path: Path, data: bytes, mode: int) -> None:
+    """Put `data` at `path` whole or not at all, replacing what is there: written
+    beside it, synced, renamed, and the directory synced."""
+    beside = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    if os.path.lexists(beside):
+        beside.unlink()
+    lib.write_new(beside, data, mode)
+    os.replace(beside, path)
+    sync_directory(path.parent)
+
+
+def sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def derive_fee_wallet(
+    args: argparse.Namespace, global_id: int, key: bytes | None, run
+) -> tuple[bytes, bytes, bytes]:
+    """The key, the address file and the self-deploy message new-wallet-v3.fif
+    gives for `key`, or for a key it makes when there is none; made in a directory
+    of its own, nothing of it in the ceremony."""
+    smartcont = Path(args.tos_root) / "crypto" / "smartcont"
+    with tempfile.TemporaryDirectory(prefix="fee-wallet-") as work:
+        work_dir = Path(work)
+        (work_dir / "gid.fif").write_text(f"{global_id} constant tos-global-id\n")
+        if key is not None:
+            lib.write_new(work_dir / "fee.pk", key, 0o600)
+        result = run(
+            [
+                args.fift,
+                "-I",
+                f"{Path(args.tos_root) / 'crypto' / 'fift' / 'lib'}:{smartcont}",
+                "-L",
+                "gid.fif",
+                "-s",
+                str(smartcont / "new-wallet-v3.fif"),
+                "-1",
+                str(FEE_WALLET_SUBWALLET),
+                "fee",
+            ],
+            cwd=work_dir,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        made = [work_dir / f for f in ("fee.pk", "fee.addr", "fee-query.boc")]
+        if result.returncode != 0 or not all(p.is_file() for p in made):
+            raise lib.TestnetError(f"fee wallet: {(result.stdout + result.stderr)[-600:]}")
+        if key is not None and made[0].read_bytes() != key:
+            raise lib.TestnetError("fee wallet: the wallet generator changed the key it was given")
+        return made[0].read_bytes(), made[1].read_bytes(), made[2].read_bytes()
+
+
+def ensure_fee_wallet(
+    args: argparse.Namespace, global_id: int, create: bool = False, run=subprocess.run
+) -> str:
+    """The fee wallet's address, derived from its key on every call and compared
+    with the recorded one; nobody ever types it. With `create` the wallet is made
+    once with new-wallet-v3.fif, under the records lock: a second run finds it and
+    makes nothing.
+
+    The order of making it is what keeps a key from ever being usable before its
+    address is known to the journal, which holds every payment into a recorded
+    address to the cap: the key is kept under another name (FEE_WALLET_KEY_BEING_MADE,
+    in the ceremony's private secret/, 0600) until the self-deploy message, the
+    address file and the record in wallets.json under FEE_WALLET_LABEL are written,
+    and gets its name last. A run stopped before the address was recorded is
+    started over with a new key: the old one never had an address anyone knew. A
+    run stopped after it is finished from the key that waits, which must derive
+    the recorded address.
+
+    Refused: before genesis (the ceremony then holds only what precedes the
+    manifest); a recorded address with no key to sign for it; a key that waits
+    and does not derive the recorded address; a key under its final name without
+    its recorded address (no run of this function leaves that); a key that does
+    not derive what is recorded; an address outside the masterchain, one that a
+    seat records as its pool, owner or operator, and one an earlier epoch used."""
+    ceremony = Path(args.ceremony)
+    if not (ceremony / "genesis.json").is_file():
+        raise lib.TestnetError(
+            f"{ceremony} has no genesis.json: the fee wallet is made after genesis"
+        )
+    with lib.wallet_records_lock(ceremony):
+        paths = fee_wallet_paths(ceremony)
+        waiting = paths["key"].with_name(FEE_WALLET_KEY_BEING_MADE)
+        recorded = recorded_wallets(ceremony).get(FEE_WALLET_LABEL)
+        files = dict(paths, waiting=waiting)
+        found = sorted(key for key, file in files.items() if os.path.lexists(file))
+        if any(files[key].is_symlink() or not files[key].is_file() for key in found):
+            raise lib.TestnetError(f"a file of the fee wallet in {ceremony} is not a regular file")
+        published = "addr" in found or recorded is not None
+        if "key" in found:
+            if "addr" not in found or recorded is None:
+                raise lib.TestnetError(
+                    f"{paths['key']} is here, but the fee wallet's address file is "
+                    f"{'here' if 'addr' in found else 'missing'} and {lib.WALLETS_FILE} records "
+                    f"{recorded}: a key is given this name only after both were written, so "
+                    "this one was put here by hand. Nothing is paid from it or into it; "
+                    "restore its address file and its record, or take the key away"
+                )
+            source = paths["key"]
+        elif published:
+            if "waiting" not in found:
+                raise lib.TestnetError(
+                    f"the fee wallet is recorded ({recorded}, address file "
+                    f"{'here' if 'addr' in found else 'missing'}) but its key {paths['key']} "
+                    "is missing: nothing can be signed for it, and no second fee wallet is made"
+                )
+            source = waiting
+        elif not create:
+            raise lib.TestnetError(
+                "there is no fee wallet yet: make it with `fee-wallet`, or with a first "
+                "`owner-fund --to-fee-wallet`"
+            )
+        else:
+            # Nothing of an address was recorded: a key that waits never had one
+            # anyone knew, and is replaced.
+            source = None
+        key, addr, init = derive_fee_wallet(
+            args, global_id, None if source is None else source.read_bytes(), run
+        )
+        if len(addr) != 36:
+            raise lib.TestnetError("fee wallet: the wallet generator wrote no 36-byte address")
+        address = f"{int.from_bytes(addr[32:], 'big', signed=True)}:{addr[:32].hex()}"
+        if not address.startswith("-1:"):
+            raise lib.TestnetError(f"the fee wallet {address} is not in the masterchain")
+        if "addr" in found and paths["addr"].read_bytes() != addr:
+            raise lib.TestnetError(
+                f"{source} does not derive the recorded fee wallet "
+                f"{address_from_file(paths['addr'])}; nothing was changed"
+            )
+        if recorded is not None and lib.wallet_identity(address) != recorded:
+            raise lib.TestnetError(
+                f"{lib.WALLETS_FILE} records the fee wallet as {recorded}, not {address}, which "
+                f"{source} derives; nothing was changed"
+            )
+        others = {
+            identity: label
+            for label, identity in recorded_wallets(ceremony).items()
+            if label != FEE_WALLET_LABEL
+        }
+        for seat, entry in read_pools(ceremony).items():
+            for role in ("pool", "owner", "operator"):
+                if entry.get(role):
+                    others[lib.wallet_identity(entry[role])] = f"{seat}'s {role}"
+        if lib.wallet_identity(address) in others:
+            raise lib.TestnetError(
+                f"the fee wallet {address} is {others[lib.wallet_identity(address)]}: it is "
+                "a wallet of its own"
+            )
+        previous = previous_wallets(args) if getattr(args, "previous_ceremony", None) else []
+        fresh = wallets_recordable(ceremony, {FEE_WALLET_LABEL: address}, previous)
+        if source == paths["key"] and "init" in found and paths["init"].read_bytes() != init:
+            raise lib.TestnetError(
+                f"{paths['init']} is not the self-deploy message of {paths['key']}"
+            )
+        if source is None:
+            lib.private_dir(ceremony / "secret")
+            place_file(waiting, key, 0o600)
+            ops.crash_point(FEE_WALLET_LABEL, "key")
+        ops.crash_point(FEE_WALLET_LABEL, "derived")
+        # The public part first: the address is recorded before the key has its name.
+        paths["addr"].parent.mkdir(mode=0o755, exist_ok=True)
+        if "init" not in found or paths["init"].read_bytes() != init:
+            place_file(paths["init"], init, 0o644)
+        if "addr" not in found:
+            place_file(paths["addr"], addr, 0o644)
+        ops.crash_point(FEE_WALLET_LABEL, "address")
+        lib.record_wallets(ceremony, fresh)
+        sync_directory(ceremony)
+        ops.crash_point(FEE_WALLET_LABEL, "record")
+        if source != paths["key"]:
+            os.rename(waiting, paths["key"])
+            sync_directory(paths["key"].parent)
+        ops.crash_point(FEE_WALLET_LABEL, "renamed")
+    return address
+
+
+def fee_wallet_cap(args: argparse.Namespace) -> int:
+    """The most the fee wallet may ever hold, in nanotos (ops.fee_wallet_cap)."""
+    return ops.fee_wallet_cap(getattr(args, "profile", None) or lib.PROFILE_PATH)
+
+
+def fee_wallet_within_cap(operations: ops.Operations, fee: str, value: int, op_id: str) -> None:
+    """The cap for an order the owner's tool signs: asked under the journal lock when
+    the order is planned, before its request is prepared and again before the
+    signed order is sent. A message signed here is held to the same cap where it
+    is signed (ops.fee_wallet_guard)."""
+    operations.fee_wallet_room(fee, value, op_id)
+
+
+def fee_wallet_is_active(operations: ops.Operations, ceremony: Path, fee: str) -> None:
+    """Refuse unless both validators read the fee wallet as an active wallet v3 with
+    the code, the key and the subwallet of the key held here."""
+    init = decode_init_message(fee_wallet_paths(ceremony)["init"].read_bytes())
+    found = operations.wallet_data(fee)
+    if found is None:
+        raise lib.TestnetError(
+            f"the fee wallet {fee} is not active yet: give it its first money and activate "
+            "it with `fee-wallet --activate --amount TOS`"
+        )
+    if list(found) != [init["code_hash"], init["public_key"], init["subwallet"]]:
+        raise lib.TestnetError(
+            f"the account {fee} is not the wallet of the fee wallet's key held here: {found}"
+        )
+
+
+def fee_wallet(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
+    """fee-wallet: make the fee wallet once and show it. With --activate also its
+    first money, from the bootstrap wallet (fund-fee-wallet, within the cap), and
+    its activation (activate-fee-wallet): it has no code yet, so an offline owner's
+    transfer, which pays a typed address only when it is active, cannot be its
+    first payment. A second run sends nothing."""
+    ceremony = Path(args.ceremony)
+    activate = bool(getattr(args, "activate", False))
+    # Before a key or a file is made: everything this command can refuse for what
+    # it was given. A fee wallet without a cap is one nothing may be paid into.
+    cap = fee_wallet_cap(args)
+    value = 0
+    if activate:
+        if not args.amount:
+            raise lib.TestnetError("fee-wallet --activate needs --amount TOS, its first money")
+        value = parse_tos(str(args.amount), "--amount")
+        if value <= 0 or value > cap:
+            raise lib.TestnetError(
+                f"--amount {args.amount!r} is not a positive amount within the fee wallet's cap "
+                f"of {cap} nanotos (elections.fee_wallet_max_tos)"
+            )
+    elif getattr(args, "amount", None):
+        raise lib.TestnetError("fee-wallet takes --amount only with --activate")
+    fee = ensure_fee_wallet(args, global_id, create=True)
+    if activate:
+        _, settled, require = journal_steps(operations, FEE_WALLET_LABEL)
+        first = operations.journal.record(operations.journal.newest(FEE_WALLET_FUND_STEP))
+        if first is not None and first.get("value") != value:
+            raise lib.TestnetError(
+                f"operation {first['id']} is the fee wallet's first money as planned, "
+                f"{first.get('value')} nanotos, not {value}: run this command again with that "
+                "amount; more is added by an offline owner with `owner-fund --to-fee-wallet`"
+            )
+        if not settled(FEE_WALLET_FUND_STEP):
+            # The cap is asked where the bootstrap wallet's message is signed.
+            fund(
+                argparse.Namespace(
+                    ceremony=args.ceremony,
+                    tos_root=args.tos_root,
+                    fift=args.fift,
+                    to=fee,
+                    amount=nanotos_text(value),
+                    label=FEE_WALLET_LABEL,
+                    op_id=FEE_WALLET_FUND_STEP,
+                    dry_run=False,
+                ),
+                operations,
+                global_id,
+            )
+        init_boc = fee_wallet_paths(ceremony)["init"].read_bytes()
+        init = decode_init_message(init_boc)
+        operations.run(
+            FEE_WALLET_ACTIVATE_STEP,
+            {
+                "kind": "activate-owner",
+                "wallet": fee,
+                "destination": fee,
+                "value": 0,
+                "bounce": False,
+                "body_hash": None,
+                "state_init_hash": init["init_hash"],
+                "code_hash": init["code_hash"],
+                "public_key": init["public_key"],
+                "subwallet": init["subwallet"],
+            },
+            lambda seqno: init_boc,
+            lambda decoded: None,
+            lambda: require(FEE_WALLET_FUND_STEP),
+        )
+    result = {
+        "fee_wallet": fee,
+        "state": operations.state(fee),
+        "nanotos": operations.balance(fee),
+        "max_nanotos": cap,
+    }
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def not_a_payee(ceremony: Path) -> dict[str, str]:
+    """address -> what it is, for every address that neither an offline owner's
+    transfer to a typed address nor the fee wallet ever pays: the blackhole, the
+    Elector, and every recorded pool and pool owner."""
+    refused = {ops.BLACKHOLE: "the blackhole", ELECTOR: "the Elector"}
+    for seat, record in read_pools(ceremony).items():
+        for role in ("pool", "owner"):
+            if record.get(role):
+                refused[record[role]] = f"{seat}'s {role}"
+    return refused
+
+
+def fee_wallet_payee(ceremony: Path, operations: ops.Operations, name: str, fee: str) -> str:
+    """The one address the fee wallet pays for seat NAME: the wallet that holds the
+    validator role of the seat's recorded pool on chain now. No caller names a
+    destination. Refused for a seat whose owner key is held here (its owner pays its
+    fee money), while the owner holds the role (a vacancy), and when the holder is
+    a pool, a pool owner, the blackhole, the Elector, the bootstrap wallet or the
+    fee wallet itself."""
+    record = read_pools(ceremony).get(name)
+    if not record or not all(record.get(k) for k in ("pool", "owner", "operator")):
+        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
+    if seat_owner_kind(ceremony, name) != ops.OWNER_KIND_OFFLINE:
+        raise lib.TestnetError(
+            f"{name}'s owner key is held on this machine: its owner pays its fee money, the "
+            "fee wallet does not"
+        )
+    seat = seat_owner(ceremony, name)
+    if record["owner"] != seat.address:
+        raise lib.TestnetError(f"the pool's recorded owner {record['owner']} is not {seat.address}")
+    operator = role_holder(operations, record["pool"])
+    if operator == seat.address:
+        raise lib.TestnetError(
+            f"{name}'s validator role is held by its owner (a vacancy); nothing to top up"
+        )
+    refused = dict(not_a_payee(ceremony))
+    refused[ops.BOOTSTRAP_WALLET] = "the bootstrap wallet"
+    refused[fee] = "the fee wallet itself"
+    if operator in refused:
+        raise lib.TestnetError(
+            f"{name}'s validator role is held by {operator}, which is {refused[operator]}: the "
+            "fee wallet pays an operator wallet and nothing else"
+        )
+    return operator
+
+
+def fee_wallet_top_up(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict:
+    """Fee money for the operator wallet of NAME, a seat with an offline owner, from
+    the fee wallet, as operation --id of kind fund: a non-bounce transfer signed
+    here with the fee wallet's key and settled like every funding. The same
+    conditions as a top-up paid by an owner whose key is held here, with the fee
+    wallet in the owner's place; checked, with the gate, before the record exists."""
+    name = args.name
+    ceremony = Path(args.ceremony)
+    fee = ensure_fee_wallet(args, global_id)
+    operator = fee_wallet_payee(ceremony, operations, name, fee)
+    owner = seat_owner(ceremony, name).address
+    if not ops.SAFE_ID.match(args.id or ""):
+        raise lib.TestnetError(f"not an operation id: {args.id!r}")
+    value = parse_tos(str(args.amount), "--amount")
+    if value <= 0:
+        raise lib.TestnetError(f"--amount must be positive: {args.amount!r}")
+    existing = operations.journal.record(args.id)
+    if args.new and existing is not None:
+        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")
+    if not args.new and existing is None:
+        raise lib.TestnetError(f"no operation {args.id}; create a top-up with --new")
+    paths = fee_wallet_paths(ceremony)
+    checked = {}
+
+    def prerequisites() -> None:
+        operations.check_network()
+        checked.update(state=operator_wallet_state(operations, operator))
+        fee_wallet_is_active(operations, ceremony, fee)
+        balance = operations.balance(fee)
+        if balance < value + ops.FEE_ALLOWANCE_NANOTOS:
+            raise lib.TestnetError(
+                f"the fee wallet {fee} holds {balance / NANO:.9f} TOS: it cannot pay "
+                f"{value / NANO:.9f} TOS and its fee; an offline owner adds to it with "
+                "`owner-fund --to-fee-wallet`"
+            )
+
+    if args.dry_run:
+        prerequisites()
+        print(
+            f"dry run: {args.id}: {value / NANO:.9f} TOS from {fee} to {operator}; nothing signed"
+        )
+        if checked["state"] == "active":
+            return {"dry_run": True}
+        print(f"dry run: {args.id}: {NOT_DEPLOYED_NOTE}")
+        return {"dry_run": True, "operator_state": checked["state"], "note": NOT_DEPLOYED_NOTE}
+    if existing is None:
+        # Refuse before the record exists: a plan refused after it stays open and
+        # keeps every other top-up from the fee wallet out until it is abandoned.
+        with operations.journal.lock(fee):
+            operations.gate(fee, args.id)
+        prerequisites()
+
+    def sign(seqno: int) -> bytes:
+        # The payee is read again where the message is made: the key signs for
+        # the holder of the validator role and for no other address.
+        if fee_wallet_payee(ceremony, operations, name, fee) != operator:
+            raise lib.TestnetError(f"{name}'s validator role moved; nothing was signed")
+        return sign_wallet_v3(
+            args,
+            global_id,
+            paths["key"],
+            paths["addr"].read_bytes(),
+            operator,
+            FEE_WALLET_SUBWALLET,
+            seqno,
+            nanotos_text(value),
+            bounce=False,
+        )
+
+    def export(boc: bytes, seqno: int) -> None:
+        sent = lib.private_dir(ceremony / "sent")
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        lib.write_new(sent / f"{stamp}-fee-wallet-seq{seqno}-{args.id}.boc", boc, 0o600)
+
+    params = {
+        "kind": "fund",
+        "wallet": fee,
+        "destination": operator,
+        "value": value,
+        "bounce": False,
+        "body_hash": EMPTY_BODY_HASH,
+        "state_init_hash": None,
+        "name": name,
+        "subwallet": FEE_WALLET_SUBWALLET,
+        "label": f"top-up-{name}",
+        "purpose": "operator fee money",
+    }
+    record = operations.run(
+        args.id, params, sign, lambda decoded: None, prerequisites, export=export
+    )
+    result = {
+        "id": args.id,
+        "name": name,
+        "owner": owner,
+        "fee_wallet": fee,
+        "operator": operator,
+        "nanotos": value,
+        "fee_wallet_tx": record["evidence"]["wallet_tx"],
+        "operator_tx": record["evidence"]["destination_tx"],
+    }
+    state = checked.get("state") or operations.state(operator)
+    if state != "active":
+        result["operator_state"] = state
+    if state == "uninitialized":
+        result["note"] = NOT_DEPLOYED_NOTE
+    print(json.dumps(result, indent=2))
+    return result
+
+
+# ---------------------------------------------------------------- an offline owner's transfers
+
+
+def offline_fund_recipient(
+    args: argparse.Namespace, global_id: int, seat: SeatOwner, value: int
+) -> tuple[str, dict, str | None]:
+    """(destination, the order's arguments, the fee wallet or None) of an offline
+    owner's transfer: exactly one of
+
+    --to ADDRESS       an account of workchain 0 or of the masterchain, by its typed
+                       address, which the owner's tool pays only when it proves it
+                       active; never a recorded pool or pool owner, the blackhole,
+                       the Elector, the owner itself or the fee wallet
+    --to-wallet WALLET another wallet of the owner's kind, which need not be active
+                       yet, by its public identity file: the owner wallet of the
+                       seat that records WALLET, or a file given by its path
+    --to-fee-wallet    the fee wallet, by the address its key derives
+
+    The tool is given what is named here and nothing else: a typed address stays a
+    typed address, also when the tool then refuses it as not active."""
+    ceremony = Path(args.ceremony)
+    to, wallet = getattr(args, "to", None), getattr(args, "to_wallet", None)
+    fee_wallet_asked = bool(getattr(args, "to_fee_wallet", False))
+    if sum((to is not None, wallet is not None, fee_wallet_asked)) != 1:
+        raise lib.TestnetError(
+            "owner-fund names one recipient: --to ADDRESS, --to-wallet WALLET or --to-fee-wallet"
+        )
+    never = not_a_payee(ceremony)
+    if fee_wallet_asked:
+        # Before a key or a file is made: without its cap nothing is paid into it.
+        fee_wallet_cap(args)
+        fee = ensure_fee_wallet(args, global_id, create=not args.dry_run)
+        return fee, {"to": fee, "amount_nanotos": value}, fee
+    if to is not None:
+        destination = lib.check_raw_address(to)
+        if not re.match(r"^(0|-1):", destination):
+            raise lib.TestnetError(
+                f"{destination} is neither a workchain-0 nor a masterchain address"
+            )
+        if destination == seat.address:
+            raise lib.TestnetError(f"{destination} is the owner itself")
+        if destination in never:
+            hint = (
+                "; another owner's wallet is paid by its identity, with --to-wallet"
+                if never[destination].endswith("'s owner")
+                else ""
+            )
+            raise lib.TestnetError(
+                f"{destination} is {never[destination]}, not a destination{hint}"
+            )
+        fee = recorded_wallets(ceremony).get(FEE_WALLET_LABEL)
+        if fee is not None and lib.wallet_identity(destination) == fee:
+            raise lib.TestnetError(
+                f"{destination} is the fee wallet: its address is never typed, name it with "
+                "--to-fee-wallet"
+            )
+        return destination, {"to": destination, "amount_nanotos": value}, None
+    if SAFE_NAME.match(wallet):
+        # A registered owner wallet: the seat that records it, its files checked.
+        target = offline_owner_seat(ceremony, wallet)
+        if target.name == seat.name:
+            raise lib.TestnetError(f"{wallet} is {seat.name}'s own owner wallet")
+        file = owner_wallet_paths(ceremony, wallet)["identity"]
+    else:
+        target, file = None, Path(wallet)
+        if not file.is_absolute():
+            raise lib.TestnetError(
+                f"--to-wallet takes the name of a recorded owner wallet or the absolute path "
+                f"of a wallet's public identity file, not {wallet!r}"
+            )
+    try:
+        identity = owner_public_bytes(file, "the recipient's identity file").decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise lib.TestnetError(f"the recipient's identity file {file} is not UTF-8") from exc
+    destination, birth = owner_orders.read_recipient_identity(identity)
+    own = _public_json(
+        owner_wallet_paths(ceremony, seat.wallet)["identity"], "the owner wallet identity"
+    )
+    if (birth["global_id"], birth["namespace"]) != (own.get("global_id"), own.get("namespace")):
+        raise lib.TestnetError(f"the recipient's identity file {file} is of another network")
+    if destination == seat.address:
+        raise lib.TestnetError(f"{file} is the identity of the owner itself, {destination}")
+    if target is not None and destination != target.address:
+        raise lib.TestnetError(
+            f"{file} names {destination}, not {target.name}'s recorded owner {target.address}"
+        )
+    if destination in {k: v for k, v in never.items() if not v.endswith("'s owner")}:
+        raise lib.TestnetError(f"{destination} is {never[destination]}, not a destination")
+    return destination, {"to_identity": identity, "amount_nanotos": value}, None
+
+
+def transfer_reading(args: argparse.Namespace, operations: ops.Operations, plan: dict):
+    """This side's reading of a confirmed transfer of an offline owner. The amounts
+    of its result line, and for a transfer by identity its settlement by credit, are
+    already those of the plan (testnet_owner.amounts_mismatch). `settles` adds that
+    something of what was ordered, and not more, was credited: less than the whole
+    still settles, because the money is out, and is reported as a shortfall.
+    `observe` records for the journal what both validators report of the
+    destination and of the owner afterwards; it compares nothing with the chain
+    and decides nothing, and a read that fails is recorded as such."""
+    destination, owner = plan["destination"], plan["wallet"]
+    ordered = plan["order_args"]["amount_nanotos"]
+
+    def settles(line: dict) -> str | None:
+        credited = owner_orders.credited_nanotos(line)
+        if credited is None or not 0 < credited <= ordered:
+            return (
+                f"{destination} was credited {line.get('credited_nanotos')} nanotos of the "
+                f"{ordered} ordered"
+            )
+        return None
+
+    def observe() -> dict:
+        def read(node):
+            found = node.account(destination)
+            return found["state"], int(found["balance"]), int(node.account(owner)["balance"])
+
+        try:
+            state, balance, left = operations.both(read)
+        except lib.TestnetError as exc:
+            return {"destination": destination, "unread": str(exc)}
+        return {
+            "destination": destination,
+            "destination_state": state,
+            "destination_nanotos": balance,
+            "owner_nanotos": left,
+        }
+
+    return settles, observe
+
+
+OFFLINE_ORDER_READINGS["transfer"] = transfer_reading
+
+
+def offline_owner_fund(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    global_id: int,
+    waiting: Exception | None = None,
+) -> dict:
+    """owner-fund for a seat whose owner signs on an offline machine: one transfer of
+    the owner's tool, as operation --id. The command is run again after the owner
+    signed, and again until the tool reports what became of the request.
+
+    What the owner must keep is what an owner whose key is held here must keep
+    (owner_keeps, with the second unit that waits); the bootstrap wallet is paid
+    only while it still funds; the fee wallet only while it is active and stays
+    within its cap. These are asked when the transfer is planned, before a request
+    is prepared and before a signed order is sent."""
+    name = args.name
+    ceremony = Path(args.ceremony)
+    pool_record = read_pools(ceremony).get(name)
+    if not pool_record or not pool_record.get("pool"):
+        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
+    seat = seat_owner(ceremony, name)
+    owner = seat.address
+    if pool_record["owner"] != owner:
+        raise lib.TestnetError(f"the pool's recorded owner {pool_record['owner']} is not {owner}")
+    if not isinstance(args.id, str) or not OWNER_FUND_ID.match(args.id):
+        raise lib.TestnetError(f"not an operation id: {args.id!r}")
+    owner_orders.check_name(args.id)
+    purpose = str(args.purpose or "")
+    if PURPOSE.fullmatch(purpose) is None:
+        raise lib.TestnetError(
+            f"--purpose must be a short lower-case label (a-z 0-9 space . _ -): {purpose!r}"
+        )
+    value = parse_tos(str(args.amount), "--amount")
+    if value <= 0:
+        raise lib.TestnetError(f"--amount must be positive: {args.amount!r}")
+    destination, order_args, fee = offline_fund_recipient(args, global_id, seat, value)
+    journal = operations.journal
+    existing = journal.record(journal.newest(args.id))
+    offline_new_or_known(args, existing, "a transfer")
+    offline_same_plan(
+        journal,
+        args.id,
+        order_args,
+        purpose,
+        {
+            "signer": ops.OFFLINE_SIGNER,
+            "kind": "owner-fund",
+            "wallet": owner,
+            "destination": destination,
+            "value": value,
+        },
+    )
+    if waiting is not None:
+        raise waiting
+
+    def business() -> None:
+        operations.check_network()
+        bootstrap_still_funds(operations, destination)
+        if fee is not None:
+            fee_wallet_is_active(operations, ceremony, fee)
+            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))
+        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+
+    if args.dry_run:
+        business()
+        print(
+            f"dry run: {args.id}: {value / NANO:.9f} TOS from {owner} to {destination} "
+            f"({purpose}); nothing prepared"
+        )
+        return {"dry_run": True}
+    record = offline_owner_order(
+        args,
+        operations,
+        name,
+        "owner-fund",
+        args.id,
+        "transfer",
+        order_args,
+        destination,
+        business,
+        intent=purpose,
+        value=value,
+    )
+    line = record.get("result") or {}
+    result = {
+        "id": record["id"],
+        "name": name,
+        "owner": owner,
+        "destination": destination,
+        "purpose": purpose,
+        "nanotos": value,
+        "request_hash": record.get("request_hash"),
+    }
+    if record.get("by"):
+        # Closed by a person as executed: the tool reported no amounts.
+        result["by"] = record["by"]
+    reported = (
+        "credited_nanotos",
+        "settlement",
+        "sent_nanotos",
+        "storage_charged_nanotos",
+        "recipient_executed",
+        "recipient_status",
+    )
+    result.update({key: line[key] for key in reported if key in line})
+    print(json.dumps(result, indent=2))
+    credited = owner_orders.credited_nanotos(line)
+    if credited is not None and credited < value and not record.get("by"):
+        print(
+            f"testnet-elections: warning: {record['id']}: {destination} was credited {credited} "
+            f"nanotos of the {value} sent; the transfer is settled and nothing is sent again",
+            file=sys.stderr,
+        )
     return result
 
 
@@ -8259,11 +9082,41 @@ def main(argv: list[str] | None = None) -> int:
     p_owner_fund.add_argument("--id", required=True, help="the transfer's operation id")
     p_owner_fund.add_argument("--new", action="store_true", help="create the operation --id")
     p_owner_fund.add_argument(
-        "--to", required=True, help="a workchain-0 address or the bootstrap wallet"
+        "--to",
+        help="a workchain-0 address or the bootstrap wallet; for a seat with an offline "
+        "owner, any active account of workchain 0 or of the masterchain",
+    )
+    p_owner_fund.add_argument(
+        "--to-wallet",
+        metavar="WALLET",
+        help="for a seat with an offline owner: another wallet of the owner's kind, active "
+        "or not, by its public identity file (a recorded owner wallet's name, or the "
+        "absolute path of the file)",
+    )
+    p_owner_fund.add_argument(
+        "--to-fee-wallet",
+        action="store_true",
+        help="for a seat with an offline owner: the fee wallet, up to its cap",
     )
     p_owner_fund.add_argument("--amount", required=True)
     p_owner_fund.add_argument("--purpose", required=True, help="a label for the journal record")
     p_owner_fund.add_argument("--dry-run", action="store_true")
+    p_owner_fund.add_argument(
+        "--previous-ceremony",
+        action="append",
+        metavar="DIR",
+        help="with --to-fee-wallet, when the fee wallet is made: an earlier epoch's "
+        "ceremony, whose wallets must not come back (repeat)",
+    )
+    owner_tool_arguments(p_owner_fund)
+    p_fee_wallet = sub.add_parser("fee-wallet", parents=[common])
+    p_fee_wallet.add_argument(
+        "--activate",
+        action="store_true",
+        help="give the fee wallet its first money from the bootstrap wallet and activate it",
+    )
+    p_fee_wallet.add_argument("--amount", help="with --activate: the first money, in TOS")
+    p_fee_wallet.add_argument("--previous-ceremony", action="append", metavar="DIR")
     p_second = sub.add_parser("second-unit", parents=[common])
     p_second.add_argument("--name", required=True)
     owner_tool_arguments(p_second)
@@ -8540,6 +9393,8 @@ def main(argv: list[str] | None = None) -> int:
                 top_up(args, operations, global_id)
             elif args.command == "owner-fund":
                 owner_fund(args, operations, global_id)
+            elif args.command == "fee-wallet":
+                fee_wallet(args, operations, global_id)
             elif args.command == "second-unit":
                 second_unit(args, operations, global_id, profile)
             elif args.command == "return-principal":

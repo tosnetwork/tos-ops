@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import fake_owner_tosctl as stand_in
 import pytest
 import testnet_lib as lib
 import testnet_ops as ops
@@ -439,8 +440,12 @@ def test_a_plan_that_is_not_one_order_of_the_owner_is_refused(world, changes, me
             "own wallet",
         ),
         (
-            plan("transfer", destination=POOL, order_args={"to": POOL, "amount_nanotos": 1}),
-            "workchain 0",
+            plan(
+                "transfer",
+                destination="1:" + "aa" * 32,
+                order_args={"to": "1:" + "aa" * 32, "amount_nanotos": 1},
+            ),
+            "workchain 0 or in the masterchain",
         ),
         (plan("transfer", destination="0:" + "aa" * 32), "pays its destination"),
         (
@@ -2449,12 +2454,590 @@ def test_only_these_operations_are_available_through_the_library():
             "withdraw",
             "return-principal",
             "change-validator",
+            "owner-fund",
+            "top-up",
         }
     )
-    # No transfer out of the wallet has a path.
     assert sorted(elections.OFFLINE_ORDER_READINGS) == [
         "change-operator",
         "deploy-pool",
         "deposit",
+        "transfer",
         "withdraw",
     ]
+
+
+# ---------------------------------------------------------------- the two forms of a transfer
+
+TRANSFERS = TESTS / "data" / "owner-transfers"
+MASTER = "-1:" + "3c" * 32
+
+
+def identity_file(seed=7, **fields) -> dict:
+    file = stand_in.recipient_identity(seed, 2, NAMESPACE)
+    file.update(fields)
+    return file
+
+
+def by_identity(file=None, amount=5 * NANO, **changes) -> dict:
+    """The plan of a transfer to a wallet named by its public identity file."""
+    file = file if file is not None else identity_file()
+    text = file if isinstance(file, str) else json.dumps(file, indent=1)
+    address = file["address"] if isinstance(file, dict) else RECIPIENT
+    made = plan(
+        "transfer",
+        destination=address,
+        order_args={"to_identity": text, "amount_nanotos": amount},
+    )
+    made.update(changes)
+    return made
+
+
+def to_master(amount=2 * NANO) -> dict:
+    return plan("transfer", destination=MASTER, order_args={"to": MASTER, "amount_nanotos": amount})
+
+
+def test_the_transfer_samples_are_the_recorded_ones():
+    source = json.loads((TRANSFERS / "SOURCE.json").read_text())
+    found = {
+        str(p.relative_to(TRANSFERS)): lib.sha256_file(p)
+        for p in sorted(TRANSFERS.rglob("*"))
+        if p.is_file() and p.name != "SOURCE.json"
+    }
+    assert found == source["sha256"]
+
+
+def transfer_sample(name: str) -> dict:
+    return json.loads((TRANSFERS / "results" / name).read_text())
+
+
+def test_a_masterchain_account_is_a_transfers_typed_recipient(world):
+    step, p = "pay-master", to_master()
+    waits(world, step, p)
+    assert world.calls()[0][-5:] == ["transfer", "--to", MASTER, "--amount-nanotos", str(2 * NANO)]
+    assert world.request(step)["order"] == {
+        "transfer": {"recipient": MASTER, "amount_nanotos": 2 * NANO}
+    }
+    assert not (world.generation(step) / towner.RECIPIENT_FILE).exists()
+    world.sign(step)
+    record = run(world, step, p)
+    assert record["state"] == "settled" and "settlement" not in record["result"]
+    # The amounts the tool itself reports for such a transfer are the ones required.
+    line = transfer_sample("confirmed-transfer-masterchain.json")
+    assert towner.amounts_mismatch(line, towner.check_plan(to_master())) is None
+    assert towner.amounts_mismatch(dict(line, settlement="credit-only"), to_master())
+
+
+def test_a_transfer_by_identity_gives_the_tool_a_copy_of_the_identity_file(world):
+    step, p = "pay-new", by_identity()
+    text = p["order_args"]["to_identity"]
+    waits(world, step, p)
+    directory = world.generation(step)
+    copy = directory / towner.RECIPIENT_FILE
+    assert world.calls() == [
+        [
+            "wallet",
+            "owner",
+            "prepare",
+            *files(world),
+            "--operation",
+            step,
+            "--output",
+            str(directory / "request"),
+            "transfer",
+            "--to-identity",
+            str(copy),
+            "--amount-nanotos",
+            str(5 * NANO),
+        ]
+    ]
+    assert copy.read_text() == text and stat.S_IMODE(copy.stat().st_mode) == 0o600
+    request = world.request(step)
+    file = json.loads(text)
+    assert request["recipient_reported"] == "not_active"
+    assert request["order"] == {
+        "transfer_to_identity": {
+            "recipient": {
+                "version": 3,
+                "global_id": 2,
+                "namespace": NAMESPACE,
+                "wallet_id": 7,
+                "primary_key": file["primary_key"],
+                "rescue_key": file["rescue_key"],
+            },
+            "amount_nanotos": 5 * NANO,
+        }
+    }
+    # What the owner compares on the signing screen, and with what.
+    daily = towner.hashlib.sha256(bytes.fromhex(file["primary_key"])).hexdigest()
+    note = world.notes[-1]
+    for shown in (
+        f"recipient                            {file['address']}",
+        f"recipient birth daily key (SHA-256)  {daily}",
+        f"recipient birth rescue key           {file['rescue_key']}",
+        "a reference obtained independently of this machine",
+        "not with this printout or the copied file",
+        "`--recipient-identity FILE`",
+        "not bounceable and does not come back",
+        f"gave the tool {copy} and reports the recipient as not active yet",
+    ):
+        assert shown in note, shown
+    # A later run hands the same request over with the same words.
+    waits(world, step, p)
+    assert len(world.notes) == 2 and world.notes[-1] == note
+    world.sign(step)
+    record = run(world, step, p)
+    assert record["state"] == "settled"
+    assert record["result"]["settlement"] == "credit-only"
+    assert world.state()["sent"] == [record["request_hash"]]
+
+
+def test_a_typed_transfer_is_handed_over_without_the_words_for_an_identity(world):
+    waits(world, "op-1", plan("transfer"))
+    assert "recipient" not in world.notes[-1]
+
+
+@pytest.mark.parametrize(
+    "schema, version, size", [("v1", 1, 1312), ("v2", 2, 2592), ("v3", 3, 1952)]
+)
+def test_an_identity_file_gives_its_wallet_version_and_birth_identity(schema, version, size):
+    file = stand_in.recipient_identity(5, 2, NAMESPACE, f"tos-quantum-self-pay-identity-{schema}")
+    file.update(pools=[], current={"x": 1}, candidate=None)
+    address, birth = towner.read_recipient_identity(json.dumps(file))
+    assert address == file["address"] and birth["version"] == version
+    assert len(birth["primary_key"]) == 2 * size
+    assert list(birth) == [
+        "version",
+        "global_id",
+        "namespace",
+        "wallet_id",
+        "primary_key",
+        "rescue_key",
+    ]
+
+
+def bad_identities() -> dict:
+    file = identity_file()
+    without = dict(file)
+    del without["primary_key"]
+    text = json.dumps(file)
+    return {
+        "not text": (file, "is text of at most 1 MiB"),
+        "too large": (json.dumps(dict(file, name="x" * (1 << 20))), "is text of at most 1 MiB"),
+        "not JSON": ("{", "is not JSON with each key once"),
+        "a key twice": (text[:-1] + ', "wallet_id": 7}', "is not JSON with each key once"),
+        "a list": ("[]", "is not a JSON object"),
+        "an unknown field": (json.dumps(dict(file, key="00")), "unknown fields \\['key'\\]"),
+        "a missing field": (json.dumps(without), "missing \\['primary_key'\\]"),
+        "another format": (
+            json.dumps(dict(file, schema="tos-owner-config-v1")),
+            "not a\\s+wallet's",
+        ),
+        "a format that is no text": (json.dumps(dict(file, schema=["x"])), "not a\\s+wallet's"),
+        "the masterchain": (json.dumps(dict(file, address=POOL)), "is in workchain 0"),
+        "an upper-case address": (
+            json.dumps(dict(file, address=file["address"].upper())),
+            "is in workchain 0",
+        ),
+        "a global id out of range": (json.dumps(dict(file, global_id=2**31)), "global_id is not"),
+        "a wallet id below zero": (json.dumps(dict(file, wallet_id=-1)), "wallet_id is not"),
+        "a wallet id that is true": (json.dumps(dict(file, wallet_id=True)), "wallet_id is not"),
+        "a short namespace": (json.dumps(dict(file, namespace="81" * 31)), "namespace is not 32"),
+        "an upper-case rescue key": (
+            json.dumps(dict(file, rescue_key="AB" * 32)),
+            "rescue_key is not 32 bytes",
+        ),
+        "a key of another version": (
+            json.dumps(dict(file, primary_key="ab" * 2592)),
+            "primary_key is not 1952 bytes",
+        ),
+        "a key with a line end": (
+            json.dumps(dict(file, rescue_key="ab" * 32 + "\n")),
+            "rescue_key is not 32 bytes",
+        ),
+    }
+
+
+BAD_IDENTITIES = (
+    "not text",
+    "too large",
+    "not JSON",
+    "a key twice",
+    "a list",
+    "an unknown field",
+    "a missing field",
+    "another format",
+    "a format that is no text",
+    "the masterchain",
+    "an upper-case address",
+    "a global id out of range",
+    "a wallet id below zero",
+    "a wallet id that is true",
+    "a short namespace",
+    "an upper-case rescue key",
+    "a key of another version",
+    "a key with a line end",
+)
+
+
+@pytest.mark.parametrize("what", BAD_IDENTITIES)
+def test_a_plan_with_a_file_that_is_no_wallets_identity_is_refused(world, what):
+    cases = bad_identities()
+    assert sorted(cases) == sorted(BAD_IDENTITIES)
+    text, message = cases[what]
+    p = by_identity()
+    p["order_args"]["to_identity"] = text
+    unchanged(world, lambda: refuses(world, message, "op-1", p))
+    assert world.calls() == [] and not (world.ceremony / "owner-requests").exists()
+
+
+@pytest.mark.parametrize(
+    "p, message",
+    [
+        (by_identity(destination=RECIPIENT), "pays the wallet its identity file names"),
+        (by_identity(identity_file(address=OWNER)), "own wallet"),
+        (
+            dict(
+                by_identity(),
+                order_args={"to_identity": "{}", "to": RECIPIENT, "amount_nanotos": 1},
+            ),
+            "takes exactly \\['to', 'amount_nanotos'\\]",
+        ),
+        (dict(by_identity(), order_args={"amount_nanotos": 1}), "takes exactly"),
+        (by_identity(amount=0), "amount"),
+        (by_identity(amount=True), "amount"),
+        (by_identity(amount="5"), "amount"),
+    ],
+)
+def test_a_plan_by_identity_names_one_wallet_that_is_not_the_owners(world, p, message):
+    unchanged(world, lambda: refuses(world, message, "op-1", p))
+    assert world.calls() == []
+
+
+def test_a_transfer_by_identity_never_reaches_the_tool_without_its_file():
+    with pytest.raises(ops.OperationRefused, match="names the recipient's identity file"):
+        towner.order_arguments(by_identity())
+    assert "--to" not in towner.order_arguments(by_identity(), Path("/x/recipient-identity.json"))
+
+
+@pytest.mark.parametrize("found", ["other content", "a link", "a directory"])
+def test_a_file_found_where_the_copy_goes_is_never_given_to_the_tool(world, found):
+    step, p = "pay-new", by_identity()
+    directory = world.generation(step)
+    directory.mkdir(parents=True, mode=0o700)
+    (world.ceremony / "owner-requests").chmod(0o700)
+    directory.parent.chmod(0o700)
+    copy = directory / towner.RECIPIENT_FILE
+    other = json.dumps(identity_file(8))
+    if found == "other content":
+        copy.write_text(other)
+    elif found == "a link":
+        target = world.ceremony / "elsewhere.json"
+        target.write_text(p["order_args"]["to_identity"])
+        copy.symlink_to(target)
+    else:
+        copy.mkdir()
+    refuses(world, "is not the recipient's identity file of this plan", step, p)
+    assert world.calls() == [] and world.view(step).state == "planned"
+
+
+def test_the_copy_of_a_run_that_stopped_is_used_again(world, monkeypatch):
+    step, p = "pay-new", by_identity()
+    crash_at(monkeypatch, step, "prepare")
+    with pytest.raises(Crash):
+        run(world, step, p)
+    copy = world.generation(step) / towner.RECIPIENT_FILE
+    assert copy.read_text() == p["order_args"]["to_identity"] and world.calls() == []
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    waits(world, step, p)
+    assert world.actions() == ["prepare"]
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"reported": "frozen"}, "reports the recipient as 'frozen'"),
+        ({"reported": 1}, "reports the recipient as 1"),
+    ],
+)
+def test_a_request_by_identity_with_another_report_is_not_handed_over(world, change, message):
+    step, p = "pay-new", by_identity()
+    world.edit(lambda s: s.update(prepare=change))
+    refuses(world, message, step, p)
+    assert not world.notes
+
+
+def test_a_request_reads_its_report_only_for_a_transfer_by_identity():
+    typed = json.loads((DATA / "requests" / "transfer.json").read_text())
+    operation = typed["operation"]
+    with pytest.raises(ops.OperationRefused, match="does not have exactly the fields"):
+        towner.read_request(json.dumps(dict(typed, recipient_reported="active")), operation)
+    birth = towner.read_recipient_identity(json.dumps(identity_file()))[1]
+    order = {"transfer_to_identity": {"recipient": birth, "amount_nanotos": 5}}
+    named = dict(typed, order=order)
+    with pytest.raises(ops.OperationRefused, match="does not have exactly the fields"):
+        towner.read_request(json.dumps(named), operation)
+    for value in ("active", "not_active"):
+        towner.read_request(json.dumps(dict(named, recipient_reported=value)), operation)
+    with pytest.raises(ops.OperationRefused, match="reports the recipient as"):
+        towner.read_request(json.dumps(dict(named, recipient_reported="uninit")), operation)
+
+
+def test_a_request_for_another_recipient_than_the_plans_is_not_handed_over(world):
+    step, p = "pay-new", by_identity()
+    birth = towner.read_recipient_identity(json.dumps(identity_file(8)))[1]
+    swapped = {"transfer_to_identity": {"recipient": birth, "amount_nanotos": 5 * NANO}}
+    world.edit(lambda s: s.update(prepare={"order": swapped}))
+    refuses(world, ".", step, p)
+    assert not world.notes
+    for form in (
+        {"transfer": {"recipient": identity_file()["address"], "amount_nanotos": 5 * NANO}},
+        {"transfer_to_identity": {"recipient": identity_file()["address"], "amount_nanotos": 1}},
+    ):
+        request = {"order": form}
+        assert towner.plan_mismatch(request, towner.check_plan(by_identity())) is not None
+
+
+CREDIT_SAMPLES = (
+    "credit-only-confirmed-active.json",
+    "credit-only-confirmed-no-account.json",
+    "credit-only-confirmed-storage-debt.json",
+    "credit-only-confirmed-uninitialized.json",
+)
+
+
+@pytest.mark.parametrize("name", CREDIT_SAMPLES)
+def test_a_credit_the_tool_confirmed_is_the_settlement_of_a_transfer_by_identity(name):
+    line = transfer_sample(name)
+    p = towner.check_plan(by_identity(amount=int(line["requested_nanotos"])))
+    assert towner.amounts_mismatch(line, p) is None
+    # The same line does not settle a transfer to a typed address.
+    typed = plan("transfer", amount=int(line["requested_nanotos"]))
+    assert "does not have" in towner.amounts_mismatch(line, towner.check_plan(typed))
+    for key in (
+        "settlement",
+        "sent_nanotos",
+        "storage_charged_nanotos",
+        "recipient_executed",
+        "recipient_status",
+        "credited_nanotos",
+        "requested_nanotos",
+    ):
+        assert towner.amounts_mismatch({k: v for k, v in line.items() if k != key}, p), key
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ({"settlement": "bounce"}, "confirmed with the settlement 'bounce'"),
+        ({"sent_nanotos": "4999999999"}, "sent 4999999999 nanotos, not the planned"),
+        ({"sent_nanotos": 5 * NANO}, "confirmed without the amount sent_nanotos"),
+        ({"storage_charged_nanotos": "1.5"}, "confirmed without the amount storage_charged"),
+        ({"recipient_executed": 0}, "without saying whether the recipient ran"),
+        ({"recipient_status": "frozen"}, "confirmed with the recipient 'frozen'"),
+        ({"recipient_status": "nonexist"}, "confirmed with the recipient 'nonexist'"),
+        ({"recipient_executed": True}, "ran its code and is 'uninit'"),
+        ({"credited_nanotos": "0"}, "a credit of 0 nanotos of the 5000000000 sent"),
+        ({"credited_nanotos": "5000000001"}, "a credit of 5000000001 nanotos"),
+    ],
+)
+def test_a_credit_that_is_not_the_planned_payment_is_not_success(world, line, message):
+    step, p = "pay-new", by_identity()
+    prepared(world, step, p)
+    world.sign(step)
+    world.fate("confirmed", step, line=line)
+    unchanged(world, lambda: refuses(world, message, step, p))
+    assert world.view(step).state == "prepared" and world.state()["sent"] == []
+
+
+def failed_payment(world, credited=None, status="frozen"):
+    step, p = "pay-new", by_identity()
+    prepared(world, step, p)
+    world.sign(step)
+    address = p["destination"]
+    world.edit(lambda s: s.update(on_send="failed", accounts={address: status}))
+    if credited is not None:
+        world.fate("open", step, credited=credited)
+    return step, p
+
+
+def test_a_failed_payment_with_a_credit_is_recorded_and_never_retried(world):
+    sample = transfer_sample("credit-only-failed-frozen.json")
+    assert (sample["result"], sample["credited_nanotos"], sample["recipient_status"]) == (
+        "failed",
+        "4000000000",
+        "frozen",
+    )
+    step, p = failed_payment(world, credited=5 * NANO)
+    text = refuses(world, "failed", step, p)
+    for said in (
+        "the recipient was credited 5000000000 nanotos (recipient 'frozen')",
+        f"A person looks at the recipient's account {p['destination']} before anything else",
+        "nothing is paid again by itself",
+        "`retry` is not available for it",
+    ):
+        assert said in text, said
+    assert "may start another attempt" not in text
+    record = world.journal.record(step)
+    assert record["state"] == "failed"
+    assert {k: record["result"][k] for k in ("credited_nanotos", "recipient_status")} == {
+        "credited_nanotos": "5000000000",
+        "recipient_status": "frozen",
+    }
+    again = refuses(world, "failed", step, p)
+    assert "`retry` is not available for it" in again and "may start another" not in again
+    unchanged(
+        world,
+        lambda: _refused(lambda: world.orders.retry(step, "pay it again"), "it is not retried"),
+    )
+    assert world.journal.attempts(step) == [(1, step)]
+    assert len(world.state()["sent"]) == 1 and world.actions().count("prepare") == 1
+
+
+def _refused(call, message):
+    with pytest.raises(ops.OperationRefused, match=message):
+        call()
+
+
+def test_a_failed_payment_without_a_credit_sends_a_person_to_look_first(world):
+    sample = transfer_sample("credit-only-failed-not-sent.json")
+    assert sample["result"] == "failed" and "credited_nanotos" not in sample
+    step, p = failed_payment(world)
+    text = refuses(world, "failed", step, p)
+    assert f"A person looks at the recipient's account {p['destination']}" in text
+    assert "only after that look may a person `retry`" in text
+    assert "`retry` is not available" not in text
+    # Nothing was credited: a person who has looked may start another attempt.
+    world.used()
+    successor = world.orders.retry(step, "the wallet had no funds; nothing arrived")
+    assert successor["id"] == f"{step}.attempt-2"
+
+
+def test_a_failed_pool_order_keeps_its_way_to_another_attempt(world):
+    open_with_signed(world)
+    world.edit(lambda s: s.update(on_send="failed"))
+    text = refuses(world, "failed")
+    assert "a person may start another attempt, under a new name, with `retry`" in text
+    assert "looks at the recipient" not in text
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "credit-only-unknown-account-deleted.json",
+        "credit-only-unknown-all-taken-by-debt.json",
+        "credit-only-unknown-balance-grew-without-receipt.json",
+        "credit-only-unknown-receipt-missing.json",
+    ],
+)
+def test_an_unknown_payment_by_identity_stays_open_and_is_not_sent_again(world, name):
+    sample = transfer_sample(name)
+    assert sample["result"] == "unknown" and "credited_nanotos" not in sample
+    step, p = "pay-new", by_identity()
+    prepared(world, step, p)
+    world.sign(step)
+    world.edit(lambda s: s.update(on_send="unknown"))
+    world.fate("open", step, line={"detail": sample["detail"]})
+    text = waits(world, step, p)
+    assert sample["detail"] in text
+    assert f"a person looks at the recipient's account {p['destination']}" in text
+    assert "Nothing is paid again by itself" in text
+    for _ in range(3):
+        waits(world, step, p)
+    assert world.view(step).state == "broadcast"
+    assert world.actions().count("send") == 1 and world.actions().count("prepare") == 1
+    _refused(lambda: world.orders.retry(step, "again"), ".")
+
+
+def test_an_unknown_pool_order_is_told_nothing_about_a_recipient(world):
+    open_with_signed(world)
+    world.edit(lambda s: s.update(on_send="unknown"))
+    assert "recipient" not in waits(world)
+
+
+@pytest.mark.parametrize(
+    "state, text",
+    [
+        ({"debts": 500_000_000}, "refused-payment-below-storage-debt.stderr"),
+        ({"accounts": "frozen"}, "refused-recipient-frozen.stderr"),
+    ],
+)
+def test_the_tools_refusal_of_a_recipient_is_passed_on_unchanged(world, state, text):
+    amount = 250_000_000 if "debts" in state else 5 * NANO
+    step, p = "pay-new", by_identity(amount=amount)
+    address = p["destination"]
+    world.edit(lambda s: s.update({k: {address: v} for k, v in state.items()}))
+    said = refuses(world, ".", step, p)
+    assert (TRANSFERS / "results" / text).read_text().strip() in said
+    assert world.view(step).state == "planned" and world.actions() == ["prepare"]
+
+
+def test_a_typed_recipient_that_is_not_active_is_not_asked_for_in_another_form(world):
+    world.edit(lambda s: s.update(accounts={RECIPIENT: "uninit"}))
+    said = refuses(world, ".", "op-1", plan("transfer"))
+    words = (TRANSFERS / "results" / "refused-typed-recipient-not-active.stderr").read_text()
+    assert words.strip() in said
+    assert [argv[-4:-2] for argv in world.calls()] == [["--to", RECIPIENT]]
+
+
+@pytest.mark.parametrize("p", [by_identity(), to_master()], ids=["identity", "masterchain"])
+@pytest.mark.parametrize("point", towner.CRASH_POINTS)
+def test_a_transfer_of_either_form_stopped_at_any_point_is_finished_by_running_again(
+    world, monkeypatch, point, p
+):
+    step = "op-1"
+    hit = []
+    crash_at(monkeypatch, step, point, hit)
+    with pytest.raises(Crash):
+        drive(world, step, p, expire_first=point in ("close", "closed"))
+    assert (step, point) in hit
+    before = world.journal.lines(step)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    record = drive(world, step, p, expire_first=False)
+    lines = world.journal.lines(step)
+    assert lines[: len(before)] == before and record["state"] == "settled"
+    assert [line["state"] for line in lines].count("settled") == 1
+    state = world.state()
+    assert state["sent"] == [record["request_hash"]]
+    fates = [entry["fate"] for entry in state["requests"].values()]
+    assert sorted(fates) == ["confirmed"] + ["expired"] * (len(fates) - 1)
+    if "to_identity" in p["order_args"]:
+        # Every generation the tool was asked for holds the same copy.
+        copies = sorted(
+            (world.ceremony / "owner-requests" / step).glob("g*/recipient-identity.json")
+        )
+        assert copies and {c.read_text() for c in copies} == {p["order_args"]["to_identity"]}
+
+
+def refused_by_the_tool(world):
+    """A transfer by identity that was planned and that the tool would not prepare:
+    the copy of the identity file is all its first generation holds."""
+    step, p = "pay-new", by_identity()
+    address = p["destination"]
+    world.edit(lambda s: s.update(accounts={address: "frozen"}))
+    refuses(world, "frozen", step, p)
+    copy = world.generation(step) / towner.RECIPIENT_FILE
+    assert [entry.name for entry in world.generation(step).iterdir()] == [copy.name]
+    return step, copy
+
+
+def test_a_planned_transfer_by_identity_the_tool_refused_can_be_given_up(world):
+    step, copy = refused_by_the_tool(world)
+    record = world.orders.abandon(step, "the recipient is frozen", "the owner", lambda q, a: None)
+    assert record["state"] == towner.CLOSED_MANUAL and world.actions() == ["prepare"]
+
+
+@pytest.mark.parametrize("found", ["a changed copy", "another file", "a linked copy"])
+def test_anything_else_in_the_generation_keeps_it_from_being_given_up(world, found):
+    step, copy = refused_by_the_tool(world)
+    if found == "a changed copy":
+        copy.write_text(json.dumps(identity_file(8)))
+    elif found == "another file":
+        (copy.parent / "request").mkdir()
+    else:
+        kept = world.ceremony / "kept.json"
+        copy.rename(kept)
+        copy.symlink_to(kept)
+    with pytest.raises(ops.OperationRefused, match="holds something"):
+        world.orders.abandon(step, "the recipient is frozen", "the owner", lambda q, a: None)
+    assert world.view(step).state == "planned"

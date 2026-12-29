@@ -26,6 +26,13 @@ STATE:
   delay     {"prepare" or "send": seconds} to stay before the request or the
             message is put out; the process id is then written to "pid_file"
   sent      request hashes in the order their messages were sent
+  accounts  {address: "active", "uninit", "frozen" or "none"} as the proofs show
+            a transfer's recipient; one not named is active when its address is
+            typed and has no account when it is named by its identity
+  debts     {address: nanotos of storage the recipient is proven to owe}
+
+A transfer names its recipient with `--to ADDRESS` or `--to-identity FILE`. The
+address a birth identity produces is, here, recipient_address() of this file.
 """
 
 import argparse
@@ -52,7 +59,16 @@ ORDER_NAMES = {
     "withdraw": "withdraw",
     "change_operator": "change-operator",
     "transfer": "transfer",
+    "transfer_to_identity": "transfer",
 }
+IDENTITY_VERSIONS = {
+    "tos-quantum-self-pay-identity-v1": (1, 1312),
+    "tos-quantum-self-pay-identity-v2": (2, 2592),
+    "tos-quantum-self-pay-identity-v3": (3, 1952),
+}
+BIRTH = ("global_id", "namespace", "wallet_id", "primary_key", "rescue_key")
+PASSED_OVER = ("name", "pools", "current", "candidate")
+RECIPIENT_STATUS = {"active": "active", "uninit": "uninit", "none": "uninit", "frozen": "frozen"}
 
 
 class Refused(Exception):
@@ -73,6 +89,52 @@ def request_cell(operation: str, order: dict, terms: dict) -> lib.Cell:
 def request_parts(operation: str, order: dict, terms: dict) -> tuple[str, str]:
     cell = request_cell(operation, order, terms)
     return cell.hash().hex(), base64.b64encode(lib.serialize_boc(cell)).decode()
+
+
+def recipient_address(birth: dict) -> str:
+    """The workchain-0 address this stand-in gives a wallet of that birth identity."""
+    fixed = json.dumps({key: birth[key] for key in ("version", *BIRTH)}, sort_keys=True)
+    return "0:" + hashlib.sha256(fixed.encode()).hexdigest()
+
+
+def recipient_identity(seed: int, global_id: int, namespace: str, schema: str = "") -> dict:
+    """The public identity file of a wallet this stand-in would pay: for a test."""
+    schema = schema or "tos-quantum-self-pay-identity-v3"
+    version, key_bytes = IDENTITY_VERSIONS[schema]
+    birth = {
+        "version": version,
+        "global_id": global_id,
+        "namespace": namespace,
+        "wallet_id": seed,
+        "primary_key": hashlib.sha256(f"daily {seed}".encode()).hexdigest() * (key_bytes // 32),
+        "rescue_key": hashlib.sha256(f"rescue {seed}".encode()).hexdigest(),
+    }
+    file = {"schema": schema, "name": f"wallet-{seed}", "address": recipient_address(birth)}
+    file.update({key: birth[key] for key in BIRTH})
+    return file
+
+
+def read_recipient(path: str) -> dict:
+    """The birth identity in a wallet's public identity file, as a request carries it."""
+    try:
+        file = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise Refused(f"cannot read {path}: {exc}") from exc
+    known = ("schema", "address", *BIRTH)
+    if not isinstance(file, dict) or set(file) - set(known) - set(PASSED_OVER):
+        raise Refused(f"{path}: unknown field")
+    if any(key not in file for key in known):
+        raise Refused(f"{path}: missing field")
+    if file["schema"] not in IDENTITY_VERSIONS:
+        raise Refused(f"unsupported identity format {file['schema']}")
+    version, key_bytes = IDENTITY_VERSIONS[file["schema"]]
+    for key, size in (("namespace", 32), ("rescue_key", 32), ("primary_key", key_bytes)):
+        if not re.fullmatch(rf"[0-9a-f]{{{2 * size}}}", str(file[key])):
+            raise Refused(f"{path} is not the identity file of a wallet")
+    birth = dict({"version": version}, **{key: file[key] for key in BIRTH})
+    if recipient_address(birth) != file["address"]:
+        raise Refused("the identity file does not give the address its birth identity produces")
+    return birth
 
 
 def files(parser):
@@ -106,7 +168,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     change.add_argument("--new-operator", required=True)
     change.add_argument("--attach-nanotos", type=int, default=200_000_000)
     transfer = orders.add_parser("transfer", allow_abbrev=False)
-    transfer.add_argument("--to", required=True)
+    recipient = transfer.add_mutually_exclusive_group(required=True)
+    recipient.add_argument("--to")
+    recipient.add_argument("--to-identity")
     transfer.add_argument("--amount-nanotos", type=int, required=True)
     submit = sub.add_parser("submit", allow_abbrev=False)
     files(submit)
@@ -133,11 +197,60 @@ def order_of(args: argparse.Namespace) -> dict:
             "new_operator": args.new_operator,
             "attach_nanotos": args.attach_nanotos,
         }
+    elif args.to_identity is not None:
+        body = {
+            "recipient": read_recipient(args.to_identity),
+            "amount_nanotos": args.amount_nanotos,
+        }
     else:
         body = {"recipient": args.to, "amount_nanotos": args.amount_nanotos}
     if "amount_nanotos" in body and body["amount_nanotos"] < 1:
         raise Refused("error: the amount is at least 1")
+    if args.order == "transfer" and args.to_identity is not None:
+        return {"transfer_to_identity": body}
     return {args.order.replace("-", "_"): body}
+
+
+def proven_recipient(args: argparse.Namespace, state: dict, order: dict) -> str | None:
+    """What the proofs show of a transfer's recipient, or the refusal the real
+    command makes; None for an order that is not a transfer. The value is what a
+    request by identity reports of the recipient."""
+    key, body = next(iter(order.items()))
+    if key not in ("transfer", "transfer_to_identity"):
+        return None
+    accounts, own = state.get("accounts") or {}, state["wallet"]["address"]
+    if key == "transfer":
+        if body["recipient"] == own:
+            raise Refused("the wallet cannot pay itself")
+        if accounts.get(body["recipient"], "active") != "active":
+            raise Refused(
+                "the recipient is not proven to be an active account; a wallet that is not "
+                "active yet is paid by --to-identity: proven account is not active"
+            )
+        return "active"
+    address, mine = (
+        recipient_address(body["recipient"]),
+        json.loads(Path(args.quantum_identity).read_text()),
+    )
+    theirs = body["recipient"]
+    if (theirs["global_id"], theirs["namespace"]) != (mine["global_id"], mine["namespace"]):
+        raise Refused("the identity file belongs to another network")
+    if address == own:
+        raise Refused("the wallet cannot pay itself")
+    found = accounts.get(address, "none")
+    if found == "frozen":
+        raise Refused(
+            "the recipient's account is frozen: a payment would be credited to it and stay "
+            "out of reach. Nothing was prepared; have the recipient's owner restore the account"
+        )
+    debt, amount = (state.get("debts") or {}).get(address, 0), body["amount_nanotos"]
+    if debt and amount < debt + 10**9:
+        raise Refused(
+            f"the recipient owes {debt} nanotos of storage; a payment of {amount} nanotos "
+            "would be consumed by that debt and the account could be deleted. Send at least "
+            f"{debt + 10**9} nanotos. Nothing was prepared"
+        )
+    return "active" if found == "active" else "not_active"
 
 
 def trusted(args: argparse.Namespace, state: dict) -> None:
@@ -172,6 +285,7 @@ def prepare(args: argparse.Namespace, state: dict) -> int:
     if "fail" in change:
         raise Refused(change["fail"])
     order = change.get("order") or order_of(args)
+    reported = proven_recipient(args, state, order)
     wallet = state["wallet"]
     for known in state["requests"].values():
         same_place = (known["terms"]["epoch"], known["terms"]["nonce"]) == (
@@ -198,6 +312,9 @@ def prepare(args: argparse.Namespace, state: dict) -> int:
         "checkpoint": {"seqno": state["now"], "root_hash": "11" * 32, "file_hash": "22" * 32},
         "request_boc": boc,
     }
+    if "transfer_to_identity" in order:
+        # Not part of what is signed: what this side saw of the recipient.
+        request["recipient_reported"] = change.get("reported") or reported
     # Complete under another name first, as the real command writes it.
     bundle = output.with_name(f".owner-request-{output.name}")
     (bundle / "wallet-proof").mkdir(parents=True)
@@ -214,7 +331,7 @@ def prepare(args: argparse.Namespace, state: dict) -> int:
     }
     print(f"request {output}")
     name = next(iter(order))
-    if name != "transfer":
+    if name not in ("transfer", "transfer_to_identity"):
         pool = order[name]["pool"]
         print(f"pool {pool} {change.get('pool') or state['pools'][pool]}")
     print(f"request_hash {change.get('print_hash') or digest}")
@@ -238,6 +355,11 @@ def given_request(args: argparse.Namespace) -> tuple[dict, str | None, str]:
         raise Refused("--request only observes; add --no-broadcast")
     request = json.loads((Path(args.request) / "request.json").read_text())
     keys = ["checkpoint", "operation", "order", "request_boc", "schema", "terms"]
+    by_identity = (
+        isinstance(request.get("order"), dict) and "transfer_to_identity" in request["order"]
+    )
+    if by_identity:
+        keys = sorted([*keys, "recipient_reported"])
     if sorted(request) != keys or request["schema"] != REQUEST_SCHEMA:
         raise Refused("unsupported request format")
     _, boc = request_parts(request["operation"], request["order"], request["terms"])
@@ -301,6 +423,22 @@ def submit(args: argparse.Namespace, state: dict) -> int:
             line["arrived_nanotos"] = str(paid + 497_461_500)
         else:
             line["credited_nanotos"] = str(known.get("credited", amount))
+    if "transfer_to_identity" in order and (
+        result == "confirmed" or (result == "failed" and "credited" in known)
+    ):
+        # Settled by the recipient's credit alone, which a failed payment to an
+        # account frozen meanwhile also has.
+        amount = body["amount_nanotos"]
+        found = (state.get("accounts") or {}).get(recipient_address(body["recipient"]), "none")
+        line.update(
+            requested_nanotos=str(amount),
+            credited_nanotos=str(known.get("credited", amount)),
+            settlement="credit-only",
+            sent_nanotos=str(amount),
+            storage_charged_nanotos=str(known.get("storage", 0)),
+            recipient_executed=found == "active",
+            recipient_status=RECIPIENT_STATUS[found],
+        )
     line.update(known.get("line") or {})
     print(json.dumps(line, separators=(",", ":")))
     if line["result"] != "confirmed":

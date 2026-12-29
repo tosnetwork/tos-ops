@@ -407,7 +407,7 @@ def test_these_three_operations_and_their_orders_are_available_and_nothing_else(
     assert readings["change-operator"] is elections.operator_change_reading
     # A return is a deposit: it is read as every deposit into a seat's pool is.
     assert readings["deposit"] is elections.offline_pool_reading
-    assert "transfer" not in readings
+    assert sorted(readings) == ["change-operator", "deploy-pool", "deposit", "transfer", "withdraw"]
 
 
 # ---------------------------------------------------------------- a withdrawal
@@ -2179,15 +2179,16 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 # ---------------------------------------------------------------- what stays refused
 
 
-@pytest.mark.parametrize("operation", ["top-up", "owner-fund", "vacate", "promote"])
+@pytest.mark.parametrize("operation", ["vacate", "promote"])
 def test_the_operations_that_have_no_path_stay_refused(seat, operation):
     with pytest.raises(lib.TestnetError, match="is not available yet for a seat with an offline"):
         elections.owner_operation(seat.ceremony, SEAT, operation)
 
 
-def test_a_transfer_out_of_the_wallet_is_never_prepared(seat):
+def test_an_order_without_a_reading_of_its_result_is_never_prepared(seat, monkeypatch):
     s = seat
     args = {"to": "0:" + "a1" * 32, "amount_nanotos": NANO}
+    monkeypatch.delitem(elections.OFFLINE_ORDER_READINGS, "transfer")
     with pytest.raises(lib.TestnetError, match="the order transfer is not available yet"):
         elections.offline_owner_order(
             s.args, s.ops, SEAT, "withdraw", "x-1", "transfer", args, args["to"], lambda: None

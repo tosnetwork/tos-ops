@@ -1,0 +1,23 @@
+
+           operation  first
+               order  transfer to a wallet named by its birth identity (workchain 0)
+           recipient  0:cee10ddf18be88fe60ad8088911a183e91cb1b92993dc53cca8d72bf91c2c927
+recipient birth daily key (SHA-256)  a1af02d30f85bc8c7c7553a4e18e43dd15765c45b0257a91cb7e86c58c1aa832
+recipient birth rescue key  3765074f315b04f6d0013cd1918feeccfa94b7de01b6166a5e29094087b88786
+                NOTE  these are the keys the address was created from; after a key change the wallet obeys other keys
+             WARNING  not bounceable: this payment will not come back
+        wallet sends  5.000000000 TOS (5000000000 nanotos) to 0:cee10ddf18be88fe60ad8088911a183e91cb1b92993dc53cca8d72bf91c2c927, mode 3, not bounceable
+              wallet  0:e2a408ac5b9857421f02806af34dbd0261c069a5faf9a78938823c2078d5a0e9
+             network  42 4242424242424242424242424242424242424242424242424242424242424242
+                 key  daily
+     epoch and nonce  0 0
+            deadline  2027-01-15 08:31:00 UTC (in 1800 s)
+       state read at  2027-01-15 08:01:00 UTC, 0 s ago, block 102; it may have changed since
+ wallet balance then  1000.000000000 TOS (1000000000000 nanotos)
+           first use  this order also activates the wallet
+        request hash  hash
+
+     recipient state  the online machine reports the recipient as not active yet (not verified on this machine)
+     recipient check  recipient matches the trusted file /tmp/.tmpISyHoa/trusted-recipient.json
+
+

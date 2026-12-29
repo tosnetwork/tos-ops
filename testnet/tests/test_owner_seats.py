@@ -408,6 +408,8 @@ def test_only_these_operations_are_enabled_for_an_offline_owner():
             "withdraw",
             "return-principal",
             "change-validator",
+            "owner-fund",
+            "top-up",
         }
     )
 
@@ -506,7 +508,7 @@ def test_the_pool_of_an_offline_owner_is_refilled_without_a_key_held_here(offlin
 
 def test_an_offline_owner_is_refused_before_genesis_too(offline):
     (offline["ceremony"] / "genesis-records.json").unlink()
-    refused(offline, not_yet("top-up"), owner_commands(offline)["top-up"])
+    refused(offline, not_yet("vacate"), owner_commands(offline)["vacate"])
 
 
 @pytest.mark.parametrize("role", ["external", "standby"])
