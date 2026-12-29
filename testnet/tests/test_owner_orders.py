@@ -2440,9 +2440,21 @@ def test_owner_close_is_for_the_seats_registered_offline_owner(world):
     assert world.view().state == "prepared"
 
 
-def test_only_the_onboarding_deposits_are_available_through_the_library():
+def test_only_these_operations_are_available_through_the_library():
     assert elections.OFFLINE_OWNER_OPERATIONS == frozenset(
-        {"onboard", "onboard --no-host", "second-unit"}
+        {
+            "onboard",
+            "onboard --no-host",
+            "second-unit",
+            "withdraw",
+            "return-principal",
+            "change-validator",
+        }
     )
-    # No order that takes value out of a pool or out of the wallet has a path.
-    assert sorted(elections.OFFLINE_ORDER_READINGS) == ["deploy-pool", "deposit"]
+    # No transfer out of the wallet has a path.
+    assert sorted(elections.OFFLINE_ORDER_READINGS) == [
+        "change-operator",
+        "deploy-pool",
+        "deposit",
+        "withdraw",
+    ]
