@@ -3727,7 +3727,7 @@ M += [
     (
         "OW20 an owner key is made for a seat with an offline owner",
         EL,
-        '    coordinator_key_only(ceremony, name, f"an owner key for {name}")\n',
+        '        coordinator_key_only(ceremony, name, f"an owner key for {name}")\n',
         "",
     ),
     (
@@ -3853,13 +3853,13 @@ M += [
     (
         "OW42 a seat with an owner key is recorded again with an offline owner",
         EL,
-        '    if paths["addr"].exists() or (recorded and "owner_kind" not in recorded):\n',
-        "    if False:\n",
+        '            paths["addr"].exists()\n            or paths["key"].exists()\n',
+        '            paths["key"].exists()\n',
     ),
     (
-        "OW43 pool writes before it finds the owner wallet taken",
+        "OW43 a seat with a classic record is recorded again with an offline owner",
         EL,
-        "    one_owner_wallet_per_seat(pools, name, owner, wallet)\n",
+        '            or (recorded and "owner_kind" not in recorded)\n',
         "",
     ),
     (
@@ -3901,7 +3901,7 @@ M += [
     (
         "OW50 an offline owner is recorded for a pool that is not the team's",
         EL,
-        '    team_pool_only(ceremony, name, pool, "recording it")\n',
+        '        team_pool_only(ceremony, name, pool, "recording it")\n',
         "",
     ),
     (
@@ -3973,13 +3973,13 @@ M += [
     (
         "OW62 reconcile settles an offline owner's record from the chain",
         OPS,
-        "            if offline:\n",
+        '            if record.get("wallet") in offline_owners:\n',
         "            if False:\n",
     ),
     (
         "OW63 reconcile scans an offline owner's history",
         OPS,
-        "            if wallet in offline_seats:\n",
+        "            if wallet in offline_owners:\n",
         "            if False:\n",
     ),
     (
@@ -3999,6 +3999,78 @@ M += [
         VHOST,
         "    workchain -= 256 if workchain > 127 else 0\n",
         "",
+    ),
+    (
+        "OW67 reconcile scans the wallet of a record the signing tool made",
+        OPS,
+        '                offline_owners.setdefault(record.get("wallet"), None)\n',
+        "                pass\n",
+    ),
+    (
+        "OW68 a plain pool writes for a seat marked with an offline owner",
+        EL,
+        '    coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")\n',
+        "",
+    ),
+    (
+        "OW69 a plain pool writes for a seat whose owner is reserved elsewhere",
+        EL,
+        "    owner_reservation_is_this_key(ceremony, name)\n    previous = previous_wallets(args)\n",
+        "    previous = previous_wallets(args)\n",
+    ),
+    (
+        "OW70 an owner key is made beside another owner's reservation",
+        EL,
+        "        owner_reservation_is_this_key(ceremony, name)\n        paths =",
+        "        paths =",
+    ),
+    (
+        "OW71 the reservation check never refuses",
+        EL,
+        "    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:\n",
+        "    if False:\n",
+    ),
+    (
+        "OW72 a reservation is accepted without this machine's owner address",
+        EL,
+        "    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:\n",
+        "    if addr.is_file() and lib.wallet_identity(address_from_file(addr)) != reserved:\n",
+    ),
+    (
+        "OW73 the marker is written before the seat's wallets are known to be recordable",
+        EL,
+        "        wallets_recordable(ceremony, wallets, previous)\n",
+        "",
+    ),
+    (
+        "OW74 a label recorded with another identity passes the wallet check",
+        EL,
+        "        if existing.get(label, identity) != identity:\n",
+        "        if False:\n",
+    ),
+    (
+        "OW75 an offline owner is recorded beside a key file without its address",
+        EL,
+        '            or paths["key"].exists()\n',
+        "",
+    ),
+    (
+        "OW76 the wallets are written before the marker",
+        EL,
+        "            owner_wallet=wallet,\n        )\n        record_fresh_wallets(ceremony, wallets, previous)\n",
+        "            owner_wallet=wallet,\n        ) if record_fresh_wallets(ceremony, wallets, previous) else None\n",
+    ),
+    (
+        "OW77 an offline owner's registration does not hold the records lock",
+        EL,
+        "    with lib.wallet_records_lock(ceremony):\n        pools = read_pools(ceremony)\n        paths = pool_owner_paths(ceremony, name)\n        recorded =",
+        "    if True:\n        pools = read_pools(ceremony)\n        paths = pool_owner_paths(ceremony, name)\n        recorded =",
+    ),
+    (
+        "OW78 a rerun does not write the wallets an interrupted registration left out",
+        EL,
+        "        record_fresh_wallets(ceremony, wallets, previous)\n    result = {",
+        "        (recorded or record_fresh_wallets(ceremony, wallets, previous))\n    result = {",
     ),
 ]
 
