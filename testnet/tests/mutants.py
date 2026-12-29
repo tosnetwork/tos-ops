@@ -4135,7 +4135,7 @@ M += [
     (
         "OM8 the manifest does not check the public files against the seat",
         CO,
-        "        elections.seat_owner(ceremony, seat)\n",
+        "        elections.seat_owner(ceremony, seat, profile)\n",
         "",
     ),
     (
@@ -5676,8 +5676,8 @@ M += [
     (
         "OF123 the owner is not told what to compare on the signing screen",
         OW,
-        '"operator) have no counterpart here." + self.recipient_note(plan, request, directory)',
-        '"operator) have no counterpart here."',
+        '"screen-only lines." + self.recipient_note(plan, request, directory)',
+        '"screen-only lines."',
     ),
     (
         "OF124 a planned transfer by identity cannot be given up",
@@ -6248,6 +6248,70 @@ M += [
         '        lines.append(("recipient birth daily key (SHA-256)", daily))\n'
         '        lines.append(("recipient birth rescue key", birth["rescue_key"]))\n',
         "",
+    ),
+]
+
+
+# An offline owner's wallet is of this ceremony's network: its global id and its
+# AUTH namespace, at registration and on every later check of its public files.
+M += [
+    (
+        "ON1 an owner wallet's namespace is not compared with the network's",
+        EL,
+        '    if identity["namespace"] != namespace:\n',
+        "    if False:\n",
+    ),
+    (
+        "ON2 an owner wallet's namespace is compared without regard to case",
+        EL,
+        '    if identity["namespace"] != namespace:\n',
+        '    if identity["namespace"].lower() != namespace:\n',
+    ),
+    (
+        "ON3 an owner wallet's global id is compared only where a caller names one",
+        EL,
+        '    if isinstance(identity["global_id"], bool) or identity["global_id"] != network_id:\n',
+        "    if False:\n",
+    ),
+    (
+        "ON4 the network of a ceremony with a genesis is still the profile's",
+        EL,
+        '    path = Path(ceremony) / "genesis.json"\n    if path.is_file():\n        try:\n            genesis',
+        '    path = Path(ceremony) / "genesis.json"\n    if False:\n        try:\n            genesis',
+    ),
+    (
+        "ON5 the profile a command was given is not the one compared with",
+        EL,
+        "    source = Path(profile) if profile is not None else lib.PROFILE_PATH\n",
+        "    source = lib.PROFILE_PATH\n",
+    ),
+    (
+        "ON6 a registration does not pass its profile on",
+        EL,
+        '            ceremony, name, owner, operator, wallet, global_id, getattr(args, "profile", None)\n',
+        "            ceremony, name, owner, operator, wallet, global_id\n",
+    ),
+    (
+        "ON7 a later check does not pass its profile on",
+        EL,
+        '        ceremony, name, owner, entry["operator"], entry["owner_wallet"], profile=profile\n',
+        '        ceremony, name, owner, entry["operator"], entry["owner_wallet"]\n',
+    ),
+    (
+        "ON8 a genesis does not check the owner wallets against its network",
+        CO,
+        "    for seat, _ in offline_owner_wallets(ceremony).values():\n"
+        "        elections_module().seat_owner(ceremony, seat, args.profile)\n",
+        "",
+    ),
+    (
+        "ON9 a genesis record without the tag passes for the profile's",
+        EL,
+        '            tag = lib.check_auth_network_tag(genesis["auth_policy"]["network_tag_hex"])\n',
+        "            tag = lib.check_auth_network_tag(\n"
+        '                genesis.get("auth_policy", {}).get("network_tag_hex")\n'
+        '                or lib.profile_auth_network_tag(lib.load_profile())["tag"].hex()\n'
+        "            )\n",
     ),
 ]
 

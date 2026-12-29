@@ -216,6 +216,7 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "the owner's tool prepared no request for",
         "name by name. A line that differs, or one of these that the",
         "After `deadline` the screen also says how many seconds are left",
+        "the request was prepared on and the pool's operator; the manual lists all",
         "The three lines of the recipient above are the exception",
         "--new needs a new id. To go on with",
         "another amount or another target is another operation, under a name of its own",
@@ -225,6 +226,7 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "nothing is paid into the fee wallet without its cap",
         "this one was put here by hand",
         "it would hold more than its cap of",
+        "network or another epoch and cannot sign here; nothing is paid to it",
     ],
 )
 def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
@@ -234,6 +236,47 @@ def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
         for name in ("testnet-elections.py", "testnet_owner.py", "testnet_ops.py")
     )
     assert words in sources, "the script no longer prints it: correct the manual"
+
+
+def test_what_the_manual_says_of_the_network_and_the_tools_environment_is_the_scripts():
+    text = flat(manual())
+    # Where the network's two values are read before and after genesis.
+    source = (SCRIPTS / "testnet-elections.py").read_text()
+    for name in ("global_id.value", "genesis.auth_network_tag.value"):
+        assert f"`{name}`" in text and name in source, name
+    assert "`genesis.json`" in text and '"network_tag_hex"' in source
+    # The environment a command gives the tool: no vault among it.
+    owner = (SCRIPTS / "testnet_owner.py").read_text()
+    assert 'for k in ("PATH", "HOME", "LANG", "TMPDIR")' in owner and "VAULT_URL" not in owner
+    assert "`PATH`, `HOME`, `LANG`, `TMPDIR` and `CONFIG_PATH`" in text
+    # The only identity schema a registration accepts, and the algorithm that makes it.
+    assert elections.OWNER_IDENTITY_SCHEMA == "tos-quantum-self-pay-identity-v2"
+    assert towner.IDENTITY_FORMATS[elections.OWNER_IDENTITY_SCHEMA] == (2, 2592)
+    assert "--algorithm mldsa87" in text
+
+
+def test_the_manual_ends_a_left_over_tool_by_force_only():
+    text = manual()
+    # The tool need not end on the plain termination signal and can go on to send, so
+    # no instruction may use it, and none may continue a stopped tool.
+    kills = [
+        line.strip()
+        for line in text.splitlines()
+        if re.match(r"\s*(sudo\s+)?(kill|pkill|killall)\b", line)
+    ]
+    assert kills == ["kill -KILL <PID>"], kills
+    assert not re.search(r"kill\s+-(?!KILL\b)|SIGCONT|SIGTERM", text)
+    # What the command itself sends when it dies is that plain signal: a second line only.
+    owner = (SCRIPTS / "testnet_owner.py").read_text()
+    assert "libc.prctl(1, signal.SIGTERM, 0, 0, 0)" in owner
+    assert "the tool need not end on it" in flat(text)
+    # After the forced end: the lock is looked at, never touched, and nothing is assumed unsent.
+    assert "fuser -v ./ceremony/operations/.lock" in text
+    # That look is a diagnostic; the rerun taking the lock is what shows it free.
+    assert "does not establish that the lock is free" in flat(text)
+    assert "is the operation's own command taking it when it is run again" in flat(text)
+    assert 'the outcome is unknown, never "not sent"' in flat(text)
+    assert "**Never delete, move, replace or recreate the lock file.**" in text
 
 
 def test_the_documents_of_ordinary_seats_point_to_the_manual():

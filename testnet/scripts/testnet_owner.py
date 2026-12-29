@@ -1331,9 +1331,10 @@ class OwnerOrders:
             "these lines, name by name. A line that differs, or one of these that the "
             "screen does not show, means: do not sign.\n"
             f"{screen}"
-            "After `deadline` the screen also says how many seconds are left. Its other "
-            "lines (the network, the state the request was prepared on, the pool's "
-            "operator) have no counterpart here." + self.recipient_note(plan, request, directory)
+            "After `deadline` the screen also says how many seconds are left. The screen "
+            "has more lines without a counterpart here, including the network, the state "
+            "the request was prepared on and the pool's operator; the manual lists all "
+            "screen-only lines." + self.recipient_note(plan, request, directory)
         )
         raise OwnerWaiting(f"{op_id} waits for the owner's signature")
 

@@ -432,18 +432,21 @@ def recorded_staking_accounts(ceremony: Path) -> set[str]:
     }
 
 
-def checked_owner_wallets(ceremony: Path, team: set[str]) -> dict[str, dict]:
+def checked_owner_wallets(
+    ceremony: Path, team: set[str], profile: Path | None = None
+) -> dict[str, dict]:
     """What the manifest records about the offline owners (owner_wallet_files), after
     each was checked as every later owner command checks it: the public files name
-    the seat's owner, its one pool and its operator, on one network. Only a pool of
-    the genesis set, the team's own, may have such an owner."""
+    the seat's owner, its one pool and its operator, on one network, and that
+    network is the one `profile` announces, by its global id and its AUTH tag. Only
+    a pool of the genesis set, the team's own, may have such an owner."""
     found = owner_wallet_files(ceremony)
     if not found:
         return found
     elections = elections_module()
     pools = json.loads((Path(ceremony) / "pools.json").read_text())
     for seat in found:
-        elections.seat_owner(ceremony, seat)
+        elections.seat_owner(ceremony, seat, profile)
         if str(pools[seat].get("pool", "")).split(":")[-1].lower() not in team:
             raise lib.TestnetError(
                 f"{seat} has an offline owner but is not a pool of the genesis set: only "
@@ -1391,7 +1394,9 @@ def cmd_manifest(args: argparse.Namespace) -> None:
         )
     previous = [json.loads(Path(p).read_text()) for p in args.previous]
     lib.check_fresh_identities(records, previous)
-    owner_wallets = checked_owner_wallets(ceremony, {r["validator_id"] for r in genesis_set})
+    owner_wallets = checked_owner_wallets(
+        ceremony, {r["validator_id"] for r in genesis_set}, args.profile
+    )
     if owner_wallets:
         # The first output: a rerun after an interruption is refused like any other.
         lib.write_new_json(ceremony / OWNER_WALLETS_MANIFEST, owner_wallets)
@@ -1634,6 +1639,10 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         )
     auth_tag = lib.supplied_auth_network_tag(profile, os.environ)
     auth_entry = lib.profile_auth_network_tag(profile)
+    # The owner wallets the manifest pinned must be of the network this genesis
+    # creates: a wallet made for another AUTH tag could never sign on it.
+    for seat, _ in offline_owner_wallets(ceremony).values():
+        elections_module().seat_owner(ceremony, seat, args.profile)
     for earlier in args.previous_ceremony:
         recorded = previous_auth_tag(earlier)
         if recorded == auth_tag:

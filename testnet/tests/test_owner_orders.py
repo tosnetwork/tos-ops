@@ -18,7 +18,7 @@ import pytest
 import testnet_lib as lib
 import testnet_ops as ops
 import testnet_owner as towner
-from test_elections import elections
+from test_elections import AUTH_TAG, elections
 
 NANO = 10**9
 TESTS = Path(__file__).resolve().parent
@@ -27,7 +27,8 @@ FAKE = TESTS / "fake_owner_tosctl.py"
 OWNER = "0:c9014d93b4fb883ad89e1897530433190dcd52afc84c98cbbb45cc5f1857b682"
 OPERATOR = "-1:1241605000de254aa136f2a20cc46ea86513b4eafc7cc30fc8646cd9a2d6c34d"
 POOL = "-1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e"
-NAMESPACE = "81d99d74405e7919206d474764c3b90c1c52068d568ed2ed165d6b41e98c14ed"
+# The AUTH tag of the network the ceremony is for: the namespace of its owner wallet.
+NAMESPACE = AUTH_TAG
 RECIPIENT = "0:" + "d5" * 32
 NEW_OPERATOR = "-1:" + "9a" * 32
 AUTHORITY = "22" * 32
