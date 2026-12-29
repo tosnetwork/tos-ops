@@ -1,0 +1,2086 @@
+"""Orders of an offline pool owner: the journal, the request generations and the
+two commands of the owner's own tool, against a stand-in for that tool and against
+request files and result lines the tool itself wrote."""
+
+import json
+import os
+import shlex
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+import testnet_lib as lib
+import testnet_ops as ops
+import testnet_owner as towner
+from test_elections import elections
+
+NANO = 10**9
+TESTS = Path(__file__).resolve().parent
+DATA = TESTS / "data" / "owner-orders"
+FAKE = TESTS / "fake_owner_tosctl.py"
+OWNER = "0:c9014d93b4fb883ad89e1897530433190dcd52afc84c98cbbb45cc5f1857b682"
+OPERATOR = "-1:1241605000de254aa136f2a20cc46ea86513b4eafc7cc30fc8646cd9a2d6c34d"
+POOL = "-1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e"
+NAMESPACE = "81d99d74405e7919206d474764c3b90c1c52068d568ed2ed165d6b41e98c14ed"
+RECIPIENT = "0:" + "d5" * 32
+NEW_OPERATOR = "-1:" + "9a" * 32
+AUTHORITY = "22" * 32
+SEAT = "main"
+STEP = f"principal-{SEAT}"
+
+
+class World:
+    """A ceremony with one offline owner's public files, the stand-in tool and its
+    scripted wallet."""
+
+    def __init__(self, root: Path):
+        self.ceremony = lib.private_dir(root / "ceremony")
+        wallet = self.ceremony / "owner-wallets" / SEAT
+        wallet.mkdir(parents=True)
+        self.identity = wallet / "wallet-identity.json"
+        self.identity.write_text(
+            json.dumps(
+                {
+                    "schema": "tos-quantum-self-pay-identity-v2",
+                    "name": "owner-wallet",
+                    "address": OWNER,
+                    "global_id": 2,
+                    "namespace": NAMESPACE,
+                    "wallet_id": 42,
+                    "pools": [{"name": SEAT, "initial_operator": OPERATOR}],
+                }
+            )
+        )
+        self.config = wallet / "owner-online.json"
+        self.config.write_text(
+            json.dumps(
+                {
+                    "schema": "tos-owner-config-v1",
+                    "global_id": 2,
+                    "namespace": NAMESPACE,
+                    "ledger": "online-ledger.json",
+                    "online": {"liteserver_config": "global.config.json"},
+                }
+            )
+        )
+        self.state_path = root / "tool-state.json"
+        self.state_path.write_text(
+            json.dumps(
+                {
+                    "wallet": {
+                        "address": OWNER,
+                        "epoch": 0,
+                        "nonce": 0,
+                        "authority_hash": AUTHORITY,
+                    },
+                    "pools": {SEAT: POOL},
+                    "now": 1_800_000_000,
+                }
+            )
+        )
+        self.executable = root / "tosctl"
+        self.executable.write_text(
+            "#!/bin/sh\n"
+            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} "
+            f'{shlex.quote(str(self.state_path))} "$@"\n'
+        )
+        self.executable.chmod(self.executable.stat().st_mode | stat.S_IXUSR)
+        self.notes: list[str] = []
+        self.orders = towner.OwnerOrders(self.ceremony, notify=self.notes.append)
+        self.journal = self.orders.journal
+
+    def tool(self, **options) -> towner.Tool:
+        return towner.Tool(self.executable, self.identity, self.config, **options)
+
+    def state(self) -> dict:
+        state = json.loads(self.state_path.read_text())
+        for key, empty in (("requests", {}), ("prepared", {}), ("calls", []), ("sent", [])):
+            state.setdefault(key, empty)
+        return state
+
+    def edit(self, change) -> None:
+        state = self.state()
+        change(state)
+        self.state_path.write_text(json.dumps(state))
+
+    def calls(self) -> list[list[str]]:
+        return [call["argv"] for call in self.state()["calls"]]
+
+    def actions(self) -> list[str]:
+        """What the tool was asked, in order: prepare, look (a submit that sends
+        nothing) or send."""
+        found = []
+        for argv in self.calls():
+            if argv[2] == "prepare":
+                found.append("prepare")
+            else:
+                found.append("look" if "--no-broadcast" in argv else "send")
+        return found
+
+    def journal_files(self) -> dict:
+        if not self.journal.dir.is_dir():
+            return {}
+        return {p.name: p.read_bytes() for p in sorted(self.journal.dir.glob("*.jsonl"))}
+
+    def generation(self, op_id=STEP, number=1) -> Path:
+        return self.ceremony / "owner-requests" / op_id / f"g{number}"
+
+    def request(self, op_id=STEP, number=1) -> dict:
+        return json.loads((self.generation(op_id, number) / "request" / "request.json").read_text())
+
+    def request_hash(self, op_id=STEP, number=1) -> str:
+        return towner.request_hash(self.request(op_id, number))
+
+    def sign(self, op_id=STEP, number=1, into=None) -> Path:
+        """What the owner brings back: the signed order of a generation's request,
+        placed in that generation's directory (or `into`, another one's)."""
+        request = self.request(op_id, number)
+        signed = {
+            "schema": "tos-owner-signed-v1",
+            "operation": request["operation"],
+            "order": request["order"],
+            "terms": request["terms"],
+            "message_boc": f"signed:{request['request_boc']}",
+        }
+        path = (into or self.generation(op_id, number)) / "signed.json"
+        path.write_text(json.dumps(signed))
+        return path
+
+    def fate(self, value, op_id=STEP, number=1, **fields) -> None:
+        digest = self.request_hash(op_id, number)
+
+        def change(state):
+            state["requests"][digest].update(fate=value, **fields)
+
+        self.edit(change)
+
+    def wallet(self, **fields) -> None:
+        self.edit(lambda state: state["wallet"].update(fields))
+
+    def used(self) -> None:
+        """The wallet ran a request: its daily key's nonce moves on."""
+        self.edit(lambda state: state["wallet"].update(nonce=state["wallet"]["nonce"] + 1))
+
+    def view(self, op_id=STEP):
+        return self.orders.view(op_id)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    # Nothing of this machine's vault may reach the tool.
+    monkeypatch.setenv("VAULT_URL", "file:///nowhere?master_key=never")
+    return World(tmp_path)
+
+
+def plan(order="deposit", amount=5 * NANO, **changes) -> dict:
+    kinds = {name: entry[1] for name, entry in towner.ORDERS.items()}
+    args = {"pool": SEAT, "amount_nanotos": amount}
+    destination = POOL
+    if order == "change-operator":
+        args = {"pool": SEAT, "new_operator": NEW_OPERATOR}
+    if order == "transfer":
+        args, destination = {"to": RECIPIENT, "amount_nanotos": amount}, RECIPIENT
+    made = {
+        "kind": kinds.get(order, "principal"),
+        "wallet": OWNER,
+        "destination": destination,
+        "name": SEAT,
+        "signer": "tosctl",
+        "owner_wallet": SEAT,
+        "order": order,
+        "order_args": args,
+    }
+    made.update(changes)
+    return made
+
+
+def run(world, step=STEP, p=None, **kw):
+    return world.orders.run(step, p or plan(), world.tool(), **kw)
+
+
+def waits(world, step=STEP, p=None, **kw) -> str:
+    with pytest.raises(towner.OwnerWaiting) as caught:
+        run(world, step, p, **kw)
+    return str(caught.value)
+
+
+def refuses(world, message, step=STEP, p=None, **kw) -> str:
+    with pytest.raises(ops.OperationRefused, match=message) as caught:
+        run(world, step, p, **kw)
+    assert not isinstance(caught.value, towner.OwnerWaiting)
+    return str(caught.value)
+
+
+def unchanged(world, call):
+    """`call` leaves the journal as it is and sends nothing."""
+    files, sent = world.journal_files(), world.state()["sent"]
+    call()
+    assert world.journal_files() == files
+    assert world.state()["sent"] == sent
+
+
+def prepared(world, step=STEP, p=None) -> str:
+    """Plan and prepare; returns the request hash of the generation now open."""
+    waits(world, step, p)
+    return world.view(world.journal.newest(step)).current.request_hash
+
+
+def settled(world, step=STEP, p=None) -> dict:
+    """One operation from its plan to its settlement."""
+    prepared(world, step, p)
+    op_id = world.journal.newest(step)
+    world.sign(op_id, world.view(op_id).current.number)
+    record = run(world, step, p)
+    world.used()
+    return record
+
+
+# ---------------------------------------------------------------- the command lines
+
+
+def files(world) -> list[str]:
+    return ["--quantum-identity", str(world.identity), "--owner-config", str(world.config)]
+
+
+ORDER_LINES = {
+    "deploy-pool": ["deploy-pool", "--pool", SEAT, "--amount-nanotos", str(5 * NANO)],
+    "deposit": ["deposit", "--pool", SEAT, "--amount-nanotos", str(5 * NANO)],
+    "withdraw": ["withdraw", "--pool", SEAT, "--amount-nanotos", str(5 * NANO)],
+    "change-operator": ["change-operator", "--pool", SEAT, "--new-operator", NEW_OPERATOR],
+    "transfer": ["transfer", "--to", RECIPIENT, "--amount-nanotos", str(5 * NANO)],
+}
+
+
+@pytest.mark.parametrize("order", sorted(ORDER_LINES))
+def test_each_order_reaches_the_tool_with_exactly_these_arguments(world, order):
+    step = f"op-{order}"
+    waits(world, step, plan(order))
+    directory = world.generation(step)
+    assert world.calls() == [
+        [
+            "wallet",
+            "owner",
+            "prepare",
+            *files(world),
+            "--operation",
+            step,
+            "--output",
+            str(directory / "request"),
+            *ORDER_LINES[order],
+        ]
+    ]
+    world.sign(step)
+    record = run(world, step, plan(order))
+    assert record["state"] == "settled"
+    digest = world.request_hash(step)
+    signed = ["--signed", str(directory / "signed.json"), "--expect-request", digest]
+    assert world.calls()[1:] == [
+        ["wallet", "owner", "submit", *files(world), *signed, "--no-broadcast"],
+        ["wallet", "owner", "submit", *files(world), *signed],
+    ]
+
+
+def test_every_submit_names_its_request_and_nothing_ever_signs(world):
+    settled(world)
+    waits(world, "second", plan("transfer"))
+    waits(world, "second", plan("transfer"))
+    calls = world.calls()
+    assert [argv[2] for argv in calls] == ["prepare", "submit", "submit", "prepare", "submit"]
+    for argv in calls:
+        assert "sign" not in argv and "--rescue" not in argv and "--new-ledger" not in argv
+        assert "--attach-nanotos" not in argv and "--valid-for" not in argv
+        if argv[2] == "submit":
+            name = "second" if "/second/" in " ".join(argv) else STEP
+            assert argv[argv.index("--expect-request") + 1] == world.request_hash(name)
+    # The look without a signed order names the request directory and sends nothing.
+    assert calls[-1][7:] == [
+        "--request",
+        str(world.generation("second") / "request"),
+        "--expect-request",
+        world.request_hash("second"),
+        "--no-broadcast",
+    ]
+
+
+def test_the_tool_gets_no_vault_from_this_machines_environment(world):
+    prepared(world)
+    assert "PATH" in world.state()["calls"][0]["env"]
+    assert "VAULT_URL" not in world.state()["calls"][0]["env"]
+
+
+def test_a_new_ledger_and_a_validity_are_passed_only_when_given(world):
+    tool = world.tool(new_ledger=True, valid_for=900)
+    with pytest.raises(towner.OwnerWaiting):
+        world.orders.run(STEP, plan(), tool)
+    argv = world.calls()[0]
+    assert argv[argv.index("--output") + 2 : argv.index("deposit")] == [
+        "--valid-for",
+        "900",
+        "--new-ledger",
+    ]
+    assert world.request()["terms"]["deadline"] == 1_800_000_900
+
+
+def test_the_tools_general_configuration_goes_by_its_environment(world, tmp_path):
+    general = tmp_path / "tosctl-config.json"
+    general.write_text("{}")
+    seen = []
+
+    def runner(command, **kw):
+        seen.append(kw["env"])
+        return towner.subprocess.run(command, **kw)
+
+    with pytest.raises(towner.OwnerWaiting):
+        world.orders.run(STEP, plan(), world.tool(tosctl_config=general, runner=runner))
+    assert seen[0]["CONFIG_PATH"] == str(general)
+    assert set(seen[0]) <= {"PATH", "HOME", "LANG", "TMPDIR", "CONFIG_PATH"}
+
+
+def test_the_owner_is_told_what_to_sign_and_where_to_put_it(world):
+    message = waits(world)
+    assert message == f"{STEP} waits for the owner's signature"
+    directory = world.generation()
+    note = world.notes[-1]
+    assert f"--request {directory / 'request'} --output {directory / 'signed.json'}" in note
+    assert "wallet owner sign" in note and world.request_hash() in note
+
+
+# ---------------------------------------------------------------- the journal lines
+
+
+def test_the_journal_tells_the_plan_the_request_and_the_result(world):
+    record = settled(world)
+    lines = world.journal.lines(STEP)
+    assert [line["state"] for line in lines] == ["planned", "prepared", "broadcast", "settled"]
+    assert {k: v for k, v in lines[0].items() if k not in ("state", "utc")} == plan()
+    request_text = (world.generation() / "request" / "request.json").read_text()
+    terms = world.request()["terms"]
+    assert {k: v for k, v in lines[1].items() if k != "utc"} == {
+        "state": "prepared",
+        "generation": 1,
+        "request_hash": world.request_hash(),
+        "directory": f"owner-requests/{STEP}/g1",
+        "deadline": terms["deadline"],
+        "epoch": 0,
+        "nonce": 0,
+        "rescue": False,
+        "authority_hash": AUTHORITY,
+        "tool_sha256": lib.sha256_file(world.executable),
+        "request_json": request_text,
+    }
+    assert lines[3]["result"]["result"] == "confirmed"
+    assert json.loads(lines[3]["result_line"]) == lines[3]["result"]
+    assert lines[3]["result"]["credited_nanotos"] == str(5 * NANO)
+    # Nothing of a message signed on this machine.
+    for gone in ("boc", "seqno", "valid_until", "external_hash", "boundary", "gate_witness"):
+        assert gone not in record
+    assert run(world)["state"] == "settled"
+    assert world.actions() == ["prepare", "look", "send"]
+
+
+def test_what_the_caller_read_of_the_target_is_kept_as_an_observation(world):
+    prepared(world)
+    world.sign()
+    record = run(world, observe=lambda: {"pool_balance": 7})
+    assert record["observed"] == {"pool_balance": 7} and record["state"] == "settled"
+
+
+# ---------------------------------------------------------------- the plan
+
+
+def test_a_name_the_tool_would_not_take_is_refused_when_planned(world):
+    long = "w" * 65
+    unchanged(
+        world, lambda: refuses(world, "65 characters\\) is not a name the owner's tool", long)
+    )
+    assert world.calls() == [] and not world.journal_files()
+    waits(world, "w" * 64)
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        (dict(signer="coordinator"), "is signed by tosctl"),
+        (dict(order="pause"), "not an order of a pool owner"),
+        (dict(order="migrate"), "not an order of a pool owner"),
+        (dict(kind="withdraw"), "is journaled as principal"),
+        (dict(wallet="-1:" + "0e" * 32), "is in workchain 0"),
+        (dict(destination="0:" + "0e" * 32), "a pool is in the masterchain"),
+        (dict(order_args={"pool": "other", "amount_nanotos": 1}), "is named main"),
+        (dict(order_args={"pool": SEAT, "amount_nanotos": 0}), "not an amount"),
+        (dict(order_args={"pool": SEAT, "amount_nanotos": -5}), "not an amount"),
+        (dict(order_args={"pool": SEAT, "amount_nanotos": 2**64}), "not an amount"),
+        (dict(order_args={"pool": SEAT, "amount_nanotos": True}), "not an amount"),
+        (dict(order_args={"pool": SEAT, "amount_nanotos": "5"}), "not an amount"),
+        (dict(order_args={"pool": SEAT}), "takes exactly"),
+        (
+            dict(order_args={"pool": SEAT, "amount_nanotos": 1, "rescue": True}),
+            "takes exactly",
+        ),
+        (dict(boc="AAAA"), "unknown fields \\['boc'\\]"),
+        (dict(owner_wallet=None), "missing \\['owner_wallet'\\]"),
+    ],
+)
+def test_a_plan_that_is_not_one_order_of_the_owner_is_refused(world, changes, message):
+    unchanged(world, lambda: refuses(world, message, p=plan(**changes)))
+    assert world.calls() == [] and not world.journal_files()
+
+
+@pytest.mark.parametrize(
+    "p, message",
+    [
+        (
+            plan("transfer", destination=OWNER, order_args={"to": OWNER, "amount_nanotos": 1}),
+            "own wallet",
+        ),
+        (
+            plan("transfer", destination=POOL, order_args={"to": POOL, "amount_nanotos": 1}),
+            "workchain 0",
+        ),
+        (plan("transfer", destination="0:" + "aa" * 32), "pays its destination"),
+        (
+            plan("change-operator", order_args={"pool": SEAT, "new_operator": "0:" + "9a" * 32}),
+            "an operator is in the masterchain",
+        ),
+    ],
+)
+def test_a_transfer_or_an_operator_outside_what_the_tool_takes_is_refused(world, p, message):
+    unchanged(world, lambda: refuses(world, message, "op-1", p))
+    assert world.calls() == []
+
+
+def test_an_operation_keeps_its_plan(world):
+    prepared(world)
+    unchanged(
+        world,
+        lambda: refuses(
+            world, "another plan \\(differing: \\['order_args'\\]\\)", p=plan(amount=6 * NANO)
+        ),
+    )
+    assert world.actions() == ["prepare"]
+
+
+def test_a_business_check_that_refuses_the_plan_leaves_no_record(world):
+    def business():
+        raise ops.OperationRefused("the owner would keep too little")
+
+    refuses(world, "would keep too little", business=business)
+    assert world.calls() == [] and not world.journal_files()
+
+
+# ---------------------------------------------------------------- what a result does
+
+
+def open_with_signed(world):
+    prepared(world)
+    world.sign()
+
+
+def test_confirmed_settles(world):
+    open_with_signed(world)
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [world.request_hash()]
+
+
+def test_failed_fails_and_only_a_person_starts_another_attempt(world):
+    open_with_signed(world)
+    world.edit(lambda state: state.update(on_send="failed"))
+    refuses(world, "failed: .* a person may start another attempt, under a new name")
+    assert world.view().state == "failed"
+    unchanged(world, lambda: refuses(world, f"retry --step {STEP}"))
+    assert world.actions() == ["prepare", "look", "send"]
+
+
+def test_expired_closes_the_generation_and_the_same_name_is_prepared_again(world):
+    first = prepared(world)
+    world.fate("expired")
+    message = waits(world)
+    assert "expired unused" in message and "prepare the next one under the same name" in message
+    lines = world.journal.lines(STEP)
+    assert [line["state"] for line in lines] == ["planned", "prepared", "planned"]
+    assert lines[2]["closed_generation"] == 1 and lines[2]["closed_request_hash"] == first
+    assert lines[2]["closed_result"]["result"] == "expired"
+    assert world.view().state == "planned" and world.view().current is None
+    second = prepared(world)
+    assert second != first and world.view().current.number == 2
+    assert world.generation(number=2).is_dir() and world.journal.newest(STEP) == STEP
+    assert world.calls()[-1][world.calls()[-1].index("--operation") + 1] == STEP
+    # The first generation's directory is as the tool left it.
+    assert world.request_hash(number=1) == first
+    world.sign(number=2)
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [second]
+
+
+def test_open_without_the_signed_order_only_repeats_the_instructions(world):
+    prepared(world)
+    unchanged(world, lambda: waits(world))
+    assert world.actions() == ["prepare", "look"]
+    assert len(world.notes) == 2 and world.notes[0] == world.notes[1]
+
+
+def test_unknown_changes_nothing_and_waits(world):
+    open_with_signed(world)
+    world.fate("unknown")
+    unchanged(world, lambda: waits(world))
+    assert "cannot say yet" in waits(world)
+    assert world.view().state == "prepared" and world.actions() == ["prepare", "look", "look"]
+
+
+def test_unknown_after_sending_stays_broadcast_with_the_tools_answer(world):
+    open_with_signed(world)
+    world.edit(lambda state: state.update(on_send="unknown"))
+    assert "Never prepare this business under another name" in waits(world)
+    lines = world.journal.lines(STEP)
+    assert [line["state"] for line in lines] == ["planned", "prepared", "broadcast", "broadcast"]
+    assert "message_hash" not in lines[2]
+    assert lines[3]["result"]["result"] == "unknown"
+    assert lines[3]["message_hash"] == lines[3]["result"]["message_hash"]
+    unchanged(world, lambda: waits(world))
+    world.fate("confirmed")
+    assert run(world)["state"] == "settled"
+    # One message, however often the command ran.
+    assert world.state()["sent"] == [world.request_hash()]
+    assert world.actions() == ["prepare", "look", "send", "look", "look"]
+
+
+def test_unknown_under_a_changed_authority_points_to_the_owner_and_changes_nothing(world):
+    open_with_signed(world)
+    world.fate("unknown", authority_changed=True)
+    for _ in range(2):
+        unchanged(
+            world, lambda: refuses(world, "authority changed while generation 1 .*owner-close")
+        )
+    assert world.view().state == "prepared"
+    assert world.actions() == ["prepare", "look", "look"]
+    assert not world.generation(number=2).exists()
+
+
+@pytest.mark.parametrize("value", ["already", "superseded", "done", None, 7])
+def test_a_result_that_is_not_acted_on_changes_nothing_and_is_never_success(world, value):
+    open_with_signed(world)
+    world.fate("unknown", line={"result": value})
+    unchanged(world, lambda: refuses(world, "stays as it is: the result .* is not acted on here"))
+    assert world.view().state == "prepared" and "send" not in world.actions()
+
+
+@pytest.mark.parametrize("value", ["open", "expired"])
+def test_a_result_that_contradicts_a_changed_authority_changes_nothing(world, value):
+    open_with_signed(world)
+    world.fate(value, line={"authority_changed": True})
+    unchanged(world, lambda: refuses(world, "under a changed authority contradicts itself"))
+    assert "send" not in world.actions()
+
+
+def test_a_sending_run_that_answers_open_is_not_understood(world):
+    open_with_signed(world)
+    world.edit(lambda state: state.update(on_send="open"))
+    refuses(world, "a sending run does not answer open")
+    assert world.view().state == "broadcast"
+    assert world.journal.lines(STEP)[-1]["result"]["result"] == "open"
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ({"operation": "principal-other"}, "is of the operation 'principal-other', not"),
+        ({"request_hash": "ab" * 32}, "is of the request 'abab.*', not generation 1"),
+        ({"request_hash": None}, "is of the request None"),
+        ({"order": "withdraw"}, "is of the order 'withdraw', not deposit"),
+        ({"authority_changed": "no"}, "does not say whether the wallet's authority changed"),
+        ({"authority_changed": 0}, "does not say whether the wallet's authority changed"),
+        ({"authority_changed": 1}, "does not say whether the wallet's authority changed"),
+        ({"message_hash": None}, "names the message None, which a run with the signed order"),
+    ],
+)
+def test_a_result_line_of_another_operation_or_request_changes_nothing(world, line, message):
+    open_with_signed(world)
+    world.fate("confirmed", line=line)
+    unchanged(world, lambda: refuses(world, message))
+    assert world.view().state == "prepared" and "send" not in world.actions()
+
+
+def test_a_result_line_without_the_changed_authority_field_changes_nothing(world):
+    open_with_signed(world)
+    digest = world.request_hash()
+    line = {
+        "operation": STEP,
+        "message_hash": "ab" * 32,
+        "result": "confirmed",
+        "detail": "x",
+        "request_hash": digest,
+        "order": "deposit",
+        "requested_nanotos": str(5 * NANO),
+        "credited_nanotos": str(5 * NANO),
+    }
+    world.edit(lambda s: s.update(submit={"stdout": json.dumps(line) + "\n", "returncode": 0}))
+    unchanged(world, lambda: refuses(world, "does not say whether the wallet's authority changed"))
+
+
+@pytest.mark.parametrize(
+    "stdout, returncode, message",
+    [
+        ("", 1, "gave no result for principal-main \\(exit status 1\\)"),
+        ("", 0, "gave no result"),
+        ("not json\n", 1, "is not JSON"),
+        ("[]\n", 1, "is not an object"),
+        ('{"a":1}\n{"b":2}\n', 1, "gave no result"),
+    ],
+)
+def test_without_one_result_line_nothing_is_recorded(world, stdout, returncode, message):
+    open_with_signed(world)
+    world.edit(lambda s: s.update(submit={"stdout": stdout, "returncode": returncode}))
+    unchanged(world, lambda: refuses(world, message))
+    assert world.view().state == "prepared"
+
+
+@pytest.mark.parametrize("result, status", [("confirmed", 1), ("unknown", 0), ("open", 0)])
+def test_a_result_that_disagrees_with_the_exit_status_is_not_taken(world, result, status):
+    open_with_signed(world)
+    digest = world.request_hash()
+    line = {
+        "operation": STEP,
+        "message_hash": "ab" * 32,
+        "result": result,
+        "detail": "x",
+        "request_hash": digest,
+        "order": "deposit",
+        "authority_changed": False,
+        "requested_nanotos": str(5 * NANO),
+        "credited_nanotos": str(5 * NANO),
+    }
+    world.edit(lambda s: s.update(submit={"stdout": json.dumps(line) + "\n", "returncode": status}))
+    unchanged(world, lambda: refuses(world, f"answered '{result}' with exit status {status}"))
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ({"credited_nanotos": None}, "confirmed without the amount credited_nanotos"),
+        ({"credited_nanotos": 5 * NANO}, "confirmed without the amount credited_nanotos"),
+        ({"credited_nanotos": "5.0"}, "confirmed without the amount credited_nanotos"),
+        ({"requested_nanotos": str(6 * NANO)}, "confirmed for 6000000000 nanotos, not the planned"),
+    ],
+)
+def test_a_confirmation_without_this_orders_amounts_is_not_success(world, line, message):
+    open_with_signed(world)
+    world.fate("confirmed", line=line)
+    unchanged(world, lambda: refuses(world, message))
+    assert world.view().state == "prepared"
+
+
+def test_a_withdrawal_settles_with_what_the_pool_paid_and_what_arrived(world):
+    step = "w-1"
+    prepared(world, step, plan("withdraw"))
+    world.sign(step)
+    world.fate("open", step, pool_paid=3 * NANO)
+    record = run(world, step, plan("withdraw"))
+    assert record["state"] == "settled"
+    assert record["result"]["requested_nanotos"] == str(5 * NANO)
+    assert record["result"]["pool_paid_nanotos"] == str(3 * NANO)
+    assert record["result"]["arrived_nanotos"] == str(3 * NANO + 497_461_500)
+
+
+def test_a_change_of_operator_settles_without_amounts(world):
+    step = "c-1"
+    prepared(world, step, plan("change-operator"))
+    world.sign(step)
+    record = run(world, step, plan("change-operator"))
+    assert record["state"] == "settled" and "requested_nanotos" not in record["result"]
+
+
+def test_a_tool_that_does_not_answer_in_time_leaves_the_journal_as_it_is(world):
+    prepared(world)
+
+    def runner(command, **kw):
+        raise towner.subprocess.TimeoutExpired(command, kw["timeout"])
+
+    files_before = world.journal_files()
+    with pytest.raises(towner.OwnerWaiting, match="did not answer within 180 s"):
+        world.orders.run(STEP, plan(), world.tool(runner=runner))
+    assert world.journal_files() == files_before
+
+
+# ---------------------------------------------------------------- a file in the wrong place
+
+
+def test_another_operations_signed_order_is_not_sent_or_recorded(world):
+    settled(world, "first", plan("transfer"))
+    prepared(world)
+    # The signed order of the finished transfer, put where this deposit's belongs.
+    world.sign("first", into=world.generation())
+    sent = world.state()["sent"]
+    unchanged(
+        world, lambda: refuses(world, "gave no result .* holds the request .* not the expected")
+    )
+    assert world.state()["sent"] == sent and world.view().state == "prepared"
+
+
+def test_an_earlier_generations_signed_order_is_not_sent_or_recorded(world):
+    prepared(world)
+    world.fate("expired")
+    waits(world)
+    prepared(world)
+    world.sign(number=1, into=world.generation(number=2))
+    # Open again for the tool, as an order signed before the expiry was proven would be.
+    world.fate("open", number=1)
+    unchanged(world, lambda: refuses(world, "not the expected"))
+    assert world.state()["sent"] == [] and world.view().current.number == 2
+
+
+def test_a_signed_order_that_is_not_a_plain_file_is_not_used(world, tmp_path):
+    prepared(world)
+    elsewhere = world.sign(into=tmp_path)
+    os.symlink(elsewhere, world.generation() / "signed.json")
+    unchanged(world, lambda: refuses(world, "signed.json is not a regular file; nothing was sent"))
+    assert world.actions() == ["prepare"]
+
+
+# ---------------------------------------------------------------- reconcile, then the business check
+
+
+def test_an_order_that_already_ran_is_recorded_whatever_the_business_check_says_now(world):
+    open_with_signed(world)
+    asked = []
+
+    def business():
+        asked.append(1)
+        raise ops.OperationRefused("the pool lacks nothing any more")
+
+    # The deposit ran, and the run that sent it stopped before its journal line.
+    world.fate("confirmed")
+    assert run(world, business=business)["state"] == "settled"
+    assert asked == [] and world.actions() == ["prepare", "look"]
+
+
+def test_a_withdrawal_that_was_sent_is_read_although_an_election_began(world):
+    step = "w-1"
+    p = plan("withdraw")
+    prepared(world, step, p)
+    world.sign(step)
+    world.edit(lambda state: state.update(on_send="unknown"))
+    waits(world, step, p)
+
+    def business():
+        raise ops.OperationRefused("an election is open")
+
+    world.fate("confirmed", step)
+    assert run(world, step, p, business=business)["state"] == "settled"
+
+
+def test_nothing_is_sent_when_the_business_check_refuses(world):
+    open_with_signed(world)
+
+    def business():
+        raise ops.OperationRefused("the pool lacks nothing any more")
+
+    unchanged(world, lambda: refuses(world, "lacks nothing any more", business=business))
+    assert world.actions() == ["prepare", "look"] and world.view().state == "prepared"
+    # The signed order stays valid until its deadline; the tool then proves it expired.
+    world.fate("expired")
+    waits(world, business=business)
+    assert world.view().state == "planned"
+
+
+def test_nothing_is_prepared_when_the_business_check_refuses(world):
+    prepared(world)
+    world.fate("expired")
+    waits(world)
+
+    def business():
+        raise ops.OperationRefused("the pool lacks nothing any more")
+
+    unchanged(world, lambda: refuses(world, "lacks nothing any more", business=business))
+    assert world.actions() == ["prepare", "look"]
+
+
+def test_the_business_check_is_asked_at_the_plan_before_a_request_and_before_sending(world):
+    asked = []
+    waits(world, business=lambda: asked.append("plan and prepare"))
+    waits(world, business=lambda: asked.append("no signed order"))
+    world.sign()
+    run(world, business=lambda: asked.append("send"))
+    assert asked == ["plan and prepare", "send"]
+
+
+# ---------------------------------------------------------------- generations
+
+
+def test_the_local_clock_closes_no_generation(world, monkeypatch):
+    open_with_signed(world)
+    # Long past the deadline here; the tool, which reads proven time, says otherwise.
+    monkeypatch.setattr(towner.time, "time", lambda: 4_000_000_000)
+    world.fate("unknown")
+    unchanged(world, lambda: waits(world))
+    assert world.view().current.number == 1 and not world.generation(number=2).exists()
+    world.fate("open")
+    assert run(world)["state"] == "settled"
+
+
+def test_after_unknown_no_path_gives_the_business_another_name(world):
+    open_with_signed(world)
+    world.fate("unknown")
+    waits(world)
+    with pytest.raises(ops.OperationRefused, match="is prepared; only a failed one"):
+        world.orders.retry(STEP, "impatient")
+    assert world.journal.newest(STEP) == STEP
+    assert [name for name in world.journal_files()] == [f"{STEP}.jsonl"]
+
+
+@pytest.mark.parametrize("state", ["planned", "prepared", "broadcast", "settled"])
+def test_only_a_failed_or_manually_closed_attempt_is_retried(world, state):
+    if state == "planned":
+        prepared(world)
+        world.fate("expired")
+        waits(world)
+    elif state == "prepared":
+        prepared(world)
+    elif state == "broadcast":
+        open_with_signed(world)
+        world.edit(lambda s: s.update(on_send="unknown"))
+        waits(world)
+    else:
+        settled(world)
+    assert world.view().state == state
+    with pytest.raises(ops.OperationRefused, match=f"is {state}; only a failed one"):
+        world.orders.retry(STEP, "again")
+    assert list(world.journal_files()) == [f"{STEP}.jsonl"]
+
+
+def failed(world, step=STEP, p=None):
+    prepared(world, step, p)
+    world.sign(step)
+    world.edit(lambda state: state.update(on_send="failed"))
+    with pytest.raises(ops.OperationRefused, match="failed"):
+        run(world, step, p)
+    world.edit(lambda state: state.update(on_send="confirmed"))
+    world.used()
+
+
+def test_a_retry_takes_over_the_plan_and_nothing_of_the_request_before(world):
+    p = plan(intent="amount", value=5 * NANO)
+    failed(world, p=p)
+    successor = world.orders.retry(STEP, "the pool was not deployed yet")
+    assert successor["id"] == f"{STEP}.attempt-2"
+    line = world.journal.lines(successor["id"])[0]
+    assert {k: v for k, v in line.items() if k != "utc"} == dict(
+        p, state="planned", predecessor=STEP, reason="the pool was not deployed yet"
+    )
+    # The new attempt starts with its own first generation, under its own name.
+    waits(world, p=p)
+    argv = world.calls()[-1]
+    assert argv[argv.index("--operation") + 1] == f"{STEP}.attempt-2"
+    assert world.view(f"{STEP}.attempt-2").current.number == 1
+    assert world.generation(f"{STEP}.attempt-2").is_dir()
+    assert world.view(f"{STEP}.attempt-2").current.line["nonce"] == 1
+
+
+def test_a_retry_needs_a_reason_and_a_name_the_tool_takes(world):
+    step = "w" * 60
+    failed(world, step)
+    with pytest.raises(ops.OperationRefused, match="a retry needs a reason"):
+        world.orders.retry(step, " ")
+    with pytest.raises(ops.OperationRefused, match="70 characters\\) is not a name"):
+        world.orders.retry(step, "again")
+    assert list(world.journal_files()) == [f"{step}.jsonl"]
+
+
+# ---------------------------------------------------------------- lost files
+
+
+def test_a_lost_signed_order_is_made_again_from_the_same_request(world):
+    open_with_signed(world)
+    (world.generation() / "signed.json").unlink()
+    unchanged(world, lambda: waits(world))
+    assert world.calls()[-1][7] == "--request"
+    world.sign()
+    assert run(world)["state"] == "settled"
+
+
+def test_a_lost_request_directory_is_not_needed_once_the_order_is_signed(world):
+    open_with_signed(world)
+    request = world.generation() / "request"
+    request.rename(world.generation() / "lost")
+    digest = world.view().current.request_hash
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [digest]
+    assert all("--request" not in argv for argv in world.calls())
+
+
+def test_with_both_lost_the_request_is_rebuilt_from_the_journal_only_to_look(world):
+    digest = prepared(world)
+    text = (world.generation() / "request" / "request.json").read_text()
+    seen = []
+    real = towner.subprocess.run
+
+    def runner(command, **kw):
+        if "--request" in command:
+            directory = Path(command[command.index("--request") + 1])
+            seen.append((directory, sorted(p.name for p in directory.iterdir())))
+            assert (directory / "request.json").read_text() == text
+        return real(command, **kw)
+
+    shutil.rmtree(world.generation() / "request")
+    tool = world.tool(runner=runner)
+    files_before = world.journal_files()
+    with pytest.raises(towner.OwnerWaiting):
+        world.orders.run(STEP, plan(), tool)
+    assert world.journal_files() == files_before
+    directory, names = seen[0]
+    # Only the request file, somewhere else, and gone afterwards.
+    assert names == ["request.json"] and not directory.exists()
+    assert world.ceremony not in directory.parents
+    assert not (world.generation() / "request").exists()
+    argv = world.calls()[-1]
+    assert argv[7:] == ["--request", str(directory), "--expect-request", digest, "--no-broadcast"]
+    world.edit(lambda state: state["requests"][digest].update(fate="expired"))
+    with pytest.raises(towner.OwnerWaiting, match="expired unused"):
+        world.orders.run(STEP, plan(), tool)
+    assert world.view().state == "planned"
+
+
+def test_a_request_file_changed_on_disk_is_not_what_the_tool_is_shown(world):
+    digest = prepared(world)
+    path = world.generation() / "request" / "request.json"
+    edited = json.loads(path.read_text())
+    edited["terms"]["deadline"] = 1
+    path.write_text(json.dumps(edited))
+    unchanged(world, lambda: waits(world))
+    argv = world.calls()[-1]
+    shown = argv[argv.index("--request") + 1]
+    assert shown != str(world.generation() / "request")
+    assert argv[argv.index("--expect-request") + 1] == digest
+
+
+def test_a_request_file_the_tool_refuses_gives_no_result_and_changes_nothing(world):
+    prepared(world)
+    # The journaled copy itself no longer rebuilds to its request.
+    path = world.journal.path(STEP)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    request = json.loads(lines[1]["request_json"])
+    request["terms"]["deadline"] += 1
+    lines[1]["request_json"] = json.dumps(request)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    unchanged(
+        world,
+        lambda: refuses(world, "gave no result .* is not the request its terms produce"),
+    )
+    assert world.view().state == "prepared"
+
+
+# ---------------------------------------------------------------- an expiry seen without the signed order
+
+
+class Crash(BaseException):
+    pass
+
+
+def crash_at(monkeypatch, op_id, point, hit=None):
+    def hook(i, p):
+        if hit is not None:
+            hit.append((i, p))
+        if (i, p) == (op_id, point):
+            raise Crash(f"{i}:{point}")
+
+    monkeypatch.setattr(ops, "crash_point", hook)
+
+
+def test_an_expiry_the_tool_noted_is_read_again_and_closes_the_generation_once(world, monkeypatch):
+    prepared(world)
+    world.fate("expired")
+    crash_at(monkeypatch, STEP, "close")
+    with pytest.raises(Crash):
+        run(world)
+    assert world.view().state == "prepared"
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    # Another request has used the nonce since; the answer for this one is the same.
+    world.used()
+    waits(world)
+    closing = [line for line in world.journal.lines(STEP) if "closed_generation" in line]
+    assert len(closing) == 1 and world.view().state == "planned"
+    assert world.actions() == ["prepare", "look", "look"]
+
+
+# ---------------------------------------------------------------- a run that stops at each point
+
+
+def drive(world, step, p, expire_first):
+    """Run the operation to its settlement as a coordinator would: the same command
+    again and again, the owner signing whatever generation is handed over, and for
+    `expire_first` the first generation left to expire."""
+    expired = not expire_first
+    for _ in range(12):
+        try:
+            return run(world, step, p)
+        except towner.OwnerWaiting:
+            pass
+        except ops.OperationRefused as exc:
+            # A request recorded after its run was lost is never signed.
+            assert "is not to be signed or sent" in str(exc)
+            world.fate("expired", step, world.view(step).current.number)
+            continue
+        view = world.view(step)
+        if view.state != "prepared":
+            continue
+        if not expired:
+            expired = True
+            world.fate("expired", step, view.current.number)
+        elif not (world.generation(step, view.current.number) / "signed.json").exists():
+            world.sign(step, view.current.number)
+    raise AssertionError("the operation did not settle")
+
+
+@pytest.mark.parametrize("order", ["transfer", "deposit"])
+@pytest.mark.parametrize("point", towner.CRASH_POINTS)
+def test_a_run_stopped_at_any_point_is_finished_by_running_again(world, monkeypatch, point, order):
+    step, p = "op-1", plan(order)
+    hit = []
+    crash_at(monkeypatch, step, point, hit)
+    with pytest.raises(Crash):
+        drive(world, step, p, expire_first=point in ("close", "closed"))
+    assert (step, point) in hit
+    before = world.journal.lines(step)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    record = drive(world, step, p, expire_first=False)
+    lines = world.journal.lines(step)
+    # Nothing recorded before the stop was rewritten, and nothing is recorded twice.
+    assert lines[: len(before)] == before
+    assert record["state"] == "settled"
+    assert [line["state"] for line in lines].count("settled") == 1
+    closed = [line["closed_generation"] for line in lines if "closed_generation" in line]
+    assert closed == list(range(1, len(closed) + 1))
+    assert [line["generation"] for line in lines if line["state"] == "prepared"] == list(
+        range(1, len(closed) + 2)
+    )
+    state = world.state()
+    # One message was sent, for the request that settled; every other request the
+    # tool ever wrote was proven expired before the next one was asked for.
+    assert state["sent"] == [record["request_hash"]]
+    fates = [entry["fate"] for entry in state["requests"].values()]
+    assert sorted(fates) == ["confirmed"] + ["expired"] * (len(fates) - 1)
+    assert len(fates) == len(closed) + 1
+
+
+def test_every_crash_point_is_one_the_tests_stop_at(world, monkeypatch):
+    hit = []
+    crash_at(monkeypatch, "none", "none", hit)
+    drive(world, "op-1", plan("transfer"), expire_first=True)
+    assert {point for _, point in hit} == set(towner.CRASH_POINTS)
+
+
+def test_the_crash_hook_is_the_journals_own(world, monkeypatch):
+    # The same environment variable as every other operation: the process exits.
+    monkeypatch.setenv(ops.CRASH_ENV, f"{STEP}:prepared")
+    exits = []
+    monkeypatch.setattr(
+        ops.os, "_exit", lambda code: exits.append(code) or (_ for _ in ()).throw(Crash())
+    )
+    with pytest.raises(Crash):
+        run(world)
+    assert exits == [70] and world.view().state == "prepared"
+
+
+def test_a_request_found_after_a_stopped_run_is_recorded_whatever_the_check_says(
+    world, monkeypatch
+):
+    step, p = "op-1", plan("transfer")
+    crash_at(monkeypatch, step, "request")
+    with pytest.raises(Crash):
+        run(world, step, p)
+    assert world.view(step).state == "planned" and world.generation(step).is_dir()
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+
+    def business():
+        raise AssertionError("asked about a request that is already out")
+
+    waits(world, step, p, business=business)
+    assert world.view(step).state == "prepared"
+    # Recorded from the directory: the tool was not asked for a second request.
+    assert world.actions() == ["prepare"]
+    assert "wallet owner sign" in world.notes[-1]
+
+
+def test_a_pool_order_found_after_a_stopped_run_is_recorded_but_never_signed(world, monkeypatch):
+    crash_at(monkeypatch, STEP, "request")
+    with pytest.raises(Crash):
+        run(world)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    refuses(world, "is not to be signed or sent: the tool's own statement of the pool was lost")
+    assert world.view().state == "prepared" and world.notes == []
+    world.sign()
+    unchanged(world, lambda: refuses(world, "is not to be signed or sent"))
+    assert world.actions() == ["prepare", "look"]
+    assert world.orders.open_generations(OWNER)[0]["id"] == STEP
+    world.fate("expired")
+    waits(world)
+    assert world.view().state == "planned"
+
+
+def test_a_directory_left_without_a_request_is_used_for_the_same_generation(world, monkeypatch):
+    crash_at(monkeypatch, STEP, "prepare")
+    with pytest.raises(Crash):
+        run(world)
+    assert world.generation().is_dir() and not (world.generation() / "request").exists()
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    prepared(world)
+    assert world.view().current.number == 1 and world.actions() == ["prepare"]
+
+
+# ---------------------------------------------------------------- a request that is not the plan's
+
+
+def test_a_pool_the_tool_computes_differently_is_not_handed_to_the_owner(world):
+    other = "-1:" + "77" * 32
+    world.edit(lambda state: state.update(prepare={"pool": other}))
+    refuses(world, f"is not to be signed or sent: the tool computed the pool \\['main {other}'\\]")
+    assert world.notes == []
+    line = world.view().current.line
+    assert line["withheld"].startswith("the tool computed the pool")
+    world.sign()
+    unchanged(world, lambda: refuses(world, "is not to be signed or sent"))
+    assert world.state()["sent"] == []
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (
+            {"order": {"deposit": {"pool": SEAT, "amount_nanotos": 6 * NANO}}},
+            "its order is .* not the planned one",
+        ),
+        (
+            {
+                "order": {
+                    "withdraw": {"pool": SEAT, "amount_nanotos": 5 * NANO, "attach_nanotos": 1}
+                }
+            },
+            "its order is .* not the planned one",
+        ),
+        ({"rescue": True}, "asks for the rescue key's signature"),
+        ({"exit": 1}, "ended with exit status 1 after writing the request"),
+        ({"print_hash": "ab" * 32}, "printed the request hash .* the file holds"),
+        ({"print_deadline": 5}, "printed the deadline .* the file holds"),
+    ],
+)
+def test_a_request_that_is_not_the_planned_one_is_recorded_but_never_signed(world, change, message):
+    world.edit(lambda state: state.update(prepare=change))
+    refuses(world, f"is not to be signed or sent: .*{message}")
+    assert world.view().state == "prepared" and world.notes == []
+    world.sign()
+    unchanged(world, lambda: refuses(world, "is not to be signed or sent"))
+    assert world.state()["sent"] == []
+
+
+def test_a_request_of_another_order_is_seen_to_expire_and_never_settles_the_plan(world):
+    other = {"withdraw": {"pool": SEAT, "amount_nanotos": 5 * NANO, "attach_nanotos": 5 * 10**8}}
+    world.edit(lambda state: state.update(prepare={"order": other}))
+    refuses(world, "is not to be signed or sent")
+    # Signed and sent by someone all the same: the plan was a deposit, and is not settled.
+    world.fate("confirmed")
+    unchanged(
+        world, lambda: refuses(world, "the order withdraw ran, which is not the planned deposit")
+    )
+    assert world.view().state == "prepared"
+    world.fate("expired")
+    waits(world)
+    assert world.view().state == "planned"
+
+
+def test_the_attachments_expected_in_a_request_are_the_tools_own():
+    p = plan("withdraw")
+    expected = towner.expected_order(p)
+    assert expected == {
+        "withdraw": {"pool": SEAT, "amount_nanotos": 5 * NANO, "attach_nanotos": 500_000_000}
+    }
+    assert towner.expected_order(plan("change-operator")) == {
+        "change_operator": {
+            "pool": SEAT,
+            "new_operator": NEW_OPERATOR,
+            "attach_nanotos": 200_000_000,
+        }
+    }
+
+
+def test_a_tool_that_writes_no_request_leaves_nothing_recorded(world):
+    world.edit(lambda state: state.update(prepare={"fail": "the wallet has no funds"}))
+    refuses(world, "prepared no request .* the wallet has no funds; nothing was recorded")
+    assert world.view().state == "planned"
+    assert not (world.generation() / "request").exists()
+    prepared(world)
+
+
+def test_a_directory_that_holds_another_operations_request_is_left_to_a_person(world):
+    settled(world, "other", plan("transfer"))
+    directory = world.generation()
+    directory.mkdir(parents=True)
+    shutil.copytree(world.generation("other") / "request", directory / "request")
+    refuses(world, "the request file is of the operation 'other', not principal-main")
+
+
+def test_only_a_signed_order_is_sent_and_a_submit_names_one_file(world, tmp_path):
+    tool = world.tool()
+    for kw in (
+        dict(request=tmp_path, send=True),
+        dict(send=False),
+        dict(signed=tmp_path / "s", request=tmp_path, send=False),
+    ):
+        with pytest.raises(ops.OperationRefused):
+            tool.submit("ab" * 32, **kw)
+    with pytest.raises(ops.OperationRefused):
+        tool.submit("AB" * 32, signed=tmp_path / "s", send=False)
+    assert world.calls() == []
+
+
+# ---------------------------------------------------------------- a plan given up
+
+
+def test_a_plan_that_never_had_a_request_may_be_given_up(world):
+    world.edit(lambda state: state.update(prepare={"fail": "the wallet has no funds"}))
+    refuses(world, "prepared no request")
+    refuses(world, "is unfinished \\(planned\\)", "second", plan("transfer"))
+    with pytest.raises(ops.OperationRefused, match="needs a reason"):
+        world.orders.abandon(STEP, " ")
+    record = world.orders.abandon(STEP, "the owner will fund the wallet first")
+    assert record["state"] == "closed-manual" and record["by"] == "abandon"
+    unchanged(world, lambda: refuses(world, "this name is never prepared again"))
+    # It used no place in the wallet's sequence, and the wallet goes on.
+    assert settled(world, "second", plan("transfer"))["state"] == "settled"
+    assert world.orders.retry(STEP, "funded now")["id"] == f"{STEP}.attempt-2"
+
+
+def test_a_plan_that_had_a_request_is_never_given_up(world, monkeypatch):
+    prepared(world)
+    for state in ("prepared", "planned"):
+        assert world.view().state == state
+        with pytest.raises(ops.OperationRefused, match="had a request written for it"):
+            world.orders.abandon(STEP, "changed my mind")
+        if state == "prepared":
+            world.fate("expired")
+            waits(world)
+    with pytest.raises(ops.OperationRefused, match="no operation none"):
+        world.orders.abandon("none", "x")
+    # A request the tool wrote in a run that stopped before its journal line.
+    crash_at(monkeypatch, "t-1", "request")
+    world.journal.append(STEP, {"state": "closed-manual", "by": "test"})
+    with pytest.raises(Crash):
+        run(world, "t-1", plan("transfer"))
+    with pytest.raises(ops.OperationRefused, match="a request directory of t-1 exists"):
+        world.orders.abandon("t-1", "changed my mind")
+    assert world.view("t-1").state == "planned"
+
+
+# ---------------------------------------------------------------- the fence
+
+
+def test_an_unfinished_operation_of_the_wallet_keeps_every_other_out(world):
+    prepared(world)
+
+    def second(state):
+        message = f"operation {STEP} of {OWNER} is unfinished \\({state}\\)"
+        unchanged(world, lambda: refuses(world, message, "second", plan("transfer")))
+        assert "second.jsonl" not in world.journal_files()
+
+    second("prepared")
+    world.fate("expired")
+    waits(world)
+    # Planned again, with no request out: still this operation's turn.
+    second("planned")
+    assert world.actions() == ["prepare", "look"]
+
+
+def test_the_fence_holds_for_an_operation_already_planned(world):
+    prepared(world, "second", plan("transfer"))
+    world.fate("expired", "second")
+    waits(world, "second", plan("transfer"))
+    # Both planned, neither with a request: the first to be prepared keeps the other out.
+    world.journal.append(STEP, dict(plan(), state="planned"))
+    unchanged(world, lambda: refuses(world, "operation second of .* is unfinished \\(planned\\)"))
+
+
+def test_the_fence_reads_the_journal_only_and_lets_a_finished_wallet_go_on(world):
+    settled(world)
+    failed(world, "second", plan("transfer"))
+    assert settled(world, "third", plan("withdraw"))["state"] == "settled"
+
+
+def test_another_wallets_operations_do_not_fence_this_one(world):
+    world.journal.append(
+        "foreign", {"kind": "fund", "wallet": "-1:" + "11" * 32, "state": "broadcast"}
+    )
+    prepared(world)
+
+
+# ---------------------------------------------------------------- the wallet's sequence
+
+
+def test_each_request_stands_one_past_the_last_one_used(world):
+    settled(world, "a", plan("transfer"))
+    failed(world, "b", plan("transfer"))
+    settled(world, "c", plan("transfer"))
+    assert world.orders.expected_position(OWNER) == (0, 3, AUTHORITY)
+    assert [world.view(op).current.line["nonce"] for op in "abc"] == [0, 1, 2]
+
+
+def test_a_wallet_used_without_the_journal_is_noticed_before_the_owner_signs(world):
+    settled(world, "a", plan("transfer"))
+    # A request the journal knows nothing of ran: the nonce is one further.
+    world.used()
+    refuses(
+        world,
+        "is not handed to the owner: the request stands at epoch 0, nonce 2 .* expects epoch 0, nonce 1",
+    )
+    assert world.view().state == "prepared" and world.notes[-1].startswith("a:")
+    world.sign()
+    unchanged(world, lambda: refuses(world, "is not handed to the owner"))
+    assert world.state()["sent"] == [world.request_hash("a")]
+
+
+def test_a_first_request_that_is_not_the_wallets_first_is_noticed(world):
+    world.wallet(nonce=4)
+    refuses(world, "nonce 4 .* expects epoch 0, nonce 0")
+    assert world.notes == []
+
+
+def test_another_authority_at_the_expected_place_is_noticed(world):
+    settled(world, "a", plan("transfer"))
+    world.wallet(authority_hash="33" * 32)
+    refuses(world, "is not handed to the owner")
+
+
+def confirmed(prompt, expected):
+    return None
+
+
+def test_a_person_records_what_was_seen_and_the_sequence_goes_on_from_there(world):
+    settled(world, "a", plan("transfer"))
+    world.wallet(epoch=1, nonce=0, authority_hash="33" * 32)
+    refuses(world, "is not handed to the owner")
+    files_before = world.journal_files()
+    asked = []
+    entry = world.orders.seen(OWNER, "paused and resumed on 12-29", lambda *a: asked.append(a))
+    assert asked[0][1] == STEP
+    assert world.journal_files() == files_before
+    assert {k: v for k, v in entry.items() if k != "utc"} == {
+        "wallet": OWNER,
+        "epoch": 1,
+        "nonce": 0,
+        "authority_hash": "33" * 32,
+        "operation": STEP,
+        "generation": 1,
+        "request_hash": world.request_hash(),
+        "expected_before": [0, 1, AUTHORITY],
+        "after": ["a"],
+        "reason": "paused and resumed on 12-29",
+    }
+    path = world.ceremony / "owner-seen" / f"{OWNER.replace(':', '_')}.jsonl"
+    assert [json.loads(line) for line in path.read_text().splitlines()] == [entry]
+    assert "wallet owner sign" not in "".join(world.notes[1:])
+    waits(world)
+    assert "wallet owner sign" in world.notes[-1]
+    world.sign()
+    assert run(world)["state"] == "settled"
+    world.used()
+    assert world.orders.expected_position(OWNER) == (1, 1, "33" * 32)
+    settled(world, "c", plan("transfer"))
+
+
+def test_a_recorded_position_also_stands_when_it_is_behind_what_the_journal_expected(world):
+    settled(world, "a", plan("transfer"))
+    settled(world, "b", plan("transfer"))
+    world.wallet(nonce=1)
+    refuses(world, "nonce 1 .* expects epoch 0, nonce 2")
+    world.orders.seen(OWNER, "the journal was restored from an older copy", confirmed)
+    assert world.orders.expected_position(OWNER) == (0, 1, AUTHORITY)
+    waits(world)
+
+
+def test_seen_records_only_a_request_that_stands_out_of_sequence(world):
+    with pytest.raises(
+        ops.OperationRefused, match="no prepared request that stands out of sequence"
+    ):
+        world.orders.seen(OWNER, "nothing happened", confirmed)
+    prepared(world)
+    with pytest.raises(
+        ops.OperationRefused, match="no prepared request that stands out of sequence"
+    ):
+        world.orders.seen(OWNER, "nothing happened", confirmed)
+    assert not (world.ceremony / "owner-seen").exists()
+
+
+def test_seen_needs_a_reason_and_a_person(world):
+    world.wallet(nonce=3)
+    refuses(world, "is not handed to the owner")
+    with pytest.raises(ops.OperationRefused, match="owner-seen needs a reason"):
+        world.orders.seen(OWNER, "  ", confirmed)
+    with pytest.raises(ops.OperationRefused, match="this step is a person's"):
+        world.orders.seen(OWNER, "the rescue key paid a bill", towner.terminal_confirm)
+    assert not (world.ceremony / "owner-seen").exists()
+    unchanged(world, lambda: refuses(world, "is not handed to the owner"))
+
+
+def test_a_finished_record_without_its_request_stops_the_sequence_check(world):
+    world.journal.append("old", dict(plan("transfer"), state="planned"))
+    world.journal.append("old", {"state": "failed"})
+    refuses(world, "operation old .* is finished without the request it ran")
+    assert world.notes == []
+
+
+# ---------------------------------------------------------------- idle
+
+
+def test_idle_lists_exactly_the_requests_that_may_still_run(world):
+    assert world.orders.open_generations(OWNER) == []
+    digest = prepared(world)
+    line = world.view().current.line
+    assert world.orders.open_generations(OWNER) == [
+        {
+            "id": STEP,
+            "state": "prepared",
+            "kind": "principal",
+            "generation": 1,
+            "request_hash": digest,
+            "deadline": line["deadline"],
+            "directory": f"owner-requests/{STEP}/g1",
+        }
+    ]
+    world.sign()
+    world.edit(lambda state: state.update(on_send="unknown"))
+    waits(world)
+    assert [row["state"] for row in world.orders.open_generations(OWNER)] == ["broadcast"]
+    world.fate("expired")
+    waits(world)
+    # Planned again: no request of it can run.
+    assert world.orders.open_generations(OWNER) == []
+    assert world.calls() and all(argv[2] != "sign" for argv in world.calls())
+
+
+# ---------------------------------------------------------------- the authority changed
+
+
+def undecidable(world, step=STEP, p=None, signed=True):
+    prepared(world, step, p)
+    if signed:
+        world.sign(step)
+    world.fate("unknown", step, authority_changed=True)
+    world.wallet(epoch=1, nonce=0, authority_hash="33" * 32)
+
+
+EXECUTED = {
+    "verdict": "executed",
+    "tx": "ab" * 32,
+    "lt": 4_100_000_000_003,
+    "source": "the archive node of the team, read on 12-29",
+    "decided_by": "the owner",
+    "reason": "the wallet was paused after the deposit ran",
+}
+NOT_EXECUTED = {
+    "verdict": "not-executed",
+    "checked_from": "c1" * 32,
+    "checked_to": "c2" * 32,
+    "checked_count": 7,
+    "source": "the archive node of the team, read on 12-29",
+    "decided_by": "the owner",
+    "reason": "paused in an emergency before the deposit was sent",
+}
+
+
+def close(world, verdict, op_id=STEP, confirm=confirmed, **kw):
+    return world.orders.close(op_id, world.tool(), dict(verdict), confirm, **kw)
+
+
+def test_the_owner_closes_an_undecidable_request_as_executed(world):
+    undecidable(world)
+    asked = []
+    record = close(world, EXECUTED, confirm=lambda *a: asked.append(a), observe=lambda: {"pool": 1})
+    assert asked[0][1] == STEP and "as executed, decided by the owner" in asked[0][0]
+    assert record["state"] == "settled" and record["by"] == "owner-close"
+    manual = dict(record["manual"])
+    assert manual.pop("decided_utc")
+    assert manual == EXECUTED
+    assert record["result"]["result"] == "unknown" and record["result"]["authority_changed"] is True
+    assert record["observed"] == {"pool": 1}
+    assert "credited_nanotos" not in record["result"]
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [] and world.actions() == ["prepare", "look"]
+    # It used its place in the old epoch; the next request needs a person's record.
+    assert world.orders.expected_position(OWNER) == (0, 1, AUTHORITY)
+
+
+def test_closed_as_not_executed_the_name_is_never_prepared_again(world):
+    undecidable(world)
+    record = close(world, NOT_EXECUTED)
+    assert record["state"] == "closed-manual"
+    manual = dict(record["manual"])
+    manual.pop("decided_utc")
+    assert manual == NOT_EXECUTED
+    unchanged(
+        world, lambda: refuses(world, "closed by a person as not executed; this name is never")
+    )
+    assert world.actions() == ["prepare", "look"]
+    assert world.orders.open_generations(OWNER) == []
+    successor = world.orders.retry(STEP, "the owner still wants the deposit")
+    assert successor["id"] == f"{STEP}.attempt-2"
+    assert set(successor) - {"utc"} == set(plan()) | {"id", "state", "predecessor", "reason"}
+    # The new name starts in the new epoch, which a person records first.
+    refuses(world, "is not handed to the owner")
+    world.orders.seen(OWNER, "the emergency pause of 12-29", confirmed)
+    waits(world)
+    argv = world.calls()[-1]
+    assert world.view(f"{STEP}.attempt-2").current.number == 1
+    assert [a[a.index("--operation") + 1] for a in world.calls() if a[2] == "prepare"] == [
+        STEP,
+        f"{STEP}.attempt-2",
+    ]
+    assert argv[2] == "submit"
+
+
+def test_closing_is_refused_for_everything_but_an_undecidable_open_request(world):
+    prepared(world)
+    world.sign()
+    world.fate("unknown")
+    # An ordinary unknown.
+    with pytest.raises(
+        ops.OperationRefused, match="answers 'unknown' with authority_changed False"
+    ):
+        close(world, NOT_EXECUTED)
+    world.fate("open")
+    with pytest.raises(ops.OperationRefused, match="answers 'open' with authority_changed False"):
+        close(world, NOT_EXECUTED)
+    world.fate("unknown", authority_changed=None)
+    with pytest.raises(ops.OperationRefused, match="with authority_changed None"):
+        close(world, EXECUTED)
+    assert world.view().state == "prepared"
+    # A finished one.
+    world.fate("confirmed", authority_changed=False)
+    run(world)
+    with pytest.raises(ops.OperationRefused, match="is settled: it has no open request"):
+        close(world, EXECUTED)
+    # One that never had a request, and one that does not exist.
+    with pytest.raises(ops.OperationRefused, match="no operation nothing"):
+        close(world, EXECUTED, "nothing")
+    assert world.state()["sent"] == []
+
+
+def test_closing_is_refused_for_a_planned_operation(world):
+    prepared(world)
+    world.fate("expired")
+    waits(world)
+    with pytest.raises(ops.OperationRefused, match="is planned: it has no open request"):
+        close(world, NOT_EXECUTED)
+
+
+def test_closing_is_refused_for_a_record_of_a_key_held_here(world):
+    world.journal.append(
+        "fund-a", {"kind": "fund", "wallet": "-1:" + "11" * 32, "state": "planned"}
+    )
+    world.journal.append("fund-a", {"state": "broadcast"})
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match="is not an offline owner's order"):
+        close(world, NOT_EXECUTED, "fund-a")
+    assert world.journal_files() == files_before and world.calls() == []
+
+
+def test_closing_needs_a_person_at_a_terminal(world):
+    undecidable(world)
+    files_before = world.journal_files()
+    with pytest.raises(
+        ops.OperationRefused, match="this step is a person's: it asks at a terminal"
+    ):
+        close(world, NOT_EXECUTED, confirm=towner.terminal_confirm)
+    assert world.journal_files() == files_before
+
+
+def test_a_person_who_types_something_else_closes_nothing(world, monkeypatch):
+    undecidable(world)
+
+    class Terminal:
+        def __init__(self, answer=""):
+            self.answer = answer
+
+        def isatty(self):
+            return True
+
+        def readline(self):
+            return self.answer
+
+        def write(self, text):
+            return len(text)
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(towner.sys, "stderr", Terminal())
+    monkeypatch.setattr(towner.sys, "stdin", Terminal("yes\n"))
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match="not confirmed; nothing was recorded"):
+        close(world, NOT_EXECUTED, confirm=towner.terminal_confirm)
+    assert world.journal_files() == files_before
+    monkeypatch.setattr(towner.sys, "stdin", Terminal(f"{STEP}\n"))
+    assert close(world, NOT_EXECUTED, confirm=towner.terminal_confirm)["state"] == "closed-manual"
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"verdict": "abandoned"}, "records either --executed"),
+        ({"tx": "c1" * 32}, "records either --executed"),
+        ({"checked_count": None}, "checked count is a positive number"),
+        ({"checked_count": 0}, "checked count is a positive number"),
+        ({"checked_from": "C1" * 32}, "checked from is a transaction hash"),
+        ({"checked_to": "c2"}, "checked to is a transaction hash"),
+        ({"source": " "}, "owner-close needs source"),
+        ({"decided_by": ""}, "owner-close needs decided by"),
+        ({"reason": ""}, "owner-close needs reason"),
+    ],
+)
+def test_a_judgement_without_its_evidence_is_not_recorded(world, change, message):
+    undecidable(world)
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match=message):
+        close(world, dict(NOT_EXECUTED, **change))
+    assert world.journal_files() == files_before and world.actions() == ["prepare"]
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [({"lt": 0}, "lt is a positive number"), ({"tx": "zz" * 32}, "tx is a transaction hash")],
+)
+def test_an_executed_judgement_names_its_transaction(world, change, message):
+    undecidable(world)
+    with pytest.raises(ops.OperationRefused, match=message):
+        close(world, dict(EXECUTED, **change))
+    assert world.view().state == "prepared"
+
+
+def test_closing_looks_without_the_signed_order_when_there_is_none(world):
+    undecidable(world, signed=False)
+    assert close(world, NOT_EXECUTED)["state"] == "closed-manual"
+    assert world.calls()[-1][7] == "--request" and world.actions() == ["prepare", "look"]
+
+
+def test_a_close_stopped_before_its_line_closes_nothing(world, monkeypatch):
+    undecidable(world)
+    crash_at(monkeypatch, STEP, "settle")
+    with pytest.raises(Crash):
+        close(world, NOT_EXECUTED)
+    assert world.view().state == "prepared"
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    assert close(world, NOT_EXECUTED)["state"] == "closed-manual"
+    assert [line["state"] for line in world.journal.lines(STEP)].count("closed-manual") == 1
+
+
+# ---------------------------------------------------------------- the journal's other paths
+
+
+def test_the_coordinators_signing_run_refuses_a_state_it_does_not_know(world, tmp_path):
+    # A record of a wallet no seat names, in a state only an offline owner's has.
+    wallet = "-1:" + "11" * 32
+    params = {"kind": "fund", "wallet": wallet, "destination": "-1:" + "22" * 32}
+    world.journal.append("fund-a", dict(params, state="planned"))
+    world.journal.append("fund-a", {"state": "prepared"})
+    operations = ops.Operations(
+        world.ceremony, [ops.Node("http://a", None), ops.Node("http://b", None)], 2
+    )
+
+    def sign(seqno):
+        raise AssertionError("signed")
+
+    with pytest.raises(
+        ops.OperationRefused, match="is prepared, which is not a state of a message"
+    ):
+        operations.run("fund-a", params, sign, lambda decoded: None)
+
+
+def test_reconcile_lists_the_tools_newest_answer_and_reads_no_chain(world, monkeypatch):
+    open_with_signed(world)
+    world.edit(lambda state: state.update(on_send="unknown"))
+    waits(world)
+    operations = ops.Operations(
+        world.ceremony, [ops.Node("http://a", None), ops.Node("http://b", None)], 2
+    )
+
+    def never(*args, **kwargs):
+        raise AssertionError("the chain was read for an offline owner")
+
+    monkeypatch.setattr(operations, "settle", never)
+    monkeypatch.setattr(operations, "history", never)
+    report = operations.reconcile([OWNER])
+    assert report["operations"] == [
+        {
+            "id": STEP,
+            "kind": "principal",
+            "wallet": OWNER,
+            "state": "broadcast",
+            "external_hash": None,
+            "predecessor": None,
+            "signer": "tosctl",
+            "generation": 1,
+            "request_hash": world.request_hash(),
+            "result": "unknown",
+        }
+    ]
+    assert report["offline_owners"] == [{"wallet": OWNER, "seat": None}]
+
+
+def test_a_record_that_is_not_written_as_this_module_writes_it_is_left_to_a_person(world):
+    world.journal.append(STEP, dict(plan(), state="planned"))
+    world.journal.append(STEP, {"state": "broadcast"})
+    unchanged(world, lambda: refuses(world, "is not a journal record of an offline owner's order"))
+    assert world.calls() == []
+    with pytest.raises(ops.OperationRefused, match="is not a journal record of an offline owner"):
+        world.orders.retry(STEP, "again")
+
+
+# ---------------------------------------------------------------- the tool's own files and lines
+
+
+WALK_HASHES = {
+    "deploy": "54af503a72bbdba32f25a2a5a1099f6fb5bff3415614633d936808a73c0929b7",
+    "deposit": "1bd99af7938bf1abc574c23a3dae6066330ca973cb69378dca4e6464a6b6410d",
+    "change": "445bc098e4444d57d369ca2c05e6344f1d0a10375b21dec3e4b9ebcc5c2dbcd3",
+    "withdraw": "ca123c596d805c5d13cd6bb94bb61e173fb8740a7019a367882094899a2e6fa7",
+    "transfer": "39843a96b62ae6f1a0bc1b31c851698608ee9399b70f647cb375f5ddeb2bad9b",
+    "expire": "48f6123b50cd8460a12851acf688699a9ae2e3a248bda898d980e422eca81f0e",
+}
+WALK_PLANS = {
+    "deploy": plan("deploy-pool", 100 * NANO),
+    "deposit": plan("deposit", 50 * NANO),
+    "withdraw": plan("withdraw", 20 * NANO),
+    "change": plan(
+        "change-operator",
+        order_args={
+            "pool": SEAT,
+            "new_operator": "-1:9a71108d354e999da60b632b9ecc8dc8e5e9429526e72b2d020af9b7731c17f1",
+        },
+    ),
+    "transfer": plan(
+        "transfer",
+        NANO,
+        destination="0:d532dc29889867d8104fc9bc771cc52c18a77a5f4c52c79c6fc99fe501015855",
+        order_args={
+            "to": "0:d532dc29889867d8104fc9bc771cc52c18a77a5f4c52c79c6fc99fe501015855",
+            "amount_nanotos": NANO,
+        },
+    ),
+    "expire": plan("deposit", NANO),
+}
+
+
+def test_the_samples_are_the_recorded_ones():
+    source = json.loads((DATA / "SOURCE.json").read_text())
+    found = {
+        str(p.relative_to(DATA)): lib.sha256_file(p)
+        for p in sorted(DATA.rglob("*"))
+        if p.is_file() and p.name != "SOURCE.json"
+    }
+    assert found == source["sha256"]
+
+
+@pytest.mark.parametrize("name", sorted(WALK_HASHES))
+def test_a_request_file_of_the_tool_is_read_and_hashed_as_the_tool_does(name):
+    text = (DATA / "requests" / f"{name}.json").read_text()
+    operation = json.loads(text)["operation"]
+    request, digest = towner.read_request(text, operation)
+    # The hash the tool printed for this request when it wrote the file.
+    assert digest == WALK_HASHES[name]
+    assert towner.plan_mismatch(request, towner.check_plan(WALK_PLANS[name])) is None
+    with pytest.raises(ops.OperationRefused, match="is of the operation"):
+        towner.read_request(text, "another-name")
+
+
+def test_a_request_file_with_one_field_more_or_less_is_refused():
+    request = json.loads((DATA / "requests" / "deposit.json").read_text())
+    operation = request["operation"]
+    for change in (
+        lambda r: r.update(extra=1),
+        lambda r: r.pop("checkpoint"),
+        lambda r: r.update(schema="tos-owner-request-v2"),
+        lambda r: r["terms"].update(authority_hash=r["terms"]["authority_hash"].upper()),
+        lambda r: r["terms"].update(nonce=-1),
+        lambda r: r["terms"].update(epoch="0"),
+        lambda r: r["terms"].update(rescue=0),
+        lambda r: r["terms"].pop("deadline"),
+        lambda r: r.update(request_boc="not base64"),
+        lambda r: r.update(request_boc="AAAA"),
+    ):
+        changed = json.loads(json.dumps(request))
+        change(changed)
+        with pytest.raises(ops.OperationRefused):
+            towner.read_request(json.dumps(changed), operation)
+    with pytest.raises(ops.OperationRefused, match="not JSON"):
+        towner.read_request("{", operation)
+
+
+def done(line: dict | str, returncode=None):
+    text = line if isinstance(line, str) else json.dumps(line)
+    result = json.loads(text)["result"]
+    code = (0 if result == "confirmed" else 1) if returncode is None else returncode
+    return towner.subprocess.CompletedProcess([], code, text + "\n", "")
+
+
+def read(line: dict | str, order: str, **kw):
+    parsed = json.loads(line) if isinstance(line, str) else line
+    amount = int(parsed.get("requested_nanotos", NANO))
+    p = plan(order, amount)
+    generation = towner.Generation(1, parsed["request_hash"], {})
+    signed = parsed["message_hash"] is not None
+    return towner.read_result(
+        done(line), parsed["operation"], generation, p, signed=signed, send=kw.get("send", False)
+    )
+
+
+PRINTED = {
+    "confirmed-deploy-pool": ("deploy-pool", "confirmed"),
+    "confirmed-deposit": ("deposit", "confirmed"),
+    "confirmed-transfer": ("transfer", "confirmed"),
+    "expired": ("transfer", "expired"),
+    "failed": ("deposit", "failed"),
+    "open": ("transfer", "open"),
+    "unknown": ("transfer", "unknown"),
+    "unknown-authority-changed": ("deposit", "authority-changed"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PRINTED))
+def test_a_result_line_the_tool_printed_is_read_as_what_it_says(name):
+    order, outcome = PRINTED[name]
+    text = (DATA / "results" / f"{name}.json").read_text().strip()
+    result = read(text, order)
+    assert result.outcome == outcome and result.raw == text
+
+
+# The one place that marks samples no tool printed: built from the walk's lines and
+# the fields the tool has added since. Replace the file when printed lines exist.
+PROVISIONAL = DATA / "results-provisional.json"
+
+
+@pytest.mark.parametrize(
+    "name, order",
+    [("confirmed-withdraw", "withdraw"), ("confirmed-change-operator", "change-operator")],
+)
+def test_a_provisional_result_line_is_read_as_confirmed(name, order):
+    line = json.loads(PROVISIONAL.read_text())[name]
+    assert read(line, order).outcome == "confirmed"
+
+
+def test_a_result_line_from_before_the_request_was_reported_is_not_taken():
+    for line in json.loads((DATA / "results-walk.json").read_text()):
+        generation = towner.Generation(1, "ab" * 32, {})
+        with pytest.raises(ops.OperationRefused, match="is of the request None"):
+            towner.read_result(
+                done(line), line["operation"], generation, plan(), signed=True, send=True
+            )
+
+
+def test_the_stand_in_prints_the_fields_the_tool_prints(world):
+    """Field for field, for every result the samples hold; and the two refusals
+    the wrapper relies on, word for word."""
+    samples = {
+        name: json.loads((DATA / "results" / f"{name}.json").read_text()) for name in PRINTED
+    }
+    made = {}
+    prepared(world, "t-1", plan("transfer"))
+    world.sign("t-1")
+
+    def look() -> dict:
+        return json.loads(world.orders.observation(world.view("t-1"), world.tool())[0].raw)
+
+    made["open"] = look()
+    for fate in ("unknown", "failed", "expired"):
+        world.fate(fate, "t-1")
+        made[fate] = look()
+    world.fate("confirmed", "t-1")
+    made["confirmed-transfer"] = look()
+    for name, line in made.items():
+        assert list(line) == list(samples[name]), name
+        assert [type(v) for v in line.values()] == [type(v) for v in samples[name].values()], name
+    # Without the signed order the tool names no message.
+    world.fate("expired", "t-1")
+    (world.generation("t-1") / "signed.json").unlink()
+    assert look()["message_hash"] is None
+    assert samples["unknown-authority-changed"]["message_hash"] is None
+    source = FAKE.read_text()
+    for name, phrases in {
+        "refused-another-request": ("holds the request", "not the expected", "nothing was sent"),
+        "refused-edited-request": (
+            "the request file is not the request its terms produce; nothing was recorded",
+        ),
+        "refused-request-without-no-broadcast": ("--request only observes; add --no-broadcast",),
+    }.items():
+        printed = (DATA / "results" / f"{name}.stderr").read_text()
+        for phrase in phrases:
+            assert phrase in printed and phrase in source, (name, phrase)
+
+
+# ---------------------------------------------------------------- the three commands
+
+
+def register(world):
+    """The seat's record in pools.json, as `pool --quantum-owner` writes it."""
+    (world.ceremony / "pools.json").write_text(
+        json.dumps(
+            {
+                SEAT: {
+                    "pool": POOL,
+                    "owner": OWNER,
+                    "operator": OPERATOR,
+                    "owner_kind": "quantum-offline",
+                    "owner_wallet": SEAT,
+                }
+            }
+        )
+    )
+
+
+def command(world, *argv) -> int:
+    return elections.main([argv[0], "--ceremony", str(world.ceremony), *argv[1:]])
+
+
+def test_owner_idle_exits_by_what_is_open_and_writes_nothing(world, capsys):
+    register(world)
+    before = sorted(p.name for p in world.ceremony.iterdir())
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 0
+    assert json.loads(capsys.readouterr().out) == {"seat": SEAT, "owner": OWNER, "open": []}
+    assert sorted(p.name for p in world.ceremony.iterdir()) == before
+    digest = prepared(world)
+    files_before, calls = world.journal_files(), world.calls()
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["open"][0]["request_hash"] == digest
+    assert (
+        "has 1 open request(s)" in captured.err and "before the wallet's authority" in captured.err
+    )
+    assert world.journal_files() == files_before and world.calls() == calls
+    world.fate("expired")
+    waits(world)
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 0
+
+
+def test_owner_idle_is_for_a_registered_offline_owner(world, capsys):
+    register(world)
+    assert command(world, "owner-idle", "--owner-wallet", "other") == 1
+    assert "records no seat with the offline owner wallet other" in capsys.readouterr().err
+    assert command(world, "owner-idle", "--owner-wallet", "../main") == 1
+    assert "not an owner wallet name" in capsys.readouterr().err
+
+
+def test_owner_seen_from_the_command_line_needs_a_terminal(world, capsys):
+    register(world)
+    world.wallet(nonce=2)
+    refuses(world, "is not handed to the owner")
+    args = ("owner-seen", "--owner-wallet", SEAT, "--reason", "the rescue key paid a bill")
+    assert command(world, *args) == 1
+    assert "this step is a person's" in capsys.readouterr().err
+    assert not (world.ceremony / "owner-seen").exists()
+    parsed = elections.argparse.Namespace(
+        ceremony=str(world.ceremony), owner_wallet=SEAT, reason="the rescue key paid a bill"
+    )
+    entry = elections.owner_seen(parsed, confirm=confirmed)
+    assert (entry["epoch"], entry["nonce"]) == (0, 2)
+    waits(world)
+
+
+CLOSE_ARGS = (
+    "--id",
+    STEP,
+    "--not-executed",
+    "--checked-from",
+    "c1" * 32,
+    "--checked-to",
+    "c2" * 32,
+    "--checked-count",
+    "7",
+    "--source",
+    NOT_EXECUTED["source"],
+    "--decided-by",
+    "the owner",
+    "--reason",
+    NOT_EXECUTED["reason"],
+)
+
+
+def close_namespace(world, **changes):
+    fields = dict(
+        ceremony=str(world.ceremony),
+        owner_tosctl=str(world.executable),
+        owner_tosctl_config=None,
+        id=STEP,
+        executed=False,
+        not_executed=True,
+        tx=None,
+        lt=None,
+        checked_from="c1" * 32,
+        checked_to="c2" * 32,
+        checked_count=7,
+        source=NOT_EXECUTED["source"],
+        decided_by="the owner",
+        reason=NOT_EXECUTED["reason"],
+    )
+    fields.update(changes)
+    return elections.argparse.Namespace(**fields)
+
+
+def test_owner_close_from_the_command_line_needs_a_terminal(world, capsys):
+    register(world)
+    undecidable(world)
+    files_before = world.journal_files()
+    assert command(world, "owner-close", "--owner-tosctl", str(world.executable), *CLOSE_ARGS) == 1
+    assert "this step is a person's" in capsys.readouterr().err
+    assert world.journal_files() == files_before
+    record = elections.owner_close(close_namespace(world), confirm=confirmed)
+    assert record["state"] == "closed-manual"
+    assert {k: v for k, v in record["manual"].items() if k != "decided_utc"} == NOT_EXECUTED
+
+
+def test_owner_close_takes_one_judgement_with_its_own_evidence(world):
+    register(world)
+    undecidable(world)
+    for changes in (
+        dict(tx="ab" * 32),
+        dict(checked_count=None),
+        dict(executed=True, not_executed=False),
+        dict(executed=True, not_executed=False, tx="ab" * 32, lt=5),
+    ):
+        with pytest.raises(
+            lib.TestnetError, match="owner-close takes --executed with --tx and --lt"
+        ):
+            elections.owner_close(close_namespace(world, **changes), confirm=confirmed)
+    assert world.view().state == "prepared" and world.actions() == ["prepare"]
+    executed = close_namespace(
+        world,
+        executed=True,
+        not_executed=False,
+        tx="ab" * 32,
+        lt=5,
+        checked_from=None,
+        checked_to=None,
+        checked_count=None,
+    )
+    assert elections.owner_close(executed, confirm=confirmed)["state"] == "settled"
+
+
+def test_owner_close_is_for_the_seats_registered_offline_owner(world):
+    register(world)
+    undecidable(world)
+    with pytest.raises(lib.TestnetError, match="no operation w-9"):
+        elections.owner_close(close_namespace(world, id="w-9"), confirm=confirmed)
+    with pytest.raises(lib.TestnetError, match="needs the owner's tool: --owner-tosctl"):
+        elections.owner_close(close_namespace(world, owner_tosctl=None), confirm=confirmed)
+    world.journal.append(
+        "fund-a", {"kind": "fund", "wallet": "-1:" + "11" * 32, "state": "planned"}
+    )
+    with pytest.raises(lib.TestnetError, match="is not an offline owner's order"):
+        elections.owner_close(close_namespace(world, id="fund-a"), confirm=confirmed)
+    # The record's wallet is no longer the seat's registered owner.
+    pools = json.loads((world.ceremony / "pools.json").read_text())
+    pools[SEAT]["owner"] = RECIPIENT
+    (world.ceremony / "pools.json").write_text(json.dumps(pools))
+    with pytest.raises(lib.TestnetError):
+        elections.owner_close(close_namespace(world), confirm=confirmed)
+    assert world.view().state == "prepared"
+
+
+def test_no_operation_became_available_with_the_library():
+    assert elections.OFFLINE_OWNER_OPERATIONS == frozenset()
