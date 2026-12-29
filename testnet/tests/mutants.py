@@ -941,8 +941,8 @@ M = [
     (
         "E2 principal one TOS short",
         EL,
-        "        principal,\n        None,\n",
-        "        principal - NANO,\n        None,\n",
+        "            principal,\n            None,\n",
+        "            principal - NANO,\n            None,\n",
     ),
     (
         "E3 principal without the pool check",
@@ -2870,8 +2870,8 @@ M += [
     (
         "NH1 the owner deploys before it reads active",
         EL,
-        '        if operations.state(owner) != "active":\n            raise lib.TestnetError(f"the pool owner',
-        '        if False:\n            raise lib.TestnetError(f"the pool owner',
+        '            if operations.state(owner) != "active":\n                raise lib.TestnetError(f"the pool owner',
+        '            if False:\n                raise lib.TestnetError(f"the pool owner',
     ),
     (
         "NH2 the owner deploys without keeping the principal",
@@ -3636,10 +3636,10 @@ M += [
         "",
     ),
     (
-        "OW5 second-unit runs for an offline owner",
+        "OW5 second-unit has no entry gate for an offline owner",
         EL,
-        '    owner_operation(Path(args.ceremony), name, "second-unit")\n',
-        "",
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "second-unit", [f"{SECOND_PRINCIPAL_STEP}-{name}"]\n    )\n',
+        "    owner_kind = seat_owner_kind(Path(args.ceremony), name)\n",
     ),
     (
         "OW6 return-principal runs for an offline owner",
@@ -3672,16 +3672,16 @@ M += [
         "    for seat_name in (name,):\n",
     ),
     (
-        "OW11 onboard over SSH runs for an offline owner",
+        "OW11 onboard over SSH has no entry gate for an offline owner",
         EL,
-        '    owner_operation(ceremony, name, "onboard")\n',
-        "",
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+        "    owner_kind = seat_owner_kind(ceremony, name)\n",
     ),
     (
-        "OW12 onboard --no-host runs for an offline owner",
+        "OW12 onboard --no-host has no entry gate for an offline owner",
         EL,
-        '    owner_operation(ceremony, name, "onboard --no-host")\n',
-        "",
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+        "    owner_kind = seat_owner_kind(ceremony, name)\n",
     ),
     (
         "OW13 an offline owner gets an activation step",
@@ -3702,10 +3702,10 @@ M += [
         "    if False:\n",
     ),
     (
-        "OW16 the enabled table is not empty",
+        "OW16 the enabled table holds an operation without its path",
         EL,
-        "OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset()",
-        'OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset({"withdraw"})',
+        '        "second-unit",\n    }\n)\n',
+        '        "second-unit",\n        "withdraw",\n    }\n)\n',
     ),
     (
         "OW17 the dispatch does not keep an offline owner to the team pool",
@@ -4725,8 +4725,8 @@ M += [
     (
         "OO83 an operation is available to an offline owner",
         EL,
-        "OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset()",
-        'OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset({"deposit"})',
+        '        "second-unit",\n    }\n)\n',
+        '        "second-unit",\n        "deposit",\n    }\n)\n',
     ),
     (
         "OO84 a planned operation does not keep the wallet from being idle",
@@ -4950,6 +4950,182 @@ M += [
         EL,
         '            and existing["state"] not in ("settled", "failed", owner_orders.CLOSED_MANUAL)\n',
         '            and existing["state"] not in ("settled", "failed")\n',
+    ),
+    # The onboarding deposits of a seat with an offline owner.
+    (
+        "OA1 onboarding over SSH does not first look at a request that is out",
+        EL,
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+        '    owner_kind = owner_operation(ceremony, name, "onboard")\n',
+    ),
+    (
+        "OA2 onboarding without the host does not first look at a request that is out",
+        EL,
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n',
+        '    owner_kind = owner_operation(ceremony, name, "onboard --no-host")\n',
+    ),
+    (
+        "OA3 second-unit does not first look at a request that is out",
+        EL,
+        '    owner_kind = offline_owner_look(\n        args, operations, name, "second-unit", [f"{SECOND_PRINCIPAL_STEP}-{name}"]\n    )\n',
+        '    owner_kind = owner_operation(Path(args.ceremony), name, "second-unit")\n',
+    ),
+    (
+        "OA4 an offline owner's principal is sent without the principal's conditions",
+        EL,
+        "            principal_prerequisites,\n            value=principal,\n",
+        "            lambda: None,\n            value=principal,\n",
+    ),
+    (
+        "OA5 an offline owner's deployment is sent without the deployment's conditions",
+        EL,
+        "            prerequisites,\n            value=deploy_nanotos,\n",
+        "            lambda: None,\n            value=deploy_nanotos,\n",
+    ),
+    (
+        "OA6 an offline owner's second unit is sent without the second unit's conditions",
+        EL,
+        "            prerequisites,\n            value=second,\n",
+        "            lambda: None,\n            value=second,\n",
+    ),
+    (
+        "OA7 an offline owner's principal is planned before the owner was funded",
+        EL,
+        '        require(f"fund-owner-{name}")\n        if not offline:\n',
+        "        if not offline:\n",
+    ),
+    (
+        "OA8 an offline owner's deployment is planned before the owner was funded",
+        EL,
+        '            # and is not active before.\n            require(f"fund-owner-{name}")\n',
+        "            # and is not active before.\n            pass\n",
+    ),
+    (
+        "OA9 a deposit settles whatever amount the tool reports as credited",
+        EL,
+        "        if credited != str(amount):\n",
+        "        if False:\n",
+    ),
+    (
+        "OA10 a deposit settles without a reading of the pool",
+        EL,
+        '            verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n        except PoolMismatch as exc:\n            return f"the tool confirmed',
+        '            pass\n        except PoolMismatch as exc:\n            return f"the tool confirmed',
+    ),
+    (
+        "OA11 a deposit settles while the pool cannot be read",
+        EL,
+        '        except lib.TestnetError as exc:\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
+        '        except lib.TestnetError as exc:\n            return None\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
+    ),
+    (
+        "OA12 an offline owner wallet of an earlier epoch is funded",
+        EL,
+        '    record_fresh_wallets(ceremony, {f"pool-owner-{name}": owner}, previous)\n    step(f"pool owner {owner} (signs on',
+        '    step(f"pool owner {owner} (signs on',
+    ),
+    (
+        "OA13 an offline owner is sent through the activation of a key held here",
+        EL,
+        "    fund = fund_offline_owner if kind == ops.OWNER_KIND_OFFLINE else fund_and_activate_owner\n",
+        "    fund = fund_and_activate_owner\n",
+    ),
+    (
+        "OA14 an offline owner's principal takes the path of a key held here",
+        EL,
+        '    if offline:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            operation or f"principal-{name}",\n',
+        '    if False:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            operation or f"principal-{name}",\n',
+    ),
+    (
+        "OA15 an offline owner's second unit takes the path of a key held here",
+        EL,
+        '    if owner_kind == ops.OWNER_KIND_OFFLINE:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            "second-unit",\n',
+        '    if False:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            "second-unit",\n',
+    ),
+    (
+        "OA16 an offline owner's deployment takes the path of a key held here",
+        EL,
+        "    if offline:\n        # The tool makes the pool's StateInit",
+        "    if False:\n        # The tool makes the pool's StateInit",
+    ),
+    (
+        "OA17 a principal of an offline owner is sent outside an enabled command",
+        EL,
+        '            operation or f"principal-{name}",\n',
+        '            operation or "onboard",\n',
+    ),
+    (
+        "OA18 an offline owner's order succeeds a failed deployment of the operator wallet",
+        EL,
+        '        if state == "failed" and offline:\n',
+        "        if False:\n",
+    ),
+    (
+        "OA19 onboard is not enabled for an offline owner",
+        EL,
+        '        "onboard",\n        "onboard --no-host",\n        "second-unit",\n    }\n)\n',
+        '        "onboard --no-host",\n        "second-unit",\n    }\n)\n',
+    ),
+    (
+        "OA20 onboard --no-host is not enabled for an offline owner",
+        EL,
+        '        "onboard",\n        "onboard --no-host",\n        "second-unit",\n    }\n)\n',
+        '        "onboard",\n        "second-unit",\n    }\n)\n',
+    ),
+    (
+        "OA21 second-unit is not enabled for an offline owner",
+        EL,
+        '        "onboard",\n        "onboard --no-host",\n        "second-unit",\n    }\n)\n',
+        '        "onboard",\n        "onboard --no-host",\n    }\n)\n',
+    ),
+    (
+        "OA22 a settled step asks for the owner's tool",
+        EL,
+        '    tool = None if done is not None and done.state == "settled" else owner_tool(args, seat)\n',
+        "    tool = owner_tool(args, seat)\n",
+    ),
+    (
+        "OA23 onboard takes no option of the owner's tool",
+        EL,
+        "    owner_tool_arguments(p_onboard)\n",
+        "",
+    ),
+    (
+        "OA24 second-unit takes no option of the owner's tool",
+        EL,
+        "    owner_tool_arguments(p_second)\n",
+        "",
+    ),
+    (
+        "OA25 an offline owner's principal is ordered with another amount",
+        EL,
+        '            {"pool": name, "amount_nanotos": principal},\n',
+        '            {"pool": name, "amount_nanotos": principal + 1},\n',
+    ),
+    (
+        "OA26 an offline owner's deployment is ordered with another amount",
+        EL,
+        '            {"pool": name, "amount_nanotos": deploy_nanotos},\n',
+        '            {"pool": name, "amount_nanotos": deploy_nanotos + 1},\n',
+    ),
+    (
+        "OA27 an offline owner's second unit is ordered with another amount",
+        EL,
+        '            {"pool": name, "amount_nanotos": second},\n',
+        '            {"pool": name, "amount_nanotos": second + 1},\n',
+    ),
+    (
+        "OA28 a deployment or a deposit has no reading of its result",
+        EL,
+        '        "deploy-pool": offline_pool_reading,\n        "deposit": offline_pool_reading,\n',
+        '        "deploy-pool": lambda *a: (None, None),\n        "deposit": lambda *a: (None, None),\n',
+    ),
+    (
+        "OA29 a deposit to a seat whose validator role moved never settles",
+        EL,
+        "            validator = seat_validator(operations, ceremony, name, pool, owner, operator)\n"
+        "            verify_pool_both",
+        "            validator = operator\n            verify_pool_both",
     ),
 ]
 

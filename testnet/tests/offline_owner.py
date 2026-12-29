@@ -64,6 +64,8 @@ class Seat:
         def never(*args, **kwargs):
             raise AssertionError("an owner key was made on the coordinator")
 
+        # For a test that runs a seat with a key held here beside this one.
+        self.key_held_here = (elections.ensure_pool_owner, sign_with_a_key_held_here)
         monkeypatch.setattr(elections, "sign_wallet_v3", sign)
         monkeypatch.setattr(elections, "ensure_pool_owner", never)
         wallet = self.ceremony / "owner-wallets" / SEAT
@@ -250,6 +252,18 @@ class Seat:
         """What the owner's tool will find became of the step's open request."""
         digest = self.view(step).current.request_hash
         self.edit(lambda state: state["requests"][digest].update(fate=value, **fields))
+
+    def land(self, step, fate="confirmed") -> None:
+        """The signed order of the step's open request went out and ran, and no run
+        of the coordinator has heard of it: a run was stopped right after it sent."""
+        digest = self.view(step).current.request_hash
+
+        def sent(state):
+            state["requests"][digest]["fate"] = fate
+            state["sent"].append(digest)
+
+        self.edit(sent)
+        self.apply()
 
     def finish(self, command, limit=12):
         """Run `command` again and again, as the coordinator does, with the owner
