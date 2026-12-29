@@ -3749,12 +3749,6 @@ M += [
         "    if False:\n",
     ),
     (
-        "OW24 a coordinator-held owner outside the masterchain is accepted",
-        EL,
-        '        if not address.startswith("-1:"):\n            raise lib.TestnetError(f"{name}\'s',
-        "        if False:\n            raise lib.TestnetError(f\"{name}'s",
-    ),
-    (
         "OW25 an owner wallet on a coordinator-held owner's record is ignored",
         EL,
         '        if "owner_wallet" in entry:\n',

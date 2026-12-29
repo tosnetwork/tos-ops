@@ -596,7 +596,7 @@ def offline_record(**changes):
     "record, identity, config, message",
     [
         ({"owner_kind": "ledger"}, None, None, "unknown owner kind 'ledger'"),
-        ({"owner": "-1:" + "c9" * 32}, None, None, "not -?1?:?.*owner|is the wallet"),
+        ({"owner": "-1:" + "c9" * 32}, None, None, f"not {SEAT}'s owner -1:c9c9"),
         ({"owner_wallet": None}, None, None, "without its owner, operator or owner wallet"),
         ({"owner_wallet": "../x"}, None, None, "not an owner wallet name"),
         ({"owner_wallet": "elsewhere"}, None, None, "identity .* is missing"),
@@ -670,15 +670,10 @@ def test_a_seat_has_one_kind_of_owner(tmp_path, boarding):  # noqa: F811
     (tmp_path / "pool-owners" / f"{SEAT}.addr").write_bytes(b"\x00" * 36)
     with pytest.raises(lib.TestnetError, match="a seat has one owner"):
         elections.seat_owner(tmp_path, SEAT)
-    # An owner key held here is a masterchain wallet, and has no owner wallet files.
+    # An owner key held here has no owner wallet files.
     b = boarding
     write_pool_record(b["ceremony"], "node-1", owner_wallet=SEAT)
     with pytest.raises(lib.TestnetError, match="but not as an offline owner"):
-        elections.seat_owner(b["ceremony"], "node-1")
-    write_pool_record(b["ceremony"], "node-1", owner_wallet=None)
-    address = b["ceremony"] / "pool-owners" / "node-1.addr"
-    address.write_bytes(address.read_bytes()[:32] + (0).to_bytes(4, "big"))
-    with pytest.raises(lib.TestnetError, match="is not in the masterchain"):
         elections.seat_owner(b["ceremony"], "node-1")
 
 

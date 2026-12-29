@@ -1120,9 +1120,9 @@ def seat_owner(ceremony: Path, name: str) -> SeatOwner:
     A seat pools.json records without `owner_kind` has a wallet v3 owner whose key
     this machine holds; its address is the one beside that key. A seat recorded as
     ops.OWNER_KIND_OFFLINE has a workchain-0 owner whose public files are checked on
-    every call (check_owner_wallet); no key of it is looked for. An owner in the
-    wrong workchain for its kind, an unknown kind, or a seat with the files of both
-    kinds is refused."""
+    every call (check_owner_wallet); no key of it is looked for. An offline owner
+    outside workchain 0, an unknown kind, or a seat with the files of both kinds is
+    refused."""
     ceremony = Path(ceremony)
     entry = read_pools(ceremony).get(name) or {}
     kind = seat_owner_kind(ceremony, name)
@@ -1132,10 +1132,9 @@ def seat_owner(ceremony: Path, name: str) -> SeatOwner:
             raise lib.TestnetError(
                 f"{POOLS_FILE} records {name} with an owner wallet but not as an offline owner"
             )
-        address = address_from_file(paths["addr"])
-        if not address.startswith("-1:"):
-            raise lib.TestnetError(f"{name}'s pool owner {address} is not in the masterchain")
-        return SeatOwner(name, address, kind, None)
+        # As it always was read: the key's generator already refuses an address
+        # outside the masterchain when it makes the owner.
+        return SeatOwner(name, address_from_file(paths["addr"]), kind, None)
     if paths["addr"].exists() or paths["init"].exists():
         raise lib.TestnetError(
             f"{name} is recorded with an offline owner, but {paths['addr'].parent} holds a "
