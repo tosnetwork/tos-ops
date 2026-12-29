@@ -399,9 +399,16 @@ def test_an_unknown_owner_kind_stops_the_manual_paths(offline):
 # ---------------------------------------------------------------- every owner operation
 
 
-def test_only_the_onboarding_deposits_are_enabled_for_an_offline_owner():
+def test_only_these_operations_are_enabled_for_an_offline_owner():
     assert elections.OFFLINE_OWNER_OPERATIONS == frozenset(
-        {"onboard", "onboard --no-host", "second-unit"}
+        {
+            "onboard",
+            "onboard --no-host",
+            "second-unit",
+            "withdraw",
+            "return-principal",
+            "change-validator",
+        }
     )
 
 
@@ -456,11 +463,27 @@ OWNER_COMMANDS = (
 )
 
 
-@pytest.mark.parametrize("operation", OWNER_COMMANDS)
+@pytest.mark.parametrize(
+    "operation", [c for c in OWNER_COMMANDS if c not in elections.OFFLINE_OWNER_OPERATIONS]
+)
 def test_every_owner_operation_is_refused_for_an_offline_owner(offline, operation):
     commands = owner_commands(offline)
     assert sorted(commands) == sorted(OWNER_COMMANDS)
     refused(offline, not_yet(operation), commands[operation])
+
+
+@pytest.mark.parametrize(
+    "operation,message",
+    [
+        ("withdraw", f"^the principal of {SEAT} is not settled; nothing to withdraw yet$"),
+        ("return-principal", f"^{SEAT} never had its first principal: onboard sends it$"),
+    ],
+)
+def test_an_enabled_operation_goes_by_its_own_conditions_and_no_key_held_here(
+    offline, operation, message
+):
+    # The fixture fails on any use of a key held on the coordinator.
+    refused(offline, message, owner_commands(offline)[operation])
 
 
 def test_a_seat_vacated_for_a_standby_must_not_have_an_offline_owner(offline):
@@ -471,19 +494,19 @@ def test_a_seat_vacated_for_a_standby_must_not_have_an_offline_owner(offline):
     refused(b, not_yet("promote"), lambda: elections.promote(promote, b["ops"], 2, {}))
 
 
-def test_no_principal_goes_back_to_the_pool_of_an_offline_owner(offline):
+def test_the_pool_of_an_offline_owner_is_refilled_without_a_key_held_here(offline, monkeypatch):
     b = offline
-    refused(
-        b,
-        not_yet("return-principal"),
-        lambda: elections.pool_to_refill(b["args"], b["ops"], SEAT),
-    )
-    assert not elections.can_return_its_principal(b["args"], b["ops"], SEAT, [SEAT])
+    checked = []
+    monkeypatch.setattr(elections, "seat_validator", lambda *a: "the seat's validator")
+    monkeypatch.setattr(elections, "verify_pool_both", lambda *a: checked.append(a[2:]))
+    assert not elections.pool_owner_paths(b["ceremony"], SEAT)["key"].exists()
+    assert elections.pool_to_refill(b["args"], b["ops"], SEAT) == (b["offline_pool"], WALK_OWNER)
+    assert checked == [(b["offline_pool"], WALK_OWNER, WALK_OPERATOR, "the seat's validator")]
 
 
 def test_an_offline_owner_is_refused_before_genesis_too(offline):
     (offline["ceremony"] / "genesis-records.json").unlink()
-    refused(offline, not_yet("withdraw"), owner_commands(offline)["withdraw"])
+    refused(offline, not_yet("top-up"), owner_commands(offline)["top-up"])
 
 
 @pytest.mark.parametrize("role", ["external", "standby"])

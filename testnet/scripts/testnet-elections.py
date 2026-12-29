@@ -269,6 +269,21 @@ ceremony has set elections.external_validators.
       A short payment is a terminal failure recording what was paid; a settled
       result is appended to DIR/withdrawals.jsonl. Only liquid balance can leave:
       a stake returns to the pool after stake_held_for.
+      For a seat with an offline owner (pool --quantum-owner), with
+      --owner-tosctl PATH [--owner-tosctl-config FILE] [--valid-for SECONDS]
+      [--owner-new-ledger]: the same id, amounts and refusals, as a withdraw
+      order of the owner's own tool, which attaches 0.5 TOS. A run first records
+      what became of the id's open request, then checks what may leave, then
+      prepares a request (exit status 3: the owner signs it on the offline
+      machine and the same command is run again, without --new) or sends the
+      signed order. A signed order that the checks no longer allow is not sent
+      and is left to expire. The result records what the order asked for, what
+      the pool paid and what arrived at the owner; --all asks for more than any
+      pool holds and settles with what the pool paid. A pool that paid less
+      than a fixed --amount ran the request all the same: it is settled with
+      what was paid, the command ends with exit status 1 naming the rest, and
+      the rest is another withdrawal under a new id. An order the tool reports
+      as failed is never sent again; a person starts another attempt with retry.
 
   change-validator --name NAME --id ID [--new] --to ADDR --ceremony DIR
           --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL [--dry-run]
@@ -281,6 +296,14 @@ ceremony has set elections.external_validators.
       the owner role. It settles when get_roles on both validators shows
       (owner, ADDR); a settled result is appended to DIR/validator-changes.jsonl.
       Restoring the operator wallet is the same command with --to set to it.
+      For a seat with an offline owner, with --owner-tosctl PATH and its
+      options as for withdraw: the same id and refusals, as a change-operator
+      order of the owner's own tool, which attaches 0.2 TOS; look, check,
+      prepare or send as for withdraw. The change is appended to
+      DIR/validator-changes.jsonl only after get_roles on both validators
+      showed (owner, ADDR); while the tool cannot say what became of the order,
+      the seat's records stay as they are. pools.json keeps the operator the
+      pool address derives from.
 
   reconcile | record --id ID (--settled | --failed a|b|c|d | --abandoned | --checkpoint) [--hint TX]
           [--block-boc FILE]
@@ -1339,6 +1362,10 @@ OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset(
         "onboard",
         "onboard --no-host",
         "second-unit",
+        # What the pool pays back, what goes back into it, and who stakes from it.
+        "withdraw",
+        "return-principal",
+        "change-validator",
     }
 )
 
@@ -1452,7 +1479,7 @@ def offline_pool_reading(args: argparse.Namespace, operations: ops.Operations, p
     pool (OFFLINE_ORDER_READINGS).
 
     The order counts as done only when the tool reports exactly the planned amount
-    as credited to the pool, and both validators read the recorded pool active,
+    as asked for and as credited to the pool, and both validators read the recorded pool active,
     with the pinned code, the seat's owner and, in the validator role, the wallet
     that seat_validator names: the recorded operator, or the wallet a recorded
     change moved the role to. The pool's balance decides nothing: a pool may
@@ -1463,6 +1490,9 @@ def offline_pool_reading(args: argparse.Namespace, operations: ops.Operations, p
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
 
     def settles(line: dict) -> str | None:
+        requested = line.get("requested_nanotos")
+        if requested != str(amount):
+            return f"the tool reports a {order} of {requested} nanotos, not the planned {amount}"
         credited = line.get("credited_nanotos")
         if credited != str(amount):
             return (
@@ -2013,7 +2043,8 @@ def withdraw(args: argparse.Namespace, operations: ops.Operations, global_id: in
     """Take stake principal out of a pool to its offline owner, as operation --id."""
     name = args.name
     ceremony = Path(args.ceremony)
-    owner_operation(ceremony, name, "withdraw")
+    if offline_owner_look(args, operations, name, "withdraw", []) == ops.OWNER_KIND_OFFLINE:
+        return offline_withdraw(args, operations)
     pool_record = read_pools(ceremony).get(name)
     if not pool_record or "pool" not in pool_record:
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
@@ -2136,7 +2167,9 @@ def change_validator(args: argparse.Namespace, operations: ops.Operations, globa
     """Give a pool a new validator wallet, signed by its offline owner, as operation --id."""
     name = args.name
     ceremony = Path(args.ceremony)
-    owner_operation(ceremony, name, "change-validator")
+    kind = offline_owner_look(args, operations, name, "change-validator", [])
+    if kind == ops.OWNER_KIND_OFFLINE:
+        return offline_change_validator(args, operations)
     pool_record = read_pools(ceremony).get(name)
     if not pool_record or "pool" not in pool_record:
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
@@ -2227,6 +2260,640 @@ def change_validator(args: argparse.Namespace, operations: ops.Operations, globa
             os.fsync(directory)
         finally:
             os.close(directory)
+    print(json.dumps(result, indent=2))
+    return result
+
+
+# ---------------------------------------------------------------- an offline owner's pool orders
+
+# What `withdraw --all` asks the pool for, in nanotos: more than any pool holds.
+WITHDRAW_ALL_NANOTOS = int(WITHDRAW_ALL_TOS) * NANO
+WITHDRAW_INTENTS = ("all", "amount")
+# How a plan keeps what its order does not say: the wallet a change of operator
+# replaces, and the seats whose principals go back in the same gap.
+REPLACES_INTENT = re.compile(r"^replaces (-1:[0-9a-f]{64})$")
+RETURN_INTENT = re.compile(r"^return with ([A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*)$")
+
+
+def offline_operation_id(op_id: str | None) -> str:
+    """An operation id given on the command line that the owner's tool takes as the
+    name of an operation, or a refusal before anything is read or written."""
+    if not ops.SAFE_ID.match(op_id or ""):
+        raise lib.TestnetError(f"not an operation id: {op_id!r}")
+    return owner_orders.check_name(op_id)
+
+
+def offline_new_or_known(args: argparse.Namespace, record: dict | None, what: str) -> None:
+    """--new makes an operation and never continues one; without it the operation
+    must exist. An order of an offline owner takes several runs of one command:
+    the refusal of --new on an existing id says how to go on."""
+    if args.new and record is not None:
+        raise lib.TestnetError(
+            f"operation {args.id} exists; --new needs a new id. To go on with {args.id}, run "
+            "this command again without --new"
+        )
+    if not args.new and record is None:
+        raise lib.TestnetError(f"no operation {args.id}; create {what} with --new")
+
+
+def offline_look(
+    args: argparse.Namespace, operations: ops.Operations, name: str, operation: str, step: str
+) -> owner_orders.OwnerWaiting | None:
+    """The look that opens a command of a seat with an offline owner
+    (offline_owner_look) at the one step it works on. A look that ends waiting, for
+    the owner's signature or for the tool's answer, is returned and not raised: the
+    command first says whether it names this operation as it was planned, which
+    reads no chain and can keep no result from being recorded, and then ends
+    waiting."""
+    try:
+        offline_owner_look(args, operations, name, operation, [step])
+    except owner_orders.OwnerWaiting as waiting:
+        return waiting
+    return None
+
+
+def offline_same_plan(
+    journal: ops.Journal, step: str, order_args: dict, intent: str | None = None
+) -> None:
+    """Refuse a command that names an existing operation with other parameters: a
+    plan never changes under its name. `intent` is compared when it is given."""
+    record = journal.record(journal.newest(step))
+    if record is None:
+        return
+    given = {"order_args": order_args, "intent": intent}
+    differing = sorted(
+        key for key, value in given.items() if value is not None and record.get(key) != value
+    )
+    if differing:
+        raise lib.TestnetError(
+            f"operation {record['id']} exists with another plan (differing: {differing}); "
+            "another amount or another target is another operation, under a name of its own: "
+            "nothing was prepared or sent"
+        )
+
+
+def offline_seat_pool(ceremony: Path, name: str) -> tuple[str, str]:
+    """The pool and the offline owner pools.json records for NAME, the owner being
+    the one whose public files the seat names."""
+    pool_record = read_pools(ceremony).get(name)
+    if not pool_record or "pool" not in pool_record:
+        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {name}")
+    owner = seat_owner(ceremony, name).address
+    if pool_record["owner"] != owner:
+        raise lib.TestnetError(f"the pool's recorded owner {pool_record['owner']} is not {owner}")
+    return pool_record["pool"], owner
+
+
+def confirmed_amount(line: dict, key: str) -> int:
+    """One amount of a confirmed result line of the owner's tool: a decimal string."""
+    value = line.get(key)
+    if not isinstance(value, str) or not owner_orders.AMOUNT.match(value):
+        raise lib.TestnetError(f"the result gives no amount {key} as a decimal string: {value!r}")
+    return int(value)
+
+
+def observed_pool(operations: ops.Operations, pool: str, owner: str) -> dict:
+    """What both validators show of a pool and its owner, for the record of a
+    finished order. It decides nothing, so a read that fails is recorded as that."""
+    try:
+        return {
+            "pool_nanotos": operations.balance(pool),
+            "owner_nanotos": operations.balance(owner),
+            "roles": list(pool_roles_both(operations, pool)),
+        }
+    except lib.TestnetError as exc:
+        return {"unread": str(exc)}
+
+
+def withdrawal_amounts(line: dict, plan: dict) -> dict:
+    """The three amounts of a confirmed withdrawal, in nanotos, or a refusal: what
+    the order asked the pool for (`requested`), what the pool took from its own
+    balance (`pool_paid`) and what the owner's wallet was credited with (`arrived`).
+
+    The requested amount is the plan's; `--all` is planned as more than any pool
+    holds and as nothing else. The pool pays at most what it was asked for, and no
+    more arrives than it paid and the order carried to it. A pool that paid less
+    than a fixed amount asked for is `short` by the rest."""
+    asked, intent = plan["order_args"]["amount_nanotos"], plan.get("intent")
+    if intent not in WITHDRAW_INTENTS or (intent == "all") != (asked == WITHDRAW_ALL_NANOTOS):
+        raise lib.TestnetError(
+            f"a withdrawal planned as {intent!r} for {asked} nanotos is none of this command's"
+        )
+    requested, paid, arrived = (
+        confirmed_amount(line, key)
+        for key in ("requested_nanotos", "pool_paid_nanotos", "arrived_nanotos")
+    )
+    if requested != asked:
+        raise lib.TestnetError(
+            f"the result is of a withdrawal of {requested} nanotos, not the planned {asked}"
+        )
+    if paid > requested:
+        raise lib.TestnetError(
+            f"the result says the pool paid {paid} nanotos, more than the {requested} asked for"
+        )
+    if arrived > paid + owner_orders.WITHDRAW_ATTACH_NANOTOS:
+        raise lib.TestnetError(
+            f"the result says {arrived} nanotos arrived, more than the {paid} the pool paid "
+            f"and the {owner_orders.WITHDRAW_ATTACH_NANOTOS} the order carried"
+        )
+    return {
+        "requested_nanotos": None if intent == "all" else requested,
+        "pool_paid_nanotos": paid,
+        "arrived_nanotos": arrived,
+        "short_nanotos": 0 if intent == "all" else requested - paid,
+    }
+
+
+def withdrawal_reading(args: argparse.Namespace, operations: ops.Operations, plan: dict):
+    """This side's reading of a confirmed withdrawal (OFFLINE_ORDER_READINGS).
+
+    It settles only when the result's three amounts are those of the plan
+    (withdrawal_amounts) and both validators show the plan's pool active, with the
+    pinned code and with the plan's wallet in the owner role: the pool pays its
+    stored owner and nobody else. No balance is compared: a stake the Elector
+    releases, or a reward, may reach the pool between the payment and this read."""
+    pool, owner = plan["destination"], plan["wallet"]
+
+    def settles(line: dict) -> str | None:
+        try:
+            withdrawal_amounts(line, plan)
+            owner_role_check(operations, args.tos_root, pool, owner)
+        except lib.TestnetError as exc:
+            return f"the confirmed withdrawal is not taken as done: {exc}"
+        return None
+
+    return settles, lambda: observed_pool(operations, pool, owner)
+
+
+def operator_change_reading(args: argparse.Namespace, operations: ops.Operations, plan: dict):
+    """This side's reading of a confirmed change of operator
+    (OFFLINE_ORDER_READINGS).
+
+    It settles only when each of the two validators shows the plan's pool active,
+    with the pinned code, and get_roles answering exactly the plan's wallet as the
+    owner and the planned wallet as the validator."""
+    pool, owner = plan["destination"], plan["wallet"]
+    planned = plan["order_args"]["new_operator"]
+
+    def settles(line: dict) -> str | None:
+        try:
+            owner_role_check(operations, args.tos_root, pool, owner)
+            roles = [Chain(node.url, node.rpc).pool_roles(pool) for node in operations.nodes]
+        except lib.TestnetError as exc:
+            return f"the confirmed change of operator is not taken as done: {exc}"
+        if any(tuple(shown) != (owner, planned) for shown in roles):
+            return (
+                f"the confirmed change of operator is not taken as done: get_roles does not "
+                f"show ({owner}, {planned}) on both validators: {roles}"
+            )
+        return None
+
+    return settles, lambda: observed_pool(operations, pool, owner)
+
+
+OFFLINE_ORDER_READINGS["withdraw"] = withdrawal_reading
+OFFLINE_ORDER_READINGS["change-operator"] = operator_change_reading
+
+
+def append_result_once(path: Path, result: dict) -> bool:
+    """Append `result` to a file of results, one JSON line each, unless a line with
+    its id is there; durable before it is reported. Returns whether it was added."""
+    recorded = (
+        {json.loads(line).get("id") for line in path.read_text().splitlines() if line}
+        if path.is_file()
+        else set()
+    )
+    if result["id"] in recorded:
+        return False
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "a") as out:
+        out.write(json.dumps(result, sort_keys=True) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return True
+
+
+def offline_withdraw(args: argparse.Namespace, operations: ops.Operations) -> dict:
+    """withdraw for a seat whose owner signs on an offline machine: the same
+    operation id, amounts and conditions, as an order of the owner's own tool.
+
+    The look at what became of an open request comes before every condition;
+    everything a withdrawal may take is decided here, by the checks of a seat whose
+    key is held here (withdrawal_preflight, keeps_its_principal), when it is
+    planned, before a request is prepared and again before the signed order is
+    sent. `--all` asks the pool for more than it holds and records what it paid."""
+    name, ceremony = args.name, Path(args.ceremony)
+    op_id = offline_operation_id(args.id)
+    waiting = None if args.dry_run else offline_look(args, operations, name, "withdraw", op_id)
+    pool, owner = offline_seat_pool(ceremony, name)
+    journal = operations.journal
+    existing = journal.record(op_id)
+    offline_new_or_known(args, existing, "a withdrawal")
+    requested = None if args.all else parse_tos(args.amount, "--amount")
+    amount = WITHDRAW_ALL_NANOTOS if args.all else requested
+    order_args, intent = {"pool": name, "amount_nanotos": amount}, "all" if args.all else "amount"
+    offline_same_plan(journal, op_id, order_args, intent)
+    if waiting is not None:
+        raise waiting
+    principal = journal.record(journal.newest(f"principal-{name}"))
+    if existing is None and ops.state_of(principal) != "settled":
+        raise lib.TestnetError(f"the principal of {name} is not settled; nothing to withdraw yet")
+
+    def prerequisites() -> None:
+        withdrawal_preflight(operations, args.tos_root, pool, owner, requested)
+        if requested is not None:
+            keeps_its_principal(args, operations, name, pool, requested)
+
+    if args.dry_run:
+        print(
+            f"dry run: withdrawal {op_id} of {nanotos_text(amount)} TOS from {pool}; nothing "
+            "prepared or sent"
+        )
+        prerequisites()
+        return {"dry_run": True}
+    record = offline_owner_order(
+        args,
+        operations,
+        name,
+        "withdraw",
+        op_id,
+        "withdraw",
+        order_args,
+        pool,
+        prerequisites,
+        intent=intent,
+    )
+    return offline_withdrawal_report(ceremony, name, pool, owner, record)
+
+
+def offline_withdrawal_report(
+    ceremony: Path, name: str, pool: str, owner: str, record: dict
+) -> dict:
+    """What a settled withdrawal of an offline owner took, recorded once in
+    withdrawals.jsonl and printed: what the pool paid, never what it was asked for.
+
+    A pool that paid less than a fixed amount asked for ran the request all the
+    same: the withdrawal is settled with what was paid and is never sent again,
+    and the command ends as refused, naming the rest, each time it is asked."""
+    plan = {k: record[k] for k in owner_orders.PLAN_FIELDS if k in record}
+    result = {
+        "id": record["id"],
+        "name": name,
+        "pool": pool,
+        "owner": owner,
+        "amount_tos": nanotos_text(plan["order_args"]["amount_nanotos"]),
+        "intent": plan.get("intent"),
+        "request_hash": record.get("request_hash"),
+        "message_hash": (record.get("result") or {}).get("message_hash"),
+    }
+    if record.get("by") == "owner-close":
+        # The owner judged that the request ran; the tool gave no amounts for it.
+        amounts = dict.fromkeys(
+            ("requested_nanotos", "pool_paid_nanotos", "arrived_nanotos", "short_nanotos")
+        )
+        result["closed_by"] = "owner-close"
+    else:
+        amounts = withdrawal_amounts(record.get("result") or {}, plan)
+    result.update(amounts)
+    append_result_once(ceremony / WITHDRAWALS_FILE, result)
+    print(json.dumps(result, indent=2))
+    if amounts["short_nanotos"]:
+        raise lib.TestnetError(
+            f"withdrawal {record['id']}: the pool paid {amounts['pool_paid_nanotos']} nanotos, "
+            f"{amounts['short_nanotos']} less than the {amounts['requested_nanotos']} asked for "
+            "(staked funds return to the pool after the Elector releases them). The request ran: "
+            "it is settled with what the pool paid and is not sent again. To take the rest, "
+            "start another withdrawal under a new --id"
+        )
+    return result
+
+
+def record_operator_change(ceremony: Path, operations: ops.Operations, record: dict) -> dict:
+    """The one place where a settled change of operator of an offline owner enters
+    the seat's records (validator-changes.jsonl), under the records lock, once.
+
+    Before the line is written the pool's operator must have been seen to be the
+    planned one: in what this side read when the order settled or, for a change a
+    person closed as executed, in what both validators show now. Otherwise the
+    records stay as they are and a person looks."""
+    owner, pool = record["wallet"], record["destination"]
+    validator = record["order_args"]["new_operator"]
+    replaced = REPLACES_INTENT.match(str(record.get("intent")))
+    if record.get("state") != "settled" or not replaced:
+        raise lib.TestnetError(
+            f"operation {record.get('id')} is not a settled change of operator of this command; "
+            "the seat's records were not changed"
+        )
+    result = {
+        "id": record["id"],
+        "name": record["name"],
+        "pool": pool,
+        "owner": owner,
+        "previous": replaced.group(1),
+        "validator": validator,
+        "request_hash": record.get("request_hash"),
+        "message_hash": (record.get("result") or {}).get("message_hash"),
+    }
+    with lib.wallet_records_lock(ceremony):
+        seen = (record.get("observed") or {}).get("roles")
+        if seen != [owner, validator]:
+            seen = list(pool_roles_both(operations, pool))
+        if seen != [owner, validator]:
+            raise lib.TestnetError(
+                f"{pool}'s roles are {seen}, not the owner {owner} and the planned operator "
+                f"{validator}: the seat's records were not changed; a person looks at it"
+            )
+        append_result_once(ceremony / VALIDATOR_CHANGES_FILE, result)
+    return result
+
+
+def offline_change_validator(args: argparse.Namespace, operations: ops.Operations) -> dict:
+    """change-validator for a seat whose owner signs on an offline machine: the same
+    operation id and conditions, as a change-operator order of the owner's own
+    tool. The pool's record of its operator, which only derives its address, is
+    never changed; the change enters the seat's records when the pool shows it."""
+    name, ceremony = args.name, Path(args.ceremony)
+    op_id = offline_operation_id(args.id)
+    waiting = (
+        None if args.dry_run else offline_look(args, operations, name, "change-validator", op_id)
+    )
+    pool, owner = offline_seat_pool(ceremony, name)
+    validator = check_raw_address(args.to)
+    if not validator.startswith("-1:"):
+        raise lib.TestnetError(
+            f"{validator} is not a masterchain wallet; the pool stakes only from one"
+        )
+    if validator in (pool, owner):
+        raise lib.TestnetError(f"{validator} is the pool or its owner, not a validator wallet")
+    existing = operations.journal.record(op_id)
+    offline_new_or_known(args, existing, "a change")
+    planned = (existing or {}).get("order_args") or {}
+    if existing is not None and planned.get("new_operator") != validator:
+        raise lib.TestnetError(
+            f"operation {args.id} names {planned.get('new_operator')}, not {validator}"
+        )
+    order_args = {"pool": name, "new_operator": validator}
+    offline_same_plan(operations.journal, op_id, order_args)
+    if waiting is not None:
+        raise waiting
+
+    def prerequisites() -> None:
+        operations.check_network()
+        owner_role_check(operations, args.tos_root, pool, owner)
+        election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())
+        if election:
+            raise lib.TestnetError(
+                f"election {election} is open: the election task stakes through this pool; "
+                "change the validator between elections"
+            )
+        if pool_roles_both(operations, pool)[1] == validator:
+            raise lib.TestnetError(f"{validator} already holds {name}'s validator role")
+        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10
+        if operations.balance(owner) < needed:
+            raise lib.TestnetError("the owner wallet cannot pay for the change message")
+
+    if args.dry_run:
+        print(f"dry run: {op_id}: {pool}'s validator role to {validator}; nothing prepared or sent")
+        prerequisites()
+        return {"dry_run": True}
+    # The wallet this change replaces is part of the plan, as read when it is made.
+    intent = existing.get("intent") if existing else None
+    if intent is None:
+        intent = f"replaces {pool_roles_both(operations, pool)[1]}"
+    record = offline_owner_order(
+        args,
+        operations,
+        name,
+        "change-validator",
+        op_id,
+        "change-operator",
+        order_args,
+        pool,
+        prerequisites,
+        intent=intent,
+    )
+    result = record_operator_change(ceremony, operations, record)
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def return_group(record: dict) -> list[str] | None:
+    """The seats whose principals go back together with this return, as its record
+    keeps them: in `group` when a key held here signs it, in the plan's intent when
+    the owner's tool does."""
+    if "group" in record:
+        return record["group"]
+    kept = RETURN_INTENT.match(str(record.get("intent")))
+    return kept.group(1).split(",") if kept else None
+
+
+def offline_failed_return(journal: ops.Journal, name: str) -> None:
+    """Refuse while a return of NAME's principal that the owner's tool reported as
+    failed has no later attempt: the wallet used that request, and only a person
+    starts another one."""
+    n = 1
+    while True:
+        step = f"return-{name}-{n}"
+        record = journal.record(journal.newest(step))
+        if record is None:
+            return
+        if record.get("signer") == ops.OFFLINE_SIGNER and record.get("state") == "failed":
+            raise lib.TestnetError(
+                f"{record['id']} failed and the wallet used its request: no other return is "
+                f"planned by itself. A person starts another attempt with `retry --step {step} "
+                "--reason TEXT`; if its amount no longer fits what the pool lacks, that attempt "
+                "is given up with owner-abandon and this command is run again"
+            )
+        n += 1
+
+
+class ReturnStanding(NamedTuple):
+    """Whether the return-principal command of a seat with an offline owner, run
+    now, would go on to prepare a request, and what it would return."""
+
+    op_id: str | None
+    existing: dict | None
+    pool: str | None
+    value: int
+    group: list[str]
+    # Why the command refuses, and whether it does so from its records alone,
+    # before anything of the chain is read.
+    refusal: lib.TestnetError | None
+    from_records: bool
+    # Why the owner's orders would not go on to prepare a request for it now.
+    held_back: str | None
+
+    @property
+    def proceeds(self) -> bool:
+        return self.refusal is None and self.held_back is None and self.value > 0
+
+
+def offline_return_standing(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    given: list[str] | None,
+    in_run: bool = False,
+) -> ReturnStanding:
+    """The one answer to "would NAME's return-principal go on now, and if not, why",
+    for a seat with an offline owner. The command acts on it; whoever asks about
+    the seat for another seat's group only reads it (can_return_its_principal).
+
+    It reads the journal, the request directories and the chain, under the journal
+    lock, and changes nothing: it asks the owner's tool for nothing. What cannot be
+    known without the tool, such as what became of a request that is out, is
+    answered as "not now" (`held_back`). `given` is the group named with the
+    question: an open return answers only for its own. `in_run` is the check of
+    the command's own run, which holds the lock and knows what it is about to
+    prepare or send: `held_back` is not asked there.
+
+    Not part of it: whether the whole group can stand and whether the next
+    election leaves the time (joined_seat_may_be_funded). The command checks that
+    for its own group; whoever asks for another seat's group is that check."""
+    ceremony, journal = Path(args.ceremony), operations.journal
+    op_id = existing = pool = None
+    value, group, from_records = 0, sorted({name, *(given or [])}), True
+
+    def answer(refusal=None, held_back=None) -> ReturnStanding:
+        return ReturnStanding(op_id, existing, pool, value, group, refusal, from_records, held_back)
+
+    try:
+        with journal.reading(name):
+            offline_failed_return(journal, name)
+            op_id, existing = next_return(journal, name)
+            pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
+            pools = read_pools(ceremony)
+            unknown = [n for n in group if n not in pools]
+            if unknown:
+                raise lib.TestnetError(
+                    f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}"
+                )
+            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
+                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
+            if existing is not None:
+                value, kept = existing.get("value") or 0, return_group(existing)
+                if existing.get("signer") != ops.OFFLINE_SIGNER or kept is None or not value:
+                    value = 0
+                    raise lib.TestnetError(
+                        f"{existing['id']} is open and is not a return of {name}'s offline "
+                        "owner; reconcile it by hand"
+                    )
+                if given and group != kept:
+                    raise lib.TestnetError(
+                        f"{existing['id']} is open with the group {', '.join(kept)}: finish "
+                        "it, or give it up if no request of it can run any more (owner-abandon)"
+                    )
+                group = kept
+            from_records = False
+            if existing is None:
+                value = principal_missing(args, operations, name, pool)
+                if not value:
+                    return answer()
+            pool_to_refill(args, operations, name)
+            same_gap(args, operations, name, pool, value, "owner-abandon")
+            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+            if in_run:
+                return answer()
+            return answer(held_back=owner_orders.OwnerOrders(ceremony).standing(op_id, owner))
+    except lib.TestnetError as exc:
+        return answer(refusal=exc)
+
+
+def offline_return_principal(args: argparse.Namespace, operations: ops.Operations) -> dict:
+    """return-principal for a seat whose owner signs on an offline machine: the same
+    operation names, amount and conditions, as a deposit order of the owner's own
+    tool. The amount is what the pool lacked when the return was planned and never
+    changes under its name: when the pool lacks another amount by the time the
+    signed order is here, nothing is sent, the request is left to expire, the plan
+    is given up (owner-abandon) and the next run plans the next return.
+
+    After its look the command goes by offline_return_standing: a refusal from the
+    records ends it, a look that waits ends it waiting, and every other condition is
+    the check of its run, before a request is prepared and before one is sent."""
+    name = args.name
+    journal = operations.journal
+    op_id, existing = next_return(journal, name)
+    waiting = None
+    if not args.dry_run:
+        waiting = offline_look(args, operations, name, "return-principal", op_id)
+        looked = journal.record(journal.newest(op_id))
+        if existing is not None and ops.state_of(looked) == "settled":
+            # The look found the open return done: report it, as the run that sent
+            # it would have.
+            pool, _ = offline_seat_pool(Path(args.ceremony), name)
+            return offline_return_report(operations, name, pool, looked)
+    standing = offline_return_standing(args, operations, name, args.group, in_run=True)
+    if standing.refusal is not None and standing.from_records:
+        raise standing.refusal
+    if waiting is not None:
+        raise waiting
+    if standing.refusal is not None and not standing.value:
+        # Not even the amount could be read: there is nothing to plan a return of.
+        raise standing.refusal
+    if not standing.value:
+        print(f"{name}: the pool and the Elector hold its principal; nothing to return")
+        return {"name": name, "pool": standing.pool, "nanotos": 0}
+    op_id, pool, value, group = standing.op_id, standing.pool, standing.value, standing.group
+
+    def prerequisites(signing: bool | None = None) -> None:
+        # Before the plan exists the wider margin of a first check holds; before a
+        # request is prepared for an existing plan, and before the signed order is
+        # sent, that of the last check before the money moves.
+        if signing is None:
+            signing = journal.record(journal.newest(op_id)) is not None
+        now = offline_return_standing(args, operations, name, group, in_run=True)
+        if now.refusal is not None:
+            raise now.refusal
+        if (now.op_id, now.group) != (op_id, group):
+            raise lib.TestnetError(
+                f"{op_id} is no longer the return that {name} would make now; run this "
+                "command again"
+            )
+        if signing:
+            # A payout of the Elector on its way to the pool is in neither: let it arrive.
+            operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
+        joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
+        same_gap(args, operations, name, pool, value, "owner-abandon")  # the reads take a while
+
+    if args.dry_run:
+        prerequisites(signing=False)
+        print(f"dry run: {op_id}: {value / NANO:.9f} TOS back to {pool}; nothing prepared or sent")
+        return {"dry_run": True}
+    record = offline_owner_order(
+        args,
+        operations,
+        name,
+        "return-principal",
+        op_id,
+        "deposit",
+        {"pool": name, "amount_nanotos": value},
+        pool,
+        prerequisites,
+        intent=f"return with {','.join(group)}",
+        value=value,
+    )
+    return offline_return_report(operations, name, pool, record)
+
+
+def offline_return_report(operations: ops.Operations, name: str, pool: str, record: dict) -> dict:
+    """What a settled return of an offline owner's principal put back, printed."""
+    line = record.get("result") or {}
+    credited = line.get("credited_nanotos")
+    result = {
+        "id": record["id"],
+        "name": name,
+        "pool": pool,
+        "nanotos": record["value"],
+        "credited_nanotos": int(credited) if isinstance(credited, str) else None,
+        "request_hash": record.get("request_hash"),
+        "message_hash": line.get("message_hash"),
+        "pool_nanotos": operations.balance(pool),
+    }
     print(json.dumps(result, indent=2))
     return result
 
@@ -3266,6 +3933,20 @@ def seats_that_can_stand(
     return count
 
 
+def offline_request_may_be_out(ceremony: Path, record: dict | None) -> bool:
+    """Whether a planned order of an offline owner may have a request in the owner's
+    hands that the journal does not know: the directory of its next request holds
+    something, left by a run that stopped before its journal line. A record that
+    cannot be read as such an order counts as one that may."""
+    if not record or record.get("signer") != ops.OFFLINE_SIGNER or record.get("state") != "planned":
+        return False
+    orders = owner_orders.OwnerOrders(ceremony)
+    try:
+        return orders.holds_something(orders.next_generation(record["id"])[1])
+    except lib.TestnetError:
+        return True
+
+
 def other_funded_seats(
     operations: ops.Operations, ceremony: Path, account: str, unit: int
 ) -> set[str]:
@@ -3280,8 +3961,10 @@ def other_funded_seats(
         if not other or other == account:
             continue
         sent = journal.record(journal.newest(f"principal-{name}"))
-        if ops.state_of(sent) not in (None, *ops.UNSENT_STATES) or holds_a_principal(
-            operations, f"-1:{other}", unit
+        if (
+            ops.state_of(sent) not in (None, *ops.UNSENT_STATES)
+            or offline_request_may_be_out(ceremony, sent)
+            or holds_a_principal(operations, f"-1:{other}", unit)
         ):
             funded.add(other)
     return funded - vacated_validator_ids(ceremony)
@@ -4550,13 +5233,17 @@ def can_return_its_principal(
         pool, owner = pool_to_refill(args, operations, name)
     except lib.TestnetError:
         return False
+    if seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE:
+        # No message of an offline owner is signed here, and its command is the
+        # only judge of what it would do: the answer is the command's own.
+        return offline_return_standing(args, operations, name, group).proceeds
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
     op_id, existing = next_return(operations.journal, name)
     value = existing["value"] if existing else missing
     if existing:
-        same_group = existing.get("group") == sorted(group)
+        same_group = return_group(existing) == sorted(group)
         planned = existing["state"] == "planned"
         if not planned or not same_group or not same_principal(missing, value):
             return False
@@ -4622,6 +5309,25 @@ def keeps_its_principal(
         )
 
 
+def same_gap(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    pool: str,
+    value: int,
+    abandon: str,
+) -> None:
+    """Refuse a return of `value` when the pool lacks another amount now. `abandon`
+    names the command that closes a plan that was never signed."""
+    missing = principal_missing(args, operations, name, pool)
+    if not same_principal(missing, value):
+        raise lib.TestnetError(
+            f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
+            f"{value / NANO:.9f}: close this plan if it was never signed "
+            f"({abandon}) and run again"
+        )
+
+
 def return_prerequisites(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -4629,19 +5335,15 @@ def return_prerequisites(
     value: int,
     group: list[str],
     signing: bool,
+    abandon: str = "record --abandoned",
 ) -> None:
     """What must hold before a principal goes back, checked before the plan, right
-    before signing and before the message is sent again."""
+    before signing and before the message is sent again. `abandon` names the
+    command that closes a plan that was never signed."""
     pool, owner = pool_to_refill(args, operations, name)
 
     def still_missing() -> None:
-        missing = principal_missing(args, operations, name, pool)
-        if not same_principal(missing, value):
-            raise lib.TestnetError(
-                f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
-                f"{value / NANO:.9f}: close this plan if it was never signed "
-                "(record --abandoned) and run again"
-            )
+        same_gap(args, operations, name, pool, value, abandon)
 
     still_missing()
     owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
@@ -4698,7 +5400,9 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
     ceremony = Path(args.ceremony)
     if not SAFE_NAME.match(name):
         raise lib.TestnetError(f"not a node name: {name!r}")
-    owner_operation(ceremony, name, "return-principal")
+    kind = offline_owner_look(args, operations, name, "return-principal", [])
+    if kind == ops.OWNER_KIND_OFFLINE:
+        return offline_return_principal(args, operations)
     pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
     pools = read_pools(ceremony)
     group = sorted({name, *(args.group or [])})
@@ -7572,6 +8276,7 @@ def main(argv: list[str] | None = None) -> int:
         help="another seat whose withdrawn principal goes back in the same gap (repeat)",
     )
     p_return.add_argument("--dry-run", action="store_true")
+    owner_tool_arguments(p_return)
     sub.add_parser("participants", parents=[common])
     p_vacate = sub.add_parser("vacate", parents=[common])
     p_vacate.add_argument("--name", required=True, help="the seat without a stake")
@@ -7645,12 +8350,14 @@ def main(argv: list[str] | None = None) -> int:
     how_much.add_argument("--amount")
     how_much.add_argument("--all", action="store_true")
     p_withdraw.add_argument("--dry-run", action="store_true")
+    owner_tool_arguments(p_withdraw)
     p_change = sub.add_parser("change-validator", parents=[common])
     p_change.add_argument("--name", required=True)
     p_change.add_argument("--id", required=True, help="the change's operation id")
     p_change.add_argument("--new", action="store_true", help="create the operation --id")
     p_change.add_argument("--to", required=True, help="the new validator wallet (masterchain)")
     p_change.add_argument("--dry-run", action="store_true")
+    owner_tool_arguments(p_change)
     p_reconcile = sub.add_parser("reconcile", parents=[common])
     p_reconcile.add_argument("--wallet", action="append", default=[])
     p_record = sub.add_parser("record", parents=[common])
