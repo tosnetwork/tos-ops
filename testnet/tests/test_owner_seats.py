@@ -1261,3 +1261,43 @@ def test_the_records_lock_is_taken_again_by_its_holder_only(tmp_path):
         assert not entered.wait(0.3)
     thread.join(60)
     assert entered.is_set()
+
+
+def test_a_key_held_here_is_not_used_for_a_seat_reserved_for_another_owner(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+):
+    """The key's address is derived, compared with the reservation, and nothing of
+    the owner is written."""
+    lib.record_wallets(ceremony, {f"op-{SEAT}": WALK_OPERATOR, f"pool-owner-{SEAT}": WALK_OWNER})
+    secret = ceremony / "secret"
+    secret.mkdir(mode=0o700)
+    (secret / f"pool-owner-{SEAT}.pk").write_bytes(b"\x07" * 32)
+    left, generated = files_of(ceremony), []
+    with_key_generator(monkeypatch, generated)
+    plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+    with pytest.raises(lib.TestnetError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
+        elections.stake_pool(plain, 2)
+    assert files_of(ceremony) == left and len(generated) == 1
+
+
+def test_an_offline_owner_is_not_recorded_beside_an_owner_address_file(ceremony, pinned_tos):  # noqa: F811
+    """The public half of an owner key held here, alone."""
+    directory = ceremony / "pool-owners"
+    directory.mkdir()
+    (directory / f"{SEAT}.addr").write_bytes(bytes(32) + (-1).to_bytes(4, "big", signed=True))
+    refused_pool(ceremony, pinned_tos, "who signs for a seat's owner never changes")
+
+
+def test_an_offline_owner_is_not_recorded_over_a_record_without_the_marker(ceremony, pinned_tos):  # noqa: F811
+    """A seat recorded with an owner whose key is not on this machine either."""
+    write_pool_record(
+        ceremony, SEAT, pool=WALK_POOL, owner="-1:" + "ab" * 32, operator=WALK_OPERATOR
+    )
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"^{SEAT} is recorded with an owner key held on this machine; who signs for a seat's "
+        "owner never changes$",
+    )

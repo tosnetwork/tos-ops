@@ -4021,20 +4021,26 @@ M += [
     (
         "OW70 an owner key is made beside another owner's reservation",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        paths =",
-        "        paths =",
+        "        owner_reservation_is_this_key(ceremony, name)\n        smartcont =",
+        "        smartcont =",
     ),
     (
         "OW71 the reservation check never refuses",
         EL,
-        "    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:\n",
+        "    if not held or (derived is not None and lib.wallet_identity(derived) != reserved):\n",
         "    if False:\n",
     ),
     (
-        "OW72 a reservation is accepted without this machine's owner address",
+        "OW72 a key held here is used whatever owner the seat's reservation names",
         EL,
-        "    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:\n",
-        "    if addr.is_file() and lib.wallet_identity(address_from_file(addr)) != reserved:\n",
+        "    if not held or (derived is not None and lib.wallet_identity(derived) != reserved):\n",
+        "    if not held:\n",
+    ),
+    (
+        "OW79 the derived owner address is not compared with the seat's reservation",
+        EL,
+        "                owner_reservation_is_this_key(ceremony, name, address_from_file(made[1]))\n",
+        "",
     ),
     (
         "OW73 the marker is written before the seat's wallets are known to be recordable",

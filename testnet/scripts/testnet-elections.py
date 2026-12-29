@@ -442,17 +442,21 @@ def wallets_recordable(
     return fresh
 
 
-def owner_reservation_is_this_key(ceremony: Path, name: str) -> None:
+def owner_reservation_is_this_key(ceremony: Path, name: str, derived: str | None = None) -> None:
     """Before an owner key is made or used for seat NAME: refuse when wallets.json
-    already reserves the seat's owner for an address that is not this machine's own
-    recorded owner of the seat. Such a reservation is an owner signed for elsewhere
-    (a registration that was interrupted, or is still running), and a key made
-    beside it would leave the seat with two owners."""
+    already reserves the seat's owner and this machine holds no key for the seat,
+    or the address `derived` from the key it holds is not the reserved one. Such a
+    reservation is an owner signed for elsewhere (a registration that was
+    interrupted, or is still running), and a key made beside it would leave the
+    seat with two owners. A key kept here whose address file was lost is not
+    refused: its address is derived again and then compared. A seat with an
+    address file is left to the checks of that file against its key."""
     reserved = recorded_wallets(ceremony).get(f"pool-owner-{name}")
     if reserved is None:
         return
-    addr = pool_owner_paths(ceremony, name)["addr"]
-    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:
+    paths = pool_owner_paths(ceremony, name)
+    held = paths["key"].is_file() or paths["addr"].is_file()
+    if not held or (derived is not None and lib.wallet_identity(derived) != reserved):
         raise lib.TestnetError(
             f"{lib.WALLETS_FILE} reserves {name}'s pool owner as {reserved}, which is not an "
             "owner key held on this machine; no owner key is made or used for the seat"
@@ -890,13 +894,13 @@ def ensure_pool_owner(
         # Both read under the lock that a registration of an offline owner holds
         # from its first check to its last write.
         coordinator_key_only(ceremony, name, f"an owner key for {name}")
-        owner_reservation_is_this_key(ceremony, name)
         paths = pool_owner_paths(ceremony, name)
         if paths["addr"].is_file() and not paths["key"].is_file():
             raise lib.TestnetError(
                 f"{paths['addr']} exists but its key {paths['key']} does not; nothing that key "
                 "cannot sign for is funded"
             )
+        owner_reservation_is_this_key(ceremony, name)
         smartcont = Path(args.tos_root) / "crypto" / "smartcont"
         with tempfile.TemporaryDirectory(prefix="pool-owner-") as work:
             work_dir = Path(work)
@@ -933,6 +937,9 @@ def ensure_pool_owner(
                         f"{address_from_file(paths['addr'])}"
                     )
             else:
+                # Before any file of the owner is written: the derived address is
+                # the one wallets.json reserves for the seat, if it reserves one.
+                owner_reservation_is_this_key(ceremony, name, address_from_file(made[1]))
                 lib.private_dir(ceremony / "secret")
                 if not paths["key"].is_file():
                     lib.write_new(paths["key"], made[0].read_bytes(), 0o600)
