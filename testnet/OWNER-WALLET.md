@@ -774,7 +774,19 @@ owner's tool, and everything that cannot be known that way counts as "not now":
 - a condition of the deposit that does not hold (the pool as both validators
   read it, what the owner holds);
 - a pool that its team host deployed (`onboard --host`): whether that host is
-  ready for the principal is seen only by a run of `onboard` on it.
+  ready for the principal is seen only by a run of `onboard` on it;
+- a step of the onboarding that is journaled with another amount or another
+  wallet than the profile and the seat's records give it now, whether that step
+  is settled or not. `onboard` refuses such a step ("exists with other
+  parameters", "exists with another plan") before it comes to the principal, so
+  no other seat counts on that principal. Do not change `elections.pool_tos`,
+  `pool_deploy_tos`, `pool_owner_reserve_tos` or `operator_funding_tos` while a
+  seat's onboarding is under way: it goes on only with the amounts its steps
+  were planned with.
+
+The question itself changes nothing: it runs no program and writes no file. In
+a ceremony that has no operations journal yet it leaves the journal's empty
+directory and lock file, as any command would.
 
 `onboard` prepares the principal's request in the same run that settles the
 step before it. In practice such a seat therefore counts for the others from

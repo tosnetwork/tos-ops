@@ -1363,14 +1363,7 @@ class OwnerOrders:
                 self.journal.append(op_id, dict(plan, state="planned"))
                 ops.crash_point(op_id, "planned")
                 view = self.view(op_id)
-            if view.plan != plan:
-                differing = sorted(
-                    k for k in set(view.plan) | set(plan) if view.plan.get(k) != plan.get(k)
-                )
-                raise ops.OperationRefused(
-                    f"operation {op_id} exists with another plan (differing: {differing}); "
-                    "nothing was prepared or sent"
-                )
+            self.same_plan(view, plan)
             if view.state == "settled":
                 return self.journal.record(op_id)
             if view.state == "failed":
@@ -1389,6 +1382,29 @@ class OwnerOrders:
             if view.state in OPEN_STATES:
                 return self.reconcile(view, tool, business, observe, settles)
             return self.prepare(view, tool, business, checked)
+
+    @staticmethod
+    def same_plan(view: View, plan: dict) -> None:
+        """Refuse a plan that is not, field for field, the one the operation was
+        journaled with: a plan never changes under its name."""
+        if view.plan != plan:
+            differing = sorted(
+                k for k in set(view.plan) | set(plan) if view.plan.get(k) != plan.get(k)
+            )
+            raise ops.OperationRefused(
+                f"operation {view.op_id} exists with another plan (differing: {differing}); "
+                "nothing was prepared or sent"
+            )
+
+    def planned_as(self, step: str, plan: dict) -> None:
+        """Refuse where a run of `step` with `plan` would refuse the plan for the one
+        that is journaled: `plan` differs from the plan the step's newest attempt
+        was journaled with, whatever state that attempt is in. A step without an
+        operation has no plan that could differ. It reads the journal only; call
+        it with the journal lock held."""
+        view = self.view(check_name(self.journal.newest(step)))
+        if view is not None:
+            self.same_plan(view, plan)
 
     def prepare(self, view: View, tool: Tool, business, checked: bool) -> dict:
         """The next generation of an operation that has none open."""

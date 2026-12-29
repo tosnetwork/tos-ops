@@ -2441,6 +2441,38 @@ class Operations:
             )
         return record
 
+    def would_sign(self, step: str, params: dict) -> bool:
+        """Whether run(step, params) would go on to its prerequisites and sign now:
+        False where it would return the settled record, a refusal where it would
+        refuse before its prerequisites. Nothing is journaled and nothing is signed;
+        call it with the journal lock held.
+
+        It is for a message that run takes at all, of a kind and a wallet signed
+        for here, and follows run and begin from there to the prerequisites: the
+        gate and the fee wallet's cap while nothing is signed, then the recorded
+        parameters, which never change, then the state. A change to either of the
+        two belongs here as well."""
+        wallet = params["wallet"]
+        op_id = self.journal.newest(step)
+        record = self.journal.record(op_id)
+        state = state_of(record)
+        if state in (None, "planned"):
+            self.gate(wallet, op_id)
+            self.fee_wallet_guard(op_id, params)
+        if record is None:
+            return True
+        other = plan_differences(record, params)
+        if other:
+            raise OperationRefused(f"operation {op_id} exists with other parameters: {other}")
+        if state == "settled":
+            return False
+        if state != "planned":
+            raise OperationRefused(
+                f"operation {op_id} is {state}: a run does not sign it again; a person "
+                "reconciles it, records its result or starts another attempt"
+            )
+        return True
+
     def run(
         self, step: str, params: dict, sign, validate, prerequisites=None, expect=None, export=None
     ) -> dict:

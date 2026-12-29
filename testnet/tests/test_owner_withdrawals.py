@@ -2399,10 +2399,15 @@ def goes_on(s, command) -> bool:
     )
 
 
+def one_nanotos_less(order_args: dict) -> dict:
+    return dict(order_args, amount_nanotos=order_args["amount_nanotos"] - 1)
+
+
+@pytest.mark.parametrize("plan", ["the plan journaled", "another plan now"])
 @pytest.mark.parametrize("expired", [False, True], ids=["not expired", "expiry provable"])
 @pytest.mark.parametrize("state", sorted(RETURN_STATES))
 def test_others_count_a_return_only_where_its_own_command_would_go_on(
-    seat, monkeypatch, state, expired
+    seat, monkeypatch, state, expired, plan
 ):
     s = seat
     emptied(s)
@@ -2411,6 +2416,18 @@ def test_others_count_a_return_only_where_its_own_command_would_go_on(
     assert s.states().get(RETURN) == journaled
     if expired and not expire_every_request(s):
         pytest.skip("no request of the return could still expire")
+    differs = plan == "another plan now"
+    if differs:
+        # An open return keeps its amount and its group, which the command reads
+        # from the journal; the order it builds from them and from the seat's
+        # records is not the one that was journaled.
+        if journaled not in ops.UNFINISHED_STATES:
+            pytest.skip("no return is open whose plan could differ")
+        s.journaled_otherwise(RETURN, order_args=one_nanotos_less)
+        now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+        # Where the pool lacks nothing any more, that is refused first.
+        text = f"{RETURN} exists with another plan (differing: ['order_args'])"
+        assert text in str(now.refusal) or "of its principal, not" in str(now.refusal)
     calls, files = s.calls(), s.journal_files()
     requests = sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
     answer = elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
@@ -2418,10 +2435,54 @@ def test_others_count_a_return_only_where_its_own_command_would_go_on(
     assert s.calls() == calls and s.journal_files() == files
     assert requests == sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
     command = goes_on(s, lambda: back(s))
-    if (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
+    if differs:
+        # A plan never changes under its name: the command goes on with another
+        # one in no state, and no other seat counts on it.
+        assert (answer, command) == (False, False)
+    elif (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
         assert (answer, command) == (False, True)
     else:
         assert answer == command
+
+
+# What an open return was journaled with, each field as something else than the
+# command builds now from the journaled amount and group and the seat's records.
+OTHER_RETURN_FIELDS = {
+    "kind": "owner-fund",
+    "wallet": "0:" + "ab" * 32,
+    "destination": "-1:" + "cd" * 32,
+    "name": "node-9",
+    "owner_wallet": "another-wallet",
+    "order": "withdraw",
+    "order_args": one_nanotos_less,
+}
+
+
+@pytest.mark.parametrize("field", sorted(OTHER_RETURN_FIELDS))
+def test_a_return_journaled_with_any_other_field_is_refused_as_by_its_command(
+    seat, monkeypatch, field
+):
+    s = seat
+    emptied(s)
+    stopped("planned")(s, monkeypatch)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    s.journaled_otherwise(RETURN, **{field: OTHER_RETURN_FIELDS[field]})
+    now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+    assert now.refusal is not None or now.held_back is not None
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    with pytest.raises(lib.TestnetError) as refused:
+        back(s)
+    assert not goes_on(s, lambda: back(s))
+    if "another plan" in str(refused.value):
+        # The command came as far as its comparison: the answer names the same one.
+        assert f"exists with another plan (differing: ['{field}'])" in str(now.refusal)
+        assert f"exists with another plan (differing: ['{field}'])" in str(refused.value)
+
+
+def test_the_fields_of_a_return_that_are_not_read_from_its_journal_are_all_rows():
+    # The amount, the group and the signer of an open return are read from its
+    # journal by the command and by the answer alike (next_return, return_group).
+    assert set(OTHER_RETURN_FIELDS) == set(towner.PLAN_FIELDS) - {"value", "intent", "signer"}
 
 
 def test_every_crash_point_and_every_final_state_is_a_row_of_that_table():

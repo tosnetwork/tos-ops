@@ -10,9 +10,12 @@ import copy
 import fcntl
 import json
 import os
+import subprocess
+import tempfile
 from typing import NamedTuple
 
 import pytest
+import test_owner_onboarding as boarding_tests
 import testnet_lib as lib
 import testnet_owner as towner
 from offline_owner import SEAT, seat  # noqa: F401 (seat is a fixture)
@@ -39,7 +42,7 @@ from test_staged_funding import set_elector
 
 NANO = 10**9
 ops = elections.ops
-FUND_OWNER, FUND_SECOND = f"fund-owner-{SEAT}", f"fund-second-{SEAT}"
+FUND_OP, FUND_OWNER, FUND_SECOND = f"fund-op-{SEAT}", f"fund-owner-{SEAT}", f"fund-second-{SEAT}"
 FIRST, SECOND_UNIT = elections.FIRST_UNIT, elections.SECOND_UNIT
 UNIT = int(PROFILE["elections"]["stake_tos"]) * NANO
 
@@ -68,6 +71,7 @@ CASES = {
     "principal2": Case(SECOND, second_unit, SECOND_UNIT, onboarded),
 }
 FUNDINGS = {
+    "fund-op": Case(FUND_OP, no_host, FIRST, host_is_ready),
     "fund-owner": Case(FUND_OWNER, no_host, FIRST, host_is_ready),
     "fund-second": Case(FUND_SECOND, second_unit, SECOND_UNIT, onboarded),
 }
@@ -83,20 +87,70 @@ def waits(s, case) -> str:
     return str(caught.value)
 
 
+def profile_now() -> dict:
+    """The profile the commands run with, and the questions are asked with."""
+    return boarding_tests.PROFILE
+
+
+def another_profile(monkeypatch, **more_tos) -> None:
+    """From now on the commands and the questions go by a profile in which each of
+    these amounts of elections is that many TOS more: a valid one, planned anew."""
+    other = copy.deepcopy(PROFILE)
+    for key, more in more_tos.items():
+        other["elections"][key] += more
+    plan = lib.election_plan(other, external=4)
+    other["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
+    other["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
+    monkeypatch.setattr(boarding_tests, "PROFILE", other)
+
+
+def another_amount(s, step) -> None:
+    """The step was journaled with one nanotos less than its command names now."""
+
+    def less(order_args):
+        return dict(order_args, amount_nanotos=order_args["amount_nanotos"] - 1)
+
+    record = s.journal.record(s.newest(step))
+    fields = {"value": record["value"] - 1}
+    if "order_args" in record:
+        fields["order_args"] = less
+    s.journaled_otherwise(step, **fields)
+
+
 def standing(s, case):
-    return elections.offline_onboarding_standing(s.args, s.ops, SEAT, case.unit, PROFILE)
+    return elections.offline_onboarding_standing(s.args, s.ops, SEAT, case.unit, profile_now())
+
+
+def everything_in(directory) -> dict:
+    """Every file and directory under `directory`, with what each file holds."""
+    return {
+        str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
+        for path in sorted(directory.rglob("*"))
+    }
+
+
+def no_program(*args, **kwargs):
+    pytest.fail(f"the question ran a program or made a temporary file: {args}")
 
 
 def answer(s, case) -> bool:
     """Whether the onboarding's standing says that this step is next and would go
-    on now; the question asks the tool nothing and writes nothing."""
-    calls, files, sent = s.calls(), s.journal_files(), list(s.chain.sent)
-    requests = sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
-    records = {p.name: p.read_bytes() for p in s.ceremony.glob("*.json*")}
-    now = standing(s, case)
-    assert s.calls() == calls and s.journal_files() == files and s.chain.sent == sent
-    assert requests == sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
-    assert records == {p.name: p.read_bytes() for p in s.ceremony.glob("*.json*")}
+    on now. The question asks the tool nothing, runs no program, makes no
+    temporary file, and leaves the ceremony's directory, every file of it, as it
+    was."""
+    calls, sent, before = s.calls(), list(s.chain.sent), everything_in(s.ceremony)
+    journal = str(s.journal.dir.relative_to(s.ceremony))
+    if journal not in before:
+        # A ceremony without a journal: taking its lock makes the empty directory
+        # and the empty lock file, and nothing else.
+        before.update({journal: None, f"{journal}/.lock": b""})
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(subprocess, "Popen", no_program)
+        m.setattr(tempfile, "mkdtemp", no_program)
+        m.setattr(tempfile, "mkstemp", no_program)
+        now = standing(s, case)
+    assert s.calls() == calls and s.chain.sent == sent
+    assert everything_in(s.ceremony) == before
     assert ops.Journal.held_here == set()
     return now.proceeds and now.step == case.step
 
@@ -105,7 +159,7 @@ def counted(s, returning=()) -> int:
     """How many seats another seat's check finds able to stand: this ceremony has
     the one seat. The check loads the profile itself, as every command's does."""
     profile = s.ceremony.parent / "profile.json"
-    profile.write_text(json.dumps(PROFILE))
+    profile.write_text(json.dumps(profile_now()))
     args = argparse.Namespace(**dict(vars(s.args), profile=str(profile)))
     return elections.seats_that_can_stand(args, s.ops, UNIT, 2_000_000_000, returning)
 
@@ -317,6 +371,20 @@ def may_be_funded(s) -> bool:
     return account in elections.other_funded_seats(s.ops, s.ceremony, "00" * 32, UNIT)
 
 
+# How the plan a step was journaled with comes to differ from the one its command
+# builds now. The profile names another amount for the order while the owner is
+# funded with the same sum (one TOS more for the order, one less of the reserve);
+# the second unit is the stake of a seat and cannot be another amount in a valid
+# profile, so there the journaled line itself names another amount.
+ANOTHER_PLAN = {
+    "deploy-pool": lambda s, m: another_profile(m, pool_deploy_tos=1, pool_owner_reserve_tos=-1),
+    "principal": lambda s, m: another_profile(m, pool_tos=1, pool_owner_reserve_tos=-1),
+    "principal2": lambda s, m: another_amount(s, SECOND),
+}
+PLANS = ["the plan journaled", "another plan now"]
+
+
+@pytest.mark.parametrize("plan", PLANS)
 @pytest.mark.parametrize("expired", [False, True], ids=["not expired", "expiry provable"])
 @pytest.mark.parametrize("state", sorted(ORDER_STATES))
 @pytest.mark.parametrize("order", sorted(CASES))
@@ -326,6 +394,7 @@ def test_the_answer_for_an_order_is_yes_only_where_its_own_command_would_go_on(
     order,
     state,
     expired,
+    plan,
 ):
     s, case = seat, CASES[order]
     its_turn(s, case)
@@ -334,6 +403,14 @@ def test_the_answer_for_an_order_is_yes_only_where_its_own_command_would_go_on(
     assert s.states().get(s.newest(case.step)) == journaled
     if expired and not expire_every_request(s, case.step):
         pytest.skip("no request of the step could still expire")
+    differs = plan == "another plan now"
+    if differs:
+        if journaled is None:
+            pytest.skip("nothing is journaled that could differ")
+        ANOTHER_PLAN[order](s, monkeypatch)
+        now = standing(s, case)
+        assert "exists with another plan (differing: ['order_args', 'value'])" in str(now.refusal)
+        assert now.step == case.step
     said = answer(s, case)
     # Another seat counts this one, before its first principal has settled, in
     # exactly the cells in which its onboarding would ask the owner for that
@@ -347,7 +424,11 @@ def test_the_answer_for_an_order_is_yes_only_where_its_own_command_would_go_on(
         # A principal is never sent from a state in which another seat takes this
         # one as surely not funded.
         assert funded
-    if (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
+    if differs:
+        # A plan never changes under its name: in no state does the command go on
+        # with another one, and the answer says so in every one of them.
+        assert (said, command) == (False, False)
+    elif (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
         assert (said, command) == (False, True)
     else:
         assert said == command
@@ -435,6 +516,17 @@ def funds(s, case) -> bool:
     return any(line.get("state") == "signed" for line in lines[before:])
 
 
+# As ANOTHER_PLAN, for the parameters a funding was journaled with: the profile
+# names another amount for the operator or another reserve for the owner; the
+# second unit cannot be another amount there, so its journaled line names one.
+OTHER_PARAMETERS = {
+    "fund-op": lambda s, m: another_profile(m, operator_funding_tos=1),
+    "fund-owner": lambda s, m: another_profile(m, pool_owner_reserve_tos=1),
+    "fund-second": lambda s, m: another_amount(s, FUND_SECOND),
+}
+
+
+@pytest.mark.parametrize("plan", PLANS)
 @pytest.mark.parametrize("state", sorted(FUNDING_STATES))
 @pytest.mark.parametrize("funding", sorted(FUNDINGS))
 def test_the_answer_for_a_funding_is_yes_only_where_its_own_command_would_sign_it(
@@ -442,15 +534,138 @@ def test_the_answer_for_a_funding_is_yes_only_where_its_own_command_would_sign_i
     monkeypatch,
     funding,
     state,
+    plan,
 ):
     s, case = seat, FUNDINGS[funding]
     funding_turn(s, case)
     reach, journaled = FUNDING_STATES[state]
     reach(s, monkeypatch, case)
     assert s.states().get(s.newest(case.step)) == journaled
+    if plan == "another plan now":
+        if journaled is None:
+            pytest.skip("nothing is journaled that could differ")
+        OTHER_PARAMETERS[funding](s, monkeypatch)
+        now = standing(s, case)
+        assert "exists with other parameters: {'value'" in str(now.refusal)
+        assert now.step == case.step
+        assert not answer(s, case) and not funds(s, case)
+        return
     said = answer(s, case)
     assert said == funds(s, case)
     assert said == (journaled in (None, "planned"))
+
+
+# ---------------------------------------------------------------- a step journaled with another plan
+
+
+def test_a_principal_planned_with_another_amount_is_not_one_to_come(seat, monkeypatch):  # noqa: F811
+    """The owner is funded and its pool deployed, the first principal is planned and
+    nothing of it is prepared; then the profile names one TOS more for the principal
+    and one less for the owner's reserve. The command refuses the plan under its
+    name, so no other seat may count on that principal."""
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    stopped("planned")(s, monkeypatch, case)
+    assert answer(s, case) and counted(s) == 1
+    another_profile(monkeypatch, pool_tos=1, pool_owner_reserve_tos=-1)
+    amounts = lib.pool_amounts(profile_now(), team=True)
+    assert amounts["principal"] == AMOUNTS["principal"] + NANO
+    assert amounts["owner_funding"] == AMOUNTS["owner_funding"]
+    assert amounts["deploy"] == AMOUNTS["deploy"] and amounts["stake"] == AMOUNTS["stake"]
+    assert s.chain.account(s.owner)["balance"] > amounts["principal"] + NANO
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    text = f"operation {PRINCIPAL} exists with another plan (differing: ['order_args', 'value'])"
+    assert text in str(refused.value)
+    now = standing(s, case)
+    assert text in str(now.refusal) and now.step == PRINCIPAL
+    assert not answer(s, case) and counted(s) == 0
+
+
+# The steps the command passes before the first principal, each journaled with
+# parameters or a plan that the profile no longer gives it. The command refuses at
+# that step and never reaches the principal.
+EARLIER_STEPS = {
+    "fund-op": ({"operator_funding_tos": 1}, FUND_OP, "exists with other parameters"),
+    "fund-owner": ({"pool_owner_reserve_tos": 1}, FUND_OWNER, "exists with other parameters"),
+    "deploy-pool": (
+        {"pool_deploy_tos": 1, "pool_owner_reserve_tos": -1},
+        DEPLOY,
+        "exists with another plan",
+    ),
+}
+
+
+@pytest.mark.parametrize("earlier", sorted(EARLIER_STEPS))
+@pytest.mark.parametrize("state", ["nothing yet", "stopped at planned", "signed order here"])
+def test_no_principal_is_to_come_after_a_step_journaled_otherwise(  # noqa: PLR0913
+    seat,  # noqa: F811
+    monkeypatch,
+    earlier,
+    state,
+):
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    ORDER_STATES[state][0](s, monkeypatch, case)
+    more, step, text = EARLIER_STEPS[earlier]
+    another_profile(monkeypatch, **more)
+    now = standing(s, case)
+    assert now.step == step and f"operation {step} {text}" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert f"operation {step} {text}" in str(refused.value)
+    assert not goes_on(s, case)
+
+
+def other(value):
+    return lambda was: value
+
+
+# Every field of an order's plan, journaled as something else than the command
+# builds now.
+OTHER_FIELDS = {
+    "kind": "owner-fund",
+    "wallet": "0:" + "ab" * 32,
+    "destination": "-1:" + "cd" * 32,
+    "name": "node-9",
+    "signer": "coordinator",
+    "owner_wallet": "another-wallet",
+    "order": "withdraw",
+    "order_args": lambda was: dict(was, amount_nanotos=was["amount_nanotos"] - 1),
+    "intent": "another intent",
+    "value": lambda was: was - 1,
+}
+
+
+def test_every_field_of_a_plan_has_a_row_of_that_table():
+    assert set(OTHER_FIELDS) == set(towner.PLAN_FIELDS)
+
+
+@pytest.mark.parametrize("field", sorted(OTHER_FIELDS))
+@pytest.mark.parametrize("order", sorted(CASES))
+def test_a_plan_journaled_with_any_other_field_is_refused_as_by_its_command(
+    seat,  # noqa: F811
+    monkeypatch,
+    order,
+    field,
+):
+    s, case = seat, CASES[order]
+    its_turn(s, case)
+    stopped("planned")(s, monkeypatch, case)
+    assert answer(s, case)
+    s.journaled_otherwise(case.step, **{field: OTHER_FIELDS[field]})
+    now = standing(s, case)
+    assert now.refusal is not None and not answer(s, case)
+    if case.step == PRINCIPAL:
+        assert counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert not goes_on(s, case)
+    if "another plan" in str(refused.value):
+        # The command came as far as its comparison: the answer names the same one.
+        assert f"exists with another plan (differing: ['{field}'])" in str(now.refusal)
+        assert f"exists with another plan (differing: ['{field}'])" in str(refused.value)
 
 
 # ---------------------------------------------------------------- the steps in their order
@@ -465,9 +680,9 @@ def test_the_standing_names_each_step_of_the_onboarding_in_the_commands_order(se
         now = standing(s, first)
         assert now.refusal is None
         if (now.step, now.order, now.value) not in seen:
-            # One run funds the owner and prepares the order after it: an order is
-            # first seen here with its request out.
-            assert now.proceeds == (now.step == FUND_OWNER)
+            # One run funds both wallets and prepares the order after them: an
+            # order is first seen here with its request out.
+            assert now.proceeds == (now.step == FUND_OP)
             seen.append((now.step, now.order, now.value))
         if now.step is None:
             break
@@ -477,7 +692,7 @@ def test_the_standing_names_each_step_of_the_onboarding_in_the_commands_order(se
             assert not standing(s, first).proceeds
             s.sign(str(waiting).split()[0])
     assert seen == [
-        (FUND_OWNER, None, AMOUNTS["owner_funding"]),
+        (FUND_OP, None, AMOUNTS["operator_funding"]),
         (DEPLOY, "deploy-pool", AMOUNTS["deploy"]),
         (PRINCIPAL, "deposit", AMOUNTS["principal"]),
         (None, None, 0),
@@ -518,17 +733,13 @@ def test_a_vacated_seat_has_no_second_unit_to_come(seat):  # noqa: F811
     assert "was vacated" in str(now.refusal) and now.step is None
 
 
-def test_the_standing_names_the_amounts_of_the_profile_it_is_asked_with(seat):  # noqa: F811
+def test_the_standing_names_the_amounts_of_the_profile_it_is_asked_with(seat, monkeypatch):  # noqa: F811
     s, case = seat, CASES["deploy-pool"]
     its_turn(s, case)
-    other = copy.deepcopy(PROFILE)
-    other["elections"]["pool_deploy_tos"] += 1
-    plan = lib.election_plan(other, external=4)
-    other["elections"]["bootstrap_wallet_tos"] = plan["bootstrap_wallet_tos"]
-    other["genesis"]["total_supply_tos"] = plan["total_supply_tos"]
-    now = elections.offline_onboarding_standing(s.args, s.ops, SEAT, FIRST, other)
-    assert now.step == DEPLOY and now.value == AMOUNTS["deploy"] + NANO
     assert standing(s, case).value == AMOUNTS["deploy"]
+    another_profile(monkeypatch, pool_deploy_tos=1, pool_owner_reserve_tos=-1)
+    now = standing(s, case)
+    assert now.proceeds and (now.step, now.value) == (DEPLOY, AMOUNTS["deploy"] + NANO)
 
 
 def test_a_part_of_the_onboarding_that_does_not_exist_is_refused(seat):  # noqa: F811
@@ -711,20 +922,63 @@ def test_a_pool_that_is_deployed_already_has_its_principal_next(seat):  # noqa: 
     assert not goes_on(s, case) and not goes_on(s, CASES["principal"])
 
 
-def test_an_owner_wallet_of_an_earlier_epoch_is_not_about_to_be_funded(seat, monkeypatch):  # noqa: F811
-    s, case = seat, FUNDINGS["fund-owner"]
+@pytest.mark.parametrize("funding,label", [("fund-op", "op"), ("fund-owner", "pool-owner")])
+def test_a_wallet_this_ceremony_has_not_recorded_is_not_about_to_be_funded(  # noqa: PLR0913
+    seat,  # noqa: F811
+    monkeypatch,
+    funding,
+    label,
+):
+    """Whether an earlier epoch used a wallet is told only to the seat's own command,
+    which records the wallet before it funds it. The answer never reads an earlier
+    ceremony: while the wallet is not recorded here it says "not now"."""
+    s, case = seat, FUNDINGS[funding]
     funding_turn(s, case)
     assert answer(s, case)
-    asking = argparse.Namespace(**dict(vars(s.args)))
-    del asking.previous_ceremony
-    now = elections.offline_onboarding_standing(asking, s.ops, SEAT, FIRST, PROFILE)
-    assert now.refusal is None and "an earlier epoch used" in now.held_back
-    monkeypatch.setattr(
-        elections, "previous_wallets", lambda args: [{f"pool-owner-{SEAT}": s.owner}]
-    )
+    path = s.ceremony / lib.WALLETS_FILE
+    recorded = json.loads(path.read_text())
+    del recorded[f"{label}-{SEAT}"]
+    path.write_text(json.dumps(recorded))
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(elections, "previous_wallets", lambda args: pytest.fail("an earlier ceremony"))
+        now = standing(s, case)
+    assert (now.step, now.refusal) == (case.step, None)
+    assert f"the wallet {label}-{SEAT}" in now.held_back
+    assert "has not recorded it yet" in now.held_back
+    assert not answer(s, case)
+    assert funds(s, case)
+    assert f"{label}-{SEAT}" in json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("label", [f"op-{SEAT}", f"pool-owner-{SEAT}"])
+def test_a_wallet_recorded_as_another_one_is_a_refusal(seat, label):  # noqa: F811
+    s, case = seat, FUNDINGS["fund-op"]
+    operator_is_ready(s)
+    path = s.ceremony / lib.WALLETS_FILE
+    recorded = json.loads(path.read_text()) if path.exists() else {}
+    path.write_text(json.dumps(dict(recorded, **{label: "-1:" + "ee" * 32})))
     now = standing(s, case)
-    assert "earlier" in str(now.refusal) and now.step == FUND_OWNER
-    assert not funds(s, case)
+    assert "a recorded wallet identity is never changed" in str(now.refusal)
+    assert not answer(s, CASES["principal"])
+    with pytest.raises(lib.TestnetError, match="a recorded wallet identity is never changed"):
+        no_host(s)
+
+
+def test_a_swept_bootstrap_wallet_ends_the_onboarding_for_the_answer_too(seat):  # noqa: F811
+    """The command sends every funding through the bootstrap wallet's own command
+    again, settled or not, and that refuses once the wallet is swept."""
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    assert answer(s, case)
+    sweep = {"kind": "sweep", "wallet": elections.BOOTSTRAP_WALLET, "state": "planned"}
+    s.journal.append("sweep-bootstrap", sweep)
+    s.journal.append("sweep-bootstrap", {"state": "settled", "evidence": {"wallet_tx": "ab"}})
+    now = standing(s, case)
+    assert "the bootstrap wallet has been swept" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError, match="the bootstrap wallet has been swept"):
+        run(s, case)
+    assert not goes_on(s, case)
 
 
 def test_the_bootstrap_wallet_must_hold_what_a_funding_sends(seat):  # noqa: F811
@@ -745,6 +999,126 @@ def test_a_funding_waits_for_another_message_of_the_bootstrap_wallet(seat):  # n
     now = standing(s, case)
     assert "operation fund-elsewhere of" in str(now.refusal) and "is open" in str(now.refusal)
     assert not funds(s, case)
+
+
+def test_in_a_ceremony_without_a_journal_the_question_leaves_only_its_empty_lock(seat):  # noqa: F811
+    """Taking the journal lock is the one thing the question may leave behind: the
+    journal's directory and its empty lock file, where a ceremony has none yet. No
+    command reads either as anything but an empty journal."""
+    s, case = seat, FUNDINGS["fund-op"]
+    operator_is_ready(s)
+    assert not s.journal.dir.exists()
+    before = everything_in(s.ceremony)
+    now = standing(s, case)
+    assert now.proceeds and now.step == FUND_OP
+    journal = s.journal.dir.relative_to(s.ceremony)
+    left = {name: held for name, held in everything_in(s.ceremony).items() if name not in before}
+    assert left == {str(journal): None, str(journal / ".lock"): b""}
+    assert s.journal.all() == [] and funds(s, case)
+
+
+def test_the_fee_wallets_cap_holds_a_funding_for_the_answer_as_for_the_command(seat):  # noqa: F811
+    s, case = seat, FUNDINGS["fund-op"]
+    funding_turn(s, case)
+    assert answer(s, case)
+    path = s.ceremony / lib.WALLETS_FILE
+    recorded = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(recorded, **{ops.FEE_WALLET_LABEL: s.operator})))
+    s.chain.account(s.operator)["balance"] = 10**18
+    now = standing(s, case)
+    assert now.step == FUND_OP and "fee wallet" in str(now.refusal)
+    assert not answer(s, case) and not funds(s, case)
+
+
+def test_the_bootstrap_key_must_be_here_for_a_funding(seat):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    key = s.ceremony / "secret" / "main-wallet.pk"
+    key.rename(key.with_name("elsewhere.pk"))
+    now = standing(s, case)
+    assert "the bootstrap key stays with the coordinator" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError, match="the bootstrap key stays with the coordinator"):
+        run(s, case)
+    assert not goes_on(s, case)
+
+
+def test_the_form_without_a_host_needs_the_teams_factor_to_be_an_external_pools(  # noqa: PLR0913
+    seat,  # noqa: F811
+    monkeypatch,
+):
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    other = copy.deepcopy(PROFILE)
+    assert other["elections"]["max_factor"] == other["elections"]["external_max_factor"]
+    other["elections"]["max_factor"] = "2.0"
+    monkeypatch.setattr(boarding_tests, "PROFILE", other)
+    now = standing(s, case)
+    assert "--team-operator-run needs elections.max_factor" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError, match="--team-operator-run needs elections.max_factor"):
+        run(s, case)
+    assert not goes_on(s, case)
+
+
+@pytest.mark.parametrize(
+    "file,field,value", [("identity", "address", "0:" + "ab" * 32), ("config", "schema", "another")]
+)
+def test_the_owners_public_files_must_be_the_recorded_owners(seat, file, field, value):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    assert answer(s, case)
+    wallet = elections.seat_owner(s.ceremony, SEAT).wallet
+    path = elections.owner_wallet_paths(s.ceremony, wallet)[file]
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), **{field: value})))
+    now = standing(s, case)
+    assert now.refusal is not None
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not goes_on(s, case)
+
+
+@pytest.mark.parametrize("what", ["global id", "namespace"])
+def test_an_owner_wallet_that_is_no_longer_of_the_ceremonys_network_is_a_refusal(seat, what):  # noqa: F811
+    """The identity's global id and namespace are compared with the network on every
+    reading of the seat's owner, by the answer as by the command."""
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+    assert answer(s, case)
+    path = s.ceremony / "genesis.json"
+    genesis = json.loads(path.read_text())
+    if what == "global id":
+        genesis["global_id"] += 1
+    else:
+        tag = genesis["auth_policy"]["network_tag_hex"]
+        genesis["auth_policy"]["network_tag_hex"] = ("0" if tag[0] != "0" else "1") + tag[1:]
+    path.write_text(json.dumps(genesis))
+    now = standing(s, case)
+    assert "of the network" in str(now.refusal) or "of the namespace" in str(now.refusal)
+    assert not answer(s, case) and counted(s) == 0
+    with pytest.raises(lib.TestnetError) as refused:
+        run(s, case)
+    assert str(refused.value) == str(now.refusal)
+    assert not goes_on(s, case)
+
+
+def test_another_network_than_the_ceremonys_is_a_refusal(seat, monkeypatch):  # noqa: F811
+    s, case = seat, CASES["principal"]
+    its_turn(s, case)
+
+    def another_network():
+        raise ops.OperationRefused("the validators serve another network")
+
+    monkeypatch.setattr(s.ops, "check_network", another_network)
+    # Every read of the chain is refused for another network, the answer's too.
+    now = standing(s, case)
+    assert "another network" in str(now.refusal)
+    assert not answer(s, case)
+    with pytest.raises(lib.TestnetError, match="another network"):
+        run(s, case)
+    assert not goes_on(s, case)
 
 
 def test_nothing_is_counted_while_another_process_holds_the_journal(seat):  # noqa: F811

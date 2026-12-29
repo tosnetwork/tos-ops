@@ -4456,8 +4456,8 @@ M += [
     (
         "OO38 an operation takes another plan",
         OW,
-        "            if view.plan != plan:\n",
-        "            if False:\n",
+        '            self.same_plan(view, plan)\n            if view.state == "settled":',
+        '            if view.state == "settled":',
     ),
     (
         "OO39 a failed operation is prepared again",
@@ -4974,26 +4974,26 @@ M += [
     (
         "OA4 an offline owner's principal is sent without the principal's conditions",
         EL,
-        "            offline_prerequisites,\n            value=principal,\n",
-        "            lambda: None,\n            value=principal,\n",
+        '            args, operations, operation or f"principal-{name}", offline_prerequisites\n',
+        '            args, operations, operation or f"principal-{name}", lambda: None\n',
     ),
     (
         "OA5 an offline owner's deployment is sent without the deployment's conditions",
         EL,
-        "            offline_prerequisites,\n            value=deploy_nanotos,\n",
-        "            lambda: None,\n            value=deploy_nanotos,\n",
+        '            args, operations, "onboard --no-host", offline_prerequisites\n',
+        '            args, operations, "onboard --no-host", lambda: None\n',
     ),
     (
         "OA6 an offline owner's second unit is sent without the second unit's conditions",
         EL,
-        "            offline_prerequisites,\n            value=second,\n",
-        "            lambda: None,\n            value=second,\n",
+        '            args, operations, "second-unit", offline_prerequisites\n',
+        '            args, operations, "second-unit", lambda: None\n',
     ),
     (
         "OA7 an offline owner's deployment or principal is planned before the owner was funded",
         EL,
-        '            step, value = f"fund-owner-{name}", amounts["owner_funding"]\n            if not settled(step):',
-        '            step, value = f"fund-owner-{name}", amounts["owner_funding"]\n            if False:',
+        '            for which, label in (("fund-op", f"op-{name}"), ("fund-owner", f"pool-owner-{name}")):',
+        '            for which, label in (("fund-op", f"op-{name}"),):',
     ),
     (
         "OA9 a deposit settles whatever amount the tool reports as credited",
@@ -5028,14 +5028,14 @@ M += [
     (
         "OA14 an offline owner's principal takes the path of a key held here",
         EL,
-        '    if offline:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            operation or f"principal-{name}",\n',
-        '    if False:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            operation or f"principal-{name}",\n',
+        '    if offline:\n        onboarding_order("principal", name, pool, principal).run(',
+        '    if False:\n        onboarding_order("principal", name, pool, principal).run(',
     ),
     (
         "OA15 an offline owner's second unit takes the path of a key held here",
         EL,
-        '    if owner_kind == ops.OWNER_KIND_OFFLINE:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            "second-unit",\n',
-        '    if False:\n        offline_owner_order(\n            args,\n            operations,\n            name,\n            "second-unit",\n',
+        "    if owner_kind == ops.OWNER_KIND_OFFLINE:\n        onboarding_order(SECOND_PRINCIPAL_STEP, name, pool, second).run(",
+        "    if False:\n        onboarding_order(SECOND_PRINCIPAL_STEP, name, pool, second).run(",
     ),
     (
         "OA16 an offline owner's deployment takes the path of a key held here",
@@ -5046,8 +5046,8 @@ M += [
     (
         "OA17 a principal of an offline owner is sent outside an enabled command",
         EL,
-        '            operation or f"principal-{name}",\n',
-        '            operation or "onboard",\n',
+        'operation or f"principal-{name}", offline_prerequisites',
+        'operation or "onboard", offline_prerequisites',
     ),
     (
         "OA18 an offline owner's order succeeds a failed deployment of the operator wallet",
@@ -5094,20 +5094,20 @@ M += [
     (
         "OA25 an offline owner's principal is ordered with another amount",
         EL,
-        '            {"pool": name, "amount_nanotos": principal},\n',
-        '            {"pool": name, "amount_nanotos": principal + 1},\n',
+        'onboarding_order("principal", name, pool, principal).run(',
+        'onboarding_order("principal", name, pool, principal + 1).run(',
     ),
     (
         "OA26 an offline owner's deployment is ordered with another amount",
         EL,
-        '            {"pool": name, "amount_nanotos": deploy_nanotos},\n',
-        '            {"pool": name, "amount_nanotos": deploy_nanotos + 1},\n',
+        'onboarding_order("deploy-pool", name, pool, deploy_nanotos).run(',
+        'onboarding_order("deploy-pool", name, pool, deploy_nanotos + 1).run(',
     ),
     (
         "OA27 an offline owner's second unit is ordered with another amount",
         EL,
-        '            {"pool": name, "amount_nanotos": second},\n',
-        '            {"pool": name, "amount_nanotos": second + 1},\n',
+        "onboarding_order(SECOND_PRINCIPAL_STEP, name, pool, second).run(",
+        "onboarding_order(SECOND_PRINCIPAL_STEP, name, pool, second + 1).run(",
     ),
     (
         "OA28 a deployment or a deposit has no reading of its result",
@@ -5515,8 +5515,8 @@ M += [
     (
         "OX68 a return is planned for an owner that cannot pay it",
         EL,
-        "            owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n            if in_run:",
-        "            if in_run:",
+        "            owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n            # The plan the command",
+        "            # The plan the command",
     ),
     (
         "OX69 a return goes to a pool that is not the recorded one",
@@ -5563,26 +5563,26 @@ M += [
     (
         "OS6 the owner's orders are not asked whether the step would be prepared",
         EL,
-        "        return answer(held_back=owner_orders.OwnerOrders(ceremony).standing(step, owner))\n\n    try:\n        with journal.reading(name):\n            seat = seat_owner(ceremony, name)",
-        "        return answer()\n\n    try:\n        with journal.reading(name):\n            seat = seat_owner(ceremony, name)",
+        "                return answer(held_back=orders.standing(step, owner))",
+        "                return answer()",
     ),
     (
         "OS8 a funding that is signed, sent or failed counts as going on",
-        EL,
-        '        if state not in (None, "planned"):\n            raise lib.TestnetError(\n                f"operation {op_id} is {state}: the seat\'s own command',
-        "        if False:\n            raise lib.TestnetError(\n                f\"operation {op_id} is {state}: the seat's own command",
+        OPS,
+        '        if state != "planned":\n            raise OperationRefused(\n                f"operation {op_id} is {state}: a run does not sign it again',
+        '        if False:\n            raise OperationRefused(\n                f"operation {op_id} is {state}: a run does not sign it again',
     ),
     (
         "OS9 a funding counts as going on past the bootstrap wallet's gate",
-        EL,
-        "        operations.gate(BOOTSTRAP_WALLET, op_id)\n        balance = operations.balance(BOOTSTRAP_WALLET)",
-        "        balance = operations.balance(BOOTSTRAP_WALLET)",
+        OPS,
+        "            self.gate(wallet, op_id)\n            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
+        "            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
     ),
     (
         "OS10 a funding counts as going on from a bootstrap wallet that cannot pay it",
         EL,
-        '        if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n            raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")\n        return answer()',
-        "        return answer()",
+        '                if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n                    raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")\n                return True',
+        "                return True",
     ),
     (
         "OS11 a seat whose key is held here gets an offline owner's standing",
@@ -5605,14 +5605,14 @@ M += [
     (
         "OS14 a vacated seat has a second unit to come",
         EL,
-        '                if pool.split(":")[1].lower() in vacated_validator_ids(ceremony):\n                    raise lib.TestnetError(\n                        f"{name} was vacated: its principal is withdrawn, not topped up"\n                    )\n                step, value',
-        "                step, value",
+        '                if pool.split(":")[1].lower() in vacated_validator_ids(ceremony):\n                    raise lib.TestnetError(\n                        f"{name} was vacated: its principal is withdrawn, not topped up"\n                    )\n                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(',
+        '                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(',
     ),
     (
         "OS15 the second unit's funding goes on before election 1 is final",
         EL,
-        '                    if not first_election_final(elector_state(operations)):\n                        raise lib.TestnetError(\n                            "election 1\'s result is not final yet: the second unit is funded "',
-        '                    if False:\n                        raise lib.TestnetError(\n                            "election 1\'s result is not final yet: the second unit is funded "',
+        '                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(\n                    elector_state(operations)\n                ):\n                    step, value',
+        "                if False:\n                    step, value",
     ),
     (
         "OS16 the second unit goes on to a pool that is not read as the seat's",
@@ -5627,16 +5627,16 @@ M += [
         "",
     ),
     (
-        "OS18 a question without the earlier epochs' wallets is answered as if it had them",
+        "OS18 a wallet this ceremony has not recorded is answered as about to be funded",
         EL,
-        '                if not hasattr(args, "previous_ceremony"):\n                    return answer(',
-        "                if False:\n                    return answer(",
+        "                    if label not in recorded_wallets(ceremony):\n                        return answer(",
+        "                    if False:\n                        return answer(",
     ),
     (
-        "OS19 an owner wallet of an earlier epoch is about to be funded",
+        "OS19 a wallet this ceremony records as another one is about to be funded",
         EL,
-        '                wallets_recordable(ceremony, {f"pool-owner-{name}": owner}, previous_wallets(args))\n                return from_bootstrap()',
-        "                return from_bootstrap()",
+        "            wallets_recordable(ceremony, labels, [])\n",
+        "",
     ),
     (
         "OS20 an open deployment from the operator wallet is gone on with",
@@ -5653,8 +5653,8 @@ M += [
     (
         "OS22 the deployment goes on for an owner that cannot pay it and the principal",
         EL,
-        '                owner_keeps(\n                    operations,\n                    owner,\n                    value + amounts["principal"] + ops.FEE_ALLOWANCE_NANOTOS // 10,\n                )\n                return from_the_owner(owner)',
-        "                return from_the_owner(owner)",
+        '                    owner_keeps(\n                        operations,\n                        owner,\n                        value + amounts["principal"] + ops.FEE_ALLOWANCE_NANOTOS // 10,\n                    )\n                    return from_the_owner()',
+        "                    return from_the_owner()",
     ),
     (
         "OS23 the principal goes on to a pool that is not read as the seat's",
@@ -5739,6 +5739,66 @@ M += [
         EL,
         '            if profile is None:\n                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
         '            profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
+    ),
+    (
+        "OS37 the answer for an order goes on with another plan than the one journaled",
+        EL,
+        "                orders.planned_as(step, wanted.plan(seat))\n",
+        "",
+    ),
+    (
+        "OS38 a funding journaled with other parameters is answered as it is journaled",
+        OPS,
+        "        if other:\n",
+        "        if False:\n",
+    ),
+    (
+        "OS39 a swept bootstrap wallet still funds for the answer",
+        EL,
+        "                bootstrap_not_swept(operations)\n",
+        "",
+    ),
+    (
+        "OS40 a funding is answered without the bootstrap wallet's key being here",
+        EL,
+        "                bootstrap_may_pay(ceremony, to)\n",
+        "",
+    ),
+    (
+        "OS41 the answer passes over the operator's funding",
+        EL,
+        '            for which, label in (("fund-op", f"op-{name}"), ("fund-owner", f"pool-owner-{name}")):',
+        '            for which, label in (("fund-owner", f"pool-owner-{name}"),):',
+    ),
+    (
+        "OS42 the answer for the form without a host ignores that form's factor condition",
+        EL,
+        "                team_operator_run_factors(profile)\n",
+        "                pass\n",
+    ),
+    (
+        "OS44 a funding is answered past the fee wallet's cap",
+        OPS,
+        "            self.fee_wallet_guard(op_id, params)\n        if record is None:\n            return True",
+        "            pass\n        if record is None:\n            return True",
+    ),
+    (
+        "OS45 a settled funding is answered as one to sign",
+        OPS,
+        '        if state == "settled":\n            return False\n        if state != "planned":',
+        '        if state != "planned":',
+    ),
+    (
+        "OS46 the comparison of a journaled plan passes a plan that differs",
+        OW,
+        "        if view is not None:\n            self.same_plan(view, plan)\n",
+        "",
+    ),
+    (
+        "OX71 the answer for a return goes on with another plan than the one journaled",
+        EL,
+        "            orders.planned_as(op_id, plan)\n",
+        "",
     ),
 ]
 
