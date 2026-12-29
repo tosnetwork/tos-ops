@@ -1212,6 +1212,19 @@ def test_a_change_refuses_bad_requests(seat, extra, message):
     assert seat.calls() == []
 
 
+def test_a_name_the_tool_does_not_take_is_refused_before_anything_is_looked_at(seat, monkeypatch):
+    s = seat
+
+    def never(*args, **kwargs):
+        raise AssertionError("an operation was looked at under a name the tool does not take")
+
+    monkeypatch.setattr(elections, "offline_look", never)
+    long = "c" * 65
+    for command in (lambda: take(s, id=long), lambda: change(s, id=long)):
+        refused(s, command, "is not a name the owner's tool takes")
+    assert s.calls() == []
+
+
 def test_a_change_refuses_the_pool_and_the_wallet_that_holds_the_role(seat):
     s = seat
     refused(s, lambda: change(s, to=s.pool), "is the pool or its owner, not a validator wallet")
