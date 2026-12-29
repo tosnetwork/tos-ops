@@ -121,6 +121,42 @@ def test_the_manifest_refuses_a_missing_public_file(tmp_path, missing):
     refused_manifest(tmp_path, ceremony, "holds exactly the regular files")
 
 
+@pytest.mark.parametrize("name", ["owner-online.json", "wallet-identity.json"])
+def test_the_manifest_takes_a_public_file_of_the_size_the_owners_tool_reads_and_no_larger(
+    tmp_path, name
+):
+    limit = 1 << 20
+    assert coordinator.elections_module().OWNER_FILE_MAX_BYTES == limit
+    ceremony, directory = marked_ceremony(tmp_path)
+    content = (directory / name).read_bytes()
+    # Valid JSON all the same: only its size differs.
+    (directory / name).write_bytes(content + b" " * (limit + 1 - len(content)))
+    refused_manifest(tmp_path, ceremony, f"{name} is larger than 1048576 bytes")
+    (directory / name).write_bytes(content + b" " * (limit - len(content)))
+    twi.manifest(tmp_path, ceremony)
+    recorded = json.loads((ceremony / coordinator.OWNER_WALLETS_MANIFEST).read_text())
+    assert (
+        recorded[SEAT]["files"][name] == hashlib.sha256((directory / name).read_bytes()).hexdigest()
+    )
+
+
+def test_an_owner_command_refuses_a_public_file_larger_than_the_owners_tool_reads(tmp_path):
+    ceremony, directory = marked_ceremony(tmp_path)
+    path = directory / "wallet-identity.json"
+    path.write_bytes(path.read_bytes() + b" " * (1 << 20))
+    with pytest.raises(lib.TestnetError, match="is larger than 1048576 bytes"):
+        coordinator.elections_module().seat_owner(ceremony, SEAT)
+
+
+def test_a_genesis_refuses_a_public_file_grown_beyond_the_tools_size(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs, directory = genesis_with_owner(tmp_path, monkeypatch)
+    path = directory / "owner-online.json"
+    path.write_bytes(path.read_bytes() + b" " * (1 << 20))
+    assert coordinator.main(args) == 1
+    assert "owner-online.json is larger than 1048576 bytes" in capsys.readouterr().err
+    assert runs == []
+
+
 def test_the_manifest_refuses_a_public_file_that_is_a_link(tmp_path):
     ceremony, directory = marked_ceremony(tmp_path)
     target = tmp_path / "elsewhere.json"

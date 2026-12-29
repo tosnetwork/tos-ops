@@ -4179,6 +4179,18 @@ M += [
         "    if root.is_symlink() or (root.exists() and not root.is_dir()):\n",
         "    if root.exists() and not root.is_dir():\n",
     ),
+    (
+        "OM16 a public file larger than the owner's tool reads is admitted",
+        EL,
+        "    if len(content) > OWNER_FILE_MAX_BYTES:\n",
+        "    if False:\n",
+    ),
+    (
+        "OM17 the manifest hashes a public file without the size bound",
+        CO,
+        '                n: hashlib.sha256(read(directory / n, "the owner wallet file")).hexdigest()\n',
+        "                n: lib.sha256_file(directory / n)\n",
+    ),
 ]
 
 

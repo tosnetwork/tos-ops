@@ -1052,11 +1052,30 @@ def owner_wallet_paths(ceremony: Path, wallet: str) -> dict[str, Path]:
     }
 
 
-def _public_json(path: Path, what: str) -> dict:
+# The most the owner's tool reads of one of its JSON files. A larger public file
+# would pass here and be refused there, so it is refused here too.
+OWNER_FILE_MAX_BYTES = 1 << 20
+
+
+def owner_public_bytes(path: Path, what: str) -> bytes:
+    """The content of one public file of an owner wallet, read up to the size the
+    owner's tool accepts and refused beyond it, before anything hashes or parses
+    it."""
     if path.is_symlink() or not path.is_file():
         raise lib.TestnetError(f"{what} {path} is missing (a regular file, placed by a person)")
+    with path.open("rb") as file:
+        content = file.read(OWNER_FILE_MAX_BYTES + 1)
+    if len(content) > OWNER_FILE_MAX_BYTES:
+        raise lib.TestnetError(
+            f"{what} {path} is larger than {OWNER_FILE_MAX_BYTES} bytes, the most the "
+            "owner's tool reads"
+        )
+    return content
+
+
+def _public_json(path: Path, what: str) -> dict:
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(owner_public_bytes(path, what))
     except ValueError as exc:
         raise lib.TestnetError(f"{what} {path} is not JSON") from exc
     if not isinstance(value, dict):

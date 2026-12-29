@@ -358,6 +358,7 @@ def owner_wallet_files(ceremony: Path) -> dict[str, dict]:
             "use a new directory"
         )
     found: dict[str, dict] = {}
+    read = elections_module().owner_public_bytes
     for wallet, (seat, owner) in sorted(wallets.items(), key=lambda item: item[1]):
         directory = root / wallet
         if directory.is_symlink() or not directory.is_dir():
@@ -374,7 +375,11 @@ def owner_wallet_files(ceremony: Path) -> dict[str, dict]:
         found[seat] = {
             "owner": owner,
             "owner_wallet": wallet,
-            "files": {n: lib.sha256_file(directory / n) for n in names},
+            # Read within the size the owner's tool accepts, then hashed.
+            "files": {
+                n: hashlib.sha256(read(directory / n, "the owner wallet file")).hexdigest()
+                for n in names
+            },
         }
     return found
 
