@@ -1835,6 +1835,10 @@ PRINTED = {
     "confirmed-deploy-pool": ("deploy-pool", "confirmed"),
     "confirmed-deposit": ("deposit", "confirmed"),
     "confirmed-transfer": ("transfer", "confirmed"),
+    "confirmed-withdraw": ("withdraw", "confirmed"),
+    "confirmed-withdraw-partial": ("withdraw", "confirmed"),
+    "confirmed-withdraw-all": ("withdraw", "confirmed"),
+    "confirmed-change-operator": ("change-operator", "confirmed"),
     "expired": ("transfer", "expired"),
     "failed": ("deposit", "failed"),
     "open": ("transfer", "open"),
@@ -1851,18 +1855,37 @@ def test_a_result_line_the_tool_printed_is_read_as_what_it_says(name):
     assert result.outcome == outcome and result.raw == text
 
 
-# The one place that marks samples no tool printed: built from the walk's lines and
-# the fields the tool has added since. Replace the file when printed lines exist.
-PROVISIONAL = DATA / "results-provisional.json"
+@pytest.mark.parametrize("name", ["confirmed-pause", "confirmed-lock", "confirmed-migrate"])
+def test_a_printed_line_of_an_order_that_is_never_planned_here_settles_nothing(name):
+    line = json.loads((DATA / "results" / f"{name}.json").read_text())
+    generation = towner.Generation(1, line["request_hash"], {})
+    with pytest.raises(ops.OperationRefused, match="is of the order"):
+        towner.read_result(
+            done(line), line["operation"], generation, plan(), signed=True, send=True
+        )
 
 
-@pytest.mark.parametrize(
-    "name, order",
-    [("confirmed-withdraw", "withdraw"), ("confirmed-change-operator", "change-operator")],
-)
-def test_a_provisional_result_line_is_read_as_confirmed(name, order):
-    line = json.loads(PROVISIONAL.read_text())[name]
-    assert read(line, order).outcome == "confirmed"
+def test_an_all_withdrawal_repeats_the_ordered_amount_and_the_plan_keeps_the_intent():
+    line = json.loads((DATA / "results" / "confirmed-withdraw-all.json").read_text())
+    assert line["requested_nanotos"] == str(10**18)
+    p = plan("withdraw", 10**18, intent="all")
+    generation = towner.Generation(1, line["request_hash"], {})
+    read_line = towner.read_result(
+        done(line), line["operation"], generation, p, signed=True, send=True
+    )
+    assert read_line.outcome == "confirmed" and towner.check_plan(p)["intent"] == "all"
+
+
+def test_a_look_the_tool_refuses_to_conclude_from_changes_nothing_and_shows_why(world):
+    open_with_signed(world)
+    text = (DATA / "results" / "refused-state-behind-the-ledger.stderr").read_text()
+    answer = {"stdout": "", "stderr": f"command failed: {text}\n", "returncode": 1}
+    world.edit(lambda state: state.update(submit=answer))
+    said = []
+    unchanged(world, lambda: said.append(refuses(world, "gave no result")))
+    assert "the proven state is older than one this ledger has seen" in said[0]
+    assert world.view().state == "prepared" and world.actions() == ["prepare", "look"]
+    assert run(world)["state"] == "settled"
 
 
 def test_a_result_line_from_before_the_request_was_reported_is_not_taken():

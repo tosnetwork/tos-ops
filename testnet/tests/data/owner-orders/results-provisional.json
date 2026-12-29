@@ -1,5 +1,5 @@
 {
- "note": "Not printed by the tool: the walk's result lines of a withdrawal and of a change of operator with the fields the tool has since added, filled in from the same walk. Replace with printed lines when there are some.",
+ "note": "Not printed by the tool and no longer needed: results/confirmed-withdraw.json and results/confirmed-change-operator.json are printed lines. Kept only until the file is deleted.",
  "confirmed-withdraw": {
   "operation": "owner-walk-withdraw-1",
   "message_hash": "3746a52c581a2e6e89008e256275f8b10993dc4f58f53f3ec2bec311cc2d6cb6",

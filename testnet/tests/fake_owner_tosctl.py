@@ -21,7 +21,7 @@ STATE:
             "pool", "print_hash", "print_deadline" (something else to print),
             "order" (another order to write), "rescue", "exit" (an exit status
             after the request is written)
-  submit    a one-time answer of the next submit: {"stdout", "returncode"}
+  submit    a one-time answer of the next submit: {"stdout", "stderr", "returncode"}
   sent      request hashes in the order their messages were sent
 """
 
@@ -247,6 +247,7 @@ def submit(args: argparse.Namespace, state: dict) -> int:
     override = state.pop("submit", None)
     if override:
         sys.stdout.write(override.get("stdout", ""))
+        sys.stderr.write(override.get("stderr", ""))
         return int(override.get("returncode", 1))
     known = state["requests"].setdefault(
         digest,
