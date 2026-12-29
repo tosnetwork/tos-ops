@@ -1301,3 +1301,62 @@ def test_an_offline_owner_is_not_recorded_over_a_record_without_the_marker(cerem
         f"^{SEAT} is recorded with an owner key held on this machine; who signs for a seat's "
         "owner never changes$",
     )
+
+
+def test_a_registration_cannot_write_between_a_plain_pools_checks_and_its_records(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+):
+    """A plain `pool` with another operator stops after its last check; a
+    registration of an offline owner for the seat then runs and is interrupted
+    between its marker and its wallets. The registration has to wait for the plain
+    command, which then owns the seat whole: otherwise the seat is left marked with
+    the other operator's wallet recorded, and no rerun of either command finishes."""
+    other_operator = "-1:" + "0b" * 32
+    checked, registration_done = Event(), Event()
+    generated = []
+    with_key_generator(monkeypatch, generated)
+    real_check, real_record = (
+        elections.owner_reservation_is_this_key,
+        elections.record_fresh_wallets,
+    )
+
+    def last_check(*args, **kwargs):
+        real_check(*args, **kwargs)
+        if not checked.is_set():
+            checked.set()
+            registration_done.wait(2)
+
+    def record(ceremony, wallets, previous):
+        if len(wallets) == 2:
+            raise Interrupted  # the registration's wallets, after its marker
+        return real_record(ceremony, wallets, previous)
+
+    monkeypatch.setattr(elections, "owner_reservation_is_this_key", last_check)
+    monkeypatch.setattr(elections, "record_fresh_wallets", record)
+
+    def plain():
+        fields = dict(quantum_owner=None, owner_wallet=None, operator=other_operator)
+        return elections.stake_pool(pool_args(ceremony, pinned_tos, **fields), 2)
+
+    def registration():
+        assert checked.wait(60)
+        try:
+            return elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+        finally:
+            registration_done.set()
+
+    mine, theirs = race(plain, registration)
+    assert isinstance(mine, dict) and mine["operator"] == other_operator
+    assert isinstance(theirs, lib.TestnetError)
+    assert "who signs for a seat's owner never changes" in str(theirs)
+    assert elections.read_pools(ceremony)[SEAT] == {
+        "pool": mine["pool"],
+        "owner": KEY_OWNER,
+        "operator": other_operator,
+    }
+    assert json.loads((ceremony / "wallets.json").read_text()) == {
+        f"op-{SEAT}": other_operator,
+        f"pool-owner-{SEAT}": KEY_OWNER,
+    }

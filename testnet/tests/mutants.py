@@ -4009,14 +4009,14 @@ M += [
     (
         "OW68 a plain pool writes for a seat marked with an offline owner",
         EL,
-        '    coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")\n',
+        '        coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")\n',
         "",
     ),
     (
         "OW69 a plain pool writes for a seat whose owner is reserved elsewhere",
         EL,
-        "    owner_reservation_is_this_key(ceremony, name)\n    previous = previous_wallets(args)\n",
-        "    previous = previous_wallets(args)\n",
+        "        owner_reservation_is_this_key(ceremony, name)\n        record_fresh_wallets(",
+        "        record_fresh_wallets(",
     ),
     (
         "OW70 an owner key is made beside another owner's reservation",
@@ -4041,6 +4041,12 @@ M += [
         EL,
         "                owner_reservation_is_this_key(ceremony, name, address_from_file(made[1]))\n",
         "",
+    ),
+    (
+        "OW80 a plain pool does not hold the records lock from its checks to its records",
+        EL,
+        '    with lib.wallet_records_lock(ceremony):\n        coordinator_key_only(ceremony, name, f"pool without',
+        '    if True:\n        coordinator_key_only(ceremony, name, f"pool without',
     ),
     (
         "OW73 the marker is written before the seat's wallets are known to be recordable",

@@ -3055,15 +3055,18 @@ def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
         raise lib.TestnetError(f"the operator wallet {operator} is not in the masterchain")
     if getattr(args, "quantum_owner", None) or getattr(args, "owner_wallet", None):
         return offline_owner_pool(args, global_id, name, ceremony, operator)
-    # Before the first write: a seat marked or reserved for an offline owner gets
-    # nothing from this command, not even its operator's wallet record.
-    coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")
-    owner_reservation_is_this_key(ceremony, name)
     previous = previous_wallets(args)
-    record_fresh_wallets(ceremony, {f"op-{name}": operator}, previous)
-    owner = ensure_pool_owner(args, name, global_id, previous)
-    pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
-    record_pool(ceremony, name, pool, owner, operator)
+    # One step under the records lock, as the registration of an offline owner is:
+    # the checks are made with the lock held, so neither command writes between the
+    # other's checks and its records. A seat marked or reserved for an offline
+    # owner gets nothing from this command, not even its operator's wallet record.
+    with lib.wallet_records_lock(ceremony):
+        coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")
+        owner_reservation_is_this_key(ceremony, name)
+        record_fresh_wallets(ceremony, {f"op-{name}": operator}, previous)
+        owner = ensure_pool_owner(args, name, global_id, previous)
+        pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
+        record_pool(ceremony, name, pool, owner, operator)
     result = {
         "name": name,
         "validator_id": pool.split(":")[1],
