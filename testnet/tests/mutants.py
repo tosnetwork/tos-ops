@@ -3614,14 +3614,14 @@ M += [
     (
         "OW1 withdraw runs for an offline owner",
         EL,
+        '    if offline_owner_look(args, operations, name, "withdraw", []) == ops.OWNER_KIND_OFFLINE:\n        return offline_withdraw(args, operations)\n',
         '    owner_operation(ceremony, name, "withdraw")\n',
-        "",
     ),
     (
         "OW2 change-validator runs for an offline owner",
         EL,
+        '    kind = offline_owner_look(args, operations, name, "change-validator", [])\n    if kind == ops.OWNER_KIND_OFFLINE:\n        return offline_change_validator(args, operations)\n',
         '    owner_operation(ceremony, name, "change-validator")\n',
-        "",
     ),
     (
         "OW3 top-up runs for an offline owner",
@@ -3644,8 +3644,8 @@ M += [
     (
         "OW6 return-principal runs for an offline owner",
         EL,
-        '    owner_operation(ceremony, name, "return-principal")\n    pool, owner, _ =',
-        "    pool, owner, _ =",
+        '    kind = offline_owner_look(args, operations, name, "return-principal", [])\n    if kind == ops.OWNER_KIND_OFFLINE:\n        return offline_return_principal(args, operations)\n',
+        '    owner_operation(ceremony, name, "return-principal")\n',
     ),
     (
         "OW7 an offline owner's pool counts as one to refill",
@@ -3704,8 +3704,8 @@ M += [
     (
         "OW16 the enabled table holds an operation without its path",
         EL,
-        '        "second-unit",\n    }\n)\n',
-        '        "second-unit",\n        "withdraw",\n    }\n)\n',
+        '        "change-validator",\n    }\n)\n',
+        '        "change-validator",\n        "top-up",\n    }\n)\n',
     ),
     (
         "OW17 the dispatch does not keep an offline owner to the team pool",
