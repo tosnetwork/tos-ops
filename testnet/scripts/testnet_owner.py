@@ -416,9 +416,18 @@ def read_result(
     lines = [line for line in (done.stdout or "").splitlines() if line.strip()]
     if len(lines) != 1:
         tail = " ".join((done.stderr or "").split())[-300:]
+        # Only a look is known to have sent nothing. A sending run may have put the
+        # message out before it stopped.
+        after = (
+            f"whether the message was sent is unknown: generation {generation.number} stays "
+            "open and is looked at again by running this command again; nothing was recorded "
+            "by this run"
+            if send
+            else "nothing was sent or recorded by this run"
+        )
         raise ops.OperationRefused(
             f"the owner's tool gave no result for {op_id} (exit status {done.returncode}): "
-            f"{tail}; nothing was sent or recorded by this run"
+            f"{tail}; {after}"
         )
     raw = lines[0]
     try:
@@ -555,18 +564,36 @@ class OwnerOrders:
         return self.journal.for_wallet(wallet)
 
     def open_generations(self, wallet: str) -> list[dict]:
-        """Every operation of the wallet with a request that may still be signed or
-        executed: what must be finished, or proven expired, before the wallet's
-        authority is changed."""
+        """Every operation of the wallet that is not finished: what must be finished,
+        or proven expired and given up, before the wallet's authority is changed.
+        Call it with the journal lock held.
+
+        A request is out for a prepared or broadcast operation. A planned one counts
+        as well: the tool may have written its next request in a run that stopped
+        before the journal line (`request_published`), and that request may be in
+        the owner's hands; and without one, the next run would write it."""
         found = []
         for record in self.records(wallet):
-            if record.get("state") not in OPEN_STATES:
+            state = record.get("state")
+            if state in FINISHED_STATES:
                 continue
-            row = {"id": record["id"], "state": record["state"], "kind": record.get("kind")}
-            for key in ("generation", "request_hash", "deadline", "directory"):
-                row[key] = record.get(key)
+            row = {"id": record["id"], "state": state, "kind": record.get("kind")}
+            if state in OPEN_STATES:
+                for key in ("generation", "request_hash", "deadline", "directory"):
+                    row[key] = record.get(key)
+            elif record.get("signer") == ops.OFFLINE_SIGNER:
+                number, directory = self.next_generation(record["id"])
+                row["generation"] = number
+                row["directory"] = self.relative(directory)
+                row["request_published"] = os.path.lexists(directory / REQUEST_DIR)
             found.append(row)
         return found
+
+    def next_generation(self, op_id: str) -> tuple[int, Path]:
+        """The number and directory of the generation a planned operation gets next."""
+        view = self.view(op_id)
+        number = len(view.closed) + 1
+        return number, self.generation_dir(op_id, number)
 
     def fence(self, wallet: str, op_id: str) -> None:
         """Refuse while another operation of the wallet is unfinished: planned, or
@@ -1003,6 +1030,14 @@ class OwnerOrders:
                     "nothing else"
                 )
             view = self.view(op_id)
+            if view.state == "planned":
+                _, directory = self.next_generation(op_id)
+                if os.path.lexists(directory / REQUEST_DIR):
+                    raise ops.OperationRefused(
+                        f"operation {op_id} has a request at {directory / REQUEST_DIR} that "
+                        "is not in the journal yet; run the operation's own command again "
+                        "so that it is recorded, then decide"
+                    )
             if view.state not in OPEN_STATES:
                 raise ops.OperationRefused(
                     f"operation {op_id} is {view.state}: it has no open request to close"

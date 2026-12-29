@@ -22,6 +22,7 @@ STATE:
             "order" (another order to write), "rescue", "exit" (an exit status
             after the request is written)
   submit    a one-time answer of the next submit: {"stdout", "stderr", "returncode"}
+  silent_send  one time: the next sending run sends and ends without a result line
   sent      request hashes in the order their messages were sent
 """
 
@@ -263,6 +264,8 @@ def submit(args: argparse.Namespace, state: dict) -> int:
     if fate == "open" and not args.no_broadcast:
         state["sent"].append(digest)
         fate = known["fate"] = state.get("on_send", "confirmed")
+        if state.pop("silent_send", False):
+            raise Refused("the connection was lost")
     result = "open" if fate == "open" else fate
     name = ORDER_NAMES[next(iter(order))]
     body = order[next(iter(order))]

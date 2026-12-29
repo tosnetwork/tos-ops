@@ -1364,8 +1364,8 @@ def owner_tool(args: argparse.Namespace, seat: SeatOwner) -> owner_orders.Tool:
 
 
 def owner_idle(args: argparse.Namespace) -> int:
-    """owner-idle: the open requests of an offline owner's wallet, from the journal
-    alone. 0 when there is none."""
+    """owner-idle: the unfinished operations of an offline owner's wallet, from the
+    journal and the request directories. 0 when there is none."""
     ceremony = Path(args.ceremony)
     seat = offline_owner_seat(ceremony, args.owner_wallet)
     orders = owner_orders.OwnerOrders(ceremony)
@@ -1377,9 +1377,11 @@ def owner_idle(args: argparse.Namespace) -> int:
     print(json.dumps({"seat": seat.name, "owner": seat.address, "open": found}, indent=2))
     if found:
         print(
-            f"testnet-elections: {seat.address} has {len(found)} open request(s): finish each by "
-            "running its own command again, or wait until it is proven expired, before the "
-            "wallet's authority is changed",
+            f"testnet-elections: {seat.address} is not idle: {len(found)} unfinished "
+            f"operation(s) ({', '.join(row['id'] for row in found)}). Run each one's own "
+            "command again until it is finished; a request the tool wrote is recorded by "
+            "that, and may still be signed or run until it is proven expired. Do not change "
+            "the wallet's authority before",
             file=sys.stderr,
         )
         return 1

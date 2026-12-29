@@ -1451,9 +1451,96 @@ def test_idle_lists_exactly_the_requests_that_may_still_run(world):
     assert [row["state"] for row in world.orders.open_generations(OWNER)] == ["broadcast"]
     world.fate("expired")
     waits(world)
-    # Planned again: no request of it can run.
-    assert world.orders.open_generations(OWNER) == []
+    # Planned again: no request of it is out, but its next run writes one.
+    assert world.orders.open_generations(OWNER) == [
+        {
+            "id": STEP,
+            "state": "planned",
+            "kind": "principal",
+            "generation": 2,
+            "directory": f"owner-requests/{STEP}/g2",
+            "request_published": False,
+        }
+    ]
     assert world.calls() and all(argv[2] != "sign" for argv in world.calls())
+    settled_now = prepared(world)
+    world.sign(number=2)
+    world.edit(lambda state: state.update(on_send="confirmed"))
+    assert run(world)["request_hash"] == settled_now
+    assert world.orders.open_generations(OWNER) == []
+
+
+def test_a_request_written_by_a_stopped_run_keeps_the_wallet_from_being_idle(
+    world, monkeypatch, capsys
+):
+    register(world)
+    step, p = "op-1", plan("transfer")
+    crash_at(monkeypatch, step, "request")
+    with pytest.raises(Crash):
+        run(world, step, p)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    # The tool wrote the request; the journal still says planned.
+    assert world.view(step).state == "planned"
+    assert (world.generation(step) / "request" / "request.json").is_file()
+    files_before = world.journal_files()
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["open"] == [
+        {
+            "id": step,
+            "state": "planned",
+            "kind": "owner-fund",
+            "generation": 1,
+            "directory": f"owner-requests/{step}/g1",
+            "request_published": True,
+        }
+    ]
+    assert "is not idle: 1 unfinished operation(s) (op-1)" in captured.err
+    assert "Run each one's own command again" in captured.err
+    assert world.journal_files() == files_before
+    # The two other commands of a person do not take it for anything else either.
+    with pytest.raises(ops.OperationRefused, match="no prepared request that stands out of"):
+        world.orders.seen(OWNER, "x", confirmed)
+    with pytest.raises(ops.OperationRefused, match="is not in the journal yet; run the operation"):
+        close(world, NOT_EXECUTED, step)
+    assert world.journal_files() == files_before and world.actions() == ["prepare"]
+    waits(world, step, p)
+    assert world.view(step).state == "prepared"
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
+
+
+def test_a_plan_without_any_request_keeps_the_wallet_from_being_idle_too(world, monkeypatch):
+    crash_at(monkeypatch, STEP, "planned")
+    with pytest.raises(Crash):
+        run(world)
+    rows = world.orders.open_generations(OWNER)
+    assert [(row["id"], row["state"], row["request_published"]) for row in rows] == [
+        (STEP, "planned", False)
+    ]
+    world.orders.abandon(STEP, "not wanted any more")
+    assert world.orders.open_generations(OWNER) == []
+
+
+def test_a_sending_run_without_a_result_says_that_delivery_is_unknown(world):
+    open_with_signed(world)
+    # The tool sent the message and stopped before it printed anything.
+    world.edit(lambda state: state.update(on_send="confirmed", silent_send=True))
+    said = refuses(world, "gave no result")
+    assert world.state()["sent"] == [world.request_hash()]
+    assert "whether the message was sent is unknown" in said
+    assert "looked at again by running this command again" in said
+    assert "nothing was sent" not in said
+    assert world.view().state == "broadcast"
+    assert [row["state"] for row in world.orders.open_generations(OWNER)] == ["broadcast"]
+    assert run(world)["state"] == "settled"
+    assert world.state()["sent"] == [world.request_hash()]
+
+
+def test_a_look_without_a_result_says_that_nothing_was_sent(world):
+    open_with_signed(world)
+    world.edit(lambda s: s.update(submit={"stdout": "", "returncode": 1}))
+    said = refuses(world, "gave no result")
+    assert "nothing was sent or recorded by this run" in said and "unknown" not in said
 
 
 # ---------------------------------------------------------------- the authority changed
@@ -1972,12 +2059,12 @@ def test_owner_idle_exits_by_what_is_open_and_writes_nothing(world, capsys):
     assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
     captured = capsys.readouterr()
     assert json.loads(captured.out)["open"][0]["request_hash"] == digest
-    assert (
-        "has 1 open request(s)" in captured.err and "before the wallet's authority" in captured.err
-    )
+    assert "is not idle: 1 unfinished operation(s)" in captured.err
+    assert "Do not change the wallet's authority before" in captured.err
     assert world.journal_files() == files_before and world.calls() == calls
-    world.fate("expired")
-    waits(world)
+    world.sign()
+    run(world)
+    capsys.readouterr()
     assert command(world, "owner-idle", "--owner-wallet", SEAT) == 0
 
 

@@ -4728,6 +4728,30 @@ M += [
         "OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset()",
         'OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset({"deposit"})',
     ),
+    (
+        "OO84 a planned operation does not keep the wallet from being idle",
+        OW,
+        "            if state in FINISHED_STATES:\n                continue\n",
+        '            if state in (*FINISHED_STATES, "planned"):\n                continue\n',
+    ),
+    (
+        "OO85 a request the journal does not know is not reported",
+        OW,
+        '                row["request_published"] = os.path.lexists(directory / REQUEST_DIR)\n',
+        '                row["request_published"] = False\n',
+    ),
+    (
+        "OO86 owner-close takes a plan whose request is not journaled for one without",
+        OW,
+        "                if os.path.lexists(directory / REQUEST_DIR):\n                    raise",
+        "                if False:\n                    raise",
+    ),
+    (
+        "OO87 a sending run without a result is said to have sent nothing",
+        OW,
+        "            if send\n            else",
+        "            if False\n            else",
+    ),
 ]
 
 
