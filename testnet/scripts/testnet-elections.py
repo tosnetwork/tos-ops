@@ -273,6 +273,44 @@ ceremony has set elections.external_validators.
       sweep takes its burn block's file with --block-boc;
       baseline accepts a wallet's history from before the journal.
 
+  owner-idle  --ceremony DIR --owner-wallet WALLET
+  owner-seen  --ceremony DIR --owner-wallet WALLET --reason TEXT
+  owner-close --ceremony DIR --owner-tosctl PATH [--owner-tosctl-config FILE]
+          --id OPERATION
+          (--executed --tx HASH --lt N |
+           --not-executed --checked-from HASH --checked-to HASH --checked-count N)
+          --source TEXT --decided-by NAME --reason TEXT
+  owner-abandon --ceremony DIR --id OPERATION --decided-by NAME --reason TEXT
+      For a seat with an offline owner (pool --quantum-owner); WALLET is its
+      owner wallet's name. They read the journal and, owner-close only, ask the
+      owner's own tool once without sending anything; none reads a node.
+      owner-idle (read only) lists the wallet's operations whose request may
+      still be signed or executed and exits 1 when there is one, 0 when there
+      is none. Run it before every pause, lock or change of keys of the
+      wallet: finish what it lists, or wait until it is proven expired, first.
+      owner-seen is for a person at a terminal: after the wallet was used
+      without this journal (the rescue key, a pause, a lock, new keys), the
+      place of the request just prepared becomes where the wallet's sequence
+      goes on. It changes no operation.
+      owner-close is for the owner, at a terminal, and only when the wallet's
+      authority changed while a request was open, so that the owner's tool
+      answers unknown with authority_changed true: it then cannot tell whether
+      the request ran before the change. The owner looks at every transaction
+      of the wallet from the one before the request was prepared to the one
+      that changed the authority, on a node or explorer with the whole
+      history, and records the judgement with that evidence. --executed ends
+      the operation as done. --not-executed ends it as closed-manual; another
+      attempt then needs retry and gets a new name, and the old name is never
+      prepared again. A wrong --not-executed leads to a second payment that
+      nothing here can notice. Every other open request is finished by running
+      its own command again.
+      owner-abandon is for a person at a terminal: it gives up a planned
+      operation that is not wanted any more, so that it no longer keeps the
+      wallet's other operations out or the wallet from being idle. Only when
+      every request ever written for it is recorded as proven expired (or none
+      was written) and the directory of its next request holds nothing. Its
+      name is never prepared again; it sends and reads nothing.
+
   load   --ceremony DIR --tos-root DIR --fift PATH --rpc URL --key-tool PATH
           --state DIR --funding-owner NAME
           [--target-gas-per-block N | --batches-per-second R]
@@ -385,6 +423,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_naming  # noqa: E402
 import testnet_lib as lib  # noqa: E402
 import testnet_ops as ops  # noqa: E402
+import testnet_owner as owner_orders  # noqa: E402
 import validator_host as vh  # noqa: E402
 from load_finality_window import AdmissionClosed  # noqa: E402
 from validator_host import check_custody, configure_pool, raw_from_friendly  # noqa: E402
@@ -1290,6 +1329,139 @@ def owner_operation(ceremony: Path, name: str, operation: str) -> str:
             f"(owner {seat.address}); nothing was signed, sent or recorded"
         )
     return seat.kind
+
+
+def offline_owner_seat(ceremony: Path, wallet: str) -> SeatOwner:
+    """The seat whose offline owner's wallet is named `wallet`, its public files
+    checked (seat_owner), or a refusal."""
+    ceremony = Path(ceremony)
+    owner_wallet_paths(ceremony, wallet)
+    seats = [
+        name
+        for name, entry in read_pools(ceremony).items()
+        if entry.get("owner_kind") == ops.OWNER_KIND_OFFLINE and entry.get("owner_wallet") == wallet
+    ]
+    if len(seats) != 1:
+        raise lib.TestnetError(
+            f"{POOLS_FILE} records no seat with the offline owner wallet {wallet}"
+        )
+    return seat_owner(ceremony, seats[0])
+
+
+def owner_tool(args: argparse.Namespace, seat: SeatOwner) -> owner_orders.Tool:
+    """The owner wallet's command-line tool for a seat's offline owner: the
+    executable given with --owner-tosctl and the seat's two public files."""
+    executable = getattr(args, "owner_tosctl", None)
+    if not executable:
+        raise lib.TestnetError(
+            "an offline owner's order needs the owner's tool: --owner-tosctl PATH"
+        )
+    if seat.kind != ops.OWNER_KIND_OFFLINE or seat.wallet is None:
+        raise lib.TestnetError(f"{seat.name} has no offline owner")
+    paths = owner_wallet_paths(Path(args.ceremony), seat.wallet)
+    valid_for = getattr(args, "valid_for", None)
+    return owner_orders.Tool(
+        Path(executable),
+        paths["identity"],
+        paths["config"],
+        tosctl_config=getattr(args, "owner_tosctl_config", None),
+        valid_for=int(valid_for) if valid_for is not None else None,
+        new_ledger=bool(getattr(args, "owner_new_ledger", False)),
+    )
+
+
+def owner_idle(args: argparse.Namespace) -> int:
+    """owner-idle: the unfinished operations of an offline owner's wallet, from the
+    journal and the request directories. 0 when there is none."""
+    ceremony = Path(args.ceremony)
+    seat = offline_owner_seat(ceremony, args.owner_wallet)
+    orders = owner_orders.OwnerOrders(ceremony)
+    found = []
+    # Read only: a ceremony without a journal has nothing open, and gets none here.
+    if orders.journal.dir.is_dir():
+        with orders.journal.lock(seat.address):
+            found = orders.open_generations(seat.address)
+    print(json.dumps({"seat": seat.name, "owner": seat.address, "open": found}, indent=2))
+    if found:
+        print(
+            f"testnet-elections: {seat.address} is not idle: {len(found)} unfinished "
+            f"operation(s) ({', '.join(row['id'] for row in found)}). Run each one's own "
+            "command again until it is finished; a request the tool wrote is recorded by "
+            "that, and may still be signed or run until it is proven expired. Do not change "
+            "the wallet's authority before",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def owner_seen(args: argparse.Namespace, confirm=owner_orders.terminal_confirm) -> dict:
+    """owner-seen: a person records that the wallet was used outside the journal."""
+    ceremony = Path(args.ceremony)
+    seat = offline_owner_seat(ceremony, args.owner_wallet)
+    entry = owner_orders.OwnerOrders(ceremony).seen(seat.address, args.reason, confirm)
+    print(json.dumps(entry, indent=2))
+    return entry
+
+
+def owner_close(args: argparse.Namespace, confirm=owner_orders.terminal_confirm) -> dict:
+    """owner-close: the owner's judgement of a request that a changed authority
+    left undecidable, with its evidence."""
+    ceremony = Path(args.ceremony)
+    orders = owner_orders.OwnerOrders(ceremony)
+    record = orders.journal.record(args.id)
+    if record is None:
+        raise lib.TestnetError(f"no operation {args.id}")
+    if record.get("signer") != ops.OFFLINE_SIGNER:
+        raise lib.TestnetError(
+            f"operation {args.id} is not an offline owner's order; owner-close is for nothing else"
+        )
+    seat = seat_owner(ceremony, str(record.get("name")))
+    if seat.kind != ops.OWNER_KIND_OFFLINE or seat.address != record.get("wallet"):
+        raise lib.TestnetError(
+            f"operation {args.id} is not of the offline owner of seat {record.get('name')}"
+        )
+    if args.executed:
+        verdict = {"verdict": "executed", "tx": args.tx, "lt": args.lt}
+        unused = ("checked_from", "checked_to", "checked_count")
+    else:
+        verdict = {
+            "verdict": "not-executed",
+            "checked_from": args.checked_from,
+            "checked_to": args.checked_to,
+            "checked_count": args.checked_count,
+        }
+        unused = ("tx", "lt")
+    given = [name for name in unused if getattr(args, name, None) is not None]
+    if given or any(value is None for value in verdict.values()):
+        raise lib.TestnetError(
+            "owner-close takes --executed with --tx and --lt, or --not-executed with "
+            "--checked-from, --checked-to and --checked-count"
+        )
+    verdict.update(source=args.source, decided_by=args.decided_by, reason=args.reason)
+    result = orders.close(args.id, owner_tool(args, seat), verdict, confirm)
+    shown = ("id", "state", "by", "generation", "request_hash", "manual")
+    print(json.dumps({k: result.get(k) for k in shown}, indent=2))
+    return result
+
+
+def owner_abandon(args: argparse.Namespace, confirm=owner_orders.terminal_confirm) -> dict:
+    """owner-abandon: a person gives up a planned operation of an offline owner of
+    which no request can run any more."""
+    ceremony = Path(args.ceremony)
+    orders = owner_orders.OwnerOrders(ceremony)
+    record = orders.journal.record(args.id)
+    if record is None:
+        raise lib.TestnetError(f"no operation {args.id}")
+    if record.get("signer") != ops.OFFLINE_SIGNER:
+        raise lib.TestnetError(
+            f"operation {args.id} is not an offline owner's order; owner-abandon is for "
+            "nothing else"
+        )
+    result = orders.abandon(args.id, args.reason, args.decided_by, confirm)
+    shown = ("id", "state", "by", "expired_generations", "decided_by", "reason")
+    print(json.dumps({k: result.get(k) for k in shown}, indent=2))
+    return result
 
 
 def coordinator_key_only(ceremony: Path, name: str, what: str) -> None:
@@ -7049,6 +7221,36 @@ def main(argv: list[str] | None = None) -> int:
     p_baseline = sub.add_parser("baseline", parents=[common])
     p_baseline.add_argument("--wallet", required=True)
     p_baseline.add_argument("--reason", required=True)
+    p_idle = sub.add_parser("owner-idle")
+    p_seen = sub.add_parser("owner-seen")
+    p_close = sub.add_parser("owner-close")
+    p_abandon = sub.add_parser("owner-abandon")
+    for p_owner in (p_idle, p_seen, p_close, p_abandon):
+        p_owner.add_argument("--ceremony", required=True)
+    p_abandon.add_argument("--id", required=True)
+    p_abandon.add_argument("--decided-by", required=True, help="who gives the operation up")
+    p_abandon.add_argument("--reason", required=True)
+    for p_owner in (p_idle, p_seen):
+        p_owner.add_argument(
+            "--owner-wallet", required=True, metavar="WALLET", help="the owner wallet's name"
+        )
+    p_seen.add_argument("--reason", required=True)
+    p_close.add_argument("--owner-tosctl", required=True, help="the owner wallet's own tool")
+    p_close.add_argument("--owner-tosctl-config", help="that tool's general configuration file")
+    p_close.add_argument("--id", required=True)
+    judged = p_close.add_mutually_exclusive_group(required=True)
+    judged.add_argument("--executed", action="store_true")
+    judged.add_argument("--not-executed", action="store_true")
+    p_close.add_argument("--tx", help="with --executed: the wallet's transaction (hex)")
+    p_close.add_argument("--lt", type=int, help="with --executed: its logical time")
+    p_close.add_argument("--checked-from", help="with --not-executed: the first transaction read")
+    p_close.add_argument(
+        "--checked-to", help="with --not-executed: the last one, which changed the authority"
+    )
+    p_close.add_argument("--checked-count", type=int, help="with --not-executed: how many")
+    p_close.add_argument("--source", required=True, help="where the history was read")
+    p_close.add_argument("--decided-by", required=True, help="the owner who judged")
+    p_close.add_argument("--reason", required=True)
     p_load = sub.add_parser("load", parents=[common])
     p_load.add_argument("--previous-ceremony", action="append", default=[])
     p_load.add_argument("--key-tool", "--signer", dest="key_tool", required=True)
@@ -7123,6 +7325,19 @@ def main(argv: list[str] | None = None) -> int:
         global_id = lib.confirmed_global_id(profile)
         if args.command == "pool":
             stake_pool(args, global_id)
+            return 0
+        # An offline owner's own commands: the journal and, for owner-close, one
+        # look by the owner's tool. No node is read.
+        if args.command == "owner-idle":
+            return owner_idle(args)
+        if args.command == "owner-seen":
+            owner_seen(args)
+            return 0
+        if args.command == "owner-close":
+            owner_close(args)
+            return 0
+        if args.command == "owner-abandon":
+            owner_abandon(args)
             return 0
         # Only load shares one request budget per endpoint; every other command
         # keeps the plain call.

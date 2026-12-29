@@ -1,0 +1,56 @@
+[
+ {
+  "operation": "owner-walk-deploy-1",
+  "message_hash": "4fdd45c014038d749113d145527649daee79553e56b6e879eceb2c9865effb3d",
+  "result": "confirmed",
+  "detail": "the pool -1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e received 100.000000000 TOS (100000000000 nanotos); its operator is -1:1241605000de254aa136f2a20cc46ea86513b4eafc7cc30fc8646cd9a2d6c34d"
+ },
+ {
+  "operation": "owner-walk-deposit-1",
+  "message_hash": "27afaa40945f4fa518bc4adfb1d91d98e381810f46d0a89c578c51573857dfb8",
+  "result": "confirmed",
+  "detail": "the pool -1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e received 50.000000000 TOS (50000000000 nanotos); its operator is -1:1241605000de254aa136f2a20cc46ea86513b4eafc7cc30fc8646cd9a2d6c34d"
+ },
+ {
+  "operation": "owner-walk-change-1",
+  "message_hash": "d4f043dfe6e656b136db7ce3b8843473ae6f634745d3c693f2c91e0bcfbff68b",
+  "result": "confirmed",
+  "detail": "the pool's operator is -1:9a71108d354e999da60b632b9ecc8dc8e5e9429526e72b2d020af9b7731c17f1"
+ },
+ {
+  "operation": "owner-walk-withdraw-1",
+  "message_hash": "3746a52c581a2e6e89008e256275f8b10993dc4f58f53f3ec2bec311cc2d6cb6",
+  "result": "confirmed",
+  "detail": "20.497461500 TOS (20497461500 nanotos) arrived at the wallet; the pool paid 20.000000000 TOS (20000000000 nanotos) of the requested 20.000000000 TOS (20000000000 nanotos)"
+ },
+ {
+  "operation": "owner-walk-transfer-1",
+  "message_hash": "0fda52cd3b0f0e1da8de1fdd25adfa46947ce75d11c686fe69965d03c365d4a7",
+  "result": "confirmed",
+  "detail": "0:d532dc29889867d8104fc9bc771cc52c18a77a5f4c52c79c6fc99fe501015855 received 1.000000000 TOS (1000000000 nanotos)"
+ },
+ {
+  "operation": "owner-walk-expire-2",
+  "message_hash": "40e198efc6368b3b100096ad9e780004f114145e6c3a5ef964be89ae3bc3f7ba",
+  "result": "confirmed",
+  "detail": "the pool -1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e received 1.000000000 TOS (1000000000 nanotos); its operator is -1:9a71108d354e999da60b632b9ecc8dc8e5e9429526e72b2d020af9b7731c17f1"
+ },
+ {
+  "operation": "owner-walk-blocked-1",
+  "message_hash": "e6f4c8583cacead92695166320eb1a7f367e56587b2eac2c087c2ac980ecda6a",
+  "result": "confirmed",
+  "detail": "0:d532dc29889867d8104fc9bc771cc52c18a77a5f4c52c79c6fc99fe501015855 received 1.000000000 TOS (1000000000 nanotos)"
+ },
+ {
+  "operation": "owner-walk-expire-3",
+  "message_hash": "afea20990a30b61a21184a49fdaf8af23833ec6d522e2b3efb2246fd079d8120",
+  "result": "expired",
+  "detail": "the deadline passed and the wallet never used the request; prepare it again"
+ },
+ {
+  "operation": "owner-walk-expire-3",
+  "message_hash": "96e8612f755424af16ba90b45a44855af41b421d49f354d6619aed4771d551d0",
+  "result": "confirmed",
+  "detail": "the pool -1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e received 1.000000000 TOS (1000000000 nanotos); its operator is -1:9a71108d354e999da60b632b9ecc8dc8e5e9429526e72b2d020af9b7731c17f1"
+ }
+]

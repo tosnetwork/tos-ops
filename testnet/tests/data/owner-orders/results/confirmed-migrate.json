@@ -1,0 +1,1 @@
+{"operation":"migrate-1","message_hash":"b52b8acece3d270361913f50af14cb7cdf3e54cdefb77fe29a2855d62889ff84","result":"confirmed","detail":"the wallet holds the new keys; it is in epoch 1","request_hash":"87869d40b0150201c0a942ea4d3943ca19616c4141e3c6c923d0211e1f9366be","order":"migrate","authority_changed":true}

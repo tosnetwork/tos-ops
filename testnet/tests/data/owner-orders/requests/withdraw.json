@@ -1,0 +1,24 @@
+{
+  "schema": "tos-owner-request-v1",
+  "operation": "owner-walk-withdraw-1",
+  "order": {
+    "withdraw": {
+      "pool": "main",
+      "amount_nanotos": 20000000000,
+      "attach_nanotos": 500000000
+    }
+  },
+  "terms": {
+    "rescue": false,
+    "authority_hash": "227962c990c8b6d8beb40fb1dceb1bc87a7698420a1ef81e96676018f03c1fe5",
+    "epoch": 0,
+    "nonce": 3,
+    "deadline": 1798507493
+  },
+  "checkpoint": {
+    "seqno": 234734,
+    "root_hash": "a01648e38e8c7aa359aa1434581b60caf9ad68a768185a9e956db098bd7a0505",
+    "file_hash": "7505bf1f47ad553c7f4e918b41faf0f8e65a2bdc6821b65a1c4bdbdc33bdb376"
+  },
+  "request_boc": "te6ccgEBBQEA/gAB/1FTUDIAAAACgdmddEBeeRkgbUdHZMO5DBxSBo1WjtLtFl1rQemMFO2AGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBETyxZMhkW2xfWgfY7nWN5D07TCEFD3wPSzOwDHgeD/KAgAAAAAAAAAAAAAAAAAAAAbWZhfKAQAQEIRVhFQwICCg7DyG0DAwQAAADNaAGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBT/tQ22Hs02Wvb376+s7WBST9P6ETeP0aM3gurWFtHtmI5B3NZQAAAAAAAAAAAAAAAAAAAAACABfUZGyu8RJGaglQL5ABA=="
+}

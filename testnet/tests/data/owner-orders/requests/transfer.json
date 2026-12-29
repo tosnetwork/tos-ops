@@ -1,0 +1,23 @@
+{
+  "schema": "tos-owner-request-v1",
+  "operation": "owner-walk-transfer-1",
+  "order": {
+    "transfer": {
+      "recipient": "0:d532dc29889867d8104fc9bc771cc52c18a77a5f4c52c79c6fc99fe501015855",
+      "amount_nanotos": 1000000000
+    }
+  },
+  "terms": {
+    "rescue": false,
+    "authority_hash": "227962c990c8b6d8beb40fb1dceb1bc87a7698420a1ef81e96676018f03c1fe5",
+    "epoch": 0,
+    "nonce": 4,
+    "deadline": 1798507515
+  },
+  "checkpoint": {
+    "seqno": 234788,
+    "root_hash": "2578e4403bd8a31e9cfd16a5faf0157e95b9a694973f4b82d0a0390029c317ab",
+    "file_hash": "d760aa195a1cbe48477531a2094c727b6556687a93e08a77b3f36c3578ab49c2"
+  },
+  "request_boc": "te6ccgEBBQEA7QAB/1FTUDIAAAACgdmddEBeeRkgbUdHZMO5DBxSBo1WjtLtFl1rQemMFO2AGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBETyxZMhkW2xfWgfY7nWN5D07TCEFD3wPSzOwDHgeD/KAgAAAAAAAAAAAAAAAAAAAAjWZhf2AQAQEIRVhFQwICCg7DyG0DAwQAAACraAGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBQA1TLcKYiYZ9gQT8m8dxzFLBinel9MUsecb8mf5QEBWFVDuaygAAAAAAAAAAAAAAAAAAEA="
+}

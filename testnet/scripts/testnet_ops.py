@@ -122,6 +122,10 @@ COORDINATOR_KINDS = (
 HOST_KINDS = ("deploy-pool",)
 KINDS = COORDINATOR_KINDS + HOST_KINDS
 STATES = ("planned", "signed", "broadcast", "settled", "failed")
+# Two more that only the record of an offline owner's order has (testnet_owner.py):
+# a request was written for the owner to sign, and a person closed the operation
+# as not executed. No path of a key held here acts on either.
+OFFLINE_STATES = ("prepared", "closed-manual")
 # Test hook: TESTNET_OPS_CRASH_AT=<id>:<point> makes the process exit at that
 # point, as a crash would, so the rehearsal can kill a run at each boundary.
 CRASH_ENV = "TESTNET_OPS_CRASH_AT"
@@ -934,6 +938,7 @@ class Journal:
 
     def __init__(self, ceremony: Path):
         self.dir = Path(ceremony) / OPERATIONS_DIR
+        self.lock_fd: int | None = None
 
     def ensure(self) -> Path:
         lib.private_dir(self.dir)
@@ -957,7 +962,7 @@ class Journal:
                 entry = json.loads(line)
             except ValueError as exc:
                 raise OperationRefused(f"{path} line {number} is not JSON") from exc
-            if entry.get("state") not in STATES:
+            if entry.get("state") not in STATES + OFFLINE_STATES:
                 raise OperationRefused(f"{path} line {number} has no known state")
             out.append(entry)
         return out
@@ -1017,7 +1022,12 @@ class Journal:
 
     @contextlib.contextmanager
     def lock(self, wallet: str | None = None):
-        """The journal lock; `wallet` is only named in the refusal."""
+        """The journal lock; `wallet` is only named in the refusal.
+
+        While it is held, `lock_fd` is its descriptor. The lock belongs to the open
+        file, not to the process: a program started with that descriptor passed on
+        keeps the lock until it ends too, also when this process is killed first.
+        Leaving the block therefore only closes the descriptor here."""
         self.ensure()
         fd = os.open(self.dir / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -1025,13 +1035,15 @@ class Journal:
         except OSError as exc:
             os.close(fd)
             raise OperationRefused(
-                f"another run holds the operations journal lock ({wallet or 'journal'}); "
+                f"another run, or a signing tool that a run started and that is still "
+                f"running, holds the operations journal lock ({wallet or 'journal'}); "
                 "wait for it, then run again"
             ) from exc
+        self.lock_fd = fd
         try:
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            self.lock_fd = None
             os.close(fd)
 
     def baseline(self, wallet: str) -> dict | None:
@@ -1980,6 +1992,12 @@ class Operations:
                 raise OperationRefused(
                     f"operation {op_id} is open ({record['state']}); run reconcile, then record or resubmit"
                 )
+            if state_of(record) != "planned":
+                # A state of another signer's record: nothing is signed over it.
+                raise OperationRefused(
+                    f"operation {op_id} is {record['state']}, which is not a state of a message "
+                    "signed here; nothing was signed"
+                )
             if prerequisites:
                 prerequisites()
             witness = self.gate(wallet, op_id) if self.bootstrap_identity(wallet) else None
@@ -2876,6 +2894,10 @@ class Operations:
                 # Listed as the journal has it: its outcome is the signing tool's
                 # answer, never a settlement read here.
                 row["signer"] = record.get("signer")
+                answer = record.get("result") if isinstance(record.get("result"), dict) else {}
+                row["generation"] = record.get("generation")
+                row["request_hash"] = record.get("request_hash")
+                row["result"] = answer.get("result")
             elif state_of(record) in ("signed", "broadcast"):
                 try:
                     row["chain"] = self.settle(record)
