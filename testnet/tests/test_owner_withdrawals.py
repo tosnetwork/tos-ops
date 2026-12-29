@@ -5,8 +5,10 @@ owner key is held here, which must not change."""
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import fakechain
@@ -1529,7 +1531,7 @@ def test_a_withdrawn_principal_goes_back_through_the_owners_tool(seat, capsys):
 def test_a_return_looks_first_then_checks_then_prepares_or_sends(seat, monkeypatch):
     s = seat
     emptied(s)
-    order = traced(s, monkeypatch, "return_prerequisites")
+    order = traced(s, monkeypatch, "offline_return_standing")
     signing = []
     real = elections.joined_seat_may_be_funded
     monkeypatch.setattr(
@@ -1538,11 +1540,13 @@ def test_a_return_looks_first_then_checks_then_prepares_or_sends(seat, monkeypat
         lambda *a, **kw: signing.append(kw["signing"]) or real(*a, **kw),
     )
     waits(lambda: back(s))
-    assert order == ["return_prerequisites", "prepare"]
+    # The answer the command goes by, asked again as the check of its run.
+    standing = "offline_return_standing"
+    assert order == [standing, standing, "prepare"]
     s.sign(RETURN)
     del order[:]
     back(s)
-    assert order == ["look", "look", "return_prerequisites", "send"]
+    assert order == ["look", standing, "look", standing, "send"]
     # The plan was checked with the margin of a first check, the sending with that
     # of the last check before the money moves.
     assert signing == [False, True]
@@ -1561,7 +1565,7 @@ def test_a_return_the_look_finds_done_is_reported_and_nothing_more_is_sent(
     monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
     assert s.states()[RETURN] == "broadcast" and s.balance(s.pool) == NANO + MISSING
     # The pool lacks nothing now: the command's own checks would find nothing to do.
-    order = traced(s, monkeypatch, "return_prerequisites", "principal_missing")
+    order = traced(s, monkeypatch, "offline_return_standing", "principal_missing")
     capsys.readouterr()
     result = back(s)
     assert order == ["look"]
@@ -2189,3 +2193,270 @@ def test_a_transfer_out_of_the_wallet_is_never_prepared(seat):
             s.args, s.ops, SEAT, "withdraw", "x-1", "transfer", args, args["to"], lambda: None
         )
     assert s.calls() == [] and s.journal.record("x-1") is None
+
+
+# ---------------------------------------------------------------- what others may rely on
+#
+# Another seat's group counts this seat while it could send its own return now
+# (can_return_its_principal). For a seat with an offline owner that answer and the
+# command are one decision; here it is held against the command itself, run right
+# after the question, in every state a return can be left in.
+
+
+def stopped(point, *, signed=False, expire=False, unknown=False):
+    """A return run until it stops at `point`."""
+
+    def reach(s, monkeypatch):
+        if unknown:
+            s.edit(lambda state: state.update(on_send="unknown"))
+        if signed or expire:
+            waits(lambda: back(s))
+        if signed:
+            s.sign(RETURN)
+        if expire:
+            s.fate(RETURN, "expired")
+        crash_at(monkeypatch, RETURN, point)
+        with pytest.raises(Crash):
+            back(s)
+        monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+
+    return reach
+
+
+def handed_over(s, monkeypatch):
+    waits(lambda: back(s))
+
+
+def signed_order_here(s, monkeypatch):
+    waits(lambda: back(s))
+    s.sign(RETURN)
+
+
+def withheld(s, monkeypatch):
+    stopped("request")(s, monkeypatch)
+    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+        back(s)
+
+
+def withheld_and_signed(s, monkeypatch):
+    withheld(s, monkeypatch)
+    s.sign(RETURN)
+
+
+def result_unknown(s, monkeypatch):
+    s.edit(lambda state: state.update(on_send="unknown"))
+    signed_order_here(s, monkeypatch)
+    waits(lambda: back(s))
+
+
+def return_failed(s, monkeypatch):
+    fails(s, lambda: back(s), RETURN)
+
+
+def failed_and_retried(s, monkeypatch):
+    return_failed(s, monkeypatch)
+    retry(s, RETURN)
+
+
+def return_settled(s, monkeypatch):
+    s.finish(lambda: back(s))
+
+
+def closed_as_not_executed(s, monkeypatch):
+    handed_over(s, monkeypatch)
+    current = s.view(RETURN).current
+    s.journal.append(
+        RETURN,
+        {
+            "state": "closed-manual",
+            "by": "owner-close",
+            "generation": current.number,
+            "request_hash": current.request_hash,
+            "manual": {"verdict": "not-executed"},
+        },
+    )
+
+
+def given_up(s, monkeypatch):
+    stopped("planned")(s, monkeypatch)
+    s.orders.abandon(RETURN, "another amount", "a person", lambda *a: None)
+
+
+def expired_and_given_up(s, monkeypatch):
+    stopped("closed", expire=True)(s, monkeypatch)
+    s.orders.abandon(RETURN, "another amount", "a person", lambda *a: None)
+
+
+# state -> (how it is reached, the journal state of the return it leaves)
+RETURN_STATES = {
+    "no return yet": (lambda s, monkeypatch: None, None),
+    "stopped at planned": (stopped("planned"), "planned"),
+    "stopped at prepare": (stopped("prepare"), "planned"),
+    "stopped at request": (stopped("request"), "planned"),
+    "stopped at prepared": (stopped("prepared"), "prepared"),
+    "handed over": (handed_over, "prepared"),
+    "signed order here": (signed_order_here, "prepared"),
+    "withheld": (withheld, "prepared"),
+    "withheld and signed": (withheld_and_signed, "prepared"),
+    "stopped at close": (stopped("close", expire=True), "prepared"),
+    "stopped at closed": (stopped("closed", expire=True), "planned"),
+    "stopped at send": (stopped("send", signed=True), "prepared"),
+    "stopped at broadcast": (stopped("broadcast", signed=True), "broadcast"),
+    "stopped at sent": (stopped("sent", signed=True), "broadcast"),
+    "stopped at sent, unknown": (stopped("sent", signed=True, unknown=True), "broadcast"),
+    "stopped at settle": (stopped("settle", signed=True), "broadcast"),
+    "stopped at settled": (stopped("settled", signed=True), "settled"),
+    "result unknown": (result_unknown, "broadcast"),
+    "failed": (return_failed, "failed"),
+    "failed and retried": (failed_and_retried, "failed"),
+    "closed as not executed": (closed_as_not_executed, "closed-manual"),
+    "given up": (given_up, "closed-manual"),
+    "expired and given up": (expired_and_given_up, "closed-manual"),
+    "settled": (return_settled, "settled"),
+}
+# The cells in which the command goes on and the answer for others is still "no":
+# what became of a request that is out is known only by asking the owner's tool,
+# which the answer never does. No cell may differ the other way.
+ANSWER_NO_COMMAND_GOES_ON = {
+    ("signed order here", False),
+    ("stopped at send", False),
+    # The journal says sent, the tool was never asked to: the command finds the
+    # request unused and sends it.
+    ("stopped at broadcast", False),
+}
+
+
+def expire_every_request(s) -> bool:
+    """The owner's tool will prove every request of the return that it has not run
+    expired. False when there is none."""
+    sent = set(s.state()["sent"])
+    unsent = [
+        digest
+        for digest, entry in s.state()["requests"].items()
+        if entry["operation"].startswith(RETURN) and digest not in sent
+    ]
+
+    def expire_unsent(state):
+        for digest in unsent:
+            state["requests"][digest]["fate"] = "expired"
+
+    s.edit(expire_unsent)
+    return bool(unsent)
+
+
+def goes_on(s, command) -> bool:
+    """Whether the command, run now, asks the owner's tool to prepare a request or
+    to send a signed order."""
+    before = len(s.calls())
+    try:
+        command()
+    except lib.TestnetError:
+        pass
+    return any(
+        "prepare" in argv or ("submit" in argv and "--no-broadcast" not in argv)
+        for argv in s.calls()[before:]
+    )
+
+
+@pytest.mark.parametrize("expired", [False, True], ids=["not expired", "expiry provable"])
+@pytest.mark.parametrize("state", sorted(RETURN_STATES))
+def test_others_count_a_return_only_where_its_own_command_would_go_on(
+    seat, monkeypatch, state, expired
+):
+    s = seat
+    emptied(s)
+    reach, journaled = RETURN_STATES[state]
+    reach(s, monkeypatch)
+    assert s.states().get(RETURN) == journaled
+    if expired and not expire_every_request(s):
+        pytest.skip("no request of the return could still expire")
+    calls, files = s.calls(), s.journal_files()
+    requests = sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
+    answer = elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    # The question asks the tool nothing and writes nothing.
+    assert s.calls() == calls and s.journal_files() == files
+    assert requests == sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
+    command = goes_on(s, lambda: back(s))
+    if (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
+        assert (answer, command) == (False, True)
+    else:
+        assert answer == command
+
+
+def test_every_crash_point_and_every_final_state_is_a_row_of_that_table():
+    points = {state.split(",")[0].removeprefix("stopped at ") for state in RETURN_STATES}
+    assert points >= set(towner.CRASH_POINTS)
+    journaled = {state for _, state in RETURN_STATES.values()}
+    assert journaled == {None, "planned", "prepared", "broadcast", *towner.FINISHED_STATES}
+
+
+def test_a_return_does_not_count_while_another_process_holds_the_journal(seat):
+    s = seat
+    emptied(s)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    other = elections.ops.Journal(s.ceremony)
+    lock = other.dir / ".lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+        assert not goes_on(s, lambda: back(s))
+    finally:
+        os.close(fd)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+
+
+def test_the_answer_is_given_within_a_run_that_holds_the_journal(seat):
+    s = seat
+    emptied(s)
+    with s.ops.journal.lock(OWNER):
+        assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    assert ops.Journal.held_here == set()
+
+
+def test_a_planned_principal_whose_request_may_be_out_counts_as_funded(seat):
+    s = seat
+    other = "-1:" + "bb" * 32
+    pools = json.loads(pools_file(s))
+    pools["ext-02"] = {"pool": other}
+    (s.ceremony / "pools.json").write_text(json.dumps(pools))
+    s.chain.accounts[other] = dict(s.chain.account(s.pool), balance=NANO)
+    account, unit = s.pool.split(":")[1], elections.seat_unit(s.args)
+
+    def funded() -> set:
+        return elections.other_funded_seats(s.ops, s.ceremony, account, unit)
+
+    assert funded() == set()
+    plan = dict(s.lines(f"principal-{SEAT}")[0], name="ext-02", owner_wallet="ext-02")
+    plan["order_args"] = dict(plan["order_args"], pool="ext-02")
+    s.journal.append("principal-ext-02", dict(plan, destination=other))
+    assert funded() == set()
+    # A run stopped after the tool wrote the request and before the journal line:
+    # the request may be in the owner's hands.
+    directory = s.ceremony / "owner-requests" / "principal-ext-02" / "g1"
+    directory.mkdir(parents=True)
+    assert funded() == set()
+    (directory / "request").mkdir()
+    assert funded() == {"bb" * 32}
+
+
+def test_a_request_that_is_out_counts_for_nobody_even_when_its_directory_is_gone(seat):
+    s = seat
+    emptied(s)
+    waits(lambda: back(s))
+    directory = s.generation(RETURN)
+    directory.rename(directory.with_name("carried-away"))
+    why = s.orders.standing(RETURN, OWNER)
+    assert why == f"operation {RETURN} is prepared: its own command says what became of its request"
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    assert not goes_on(s, lambda: back(s))
+
+
+def test_a_planned_return_counts_only_for_the_amount_the_pool_lacks(seat, monkeypatch):
+    s = seat
+    emptied(s)
+    stopped("planned")(s, monkeypatch)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    funded_meanwhile(s)
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    assert not goes_on(s, lambda: back(s))

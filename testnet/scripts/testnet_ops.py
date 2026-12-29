@@ -941,6 +941,9 @@ class Journal:
     (no per-wallet locks to take in two orders), binds an id to its wallet and
     parameters atomically, and serializes attempts after failures."""
 
+    # The lock files this process holds now (lock, reading).
+    held_here: set[str] = set()
+
     def __init__(self, ceremony: Path):
         self.dir = Path(ceremony) / OPERATIONS_DIR
         self.lock_fd: int | None = None
@@ -1044,12 +1047,26 @@ class Journal:
                 f"running, holds the operations journal lock ({wallet or 'journal'}); "
                 "wait for it, then run again"
             ) from exc
+        held = os.path.realpath(self.dir / ".lock")
+        Journal.held_here.add(held)
         self.lock_fd = fd
         try:
             yield
         finally:
+            Journal.held_here.discard(held)
             self.lock_fd = None
             os.close(fd)
+
+    @contextlib.contextmanager
+    def reading(self, wallet: str | None = None):
+        """The journal lock for a read that decides something: taken here, or the one
+        a run of this process holds already, within which a check of that run asks.
+        Refused, as lock() refuses, while another process holds it."""
+        if os.path.realpath(self.dir / ".lock") in Journal.held_here:
+            yield
+            return
+        with self.lock(wallet):
+            yield
 
     def baseline(self, wallet: str) -> dict | None:
         entry = self.baseline_entry(wallet)

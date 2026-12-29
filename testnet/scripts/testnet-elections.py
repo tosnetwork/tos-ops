@@ -2712,14 +2712,110 @@ def offline_failed_return(journal: ops.Journal, name: str) -> None:
         n += 1
 
 
+class ReturnStanding(NamedTuple):
+    """Whether the return-principal command of a seat with an offline owner, run
+    now, would go on to prepare a request, and what it would return."""
+
+    op_id: str | None
+    existing: dict | None
+    pool: str | None
+    value: int
+    group: list[str]
+    # Why the command refuses, and whether it does so from its records alone,
+    # before anything of the chain is read.
+    refusal: lib.TestnetError | None
+    from_records: bool
+    # Why the owner's orders would not go on to prepare a request for it now.
+    held_back: str | None
+
+    @property
+    def proceeds(self) -> bool:
+        return self.refusal is None and self.held_back is None and self.value > 0
+
+
+def offline_return_standing(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    given: list[str] | None,
+    in_run: bool = False,
+) -> ReturnStanding:
+    """The one answer to "would NAME's return-principal go on now, and if not, why",
+    for a seat with an offline owner. The command acts on it; whoever asks about
+    the seat for another seat's group only reads it (can_return_its_principal).
+
+    It reads the journal, the request directories and the chain, under the journal
+    lock, and changes nothing: it asks the owner's tool for nothing. What cannot be
+    known without the tool, such as what became of a request that is out, is
+    answered as "not now" (`held_back`). `given` is the group named with the
+    question: an open return answers only for its own. `in_run` is the check of
+    the command's own run, which holds the lock and knows what it is about to
+    prepare or send: `held_back` is not asked there.
+
+    Not part of it: whether the whole group can stand and whether the next
+    election leaves the time (joined_seat_may_be_funded). The command checks that
+    for its own group; whoever asks for another seat's group is that check."""
+    ceremony, journal = Path(args.ceremony), operations.journal
+    op_id = existing = pool = None
+    value, group, from_records = 0, sorted({name, *(given or [])}), True
+
+    def answer(refusal=None, held_back=None) -> ReturnStanding:
+        return ReturnStanding(op_id, existing, pool, value, group, refusal, from_records, held_back)
+
+    try:
+        with journal.reading(name):
+            offline_failed_return(journal, name)
+            op_id, existing = next_return(journal, name)
+            pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
+            pools = read_pools(ceremony)
+            unknown = [n for n in group if n not in pools]
+            if unknown:
+                raise lib.TestnetError(
+                    f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}"
+                )
+            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
+                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
+            if existing is not None:
+                value, kept = existing.get("value") or 0, return_group(existing)
+                if existing.get("signer") != ops.OFFLINE_SIGNER or kept is None or not value:
+                    value = 0
+                    raise lib.TestnetError(
+                        f"{existing['id']} is open and is not a return of {name}'s offline "
+                        "owner; reconcile it by hand"
+                    )
+                if given and group != kept:
+                    raise lib.TestnetError(
+                        f"{existing['id']} is open with the group {', '.join(kept)}: finish "
+                        "it, or give it up if no request of it can run any more (owner-abandon)"
+                    )
+                group = kept
+            from_records = False
+            if existing is None:
+                value = principal_missing(args, operations, name, pool)
+                if not value:
+                    return answer()
+            pool_to_refill(args, operations, name)
+            same_gap(args, operations, name, pool, value, "owner-abandon")
+            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+            if in_run:
+                return answer()
+            return answer(held_back=owner_orders.OwnerOrders(ceremony).standing(op_id, owner))
+    except lib.TestnetError as exc:
+        return answer(refusal=exc)
+
+
 def offline_return_principal(args: argparse.Namespace, operations: ops.Operations) -> dict:
     """return-principal for a seat whose owner signs on an offline machine: the same
     operation names, amount and conditions, as a deposit order of the owner's own
     tool. The amount is what the pool lacked when the return was planned and never
     changes under its name: when the pool lacks another amount by the time the
     signed order is here, nothing is sent, the request is left to expire, the plan
-    is given up (owner-abandon) and the next run plans the next return."""
-    name, ceremony = args.name, Path(args.ceremony)
+    is given up (owner-abandon) and the next run plans the next return.
+
+    After its look the command goes by offline_return_standing: a refusal from the
+    records ends it, a look that waits ends it waiting, and every other condition is
+    the check of its run, before a request is prepared and before one is sent."""
+    name = args.name
     journal = operations.journal
     op_id, existing = next_return(journal, name)
     waiting = None
@@ -2729,48 +2825,43 @@ def offline_return_principal(args: argparse.Namespace, operations: ops.Operation
         if existing is not None and ops.state_of(looked) == "settled":
             # The look found the open return done: report it, as the run that sent
             # it would have.
-            pool, _ = offline_seat_pool(ceremony, name)
+            pool, _ = offline_seat_pool(Path(args.ceremony), name)
             return offline_return_report(operations, name, pool, looked)
-        op_id, existing = next_return(journal, name)
-    offline_failed_return(journal, name)
-    pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
-    pools = read_pools(ceremony)
-    group = sorted({name, *(args.group or [])})
-    unknown = [n for n in group if n not in pools]
-    if unknown:
-        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}")
-    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
-        raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
-    if existing is None:
-        value = principal_missing(args, operations, name, pool)
-        if not value:
-            print(f"{name}: the pool and the Elector hold its principal; nothing to return")
-            return {"name": name, "pool": pool, "nanotos": 0}
-    else:
-        value, kept = existing.get("value"), return_group(existing)
-        if existing.get("signer") != ops.OFFLINE_SIGNER or kept is None or not value:
-            raise lib.TestnetError(
-                f"{existing['id']} is open and is not a return of {name}'s offline owner; "
-                "reconcile it by hand"
-            )
-        if args.group and group != kept:
-            raise lib.TestnetError(
-                f"{existing['id']} is open with the group {', '.join(kept)}: finish "
-                "it, or give it up if no request of it can run any more (owner-abandon)"
-            )
-        group = kept
+    standing = offline_return_standing(args, operations, name, args.group, in_run=True)
+    if standing.refusal is not None and standing.from_records:
+        raise standing.refusal
     if waiting is not None:
         raise waiting
+    if standing.refusal is not None and not standing.value:
+        # Not even the amount could be read: there is nothing to plan a return of.
+        raise standing.refusal
+    if not standing.value:
+        print(f"{name}: the pool and the Elector hold its principal; nothing to return")
+        return {"name": name, "pool": standing.pool, "nanotos": 0}
+    op_id, pool, value, group = standing.op_id, standing.pool, standing.value, standing.group
 
-    def prerequisites() -> None:
+    def prerequisites(signing: bool | None = None) -> None:
         # Before the plan exists the wider margin of a first check holds; before a
         # request is prepared for an existing plan, and before the signed order is
         # sent, that of the last check before the money moves.
-        signing = journal.record(journal.newest(op_id)) is not None
-        return_prerequisites(args, operations, name, value, group, signing, abandon="owner-abandon")
+        if signing is None:
+            signing = journal.record(journal.newest(op_id)) is not None
+        now = offline_return_standing(args, operations, name, group, in_run=True)
+        if now.refusal is not None:
+            raise now.refusal
+        if (now.op_id, now.group) != (op_id, group):
+            raise lib.TestnetError(
+                f"{op_id} is no longer the return that {name} would make now; run this "
+                "command again"
+            )
+        if signing:
+            # A payout of the Elector on its way to the pool is in neither: let it arrive.
+            operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
+        joined_seat_may_be_funded(args, operations, pool, signing=signing, returning=group)
+        same_gap(args, operations, name, pool, value, "owner-abandon")  # the reads take a while
 
     if args.dry_run:
-        return_prerequisites(args, operations, name, value, group, False, abandon="owner-abandon")
+        prerequisites(signing=False)
         print(f"dry run: {op_id}: {value / NANO:.9f} TOS back to {pool}; nothing prepared or sent")
         return {"dry_run": True}
     record = offline_owner_order(
@@ -3842,6 +3933,20 @@ def seats_that_can_stand(
     return count
 
 
+def offline_request_may_be_out(ceremony: Path, record: dict | None) -> bool:
+    """Whether a planned order of an offline owner may have a request in the owner's
+    hands that the journal does not know: the directory of its next request holds
+    something, left by a run that stopped before its journal line. A record that
+    cannot be read as such an order counts as one that may."""
+    if not record or record.get("signer") != ops.OFFLINE_SIGNER or record.get("state") != "planned":
+        return False
+    orders = owner_orders.OwnerOrders(ceremony)
+    try:
+        return orders.holds_something(orders.next_generation(record["id"])[1])
+    except lib.TestnetError:
+        return True
+
+
 def other_funded_seats(
     operations: ops.Operations, ceremony: Path, account: str, unit: int
 ) -> set[str]:
@@ -3856,8 +3961,10 @@ def other_funded_seats(
         if not other or other == account:
             continue
         sent = journal.record(journal.newest(f"principal-{name}"))
-        if ops.state_of(sent) not in (None, *ops.UNSENT_STATES) or holds_a_principal(
-            operations, f"-1:{other}", unit
+        if (
+            ops.state_of(sent) not in (None, *ops.UNSENT_STATES)
+            or offline_request_may_be_out(ceremony, sent)
+            or holds_a_principal(operations, f"-1:{other}", unit)
         ):
             funded.add(other)
     return funded - vacated_validator_ids(ceremony)
@@ -5126,6 +5233,10 @@ def can_return_its_principal(
         pool, owner = pool_to_refill(args, operations, name)
     except lib.TestnetError:
         return False
+    if seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE:
+        # No message of an offline owner is signed here, and its command is the
+        # only judge of what it would do: the answer is the command's own.
+        return offline_return_standing(args, operations, name, group).proceeds
     missing = principal_missing(args, operations, name, pool)
     if not missing:
         return False
@@ -5137,20 +5248,7 @@ def can_return_its_principal(
         if not planned or not same_group or not same_principal(missing, value):
             return False
     try:
-        if seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE:
-            # What the seat's own command refuses is refused here: a failed return
-            # that no person has started again, and an open one that is not the
-            # owner's tool's.
-            offline_failed_return(operations.journal, name)
-            if existing and existing.get("signer") != ops.OFFLINE_SIGNER:
-                return False
-            # No message of an offline owner is signed here: its gate is the journal's
-            # own, that no other order of the wallet is unfinished.
-            owner_orders.OwnerOrders(Path(args.ceremony)).fence(
-                owner, existing["id"] if existing else op_id
-            )
-        else:
-            operations.gate(owner, existing["id"] if existing else op_id)
+        operations.gate(owner, existing["id"] if existing else op_id)
         owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
     except lib.TestnetError:
         return False
@@ -5211,6 +5309,25 @@ def keeps_its_principal(
         )
 
 
+def same_gap(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    pool: str,
+    value: int,
+    abandon: str,
+) -> None:
+    """Refuse a return of `value` when the pool lacks another amount now. `abandon`
+    names the command that closes a plan that was never signed."""
+    missing = principal_missing(args, operations, name, pool)
+    if not same_principal(missing, value):
+        raise lib.TestnetError(
+            f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
+            f"{value / NANO:.9f}: close this plan if it was never signed "
+            f"({abandon}) and run again"
+        )
+
+
 def return_prerequisites(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5226,13 +5343,7 @@ def return_prerequisites(
     pool, owner = pool_to_refill(args, operations, name)
 
     def still_missing() -> None:
-        missing = principal_missing(args, operations, name, pool)
-        if not same_principal(missing, value):
-            raise lib.TestnetError(
-                f"{pool} lacks {missing / NANO:.9f} TOS of its principal, not "
-                f"{value / NANO:.9f}: close this plan if it was never signed "
-                f"({abandon}) and run again"
-            )
+        same_gap(args, operations, name, pool, value, abandon)
 
     still_missing()
     owner_keeps(operations, owner, value + reserved_second_unit(operations, name))

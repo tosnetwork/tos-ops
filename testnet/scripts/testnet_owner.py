@@ -636,7 +636,7 @@ class OwnerOrders:
                 number, directory = self.next_generation(record["id"])
                 row["generation"] = number
                 row["directory"] = self.relative(directory)
-                row["request_published"] = os.path.lexists(directory / REQUEST_DIR)
+                row["request_published"] = self.published(directory)
             found.append(row)
         return found
 
@@ -645,6 +645,52 @@ class OwnerOrders:
         view = self.view(op_id)
         number = len(view.closed) + 1
         return number, self.generation_dir(op_id, number)
+
+    @staticmethod
+    def published(directory: Path) -> bool:
+        """Whether the tool wrote a request into this generation's directory."""
+        return os.path.lexists(directory / REQUEST_DIR)
+
+    @staticmethod
+    def holds_something(directory: Path) -> bool:
+        """Whether a generation's directory holds anything at all: a request, or
+        what a preparation that did not finish left there."""
+        return os.path.lexists(directory) and (
+            directory.is_symlink() or not directory.is_dir() or any(directory.iterdir())
+        )
+
+    def standing(self, step: str, wallet: str) -> str | None:
+        """Why a run of `step` for `wallet` would not go on to prepare a request now,
+        or None when it would. `step` resolves to its newest attempt, as in run. It
+        reads the journal and the request directories and changes nothing; call it
+        with the journal lock held.
+
+        It answers for what can be known without asking the owner's tool. An
+        operation with a request out is always a reason: whether that request is
+        signed, withheld, expired or used is for the operation's own command to
+        find out. So is a planned operation whose next generation holds anything:
+        a request the journal does not know is recorded as withheld by the next
+        run and is not handed over or sent before its expiry is proven."""
+        op_id = check_name(self.journal.newest(step))
+        view = self.view(op_id)
+        if view is not None:
+            if view.state != "planned":
+                return (
+                    f"operation {op_id} is {view.state}: its own command says what became of "
+                    "its request"
+                )
+            number, directory = self.next_generation(op_id)
+            if self.holds_something(directory):
+                return (
+                    f"{directory} holds something the journal does not know: a request {number} "
+                    f"of {op_id} that the next run records and does not hand over or send, "
+                    "or what a preparation that did not finish left there"
+                )
+        try:
+            self.fence(wallet, op_id)
+        except ops.OperationRefused as exc:
+            return str(exc)
+        return None
 
     def fence(self, wallet: str, op_id: str) -> None:
         """Refuse while another operation of the wallet is unfinished: planned, or
@@ -873,7 +919,7 @@ class OwnerOrders:
         directory = self.generation_dir(op_id, number)
         request_dir = directory / REQUEST_DIR
         withheld = None
-        if os.path.lexists(request_dir):
+        if self.published(directory):
             # A run stopped between the tool's answer and the journal line. The
             # request may be in the owner's hands: it is recorded whatever the
             # business check would say now.
@@ -1171,9 +1217,7 @@ class OwnerOrders:
                     "every request is proven expired is given up. Run its own command again"
                 )
             number, directory = self.next_generation(op_id)
-            if os.path.lexists(directory) and (
-                directory.is_symlink() or not directory.is_dir() or any(directory.iterdir())
-            ):
+            if self.holds_something(directory):
                 raise ops.OperationRefused(
                     f"{directory} holds something: the owner's tool may have written request "
                     f"{number} of {op_id}, and it may be in the owner's hands. Run the "

@@ -4563,7 +4563,7 @@ M += [
     (
         "OO56 a request directory left by a stopped run is not adopted",
         OW,
-        "        if os.path.lexists(request_dir):\n            # A run stopped",
+        "        if self.published(directory):\n            # A run stopped",
         "        if False:\n            # A run stopped",
     ),
     (
@@ -4737,7 +4737,7 @@ M += [
     (
         "OO85 a request the journal does not know is not reported",
         OW,
-        '                row["request_published"] = os.path.lexists(directory / REQUEST_DIR)\n',
+        '                row["request_published"] = self.published(directory)\n',
         '                row["request_published"] = False\n',
     ),
     (
@@ -4755,8 +4755,8 @@ M += [
     (
         "OO88 an operation is given up while its next directory holds something",
         OW,
-        "            if os.path.lexists(directory) and (\n",
-        "            if False and (\n",
+        "            if self.holds_something(directory):\n                raise ops.OperationRefused(\n                    f\"{directory} holds something: the owner's tool",
+        "            if False:\n                raise ops.OperationRefused(\n                    f\"{directory} holds something: the owner's tool",
     ),
     (
         "OO89 only a finished request directory keeps an operation from being given up",
@@ -4942,8 +4942,8 @@ M += [
     (
         "OD23 a principal closed by a person counts as sent",
         EL,
-        "        if ops.state_of(sent) not in (None, *ops.UNSENT_STATES) or holds_a_principal(",
-        '        if ops.state_of(sent) not in (None, "planned", "failed") or holds_a_principal(',
+        "            ops.state_of(sent) not in (None, *ops.UNSENT_STATES)\n",
+        '            ops.state_of(sent) not in (None, "planned", "failed")\n',
     ),
     (
         "OD24 a return closed by a person stays the open return",
@@ -5358,8 +5358,8 @@ M += [
     (
         "OX41 an open return goes on with another group",
         EL,
-        "        if args.group and group != kept:",
-        "        if False:",
+        "                if given and group != kept:\n",
+        "                if False:\n",
     ),
     (
         "OX42 a return that is not the offline owner's is gone on with",
@@ -5370,8 +5370,8 @@ M += [
     (
         "OX43 an offline owner returns a principal the seat never had",
         EL,
-        '    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n        raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n    if existing is None:\n        value = principal_missing(args, operations, name, pool)\n        if not value:\n            print(f"{name}: the pool and the Elector hold its principal; nothing to return")\n            return {"name": name, "pool": pool, "nanotos": 0}\n    else:\n        value, kept = existing.get("value"), return_group(existing)',
-        '    if False:\n        raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n    if existing is None:\n        value = principal_missing(args, operations, name, pool)\n        if not value:\n            print(f"{name}: the pool and the Elector hold its principal; nothing to return")\n            return {"name": name, "pool": pool, "nanotos": 0}\n    else:\n        value, kept = existing.get("value"), return_group(existing)',
+        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
+        '            if False:\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
     ),
     (
         "OX44 a signed return is sent with the margin of a first check",
@@ -5382,32 +5382,32 @@ M += [
     (
         "OX45 a return of an offline owner runs without the checks of the command",
         EL,
-        '        return_prerequisites(args, operations, name, value, group, signing, abandon="owner-abandon")',
-        "        del signing",
+        "        if now.refusal is not None:\n            raise now.refusal\n",
+        "",
     ),
     (
         "OX46 an open return forgets the seats that go back with it",
         EL,
-        "        group = kept\n    if waiting is not None:",
-        "    if waiting is not None:",
+        "                group = kept\n            from_records = False",
+        "            from_records = False",
     ),
     (
         "OX47 a changed gap names a command an offline owner's plan does not take",
         EL,
-        '        return_prerequisites(args, operations, name, value, group, signing, abandon="owner-abandon")',
-        "        return_prerequisites(args, operations, name, value, group, signing)",
+        '            same_gap(args, operations, name, pool, value, "owner-abandon")\n            owner_keeps(',
+        '            same_gap(args, operations, name, pool, value, "record --abandoned")\n            owner_keeps(',
     ),
     (
         "OX48 an offline seat's return is judged by the gate of a key held here",
         EL,
-        "        if seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE:\n            # What the seat's",
-        "        if False:\n            # What the seat's",
+        "    if seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE:\n        # No message of an offline owner",
+        "    if False:\n        # No message of an offline owner",
     ),
     (
         "OX49 an offline seat's return counts while another order of the owner is open",
-        EL,
-        '            owner_orders.OwnerOrders(Path(args.ceremony)).fence(\n                owner, existing["id"] if existing else op_id\n            )',
-        "            pass",
+        OW,
+        "        try:\n            self.fence(wallet, op_id)\n        except ops.OperationRefused as exc:\n            return str(exc)\n        return None",
+        "        return None",
     ),
     (
         "OX50 the group of an offline owner's return is not read from its plan",
@@ -5460,14 +5460,80 @@ M += [
     (
         "OX58 a seat whose return failed counts for another seat's group",
         EL,
-        "            offline_failed_return(operations.journal, name)\n            if existing and",
-        "            if existing and",
+        "            offline_failed_return(journal, name)\n            op_id, existing = next_return(journal, name)\n            pool, owner, _ = recorded_staking",
+        "            op_id, existing = next_return(journal, name)\n            pool, owner, _ = recorded_staking",
     ),
     (
-        "OX59 an open return of a key held here counts for an offline seat",
+        "OX59 others count a return whose next request directory holds something",
+        OW,
+        "            if self.holds_something(directory):\n                return (",
+        "            if False:\n                return (",
+    ),
+    (
+        "OX60 others count a return with a request out",
+        OW,
+        '            if view.state != "planned":\n                return (',
+        "            if False:\n                return (",
+    ),
+    (
+        "OX61 the answer about a return is given without the journal lock",
         EL,
-        '            if existing and existing.get("signer") != ops.OFFLINE_SIGNER:\n',
-        "            if False:\n",
+        "        with journal.reading(name):\n            offline_failed_return",
+        "        if True:\n            offline_failed_return",
+    ),
+    (
+        "OX62 a check within a run cannot read under the lock the run holds",
+        OPS,
+        '        if os.path.realpath(self.dir / ".lock") in Journal.held_here:\n            yield\n            return\n',
+        "",
+    ),
+    (
+        "OX63 others count a return the owner's orders hold back",
+        EL,
+        "        return self.refusal is None and self.held_back is None and self.value > 0",
+        "        return self.refusal is None and self.value > 0",
+    ),
+    (
+        "OX64 others count a return its own command refuses",
+        EL,
+        "        return self.refusal is None and self.held_back is None and self.value > 0",
+        "        return self.held_back is None and self.value > 0",
+    ),
+    (
+        "OX65 others count a seat that has nothing to return",
+        EL,
+        "        return self.refusal is None and self.held_back is None and self.value > 0",
+        "        return self.refusal is None and self.held_back is None",
+    ),
+    (
+        "OX66 a planned principal whose request may be out does not count as funded",
+        EL,
+        "            or offline_request_may_be_out(ceremony, sent)\n",
+        "",
+    ),
+    (
+        "OX67 others count a planned return for another amount than the pool lacks",
+        EL,
+        '            same_gap(args, operations, name, pool, value, "owner-abandon")\n            owner_keeps(',
+        "            owner_keeps(",
+    ),
+    (
+        "OX68 a return is planned for an owner that cannot pay it",
+        EL,
+        "            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n            if in_run:",
+        "            if in_run:",
+    ),
+    (
+        "OX69 a return goes to a pool that is not the recorded one",
+        EL,
+        '            pool_to_refill(args, operations, name)\n            same_gap(args, operations, name, pool, value, "owner-abandon")',
+        '            same_gap(args, operations, name, pool, value, "owner-abandon")',
+    ),
+    (
+        "OX70 the lock a run holds is not known to its checks",
+        OPS,
+        "        Journal.held_here.add(held)\n",
+        "",
     ),
 ]
 
