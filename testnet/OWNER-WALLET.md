@@ -303,7 +303,37 @@ exception is a withdrawal with `--all`: the printout says
 and the screen shows that amount as a number. One billion TOS is more than any
 pool holds; the pool pays what it can.
 
+**Lines the screen shows and the printout does not.** They come from the signing
+machine's own files and from the proven state the request was prepared on, which
+the plan and the request file do not hold. None of them is a reason to skip the
+comparison of the printed lines; each has its own check:
+
+| Screen line | Shown for | What the owner does with it |
+| --- | --- | --- |
+| `network` | every order | must be this network's global id and AUTH namespace, from the owner's own records (the values the wallet was created with) |
+| `initial operator` | pool deployment | must be the operator the seat was registered with (`pools.json`, the `pool` command's output) |
+| `pool operation` | withdrawal, change of operator | the code of the pool's operation; nothing to compare it with here. It is fixed by the `order` line |
+| `state read at` | every order | the time and block of the proven state, and its age. A state that is old against the deadline means the request was carried late: mind the time left |
+| `wallet balance then` | every order | the owner wallet's balance in that state. It must cover what `wallet sends`; a balance the owner did not expect is a reason to stop and ask |
+| `first use` | the wallet's first order | `this order also activates the wallet`. Expected exactly once, for the first order the wallet ever runs (the first deposit or the pool deployment); on a later order, stop |
+| `pool balance then`, `pool operator then` | orders to an existing pool | the pool as it was in that state. The operator must be the one the owner knows to hold the validator role now |
+| `pool can pay` | withdrawal | what the pool could pay in that state. With `NOTE  the pool will pay less than requested` a fixed amount will be paid short (section 5) |
+| `pool state` | pool deployment | `not proven; expected before a deployment`: the pool does not exist yet. On any other order, stop |
+| `recipient state`, `recipient check` | transfer by identity | what the online machine reported of the recipient (not verified), and whether a trusted recipient file was given (section 6) |
+| `NOTE`, `WARNING` | when the tool has one | read it; it states a consequence of this order |
+
 ### What is carried
+
+**Each trip has a directory of its own on the signing machine.** The printed
+`sign` command always names `request` and `signed.json`, and the tool writes
+`signed.json` only as a new file. From the second trip on, the `request`
+directory and the `signed.json` of the trip before would be in the way in a
+shared directory. So: for every trip make a new, empty directory on the signing
+machine, copy the carried `request` directory into it as it is, and run `sign`
+there (naming the two trusted files by where they are on that machine). Never
+reuse, rename into place or overwrite a `request` directory or a `signed.json`
+of an earlier trip, and carry back only the `signed.json` of this trip's
+directory.
 
 | Direction | What | Secret? |
 | --- | --- | --- |
@@ -368,14 +398,102 @@ without delay and keep the signing machine's clock right.
 
 ## 3. Register the seat
 
-Before genesis. The owner first creates the wallet with the tool on the signing
-machine and adds the seat's pool to the wallet's identity file on both sides (the
-tool's own documentation: "Files to provision").
+Before genesis.
+
+**Owner, on the signing machine: create the wallet.** The operator names the
+network's two values: its global id and its AUTH tag (64 hex digits; before
+genesis they are `global_id.value` and `genesis.auth_network_tag.value` of the
+network's profile, afterwards ConfigParams 19 and 48 of the chain). The tag
+changes with every epoch of the testnet.
+
+```bash
+tosctl wallet create --name <WALLET_NAME> --type quantum --algorithm mldsa87 \
+  --quantum-global-id <GLOBAL_ID> --quantum-namespace <AUTH_TAG_HEX> \
+  --quantum-identity wallet-identity.json --mnemonic-backup-file wallet-words.txt
+```
+
+- `--algorithm mldsa87` makes the wallet whose identity file has the schema
+  `tos-quantum-self-pay-identity-v2`, the only one registration accepts.
+- It prints the wallet's address, writes the public identity file
+  `wallet-identity.json` and the 24 words (`wallet-words.txt`, a new private
+  file that never leaves the owner), and stores both keys in the vault that
+  `VAULT_URL` names: a vault in a local file (`file://`), nothing else.
+- `tosctl wallet owner new-keys` is **not** this command: it makes the new keys
+  of a migration of an existing wallet.
+
+Then the owner adds the seat's pool to `wallet-identity.json` (the tool's own
+documentation, "Files to provision"):
+
+```json
+"pools": [{ "name": "<SEAT_NAME>", "initial_operator": "-1:<64 hex digits>" }]
+```
+
+and writes the signing machine's own owner configuration (`owner-offline.json`:
+the same `global_id` and `namespace`, its ledger, its proof verifier and anchor,
+and **no** `online` section).
+
+**Directories the tool accepts.** The tool refuses to work with a vault, a
+ledger or a configuration in a directory that others could change. Each such
+directory, and every directory above it, must belong to the user who runs the
+tool (above it: to that user or to root) and must not be writable by its group
+or by others. On the signing machine and on the coordinator alike:
+
+```bash
+chmod go-w <DIRECTORY>      # for example mode 0700 or 0755, never 0775 or 0777
+```
+
+A refusal names the directory, its mode and its owner (`persistence directory
+... is writable by its group (mode 0775); run 'chmod go-w ...' or use a private
+directory`). On the coordinator this concerns the directory of the online
+ledger and the one of the tool's general configuration; the ceremony's own
+directories are made private by the commands.
 
 **Owner, to the operator, by a way both trust:** the wallet's address
-(`0:<64 hex digits>`), the public identity file, and an online owner
-configuration for the coordinator. No key, no words, no vault.
+(`0:<64 hex digits>`) and the public identity file `wallet-identity.json`, with
+the pool added. No key, no words, no vault, and not `owner-offline.json`.
 
+**Operator: write the online owner configuration** `owner-online.json`. It is
+written on the coordinator, not by the owner, because it holds absolute paths
+of the coordinator:
+
+```json
+{
+  "schema": "tos-owner-config-v1",
+  "global_id": <GLOBAL_ID>,
+  "namespace": "<AUTH_TAG_HEX>",
+  "ledger": "/absolute/path/owner-ledger.json",
+  "proof": {
+    "executable": "/absolute/path/tos-proof-verify",
+    "anchor_file": "/absolute/path/anchor.json",
+    "timeout_seconds": 60
+  },
+  "online": {
+    "liteserver_config": "/absolute/path/global.config.json",
+    "live_state_file": "/absolute/path/live-state.json",
+    "live_max_age_seconds": 60
+  }
+}
+```
+
+`global_id` and `namespace` must be those of the identity file. The file is
+registered, and pinned by the manifest, **before genesis**, while the anchor it
+names can exist only after genesis: that works because the file holds paths.
+Choose the paths before genesis and put the files there afterwards; the file
+itself must not change between the manifest and the genesis.
+
+**What the coordinator needs before the first request** (`prepare` and `submit`
+run there; `sign` never does):
+
+| Needed | For | Where it comes from |
+| --- | --- | --- |
+| a full node of the coordinator's own, with a lite server and JSON-RPC | the proofs a request rests on, and reading what became of a request | **required**: the coordinator runs its own node of this network; the proofs are not taken from somebody else's server |
+| `liteserver_config` | `prepare`, `submit`: where the tool gets proven state | the network's global configuration naming that lite server |
+| `proof.executable`, `proof.anchor_file` | checking every proof against the zero state | the proof verifier built with the tool; the anchor made from the network's zero state (`tos-proof-verify anchor --zerostate ...`), so **only after genesis** |
+| the tool's general configuration (`--owner-tosctl-config`) with `chain_rpc` | `submit`: sending, and the transaction history of the wallet, the pool and the recipients | `tosctl config generate`, then the placeholder replaced by the JSON-RPC endpoint of the coordinator's node |
+| `ledger` | the online ledger of requests | made by the tool at the first request, with `--owner-new-ledger` |
+| a vault | nothing | **none on the coordinator**: `prepare` and `submit` ask for no key, and the commands pass no `VAULT_URL` to the tool (its environment is `PATH`, `HOME`, `LANG`, `TMPDIR` and `CONFIG_PATH`) |
+
+**Operator:** place the two public files:
 **Operator:** place the two public files:
 
 ```
@@ -395,9 +513,22 @@ python3 "$S" pool --name node-1 --operator <OPERATOR_WALLET> \
 It makes no key and moves no value. It refuses unless:
 
 - `--quantum-owner` is in workchain 0 and is the address in the identity file;
-- the identity file has the schema `tos-quantum-self-pay-identity-v2`, names
-  this network and **exactly one pool**: the seat's name, with
-  `initial_operator` equal to `--operator`;
+- the identity file has the schema `tos-quantum-self-pay-identity-v2` and
+  names **exactly one pool**: the seat's name, with `initial_operator` equal to
+  `--operator`;
+- the identity is **of this network**: its `global_id` and its `namespace` are
+  the network's global id and AUTH tag. Before genesis that is what the profile
+  announces (the one named with `--profile`, or the default one); once
+  `genesis.json` exists it is what that file records of the created state. A
+  wallet made for another namespace, for example the epoch before, is refused:
+
+  ```text
+  ... is a wallet of the namespace '<ITS NAMESPACE>', not of this network's AUTH tag <THE TAG> (<WHERE IT WAS READ>): it was made for another network or another epoch and cannot sign here; nothing is paid to it
+  ```
+
+  The same comparison is made on **every later check of the public files**, by
+  every command that acts for the owner, by the manifest step and by the genesis
+  step: a file swapped after registration is refused before anything is paid;
 - the configuration has the schema `tos-owner-config-v1` with an `online`
   section, and the same `global_id` and `namespace` as the identity;
 - no other seat names the same owner address or the same `<WALLET>` (one owner
@@ -1049,6 +1180,26 @@ The control orders themselves (`pause`, `lock`, `migrate`, and anything with the
 rescue key) are not run by the coordinator's commands. The owner uses the tool
 directly, and records the use with `owner-seen` at the next request.
 
+**After a `lock` no coordinator command can drive the seat any more.** A lock
+disables the daily key's algorithm of the wallet for good, also after a
+migration; only the rescue key signs from then on. Every order these commands
+plan is one for the daily key, and a request that asks for the rescue key's
+signature is never handed over or sent by them. So for a locked wallet
+`onboard`, `second-unit`, `withdraw`, `return-principal`, `change-validator`
+and `owner-fund` end without a usable request, for good. What remains:
+
+- the owner, with the tool directly: every order (`withdraw`, `deposit`,
+  `change-operator`, `transfer`) prepared with `--rescue` and signed on the
+  machine whose vault holds the rescue key, so principal and rewards can still
+  be taken out;
+- `top-up` from the fee wallet, which needs no signature of the owner;
+- everything the host's operator does with the operator wallet (the election
+  task, stake recovery).
+
+The coordinator's records no longer follow what the owner does then. A `pause`
+has the same effect for as long as it lasts; a migration with a working daily
+key ends it. Lock a wallet only when the daily algorithm itself is broken.
+
 ### `owner-close`: the authority changed while a request was open
 
 ```text
@@ -1210,6 +1361,19 @@ tool (or a program it started) left over from a command that is gone:
 ```bash
 kill <PID>
 ```
+
+A process that is **stopped** (state `T` in `ps -o pid,stat,args -p <PID>`: it
+was suspended, for example with Ctrl-Z or by a debugger) does not act on that
+signal until it is continued, and keeps the lock meanwhile. End it and then
+continue it, in this order:
+
+```bash
+kill <PID>
+kill -CONT <PID>
+```
+
+It then takes the termination first and does no further work. Check with
+`fuser -v` that the lock is free.
 
 Then run the operation's own command again. It starts with the look, so whatever
 the ended tool had or had not done is read from the tool and the chain, not

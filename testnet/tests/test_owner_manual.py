@@ -225,6 +225,7 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "nothing is paid into the fee wallet without its cap",
         "this one was put here by hand",
         "it would hold more than its cap of",
+        "network or another epoch and cannot sign here; nothing is paid to it",
     ],
 )
 def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
@@ -234,6 +235,23 @@ def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
         for name in ("testnet-elections.py", "testnet_owner.py", "testnet_ops.py")
     )
     assert words in sources, "the script no longer prints it: correct the manual"
+
+
+def test_what_the_manual_says_of_the_network_and_the_tools_environment_is_the_scripts():
+    text = flat(manual())
+    # Where the network's two values are read before and after genesis.
+    source = (SCRIPTS / "testnet-elections.py").read_text()
+    for name in ("global_id.value", "genesis.auth_network_tag.value"):
+        assert f"`{name}`" in text and name in source, name
+    assert "`genesis.json`" in text and '"network_tag_hex"' in source
+    # The environment a command gives the tool: no vault among it.
+    owner = (SCRIPTS / "testnet_owner.py").read_text()
+    assert 'for k in ("PATH", "HOME", "LANG", "TMPDIR")' in owner and "VAULT_URL" not in owner
+    assert "`PATH`, `HOME`, `LANG`, `TMPDIR` and `CONFIG_PATH`" in text
+    # The only identity schema a registration accepts, and the algorithm that makes it.
+    assert elections.OWNER_IDENTITY_SCHEMA == "tos-quantum-self-pay-identity-v2"
+    assert towner.IDENTITY_FORMATS[elections.OWNER_IDENTITY_SCHEMA] == (2, 2592)
+    assert "--algorithm mldsa87" in text
 
 
 def test_the_documents_of_ordinary_seats_point_to_the_manual():
