@@ -1,0 +1,1 @@
+{"operation":"deposit-1","message_hash":"6b774d133d86b6af3e32d908ed9d2f916b9b13c949c454c4d83cf1d51a79681e","result":"failed","detail":"the wallet used the request but skipped the transfer, most likely for lack of funds; nothing was sent","request_hash":"fa368a9ed98223eaca2dcfa10cd8e75317ab9fc1ce19c43a831a7399a982872d","order":"deposit","authority_changed":false}
