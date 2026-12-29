@@ -13,6 +13,7 @@ import pytest
 import testnet_lib as lib
 import validator_host as vh
 from test_elections import (  # noqa: F401 (the fixtures)
+    AUTH_TAG,
     REAL_ENSURE_POOL_OWNER,
     boarding,
     change_args,
@@ -106,7 +107,9 @@ def test_a_seat_without_the_marker_signs_sends_and_records_the_same_bytes(
 WALK_OWNER = "0:c9014d93b4fb883ad89e1897530433190dcd52afc84c98cbbb45cc5f1857b682"
 WALK_OPERATOR = "-1:1241605000de254aa136f2a20cc46ea86513b4eafc7cc30fc8646cd9a2d6c34d"
 WALK_POOL = "-1:b50db61ecd365af6f7efafaced60524fd3fa11378fd1a33782ead616d1ed988e"
-WALK_NAMESPACE = "81d99d74405e7919206d474764c3b90c1c52068d568ed2ed165d6b41e98c14ed"
+# Not the walk's: the AUTH tag of the network these ceremonies are for, which an
+# owner wallet must be made for.
+WALK_NAMESPACE = AUTH_TAG
 OTHER_OWNER = "0:" + "d5" * 32
 SEAT = "main"
 
@@ -843,6 +846,124 @@ def test_pool_refuses_an_owner_wallet_of_another_network(ceremony, pinned_tos): 
     with pytest.raises(lib.TestnetError, match="is of the network 2, not 3"):
         elections.stake_pool(pool_args(ceremony, pinned_tos), 3)
     assert files_of(ceremony) == files
+
+
+# The namespace a real wallet was made for with the owner's tool, for no network of
+# these tests. Its files agree with each other, as the tool writes them.
+OTHER_NAMESPACE = "00" * 31 + "01"
+
+
+def of_another_namespace(ceremony, wallet=SEAT, **changes):
+    """Replace the two public files by the same wallet's, made for another namespace
+    (or with other `changes`), each file consistent with the other."""
+    changes = changes or {"namespace": OTHER_NAMESPACE}
+    place_owner_wallet(
+        ceremony, wallet, identity=walk_identity(**changes), config=online_config(**changes)
+    )
+
+
+def other_namespace_refused(source) -> str:
+    return (
+        f"wallet-identity.json is a wallet of the namespace '{OTHER_NAMESPACE}', not of this "
+        f"network's AUTH tag {AUTH_TAG} \\({re.escape(str(source))}\\): it was made for "
+        "another network or another epoch and cannot sign here; nothing is paid to it"
+    )
+
+
+def test_pool_refuses_an_owner_wallet_made_for_another_namespace(ceremony, pinned_tos):  # noqa: F811
+    of_another_namespace(ceremony)
+    # Before genesis the network's tag is the profile's; the refusal names both values.
+    refused_pool(ceremony, pinned_tos, other_namespace_refused(lib.PROFILE_PATH))
+    assert not (ceremony / "pools.json").exists() and not (ceremony / "wallets.json").exists()
+    # The same wallet made for this network is registered.
+    place_owner_wallet(ceremony)
+    assert elections.stake_pool(pool_args(ceremony, pinned_tos), 2)["owner"] == WALK_OWNER
+
+
+def next_epoch_profile(tmp_path) -> tuple[Path, str]:
+    """A profile of the same network and global id whose AUTH tag is the next
+    epoch's, and that tag."""
+    profile = lib.load_profile()
+    entry = profile["genesis"]["auth_network_tag"]
+    epoch = entry["campaign_epoch"] + 1
+    global_id = profile["global_id"]["value"]
+    tag = lib.derive_auth_network_tag(profile["network"], global_id, epoch).hex()
+    entry.update(
+        campaign_epoch=epoch,
+        rule=lib.auth_network_tag_rule(profile["network"], global_id, epoch),
+        value=tag,
+    )
+    path = tmp_path / "next-epoch-profile.json"
+    path.write_text(json.dumps(profile))
+    assert tag != AUTH_TAG
+    return path, tag
+
+
+def test_pool_compares_the_namespace_with_the_profile_it_was_given(ceremony, pinned_tos, tmp_path):  # noqa: F811
+    profile, tag = next_epoch_profile(tmp_path)
+    # A wallet of the epoch before, with the shared global id, is not this network's.
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"of the namespace '{AUTH_TAG}', not of this network's AUTH tag {tag}",
+        profile=profile,
+    )
+    of_another_namespace(ceremony, namespace=tag)
+    result = elections.stake_pool(pool_args(ceremony, pinned_tos, profile=profile), 2)
+    assert result["owner"] == WALK_OWNER
+    # Every later check before genesis goes by the profile it is given, as the
+    # manifest and the genesis step give theirs.
+    assert elections.seat_owner(ceremony, SEAT, profile).address == WALK_OWNER
+    with pytest.raises(lib.TestnetError, match=f"not of this network's AUTH tag {AUTH_TAG}"):
+        elections.seat_owner(ceremony, SEAT)
+
+
+def test_a_public_file_swapped_after_registration_is_refused_on_every_later_check(
+    ceremony,
+    pinned_tos,  # noqa: F811
+):
+    elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    assert elections.seat_owner(ceremony, SEAT).address == WALK_OWNER
+    of_another_namespace(ceremony)
+    message = other_namespace_refused(lib.PROFILE_PATH)
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.seat_owner(ceremony, SEAT)
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.owner_operation(ceremony, SEAT, "onboard")
+    # One file alone is refused as before: the two are not of one network.
+    place_owner_wallet(ceremony, identity=walk_identity(namespace=OTHER_NAMESPACE))
+    with pytest.raises(lib.TestnetError, match="not one network's"):
+        elections.seat_owner(ceremony, SEAT)
+    # Hex of another case is another text: the comparison is exact.
+    of_another_namespace(ceremony, namespace=AUTH_TAG.upper())
+    assert AUTH_TAG.upper() != AUTH_TAG
+    with pytest.raises(lib.TestnetError, match="not of this network's AUTH tag"):
+        elections.seat_owner(ceremony, SEAT)
+
+
+def test_after_genesis_the_namespace_is_the_one_the_genesis_recorded(ceremony, pinned_tos):  # noqa: F811
+    elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    genesis = ceremony / "genesis.json"
+    # The chain was created with another tag than the profile announces now.
+    created = "5a" * 31 + "17"
+    genesis.write_text(json.dumps({"global_id": 2, "auth_policy": {"network_tag_hex": created}}))
+    with pytest.raises(
+        lib.TestnetError,
+        match=f"of the namespace '{AUTH_TAG}', not of this network's AUTH tag {created} "
+        f"\\({re.escape(str(genesis))}\\)",
+    ):
+        elections.seat_owner(ceremony, SEAT)
+    of_another_namespace(ceremony, namespace=created)
+    assert elections.seat_owner(ceremony, SEAT).address == WALK_OWNER
+    # Its global id is compared as well, also where no caller names one.
+    genesis.write_text(json.dumps({"global_id": 5, "auth_policy": {"network_tag_hex": created}}))
+    with pytest.raises(lib.TestnetError, match="is of the network 2, not 5"):
+        elections.seat_owner(ceremony, SEAT)
+    # A genesis record without the tag tells nothing: refused, not passed.
+    for record in ({"global_id": 2}, {"auth_policy": {"network_tag_hex": created}}, []):
+        genesis.write_text(json.dumps(record))
+        with pytest.raises(lib.TestnetError, match="records no global id and AUTH network tag"):
+            elections.seat_owner(ceremony, SEAT)
 
 
 def test_an_identity_with_two_pools_is_refused(ceremony, pinned_tos):  # noqa: F811

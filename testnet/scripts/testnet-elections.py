@@ -1281,13 +1281,54 @@ def _public_json(path: Path, what: str) -> dict:
     return value
 
 
+def ceremony_network(ceremony: Path, profile: Path | None = None) -> tuple[int, str, str]:
+    """(global id, AUTH namespace in lowercase hex, where both were read) of the
+    network this ceremony is for. Once genesis.json exists it is what that file
+    records of the state that was created: `global_id` and the network tag of
+    ConfigParam 48 (`auth_policy.network_tag_hex`). Before genesis it is what the
+    network's profile announces (`global_id.value`, `genesis.auth_network_tag.value`),
+    the profile named with --profile or the one every tool reads by default.
+
+    The tag is the namespace an owner wallet is made for (`--quantum-namespace` of
+    its tool): the wallet's keys and every signature bind it, and all testnet
+    epochs share one global id, so the tag alone tells one epoch's wallet from the
+    next one's."""
+    path = Path(ceremony) / "genesis.json"
+    if path.is_file():
+        try:
+            genesis = json.loads(path.read_text())
+            global_id = genesis["global_id"]
+            tag = lib.check_auth_network_tag(genesis["auth_policy"]["network_tag_hex"])
+        except (ValueError, KeyError, TypeError, lib.TestnetError) as exc:
+            raise lib.TestnetError(
+                f"{path} records no global id and AUTH network tag ({exc!r}): an offline "
+                "owner's wallet cannot be told to be of this network"
+            ) from exc
+        if isinstance(global_id, bool) or not isinstance(global_id, int):
+            raise lib.TestnetError(f"{path} records the global id {global_id!r}")
+        return global_id, tag.hex(), str(path)
+    source = Path(profile) if profile is not None else lib.PROFILE_PATH
+    loaded = lib.load_profile(source)
+    tag = lib.profile_auth_network_tag(loaded)["tag"]
+    return lib.confirmed_global_id(loaded), tag.hex(), str(source)
+
+
 def check_owner_wallet(
-    ceremony: Path, name: str, owner: str, operator: str, wallet: str, global_id: int | None = None
+    ceremony: Path,
+    name: str,
+    owner: str,
+    operator: str,
+    wallet: str,
+    global_id: int | None = None,
+    profile: Path | None = None,
 ) -> dict:
     """The identity of the offline owner wallet `wallet`, or a refusal: its public
     files are there, the identity names `owner` in workchain 0 and exactly one pool,
-    the seat NAME with the recorded operator, and the online configuration is of the
-    same network (and of `global_id`, when given).
+    the seat NAME with the recorded operator, the online configuration is of the
+    same network, and that network is this ceremony's: its global id and its AUTH
+    namespace (ceremony_network; and `global_id`, when given). A wallet made for
+    another namespace has another network's keys and signatures: nothing is paid
+    to it and nothing is prepared for it.
 
     One wallet owns one seat's pool: what a seat's owner must keep back is counted
     per seat, so two pools on one wallet would each spend what the other reserved."""
@@ -1337,6 +1378,18 @@ def check_owner_wallet(
         raise lib.TestnetError(
             f"{paths['identity']} is of the network {identity['global_id']}, not {global_id}"
         )
+    network_id, namespace, source = ceremony_network(ceremony, profile)
+    if isinstance(identity["global_id"], bool) or identity["global_id"] != network_id:
+        raise lib.TestnetError(
+            f"{paths['identity']} is of the network {identity['global_id']!r}, not {network_id} "
+            f"({source})"
+        )
+    if identity["namespace"] != namespace:
+        raise lib.TestnetError(
+            f"{paths['identity']} is a wallet of the namespace {identity['namespace']!r}, not "
+            f"of this network's AUTH tag {namespace} ({source}): it was made for another "
+            "network or another epoch and cannot sign here; nothing is paid to it"
+        )
     return identity
 
 
@@ -1383,7 +1436,7 @@ def seat_owner_kind(ceremony: Path, name: str) -> str:
     return kind
 
 
-def seat_owner(ceremony: Path, name: str) -> SeatOwner:
+def seat_owner(ceremony: Path, name: str, profile: Path | None = None) -> SeatOwner:
     """The owner of seat NAME's pool and who signs for it. Every command that acts
     for a pool owner takes both from here.
 
@@ -1416,7 +1469,9 @@ def seat_owner(ceremony: Path, name: str) -> SeatOwner:
             "owner wallet"
         )
     owner = check_raw_address(entry["owner"])
-    check_owner_wallet(ceremony, name, owner, entry["operator"], entry["owner_wallet"])
+    check_owner_wallet(
+        ceremony, name, owner, entry["operator"], entry["owner_wallet"], profile=profile
+    )
     return SeatOwner(name, owner, kind, entry["owner_wallet"])
 
 
@@ -5053,7 +5108,9 @@ def offline_owner_pool(
                 f"{name} is recorded with an owner key held on this machine; who signs for a "
                 "seat's owner never changes"
             )
-        check_owner_wallet(ceremony, name, owner, operator, wallet, global_id)
+        check_owner_wallet(
+            ceremony, name, owner, operator, wallet, global_id, getattr(args, "profile", None)
+        )
         pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
         team_pool_only(ceremony, name, pool, "recording it")
         wallets_recordable(ceremony, wallets, previous)

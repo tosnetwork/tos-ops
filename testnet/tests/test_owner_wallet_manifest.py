@@ -272,6 +272,17 @@ def test_the_manifest_checks_the_public_files_as_the_owner_commands_do(tmp_path)
     refused_manifest(tmp_path, ceremony, f"is the wallet {seats.OTHER_OWNER}, not {SEAT}'s owner")
 
 
+def test_the_manifest_refuses_an_owner_wallet_made_for_another_namespace(tmp_path):
+    ceremony, _ = marked_ceremony(tmp_path)
+    seats.of_another_namespace(ceremony)
+    refused_manifest(
+        tmp_path,
+        ceremony,
+        f"of the namespace '{seats.OTHER_NAMESPACE}', not of this network's AUTH tag "
+        f"{seats.AUTH_TAG}",
+    )
+
+
 def test_the_manifest_admits_an_offline_owner_for_the_team_pool_only(tmp_path):
     ceremony = twi.pool_ceremony(tmp_path)
     # The second record is an external validator's.
@@ -303,6 +314,20 @@ def test_a_genesis_follows_a_manifest_with_an_unchanged_offline_owner(tmp_path, 
     ceremony, args, runs, _ = genesis_with_owner(tmp_path, monkeypatch)
     assert coordinator.main(args) == 0
     assert runs == ["run-a", "run-b"]
+
+
+def test_a_genesis_refuses_an_owner_wallet_of_another_namespace_that_a_manifest_pinned(
+    tmp_path, monkeypatch, capsys
+):
+    """The manifest's record of the files is not what makes them this network's: a
+    record made of files for another namespace does not carry them into a genesis."""
+    ceremony, args, runs, directory = genesis_with_owner(tmp_path, monkeypatch)
+    seats.of_another_namespace(ceremony)
+    recorded = coordinator.owner_wallet_files(ceremony)
+    (ceremony / coordinator.OWNER_WALLETS_MANIFEST).write_text(json.dumps(recorded))
+    assert coordinator.main(args) == 1
+    assert f"not of this network's AUTH tag {seats.AUTH_TAG}" in capsys.readouterr().err
+    assert runs == [] and not (ceremony / "genesis.json").exists()
 
 
 @pytest.mark.parametrize("changed", ["owner-online.json", "wallet-identity.json"])

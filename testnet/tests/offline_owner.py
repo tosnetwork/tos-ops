@@ -19,14 +19,15 @@ from pathlib import Path
 import pytest
 import testnet_lib as lib
 import testnet_owner as towner
-from test_elections import elections
+from test_elections import AUTH_TAG, elections
 
 NANO = 10**9
 TESTS = Path(__file__).resolve().parent
 FAKE = TESTS / "fake_owner_tosctl.py"
 SEAT = "node-1"
 OWNER = "0:" + "c9" * 32
-NAMESPACE = "81" * 32
+# The AUTH tag of the ceremony's network: the namespace an owner wallet is made for.
+NAMESPACE = AUTH_TAG
 AUTHORITY = "22" * 32
 # What the wallet pays for one order beside the order's amount.
 ORDER_FEE = NANO // 20

@@ -11,7 +11,7 @@ import fakechain
 import pytest
 import testnet_lib as lib
 import testnet_owner as towner
-from offline_owner import ORDER_FEE, SEAT, seat  # noqa: F401 (seat is a fixture)
+from offline_owner import NAMESPACE, ORDER_FEE, SEAT, seat  # noqa: F401 (seat is a fixture)
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,
     elections,
@@ -172,6 +172,25 @@ def prepared(s, step):
 
 def settled(s) -> list[str]:
     return sorted(op_id for op_id, state in s.states().items() if state == "settled")
+
+
+@pytest.mark.parametrize("command", [ssh, no_host])
+def test_nothing_is_paid_to_an_owner_wallet_made_for_another_namespace(seat, command):  # noqa: F811
+    """The public files were swapped after the seat was registered: the bootstrap
+    wallet signs nothing for it, not even the operator's fee money."""
+    s = seat
+    other = "00" * 31 + "01"
+    for path in (s.identity, s.identity.with_name("owner-online.json")):
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), namespace=other)))
+    sent, journal = list(s.chain.sent), s.states()
+    with pytest.raises(
+        lib.TestnetError,
+        match=f"of the namespace '{other}', not of this network's AUTH tag {NAMESPACE}.*"
+        "nothing is paid to it",
+    ):
+        command(s)
+    assert s.chain.sent == sent and s.states() == journal
+    assert f"fund-owner-{SEAT}" not in s.states() and s.calls() == []
 
 
 def test_a_team_host_is_onboarded_with_the_owners_deposit(seat, capsys):  # noqa: F811
