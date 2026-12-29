@@ -35,7 +35,7 @@ repeat that text; it says where the coordinator's commands meet it.
 8. [A hung owner tool and the journal lock](#8-a-hung-owner-tool-and-the-journal-lock)
 9. [Limits](#9-limits)
 
-### What this branch enables
+### What a seat with an offline owner can do
 
 `testnet-elections.py` refuses every owner operation of such a seat that is not
 in its table of enabled operations. This table says which sections of the manual
@@ -103,9 +103,12 @@ never sent, also when a signed file for it turns up.
 
 - No other operation of the same owner wallet is unfinished (one request of a
   wallet is out at a time).
-- The command's own conditions hold (amounts, balances, the pool's code and
-  roles on both validators, election windows: the same conditions as for a seat
-  whose key is held on the coordinator).
+- The command's own conditions held when the request was prepared (amounts,
+  balances, the pool's code and roles on both validators, election windows: the
+  same conditions as for a seat whose key is held on the coordinator). They are
+  checked before a request is prepared and again before a signed order is sent,
+  **not at every hand-over**: a later run that finds the request still open and
+  unsigned prints the same text again without asking them anew.
 - The request file has the known form and names this operation.
 - Its order is the planned one, field for field. For a withdrawal and a change
   of operator this includes the value the tool attaches (0.5 TOS and 0.2 TOS,
@@ -145,8 +148,10 @@ as it is and is never taken for success.
 
 ## 2. The cycle: prepare, carry, sign, carry back, submit
 
-Every order of the owner takes **three runs of the same coordinator command**,
-with the owner's signature between the first and the second.
+Every order of the owner takes **two runs of the same coordinator command**,
+with the owner's signature between them: the first prepares the request, the
+second sends the signed order and, when the chain answers in time, settles it in
+the same run. Further runs are needed only while something waits.
 
 | # | Where | Who | What |
 | --- | --- | --- | --- |
@@ -504,9 +509,9 @@ Each is one order of the tool and one signing trip, run as in section 2:
 
 `--new` creates the operation `ID` and never continues one: on an existing id
 it refuses with `operation ID exists; --new needs a new id. To go on with ID, run
-this command again without --new`. The second and third run of the same business
-are **the same command without `--new`**. `--dry-run` checks the conditions,
-asks the tool nothing and records nothing.
+this command again without --new`. Every later run of the same business is
+**the same command without `--new`**. `--dry-run` checks the conditions, asks
+the tool nothing and records nothing.
 
 **An operation never changes its parameters.** A run that names an existing
 operation with another amount, another target, `--all` in place of an amount or
@@ -804,6 +809,16 @@ python3 "$S" fee-wallet "${C[@]}"
 It prints the address, state, balance and cap (`fee_wallet`, `state`,
 `nanotos`, `max_nanotos`). Nobody ever types the fee wallet's address: it is
 derived from the key on every call and compared with the recorded one.
+
+**`--previous-ceremony DIR`** (repeatable; on `fee-wallet` and on `owner-fund`
+with `--to-fee-wallet`) names the ceremony directory of an earlier epoch. Every
+epoch of the testnet uses the same global id, so a wallet key that survived a
+reset would accept again what was signed for it then. With the option the fee
+wallet's address is compared with every wallet those ceremonies record, and a
+wallet an earlier epoch used is refused before anything is recorded. Give it
+once for each earlier epoch, as for `pool` and `onboard`, on every run that may
+make the fee wallet or finish making it; without it nothing of an earlier epoch
+is looked at.
 
 **The order in which it is made** keeps a key from being usable before the
 journal knows its address. The key is first kept as `secret/fee-wallet.pk.new`;

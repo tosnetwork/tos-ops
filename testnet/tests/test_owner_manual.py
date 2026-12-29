@@ -85,9 +85,9 @@ def test_the_manual_says_which_operations_are_enabled_as_the_script_has_them():
     assert len(rows) == len(dict(rows)) >= 8
     said = {name for name, enabled in rows if enabled == "yes"}
     assert said == set(elections.OFFLINE_OWNER_OPERATIONS), (
-        "OWNER-WALLET.md, 'What this branch enables': set the rows to what "
-        "OFFLINE_OWNER_OPERATIONS holds now, and bring the section of each newly enabled "
-        "operation in line with its code (drop its 'not in this branch' note)"
+        "OWNER-WALLET.md, 'What a seat with an offline owner can do': set the rows to "
+        "what OFFLINE_OWNER_OPERATIONS holds now, and bring the section of each operation "
+        "in line with its code"
     )
 
 
@@ -97,7 +97,10 @@ def test_every_command_and_option_of_an_offline_owner_is_in_the_manual(commands)
     assert own == ["owner-abandon", "owner-close", "owner-fund", "owner-idle", "owner-seen"]
     for name in own:
         assert f"`{name}" in text, name
-    for name in ("owner-abandon", "owner-close", "owner-idle", "owner-seen"):
+    # Every option the parser gives a command that exists only for such a seat, or
+    # that the manual is the one description of.
+    assert "fee-wallet" in commands
+    for name in (*own, "fee-wallet"):
         for flag in commands[name] - {"-h", "--help"}:
             assert flag in text, (name, flag)
     for flag in ("--quantum-owner", "--owner-wallet"):
