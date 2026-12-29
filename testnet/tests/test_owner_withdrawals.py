@@ -2175,26 +2175,17 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 # ---------------------------------------------------------------- what stays refused
 
 
-@pytest.mark.parametrize(
-    "operation",
-    ["top-up", "owner-fund", "second-unit", "onboard", "onboard --no-host", "vacate", "promote"],
-)
-def test_the_operations_of_other_steps_stay_refused(seat, operation):
+@pytest.mark.parametrize("operation", ["top-up", "owner-fund", "vacate", "promote"])
+def test_the_operations_that_have_no_path_stay_refused(seat, operation):
     with pytest.raises(lib.TestnetError, match="is not available yet for a seat with an offline"):
         elections.owner_operation(seat.ceremony, SEAT, operation)
 
 
-@pytest.mark.parametrize("order", ["deploy-pool", "transfer"])
-def test_the_orders_of_other_steps_are_never_prepared(seat, order):
+def test_a_transfer_out_of_the_wallet_is_never_prepared(seat):
     s = seat
-    args = (
-        {"to": "0:" + "a1" * 32, "amount_nanotos": NANO}
-        if order == "transfer"
-        else {"pool": SEAT, "amount_nanotos": NANO}
-    )
-    destination = args.get("to", s.pool)
-    with pytest.raises(lib.TestnetError, match=f"the order {order} is not available yet"):
+    args = {"to": "0:" + "a1" * 32, "amount_nanotos": NANO}
+    with pytest.raises(lib.TestnetError, match="the order transfer is not available yet"):
         elections.offline_owner_order(
-            s.args, s.ops, SEAT, "withdraw", "x-1", order, args, destination, lambda: None
+            s.args, s.ops, SEAT, "withdraw", "x-1", "transfer", args, args["to"], lambda: None
         )
     assert s.calls() == [] and s.journal.record("x-1") is None
