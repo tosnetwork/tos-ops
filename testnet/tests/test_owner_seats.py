@@ -1,13 +1,16 @@
 """Seats and their pool owners: who signs for an owner, and what a seat whose owner
 signs on an offline machine may do."""
 
+import base64
 import hashlib
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import testnet_lib as lib
+import validator_host as vh
 from test_elections import (  # noqa: F401 (the fixtures)
     REAL_ENSURE_POOL_OWNER,
     boarding,
@@ -29,6 +32,7 @@ from test_onefile_submission import (  # noqa: F401 (code is a fixture)
     ok_bundle,
     roster,
 )
+from testnet_support import unplanned_profile
 
 NANO = 10**9
 ops = elections.ops
@@ -382,3 +386,336 @@ def test_an_unknown_owner_kind_stops_the_manual_paths(offline):
     write_pool_record(b["ceremony"], SEAT, owner_kind="ledger")
     with pytest.raises(lib.TestnetError, match="unknown owner kind 'ledger'"):
         elections.manual(manual_args(b, "baseline", wallet=b["owner"], reason="a test"), b["ops"])
+
+
+# ---------------------------------------------------------------- every owner operation
+
+
+def test_no_operation_is_enabled_for_an_offline_owner():
+    assert elections.OFFLINE_OWNER_OPERATIONS == frozenset()
+
+
+def owner_commands(b):
+    """Every command that acts for a pool owner, by the operation it names."""
+    o, profile = b["ops"], unplanned_profile()
+    steps = elections.journal_steps(o, SEAT)
+    driver = SimpleNamespace(args=namespace(b, funding_owner=SEAT))
+    return {
+        "withdraw": lambda: elections.withdraw(withdraw_args(b), o, 2),
+        "change-validator": lambda: elections.change_validator(change_args(b), o, 2),
+        "top-up": lambda: elections.top_up(
+            namespace(b, id="top-up-1", new=True, amount="1", dry_run=False), o, 2
+        ),
+        "owner-fund": lambda: elections.owner_fund(
+            namespace(
+                b,
+                id="transfer-1",
+                new=True,
+                to="0:" + "a1" * 32,
+                amount="1",
+                purpose="a test",
+                dry_run=False,
+            ),
+            o,
+            2,
+        ),
+        "second-unit": lambda: elections.second_unit(b["args"], o, 2, profile),
+        "return-principal": lambda: elections.return_principal(
+            namespace(b, group=None, dry_run=False), o, 2
+        ),
+        "vacate": lambda: elections.vacate(namespace(b, reason=None), o, 2),
+        "promote": lambda: elections.promote(
+            namespace(b, vacated="node-1", cancel=False, summary=None, probes=None), o, 2, profile
+        ),
+        "onboard": lambda: elections.onboard(b["args"], o, 2, profile),
+        "onboard --no-host": lambda: elections.onboard_external(
+            namespace(b, no_host=True, team_operator_run=True, host=None, ssh_key=None),
+            o,
+            2,
+            profile,
+        ),
+        f"activate-owner-{SEAT}": lambda: elections.fund_and_activate_owner(
+            b["args"], o, 2, SEAT, WALK_OWNER, [], {"principal": NANO}, steps
+        ),
+        "load funding": lambda: elections.LoadDriver.funding_owner(driver),
+    }
+
+
+OWNER_COMMANDS = (
+    "withdraw",
+    "change-validator",
+    "top-up",
+    "owner-fund",
+    "second-unit",
+    "return-principal",
+    "vacate",
+    "promote",
+    "onboard",
+    "onboard --no-host",
+    f"activate-owner-{SEAT}",
+    "load funding",
+)
+
+
+@pytest.mark.parametrize("operation", OWNER_COMMANDS)
+def test_every_owner_operation_is_refused_for_an_offline_owner(offline, operation):
+    commands = owner_commands(offline)
+    assert sorted(commands) == sorted(OWNER_COMMANDS)
+    refused(offline, not_yet(operation), commands[operation])
+
+
+def test_a_seat_vacated_for_a_standby_must_not_have_an_offline_owner(offline):
+    b = offline
+    promote = elections.argparse.Namespace(
+        **dict(vars(b["args"]), name="node-1", vacated=SEAT, cancel=False, summary=None)
+    )
+    refused(b, not_yet("promote"), lambda: elections.promote(promote, b["ops"], 2, {}))
+
+
+def test_no_principal_goes_back_to_the_pool_of_an_offline_owner(offline):
+    b = offline
+    refused(
+        b,
+        not_yet("return-principal"),
+        lambda: elections.pool_to_refill(b["args"], b["ops"], SEAT),
+    )
+    assert not elections.can_return_its_principal(b["args"], b["ops"], SEAT, [SEAT])
+
+
+def test_an_offline_owner_is_refused_before_genesis_too(offline):
+    (offline["ceremony"] / "genesis-records.json").unlink()
+    refused(offline, not_yet("withdraw"), owner_commands(offline)["withdraw"])
+
+
+@pytest.mark.parametrize("role", ["external", "standby"])
+def test_only_the_team_pool_may_have_an_offline_owner(offline, role):
+    set_role(offline, role)
+    article = "an" if role == "external" else "a"
+    for operation, command in owner_commands(offline).items():
+        refused(
+            offline,
+            f"^{SEAT} has an offline owner but is {article} {role} pool: only the team's own "
+            f"pool may have one, so {re.escape(operation)} is refused$",
+            command,
+        )
+
+
+def test_a_pool_the_genesis_records_do_not_name_has_no_offline_owner(offline):
+    (offline["ceremony"] / "genesis-set.json").write_text("[]")
+    (offline["ceremony"] / "genesis-records.json").write_text(
+        json.dumps([{"validator_id": offline["pool"].split(":")[1]}])
+    )
+    refused(
+        offline, "is not a validator id in the genesis records", owner_commands(offline)["withdraw"]
+    )
+
+
+# -- the key held here is never made or used for it
+
+
+def test_no_owner_key_is_made_for_a_seat_with_an_offline_owner(offline):
+    def run(*args, **kwargs):
+        raise AssertionError("the wallet generator ran")
+
+    refused(
+        offline,
+        f"^an owner key for {SEAT} is not available for a seat with an offline owner: {SEAT} "
+        "has no owner key on this machine; nothing was made, signed, sent or recorded$",
+        lambda: REAL_ENSURE_POOL_OWNER(offline["args"], SEAT, 2, [], run=run),
+    )
+    assert not (offline["ceremony"] / "secret" / f"pool-owner-{SEAT}.pk").exists()
+    assert not (offline["ceremony"] / "pool-owners" / f"{SEAT}.addr").exists()
+
+
+def test_the_owner_key_path_never_signs_for_an_offline_owner(offline):
+    b = offline
+    refused(
+        b,
+        f"^signing principal-{SEAT} with the owner key is not available for a seat with an "
+        f"offline owner: {SEAT} has no owner key on this machine",
+        lambda: elections.owner_transfer(
+            b["args"],
+            b["ops"],
+            2,
+            SEAT,
+            f"principal-{SEAT}",
+            "principal",
+            b["offline_pool"],
+            NANO,
+            None,
+            lambda: None,
+        ),
+    )
+
+
+# -- seat_owner
+
+
+def test_seat_owner_answers_both_kinds(offline):
+    b = offline
+    assert elections.seat_owner(b["ceremony"], "node-1") == (
+        "node-1",
+        b["owner"],
+        "ed25519-coordinator",
+        None,
+    )
+    assert elections.seat_owner(b["ceremony"], SEAT) == (SEAT, WALK_OWNER, "quantum-offline", SEAT)
+    assert ops.OWNER_KINDS == ("ed25519-coordinator", "quantum-offline")
+
+
+def test_a_seat_without_the_marker_reads_its_owner_from_the_address_file(boarding, monkeypatch):  # noqa: F811
+    b = boarding
+    read = []
+    real = elections.address_from_file
+
+    def address_from_file(path):
+        read.append(path)
+        return real(path)
+
+    monkeypatch.setattr(elections, "address_from_file", address_from_file)
+    assert elections.seat_owner(b["ceremony"], "node-1").address == b["owner"]
+    assert read == [b["ceremony"] / "pool-owners" / "node-1.addr"]
+    assert elections.owner_operation(b["ceremony"], "node-1", "withdraw") == "ed25519-coordinator"
+    # The dispatch itself reads no owner file for such a seat.
+    assert len(read) == 1
+
+
+def offline_record(**changes):
+    record = dict(
+        pool=WALK_POOL,
+        owner=WALK_OWNER,
+        operator=WALK_OPERATOR,
+        owner_kind="quantum-offline",
+        owner_wallet=SEAT,
+    )
+    record.update(changes)
+    return record
+
+
+@pytest.mark.parametrize(
+    "record, identity, config, message",
+    [
+        ({"owner_kind": "ledger"}, None, None, "unknown owner kind 'ledger'"),
+        ({"owner": "-1:" + "c9" * 32}, None, None, "not -?1?:?.*owner|is the wallet"),
+        ({"owner_wallet": None}, None, None, "without its owner, operator or owner wallet"),
+        ({"owner_wallet": "../x"}, None, None, "not an owner wallet name"),
+        ({"owner_wallet": "elsewhere"}, None, None, "identity .* is missing"),
+        ({"operator": "-1:" + "77" * 32}, None, None, "not the recorded -1:7777"),
+        ({}, {"address": OTHER_OWNER}, None, f"is the wallet {OTHER_OWNER}, not {SEAT}'s owner"),
+        ({}, {"address": "-1:" + "c9" * 32}, None, "is not in workchain 0"),
+        ({}, {"schema": "another-identity-v1"}, None, "has the schema 'another-identity-v1'"),
+        ({}, {"pools": []}, None, "names 0 pools"),
+        (
+            {},
+            {
+                "pools": [
+                    {"name": SEAT, "initial_operator": WALK_OPERATOR},
+                    {"name": "second", "initial_operator": WALK_OPERATOR},
+                ]
+            },
+            None,
+            "names 2 pools: an owner wallet owns exactly one pool",
+        ),
+        (
+            {},
+            {"pools": [{"name": "other", "initial_operator": WALK_OPERATOR}]},
+            None,
+            f"names the pool 'other', not the seat {SEAT}",
+        ),
+        ({}, None, {"schema": "another-config"}, "not an owner configuration of the online side"),
+        ({}, None, {"online": None}, "not an owner configuration of the online side"),
+        ({}, None, {"namespace": "00" * 32}, "namespace .* not one network's"),
+        ({}, None, {"global_id": 3}, "global_id 3, the identity 2: not one network's"),
+    ],
+)
+def test_seat_owner_refuses_an_offline_owner_it_cannot_check(
+    tmp_path, record, identity, config, message
+):
+    place_owner_wallet(
+        tmp_path, identity=walk_identity(**(identity or {})), config=online_config(**(config or {}))
+    )
+    write_pool_record(tmp_path, SEAT, **offline_record(**record))
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.seat_owner(tmp_path, SEAT)
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.owner_operation(tmp_path, SEAT, "withdraw")
+
+
+@pytest.mark.parametrize("missing", ["wallet-identity.json", "owner-online.json"])
+def test_an_offline_owner_needs_both_public_files(tmp_path, missing):
+    path = place_owner_wallet(tmp_path) / missing
+    content = path.read_text()
+    path.unlink()
+    write_pool_record(tmp_path, SEAT, **offline_record())
+    with pytest.raises(lib.TestnetError, match=f"{missing} is missing"):
+        elections.seat_owner(tmp_path, SEAT)
+    # A link to a file elsewhere is not the file a person placed here.
+    (tmp_path / "elsewhere.json").write_text(content)
+    path.symlink_to(tmp_path / "elsewhere.json")
+    with pytest.raises(lib.TestnetError, match=f"{missing} is missing"):
+        elections.seat_owner(tmp_path, SEAT)
+    path.unlink()
+    path.write_text("[]")
+    with pytest.raises(lib.TestnetError, match=f"{missing} is not a JSON object"):
+        elections.seat_owner(tmp_path, SEAT)
+    path.write_text("{")
+    with pytest.raises(lib.TestnetError, match=f"{missing} is not JSON"):
+        elections.seat_owner(tmp_path, SEAT)
+
+
+def test_a_seat_has_one_kind_of_owner(tmp_path, boarding):  # noqa: F811
+    place_owner_wallet(tmp_path)
+    write_pool_record(tmp_path, SEAT, **offline_record())
+    (tmp_path / "pool-owners").mkdir()
+    (tmp_path / "pool-owners" / f"{SEAT}.addr").write_bytes(b"\x00" * 36)
+    with pytest.raises(lib.TestnetError, match="a seat has one owner"):
+        elections.seat_owner(tmp_path, SEAT)
+    # An owner key held here is a masterchain wallet, and has no owner wallet files.
+    b = boarding
+    write_pool_record(b["ceremony"], "node-1", owner_wallet=SEAT)
+    with pytest.raises(lib.TestnetError, match="but not as an offline owner"):
+        elections.seat_owner(b["ceremony"], "node-1")
+    write_pool_record(b["ceremony"], "node-1", owner_wallet=None)
+    address = b["ceremony"] / "pool-owners" / "node-1.addr"
+    address.write_bytes(address.read_bytes()[:32] + (0).to_bytes(4, "big"))
+    with pytest.raises(lib.TestnetError, match="is not in the masterchain"):
+        elections.seat_owner(b["ceremony"], "node-1")
+
+
+# ---------------------------------------------------------------- the entries for other seats
+
+
+def test_a_bundle_names_no_workchain_0_owner(code):  # noqa: F811
+    with pytest.raises(
+        lib.TestnetError, match=f"the pool owner {WALK_OWNER} is not in the masterchain"
+    ):
+        make_bundle(code, owner=WALK_OWNER)
+
+
+def test_intake_refuses_a_roster_seat_with_a_workchain_0_owner(code, tmp_path):  # noqa: F811
+    nodes = roster("ext-01", owners={"ext-01": WALK_OWNER})
+    rows = intake(tmp_path, code, {"ext-01": ok_bundle(code, "ext-01")}, nodes)
+    assert rows["ext-01"]["status"] == "failed"
+    assert any(
+        f"the roster's pool owner {WALK_OWNER} is not in the masterchain" in str(problem)
+        for problem in rows["ext-01"]["problems"]
+    )
+
+
+def get_roles_answer(owner: str, validator: str) -> dict:
+    def entry(address):
+        cell = lib.cell_from_bits(elections.address_bits(address))
+        return ["slice", {"bytes": base64.b64encode(lib.serialize_boc(cell)).decode()}]
+
+    # Top of the stack first: the validator, then the owner.
+    return {"exit_code": 0, "stack": [entry(validator), entry(owner)]}
+
+
+def test_a_pools_roles_decode_with_a_workchain_0_owner():
+    answer = get_roles_answer(WALK_OWNER, WALK_OPERATOR)
+    assert vh.decode_pool_roles(answer, WALK_POOL) == (WALK_OWNER, WALK_OPERATOR)
+    # A workchain number above 127 is a negative one, never read as a positive.
+    assert vh.decode_pool_roles(get_roles_answer(WALK_OPERATOR, WALK_OWNER), WALK_POOL) == (
+        WALK_OPERATOR,
+        WALK_OWNER,
+    )
