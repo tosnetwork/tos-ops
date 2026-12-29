@@ -399,8 +399,10 @@ def test_an_unknown_owner_kind_stops_the_manual_paths(offline):
 # ---------------------------------------------------------------- every owner operation
 
 
-def test_no_operation_is_enabled_for_an_offline_owner():
-    assert elections.OFFLINE_OWNER_OPERATIONS == frozenset()
+def test_only_the_onboarding_deposits_are_enabled_for_an_offline_owner():
+    assert elections.OFFLINE_OWNER_OPERATIONS == frozenset(
+        {"onboard", "onboard --no-host", "second-unit"}
+    )
 
 
 def owner_commands(b):
@@ -427,20 +429,12 @@ def owner_commands(b):
             o,
             2,
         ),
-        "second-unit": lambda: elections.second_unit(b["args"], o, 2, profile),
         "return-principal": lambda: elections.return_principal(
             namespace(b, group=None, dry_run=False), o, 2
         ),
         "vacate": lambda: elections.vacate(namespace(b, reason=None), o, 2),
         "promote": lambda: elections.promote(
             namespace(b, vacated="node-1", cancel=False, summary=None, probes=None), o, 2, profile
-        ),
-        "onboard": lambda: elections.onboard(b["args"], o, 2, profile),
-        "onboard --no-host": lambda: elections.onboard_external(
-            namespace(b, no_host=True, team_operator_run=True, host=None, ssh_key=None),
-            o,
-            2,
-            profile,
         ),
         f"activate-owner-{SEAT}": lambda: elections.fund_and_activate_owner(
             b["args"], o, 2, SEAT, WALK_OWNER, [], {"principal": NANO}, steps
@@ -454,12 +448,9 @@ OWNER_COMMANDS = (
     "change-validator",
     "top-up",
     "owner-fund",
-    "second-unit",
     "return-principal",
     "vacate",
     "promote",
-    "onboard",
-    "onboard --no-host",
     f"activate-owner-{SEAT}",
     "load funding",
 )

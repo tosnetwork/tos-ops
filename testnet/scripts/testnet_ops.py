@@ -126,6 +126,11 @@ STATES = ("planned", "signed", "broadcast", "settled", "failed")
 # a request was written for the owner to sign, and a person closed the operation
 # as not executed. No path of a key held here acts on either.
 OFFLINE_STATES = ("prepared", "closed-manual")
+# The states in which something of an operation may still be sent or may be out:
+# its plan, a message signed here, or a request an offline owner may sign. And
+# those in which nothing of it was sent or can be any more.
+UNFINISHED_STATES = ("planned", "signed", "broadcast", "prepared")
+UNSENT_STATES = ("planned", "failed", "closed-manual")
 # Test hook: TESTNET_OPS_CRASH_AT=<id>:<point> makes the process exit at that
 # point, as a crash would, so the rehearsal can kill a run at each boundary.
 CRASH_ENV = "TESTNET_OPS_CRASH_AT"
