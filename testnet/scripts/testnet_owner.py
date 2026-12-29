@@ -1075,28 +1075,54 @@ class OwnerOrders:
             ops.crash_point(op_id, "settled")
             return self.journal.record(op_id)
 
-    def abandon(self, op_id: str, reason: str) -> dict:
-        """A person gives up a plan for which no request was ever written: nothing of
-        it can be signed, so nothing can run. Not for an operation that had a
-        generation, expired or not, nor while a request directory of it exists."""
-        if not reason.strip():
-            raise ops.OperationRefused("giving up a plan needs a reason")
+    def abandon(self, op_id: str, reason: str, decided_by: str, confirm) -> dict:
+        """A person gives up a planned operation of which no request can run any more:
+        every request the tool ever wrote for it is journaled as proven expired (or
+        there never was one), and nothing of a next one is on disk. Its name is never
+        prepared again. Not for an operation with a request open, nor while the
+        directory of its next generation holds anything: that may be a request the
+        journal does not know yet."""
+        for what, value in (("a reason", reason), ("who decided", decided_by)):
+            if not isinstance(value, str) or not value.strip():
+                raise ops.OperationRefused(f"giving up an operation needs {what}")
         with self.journal.lock():
             lines = self.journal.lines(op_id)
             view = self.view(op_id, lines)
             if view is None:
                 raise ops.OperationRefused(f"no operation {op_id}")
-            if len(lines) != 1 or view.state != "planned":
+            prepared = [line for line in lines if line["state"] == "prepared"]
+            if view.state != "planned" or len(prepared) != len(view.closed):
                 raise ops.OperationRefused(
-                    f"operation {op_id} had a request written for it; only a plan that never "
-                    "had one is given up. Run its own command again"
+                    f"operation {op_id} is {view.state} with {len(prepared)} request(s) written "
+                    f"and {len(view.closed)} proven expired: only a planned operation whose "
+                    "every request is proven expired is given up. Run its own command again"
                 )
-            if os.path.lexists(self.generation_dir(op_id, 1) / REQUEST_DIR):
+            number, directory = self.next_generation(op_id)
+            if os.path.lexists(directory) and (
+                directory.is_symlink() or not directory.is_dir() or any(directory.iterdir())
+            ):
                 raise ops.OperationRefused(
-                    f"a request directory of {op_id} exists; its request may be in the owner's "
-                    "hands. Run the operation's own command again"
+                    f"{directory} holds something: the owner's tool may have written request "
+                    f"{number} of {op_id}, and it may be in the owner's hands. Run the "
+                    "operation's own command again so that it is recorded"
                 )
-            self.journal.append(op_id, {"state": CLOSED_MANUAL, "by": "abandon", "reason": reason})
+            confirm(
+                f"Give up {op_id} ({len(view.closed)} request(s), all proven expired), decided "
+                f"by {decided_by}? Its name is never prepared again. Type the operation id to "
+                "confirm: ",
+                op_id,
+            )
+            self.journal.append(
+                op_id,
+                {
+                    "state": CLOSED_MANUAL,
+                    "by": "owner-abandon",
+                    "expired_generations": len(view.closed),
+                    "decided_by": decided_by,
+                    "reason": reason,
+                    "decided_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+            )
             return self.journal.record(op_id)
 
     def retry(self, step: str, reason: str) -> dict:

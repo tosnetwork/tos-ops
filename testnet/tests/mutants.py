@@ -4669,16 +4669,16 @@ M += [
         "            successor = ops.attempt_id(step, n + 1)\n",
     ),
     (
-        "OO74 a plan that had a request is given up",
+        "OO74 an operation with a request not proven expired is given up",
         OW,
-        '            if len(lines) != 1 or view.state != "planned":\n',
-        "            if False:\n",
+        '            if view.state != "planned" or len(prepared) != len(view.closed):\n',
+        '            if view.state != "planned":\n',
     ),
     (
-        "OO75 a plan is given up while a request directory of it exists",
+        "OO75 an operation that is not planned is given up",
         OW,
-        "            if os.path.lexists(self.generation_dir(op_id, 1) / REQUEST_DIR):\n",
-        "            if False:\n",
+        '            if view.state != "planned" or len(prepared) != len(view.closed):\n',
+        "            if len(prepared) != len(view.closed):\n",
     ),
     (
         "OO76 a request file of another operation is read",
@@ -4713,8 +4713,8 @@ M += [
     (
         "OO81 owner-close goes on for a record of a key held here",
         EL,
-        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not',
-        '    if False:\n        raise lib.TestnetError(\n            f"operation {args.id} is not',
+        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not an offline owner\'s order; owner-close is',
+        "    if False:\n        raise lib.TestnetError(\n            f\"operation {args.id} is not an offline owner's order; owner-close is",
     ),
     (
         "OO82 owner-idle exits 0 with a request open",
@@ -4751,6 +4751,36 @@ M += [
         OW,
         "            if send\n            else",
         "            if False\n            else",
+    ),
+    (
+        "OO88 an operation is given up while its next directory holds something",
+        OW,
+        "            if os.path.lexists(directory) and (\n",
+        "            if False and (\n",
+    ),
+    (
+        "OO89 only a finished request directory keeps an operation from being given up",
+        OW,
+        "any(directory.iterdir())",
+        "any(p.name == REQUEST_DIR for p in directory.iterdir())",
+    ),
+    (
+        "OO90 an operation is given up without a person",
+        OW,
+        '            confirm(\n                f"Give up',
+        '            (lambda *a: None)(\n                f"Give up',
+    ),
+    (
+        "OO91 an operation is given up without a reason or a name",
+        OW,
+        '            if not isinstance(value, str) or not value.strip():\n                raise ops.OperationRefused(f"giving up',
+        '            if False:\n                raise ops.OperationRefused(f"giving up',
+    ),
+    (
+        "OO92 owner-abandon goes on for a record of a key held here",
+        EL,
+        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not an offline owner\'s order; owner-abandon',
+        "    if False:\n        raise lib.TestnetError(\n            f\"operation {args.id} is not an offline owner's order; owner-abandon",
     ),
 ]
 

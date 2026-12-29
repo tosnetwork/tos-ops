@@ -280,6 +280,7 @@ ceremony has set elections.external_validators.
           (--executed --tx HASH --lt N |
            --not-executed --checked-from HASH --checked-to HASH --checked-count N)
           --source TEXT --decided-by NAME --reason TEXT
+  owner-abandon --ceremony DIR --id OPERATION --decided-by NAME --reason TEXT
       For a seat with an offline owner (pool --quantum-owner); WALLET is its
       owner wallet's name. They read the journal and, owner-close only, ask the
       owner's own tool once without sending anything; none reads a node.
@@ -303,6 +304,12 @@ ceremony has set elections.external_validators.
       prepared again. A wrong --not-executed leads to a second payment that
       nothing here can notice. Every other open request is finished by running
       its own command again.
+      owner-abandon is for a person at a terminal: it gives up a planned
+      operation that is not wanted any more, so that it no longer keeps the
+      wallet's other operations out or the wallet from being idle. Only when
+      every request ever written for it is recorded as proven expired (or none
+      was written) and the directory of its next request holds nothing. Its
+      name is never prepared again; it sends and reads nothing.
 
   load   --ceremony DIR --tos-root DIR --fift PATH --rpc URL --key-tool PATH
           --state DIR --funding-owner NAME
@@ -1434,6 +1441,25 @@ def owner_close(args: argparse.Namespace, confirm=owner_orders.terminal_confirm)
     verdict.update(source=args.source, decided_by=args.decided_by, reason=args.reason)
     result = orders.close(args.id, owner_tool(args, seat), verdict, confirm)
     shown = ("id", "state", "by", "generation", "request_hash", "manual")
+    print(json.dumps({k: result.get(k) for k in shown}, indent=2))
+    return result
+
+
+def owner_abandon(args: argparse.Namespace, confirm=owner_orders.terminal_confirm) -> dict:
+    """owner-abandon: a person gives up a planned operation of an offline owner of
+    which no request can run any more."""
+    ceremony = Path(args.ceremony)
+    orders = owner_orders.OwnerOrders(ceremony)
+    record = orders.journal.record(args.id)
+    if record is None:
+        raise lib.TestnetError(f"no operation {args.id}")
+    if record.get("signer") != ops.OFFLINE_SIGNER:
+        raise lib.TestnetError(
+            f"operation {args.id} is not an offline owner's order; owner-abandon is for "
+            "nothing else"
+        )
+    result = orders.abandon(args.id, args.reason, args.decided_by, confirm)
+    shown = ("id", "state", "by", "expired_generations", "decided_by", "reason")
     print(json.dumps({k: result.get(k) for k in shown}, indent=2))
     return result
 
@@ -7198,8 +7224,12 @@ def main(argv: list[str] | None = None) -> int:
     p_idle = sub.add_parser("owner-idle")
     p_seen = sub.add_parser("owner-seen")
     p_close = sub.add_parser("owner-close")
-    for p_owner in (p_idle, p_seen, p_close):
+    p_abandon = sub.add_parser("owner-abandon")
+    for p_owner in (p_idle, p_seen, p_close, p_abandon):
         p_owner.add_argument("--ceremony", required=True)
+    p_abandon.add_argument("--id", required=True)
+    p_abandon.add_argument("--decided-by", required=True, help="who gives the operation up")
+    p_abandon.add_argument("--reason", required=True)
     for p_owner in (p_idle, p_seen):
         p_owner.add_argument(
             "--owner-wallet", required=True, metavar="WALLET", help="the owner wallet's name"
@@ -7305,6 +7335,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "owner-close":
             owner_close(args)
+            return 0
+        if args.command == "owner-abandon":
+            owner_abandon(args)
             return 0
         # Only load shares one request budget per endpoint; every other command
         # keeps the plain call.

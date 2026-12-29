@@ -1236,39 +1236,142 @@ def test_only_a_signed_order_is_sent_and_a_submit_names_one_file(world, tmp_path
 # ---------------------------------------------------------------- a plan given up
 
 
+def abandon(world, op_id=STEP, reason="not wanted any more", by="the operator", confirm=None):
+    return world.orders.abandon(op_id, reason, by, confirm or confirmed)
+
+
 def test_a_plan_that_never_had_a_request_may_be_given_up(world):
     world.edit(lambda state: state.update(prepare={"fail": "the wallet has no funds"}))
     refuses(world, "prepared no request")
     refuses(world, "is unfinished \\(planned\\)", "second", plan("transfer"))
     with pytest.raises(ops.OperationRefused, match="needs a reason"):
-        world.orders.abandon(STEP, " ")
-    record = world.orders.abandon(STEP, "the owner will fund the wallet first")
-    assert record["state"] == "closed-manual" and record["by"] == "abandon"
+        abandon(world, reason=" ")
+    with pytest.raises(ops.OperationRefused, match="needs who decided"):
+        abandon(world, by="")
+    asked = []
+    record = abandon(
+        world, reason="the owner will fund the wallet first", confirm=lambda *a: asked.append(a)
+    )
+    assert asked[0][1] == STEP and "decided by the operator" in asked[0][0]
+    assert record["state"] == "closed-manual" and record["by"] == "owner-abandon"
+    assert record["expired_generations"] == 0 and record["decided_by"] == "the operator"
+    assert record["reason"] == "the owner will fund the wallet first" and record["decided_utc"]
     unchanged(world, lambda: refuses(world, "this name is never prepared again"))
+    with pytest.raises(ops.OperationRefused, match="is closed-manual with 0 request"):
+        abandon(world)
     # It used no place in the wallet's sequence, and the wallet goes on.
     assert settled(world, "second", plan("transfer"))["state"] == "settled"
     assert world.orders.retry(STEP, "funded now")["id"] == f"{STEP}.attempt-2"
 
 
-def test_a_plan_that_had_a_request_is_never_given_up(world, monkeypatch):
+def test_an_operation_whose_requests_all_expired_and_is_not_wanted_any_more_is_given_up(
+    world, capsys
+):
+    register(world)
     prepared(world)
-    for state in ("prepared", "planned"):
-        assert world.view().state == state
-        with pytest.raises(ops.OperationRefused, match="had a request written for it"):
-            world.orders.abandon(STEP, "changed my mind")
-        if state == "prepared":
-            world.fate("expired")
-            waits(world)
-    with pytest.raises(ops.OperationRefused, match="no operation none"):
-        world.orders.abandon("none", "x")
-    # A request the tool wrote in a run that stopped before its journal line.
-    crash_at(monkeypatch, "t-1", "request")
-    world.journal.append(STEP, {"state": "closed-manual", "by": "test"})
+    world.fate("expired")
+    waits(world)
+
+    def business():
+        raise ops.OperationRefused("the pool was funded otherwise")
+
+    # For good: every run refuses before it prepares anything, and the wallet is
+    # neither idle nor free for another operation.
+    for _ in range(2):
+        unchanged(world, lambda: refuses(world, "funded otherwise", business=business))
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 1
+    refuses(world, "is unfinished \\(planned\\)", "second", plan("transfer"))
+    capsys.readouterr()
+    files_before = world.journal_files()
+    args = ("owner-abandon", "--id", STEP, "--decided-by", "the operator", "--reason", "funded")
+    assert command(world, *args) == 1
+    assert "this step is a person's" in capsys.readouterr().err
+    assert world.journal_files() == files_before
+    parsed = elections.argparse.Namespace(
+        ceremony=str(world.ceremony), id=STEP, decided_by="the operator", reason="funded"
+    )
+    record = elections.owner_abandon(parsed, confirm=confirmed)
+    assert record["state"] == "closed-manual" and record["expired_generations"] == 1
+    capsys.readouterr()
+    assert command(world, "owner-idle", "--owner-wallet", SEAT) == 0
+    assert json.loads(capsys.readouterr().out)["open"] == []
+    unchanged(world, lambda: refuses(world, "this name is never prepared again"))
+    # Nothing was asked of the tool for it, and the wallet goes on.
+    assert world.actions() == ["prepare", "look"]
+    assert settled(world, "second", plan("transfer"))["state"] == "settled"
+
+
+def test_an_operation_with_a_request_that_may_still_run_is_never_given_up(world, monkeypatch):
+    prepared(world)
+    with pytest.raises(
+        ops.OperationRefused, match="is prepared with 1 request\\(s\\) written and 0"
+    ):
+        abandon(world)
+    world.sign()
+    world.edit(lambda state: state.update(on_send="unknown"))
+    waits(world)
+    with pytest.raises(ops.OperationRefused, match="is broadcast with 1 request"):
+        abandon(world)
+    world.fate("expired")
+    waits(world)
+    # A second request the tool wrote in a run that stopped before its journal line.
+    crash_at(monkeypatch, STEP, "request")
     with pytest.raises(Crash):
-        run(world, "t-1", plan("transfer"))
-    with pytest.raises(ops.OperationRefused, match="a request directory of t-1 exists"):
-        world.orders.abandon("t-1", "changed my mind")
-    assert world.view("t-1").state == "planned"
+        run(world)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    assert world.view().state == "planned" and (world.generation(number=2) / "request").is_dir()
+    files_before = world.journal_files()
+    with pytest.raises(ops.OperationRefused, match="g2 holds something: .* request 2 of"):
+        abandon(world)
+    assert world.journal_files() == files_before
+    with pytest.raises(ops.OperationRefused, match="no operation none"):
+        abandon(world, "none")
+
+
+def test_a_next_directory_that_holds_anything_keeps_an_operation_from_being_given_up(
+    world, monkeypatch
+):
+    crash_at(monkeypatch, STEP, "prepare")
+    with pytest.raises(Crash):
+        run(world)
+    monkeypatch.setattr(ops, "crash_point", lambda i, p: None)
+    directory = world.generation()
+    # What the tool writes first, before the request directory has its name.
+    (directory / ".owner-request-request").mkdir()
+    with pytest.raises(ops.OperationRefused, match="g1 holds something"):
+        abandon(world)
+    (directory / ".owner-request-request").rmdir()
+    assert abandon(world)["state"] == "closed-manual"
+
+
+def test_a_closing_line_that_is_not_of_the_newest_request_does_not_count(world):
+    prepared(world)
+    world.fate("expired")
+    waits(world)
+    prepared(world)
+    # The journal as a stopped or foreign writer could leave it: two requests
+    # written, one proven expired, and the state planned.
+    world.journal.append(STEP, {"state": "planned"})
+    with pytest.raises(
+        ops.OperationRefused, match="is planned with 2 request\\(s\\) written and 1"
+    ):
+        abandon(world)
+
+
+def test_owner_abandon_is_for_an_offline_owners_record(world):
+    world.journal.append(
+        "fund-a", {"kind": "fund", "wallet": "-1:" + "11" * 32, "state": "planned"}
+    )
+    for op_id, message in (
+        ("fund-a", "is not an offline owner's order"),
+        ("w-9", "no operation w-9"),
+    ):
+        parsed = elections.argparse.Namespace(
+            ceremony=str(world.ceremony), id=op_id, decided_by="x", reason="y"
+        )
+        with pytest.raises(lib.TestnetError, match=message):
+            elections.owner_abandon(parsed, confirm=confirmed)
+    assert world.journal.record("fund-a")["state"] == "planned"
 
 
 # ---------------------------------------------------------------- the fence
@@ -1517,7 +1620,7 @@ def test_a_plan_without_any_request_keeps_the_wallet_from_being_idle_too(world, 
     assert [(row["id"], row["state"], row["request_published"]) for row in rows] == [
         (STEP, "planned", False)
     ]
-    world.orders.abandon(STEP, "not wanted any more")
+    world.orders.abandon(STEP, "not wanted any more", "the operator", confirmed)
     assert world.orders.open_generations(OWNER) == []
 
 
