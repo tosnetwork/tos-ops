@@ -719,3 +719,231 @@ def test_a_pools_roles_decode_with_a_workchain_0_owner():
         WALK_OPERATOR,
         WALK_OWNER,
     )
+
+
+# ---------------------------------------------------------------- recording an offline owner
+
+
+def pool_args(ceremony, tos, **fields):
+    base = dict(
+        name=SEAT,
+        operator=WALK_OPERATOR,
+        ceremony=str(ceremony),
+        tos_root=str(tos),
+        fift="fift",
+        previous_ceremony=[],
+        quantum_owner=WALK_OWNER,
+        owner_wallet=SEAT,
+    )
+    base.update(fields)
+    return elections.argparse.Namespace(**base)
+
+
+@pytest.fixture
+def ceremony(tmp_path, monkeypatch):
+    def never(*args, **kwargs):
+        raise AssertionError("a key held on the coordinator was used or made")
+
+    monkeypatch.setattr(elections, "ensure_pool_owner", never)
+    monkeypatch.setattr(elections.subprocess, "run", never)
+    path = tmp_path / "ceremony"
+    path.mkdir(mode=0o700)
+    place_owner_wallet(path)
+    return path
+
+
+def test_the_pool_of_an_offline_owner_is_the_one_its_own_tool_deploys(pinned_tos):  # noqa: F811
+    pinned = elections.single_nominator_code(pinned_tos)
+    assert elections.pool_address(pinned, WALK_OWNER, WALK_OPERATOR) == WALK_POOL
+    # A workchain-0 owner changes one byte of the pool's data, not its workchain.
+    assert elections.address_bits(WALK_OWNER)[:11] == "100" + "00000000"
+    assert elections.address_bits(WALK_OPERATOR)[:11] == "100" + "11111111"
+
+
+def test_pool_records_an_offline_owner_and_makes_no_key(ceremony, pinned_tos, capsys):  # noqa: F811
+    result = elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    expected = {
+        "pool": WALK_POOL,
+        "owner": WALK_OWNER,
+        "operator": WALK_OPERATOR,
+        "owner_kind": "quantum-offline",
+        "owner_wallet": SEAT,
+    }
+    assert result == dict(expected, name=SEAT, validator_id=WALK_POOL.split(":")[1])
+    assert json.loads(capsys.readouterr().out) == result
+    assert elections.read_pools(ceremony) == {SEAT: expected}
+    assert json.loads((ceremony / "wallets.json").read_text()) == {
+        f"op-{SEAT}": WALK_OPERATOR,
+        f"pool-owner-{SEAT}": WALK_OWNER,
+    }
+    # Only public records: no key, no owner address file, the placed files untouched.
+    assert sorted(files_of(ceremony)) == [
+        f"owner-wallets/{SEAT}/owner-online.json",
+        f"owner-wallets/{SEAT}/wallet-identity.json",
+        "pools.json",
+        "wallets.json",
+    ]
+    assert json.loads(files_of(ceremony)[f"owner-wallets/{SEAT}/wallet-identity.json"]) == (
+        walk_identity()
+    )
+    assert elections.seat_owner(ceremony, SEAT) == (SEAT, WALK_OWNER, "quantum-offline", SEAT)
+    # A rerun records nothing new.
+    files = files_of(ceremony)
+    assert elections.stake_pool(pool_args(ceremony, pinned_tos), 2) == result
+    assert files_of(ceremony) == files
+
+
+def refused_pool(ceremony, tos, message, **fields):
+    files = files_of(ceremony)
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.stake_pool(pool_args(ceremony, tos, **fields), 2)
+    assert files_of(ceremony) == files
+
+
+@pytest.mark.parametrize(
+    "fields, message",
+    [
+        ({"owner_wallet": None}, "--quantum-owner and --owner-wallet go together"),
+        ({"quantum_owner": None}, "--quantum-owner and --owner-wallet go together"),
+        ({"quantum_owner": "-1:" + "c9" * 32}, "is not in workchain 0"),
+        ({"quantum_owner": OTHER_OWNER}, f"is the wallet {WALK_OWNER}, not {SEAT}'s owner"),
+        ({"quantum_owner": "c901"}, "address"),
+        ({"owner_wallet": "elsewhere"}, "identity .* is missing"),
+        ({"owner_wallet": "../main"}, "not an owner wallet name"),
+        ({"name": "validator-1"}, f"names the pool '{SEAT}', not the seat validator-1"),
+        ({"operator": "-1:" + "77" * 32}, f"from the operator {WALK_OPERATOR}, not the recorded"),
+        ({"operator": "0:" + "77" * 32}, "is not in the masterchain"),
+    ],
+)
+def test_pool_refuses_an_offline_owner_that_is_not_the_seats(ceremony, pinned_tos, fields, message):  # noqa: F811
+    refused_pool(ceremony, pinned_tos, message, **fields)
+
+
+def test_pool_refuses_an_owner_wallet_of_another_network(ceremony, pinned_tos):  # noqa: F811
+    files = files_of(ceremony)
+    with pytest.raises(lib.TestnetError, match="is of the network 2, not 3"):
+        elections.stake_pool(pool_args(ceremony, pinned_tos), 3)
+    assert files_of(ceremony) == files
+
+
+def test_an_identity_with_two_pools_is_refused(ceremony, pinned_tos):  # noqa: F811
+    pools = [
+        {"name": SEAT, "initial_operator": WALK_OPERATOR},
+        {"name": "second", "initial_operator": "-1:" + "77" * 32},
+    ]
+    place_owner_wallet(ceremony, identity=walk_identity(pools=pools))
+    refused_pool(ceremony, pinned_tos, "names 2 pools: an owner wallet owns exactly one pool")
+
+
+def test_an_owner_wallet_owns_one_seat(ceremony, pinned_tos):  # noqa: F811
+    elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    other = "-1:" + "77" * 32
+    second = walk_identity(pools=[{"name": "second", "initial_operator": other}])
+    # The same owner address, from another directory.
+    place_owner_wallet(ceremony, "copy", identity=second)
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"{WALK_OWNER} is already {SEAT}'s owner: an owner wallet owns one seat's pool",
+        name="second",
+        operator=other,
+        owner_wallet="copy",
+    )
+    # The same directory, whose identity file was changed to another wallet.
+    place_owner_wallet(ceremony, identity=dict(second, address=OTHER_OWNER))
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"the owner wallet {SEAT} is already {SEAT}'s: an owner wallet owns one seat's pool",
+        name="second",
+        operator=other,
+        quantum_owner=OTHER_OWNER,
+    )
+
+
+def test_the_record_itself_refuses_a_second_seat_and_a_changed_kind(ceremony, pinned_tos):  # noqa: F811
+    elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    offline_fields = dict(owner_kind="quantum-offline", owner_wallet="copy")
+    with pytest.raises(lib.TestnetError, match=f"is already {SEAT}'s owner"):
+        elections.record_pool(
+            ceremony, "second", WALK_POOL, WALK_OWNER, WALK_OPERATOR, **offline_fields
+        )
+    with pytest.raises(lib.TestnetError, match=f"the owner wallet {SEAT} is already {SEAT}'s"):
+        elections.record_pool(
+            ceremony,
+            "second",
+            WALK_POOL,
+            OTHER_OWNER,
+            WALK_OPERATOR,
+            owner_kind="quantum-offline",
+            owner_wallet=SEAT,
+        )
+    with pytest.raises(lib.TestnetError, match=f"records {SEAT} owner_wallet {SEAT}, not copy"):
+        elections.record_pool(
+            ceremony, SEAT, WALK_POOL, WALK_OWNER, WALK_OPERATOR, **offline_fields
+        )
+    with pytest.raises(lib.TestnetError, match="only for an offline owner and its wallet"):
+        elections.record_pool(ceremony, "third", owner_kind="ed25519-coordinator")
+    with pytest.raises(lib.TestnetError, match="only for an offline owner"):
+        elections.record_pool(ceremony, "third", owner_wallet="copy")
+    assert list(elections.read_pools(ceremony)) == [SEAT]
+    # What every other step records leaves the two fields as they are.
+    elections.record_pool(ceremony, SEAT, principal_sent=True)
+    assert elections.read_pools(ceremony)[SEAT]["owner_kind"] == "quantum-offline"
+
+
+def test_who_signs_for_a_seats_owner_never_changes(boarding, pinned_tos):  # noqa: F811
+    b = boarding
+    place_owner_wallet(
+        b["ceremony"],
+        identity=walk_identity(pools=[{"name": "node-1", "initial_operator": b["host"].operator}]),
+    )
+    refused(
+        b,
+        "node-1 is recorded with an owner key held on this machine; who signs for a seat's "
+        "owner never changes",
+        lambda: elections.stake_pool(
+            pool_args(b["ceremony"], pinned_tos, name="node-1", operator=b["host"].operator), 2
+        ),
+    )
+    # And a seat recorded with an offline owner gets no owner key by a plain `pool`.
+    place_owner_wallet(b["ceremony"])
+    (b["ceremony"] / "genesis-records.json").unlink()
+    elections.stake_pool(pool_args(b["ceremony"], pinned_tos), 2)
+    plain = pool_args(b["ceremony"], pinned_tos, quantum_owner=None, owner_wallet=None)
+    b["args"] = plain
+    refused(
+        b,
+        f"^an owner key for {SEAT} is not available for a seat with an offline owner",
+        lambda: REAL_ENSURE_POOL_OWNER(plain, SEAT, 2, []),
+    )
+
+
+def test_after_genesis_only_the_team_pool_is_recorded_with_an_offline_owner(
+    ceremony,
+    pinned_tos,  # noqa: F811
+):
+    account = WALK_POOL.split(":")[1]
+    (ceremony / "genesis-records.json").write_text(json.dumps([{"validator_id": account}]))
+    (ceremony / "genesis-set.json").write_text("[]")
+    (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"{SEAT} has an offline owner but is an external pool: only the team's own pool may "
+        "have one, so recording it is refused",
+    )
+    (ceremony / "genesis-records.json").write_text("[]")
+    refused_pool(ceremony, pinned_tos, "is not a validator id in the genesis records")
+    (ceremony / "genesis-records.json").write_text(json.dumps([{"validator_id": account}]))
+    (ceremony / "genesis-set.json").write_text(json.dumps([{"validator_id": account}]))
+    assert elections.stake_pool(pool_args(ceremony, pinned_tos), 2)["pool"] == WALK_POOL
+
+
+def test_the_pool_command_takes_the_offline_owner_options(ceremony, pinned_tos, capsys):  # noqa: F811
+    argv = ["pool", "--name", SEAT, "--operator", WALK_OPERATOR, "--ceremony", str(ceremony)]
+    argv += ["--tos-root", str(pinned_tos), "--fift", "fift"]
+    assert elections.main(argv + ["--quantum-owner", WALK_OWNER]) == 1
+    assert "--quantum-owner and --owner-wallet go together" in capsys.readouterr().err
+    assert elections.main(argv + ["--quantum-owner", WALK_OWNER, "--owner-wallet", SEAT]) == 0
+    assert json.loads(capsys.readouterr().out)["owner_kind"] == "quantum-offline"
