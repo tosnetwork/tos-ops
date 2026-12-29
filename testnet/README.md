@@ -10,7 +10,9 @@ run by independent operators, between the single-host local network
 (`local/`) and production (`production/`).
 
 Start with [OPERATOR.md](OPERATOR.md) for independent validator operations,
-[CEREMONY.md](CEREMONY.md) for the coordinator and genesis sequence, and
+[CEREMONY.md](CEREMONY.md) for the coordinator and genesis sequence,
+[OWNER-WALLET.md](OWNER-WALLET.md) for a seat whose pool owner signs on an
+offline machine, and
 [AGENTS.md](../AGENTS.md) for approval and secret-handling rules. Production
 choices are proposals in [Production-Node.md](../production/Production-Node.md),
 not a replacement for this testnet's profile and installers.
@@ -42,6 +44,7 @@ testnet/
 ├── README.md                     this file
 ├── CEREMONY.md                   coordinator ceremony and journaled operations
 ├── OPERATOR.md                   independent validator tasks, safety and incident handling
+├── OWNER-WALLET.md               a seat whose pool owner signs on an offline machine: coordinator and owner
 ├── network/profile.json          global id, ports, retention, paths, host floors: the one source scripts read
 ├── network/inventory.example.json  host inventory format for preflight.py (real one stays outside)
 ├── scripts/

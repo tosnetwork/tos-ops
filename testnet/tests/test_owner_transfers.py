@@ -393,9 +393,12 @@ def test_a_wallet_that_is_not_active_yet_is_paid_by_its_identity_file(payer, cap
     printed = capsys.readouterr().out
     daily = hashlib.sha256(bytes.fromhex(file["primary_key"])).hexdigest()
     for shown in (
-        f"recipient                            {file['address']}",
-        f"recipient birth daily key (SHA-256)  {daily}",
-        f"recipient birth rescue key           {file['rescue_key']}",
+        "               order  transfer to a wallet named by its birth identity (workchain 0)\n",
+        f"           recipient  {file['address']}\n",
+        f"recipient birth daily key (SHA-256)  {daily}\n",
+        f"recipient birth rescue key  {file['rescue_key']}\n",
+        f"        wallet sends  5.000000000 TOS (5000000000 nanotos) to {file['address']}, "
+        "mode 3, not bounceable\n",
         "a reference obtained independently of this machine",
         "--recipient-identity FILE",
         "not bounceable",

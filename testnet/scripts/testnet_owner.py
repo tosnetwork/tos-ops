@@ -131,6 +131,26 @@ IDENTITY_BIRTH = ("global_id", "namespace", "wallet_id", "primary_key", "rescue_
 IDENTITY_SKIPPED = ("name", "pools", "current", "candidate")
 IDENTITY_MAX_BYTES = 1 << 20
 RECIPIENT_REPORTS = {"active": "active", "not_active": "not active yet"}
+# The amount that stands for "all the pool can pay" in a withdrawal: more than any
+# pool holds. The owner is told of it in words, never as a number to compare.
+WITHDRAW_ALL_NANOTOS = 10**18
+# How the tool's signing screen names an order, by its key in a request file; a
+# typed transfer is named by the workchain of its recipient.
+SCREEN_TITLES = {
+    "deploy_pool": "deploy a pool with its first deposit",
+    "deposit": "deposit into the pool",
+    "withdraw": "withdraw from the pool",
+    "change_operator": "change the pool's operator",
+    IDENTITY_ORDER: "transfer to a wallet named by its birth identity (workchain 0)",
+}
+SCREEN_TRANSFER_TITLES = {
+    "0": "transfer in workchain 0",
+    "-1": "transfer to the masterchain (workchain -1)",
+}
+# The mode of every message the owner's wallet sends for an order, as the screen says it.
+SCREEN_SEND_MODE = 3
+# The width the screen gives the name of a line; a longer name is not shortened.
+SCREEN_NAME_WIDTH = 20
 # What a plan consists of, and all that a new attempt takes over from the one
 # before: nothing of a request, a deadline, a place in the wallet's sequence, a
 # message or a result.
@@ -361,6 +381,70 @@ def expected_order(plan: dict) -> dict:
     return {key: body}
 
 
+def screen_tos(nanotos: int) -> str:
+    """An amount as the tool's signing screen writes it."""
+    return f"{nanotos // 10**9}.{nanotos % 10**9:09} TOS ({nanotos} nanotos)"
+
+
+def screen_utc(seconds: int) -> str:
+    """A time as the tool's signing screen writes it."""
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(seconds))
+
+
+def screen_lines(op_id: str, plan: dict, request: dict, digest: str) -> list[tuple[str, str]]:
+    """The lines of the tool's signing screen that follow from the plan and from the
+    request made from it, in the screen's order, names and formats. What the screen
+    adds from the offline machine's own files and from the state the request was
+    prepared on (the network, balances, the pool's operator then) is not here."""
+    wallet, destination = plan["wallet"], plan["destination"]
+    ((key, order),) = request["order"].items()
+    lines = [("operation", op_id)]
+    if key == "transfer":
+        lines.append(("order", SCREEN_TRANSFER_TITLES[order["recipient"].partition(":")[0]]))
+    else:
+        lines.append(("order", SCREEN_TITLES[key]))
+    if plan["order"] in POOL_ORDERS:
+        lines.append(("pool", f"{order['pool']} {destination}"))
+    bounce, value = "bounceable", order.get("amount_nanotos")
+    if key == "deploy_pool":
+        lines.append(("initial owner", f"{wallet} (this wallet)"))
+        bounce = "not bounceable"
+    elif key == "withdraw":
+        if value == WITHDRAW_ALL_NANOTOS:
+            asked = (
+                "all the pool can pay (the screen shows one billion TOS, the amount that "
+                "stands for all)"
+            )
+        else:
+            asked = screen_tos(value)
+        lines.append(("requested amount", asked))
+        lines.append(("paid to", f"{wallet} (this wallet)"))
+        value = order["attach_nanotos"]
+    elif key == "change_operator":
+        lines.append(("new operator", order["new_operator"]))
+        value = order["attach_nanotos"]
+    elif key == "transfer":
+        lines.append(("recipient", destination))
+    elif key == IDENTITY_ORDER:
+        birth = order["recipient"]
+        daily = hashlib.sha256(bytes.fromhex(birth["primary_key"])).hexdigest()
+        lines.append(("recipient", destination))
+        lines.append(("recipient birth daily key (SHA-256)", daily))
+        lines.append(("recipient birth rescue key", birth["rescue_key"]))
+        bounce = "not bounceable"
+    sends = f"{screen_tos(value)} to {destination}, mode {SCREEN_SEND_MODE}, {bounce}"
+    terms = request["terms"]
+    return [
+        *lines,
+        ("wallet sends", sends),
+        ("wallet", wallet),
+        ("key", "rescue" if terms["rescue"] else "daily"),
+        ("epoch and nonce", f"{terms['epoch']} {terms['nonce']}"),
+        ("deadline", screen_utc(terms["deadline"])),
+        ("request hash", digest),
+    ]
+
+
 def order_arguments(plan: dict, recipient: Path | None = None) -> list[str]:
     """The last part of the tool's `prepare` command line for this plan. `recipient`
     is the file a transfer by identity names: the copy of the plan's identity file
@@ -558,12 +642,13 @@ class Tool:
             argv.append("--no-broadcast")
         return self.call(argv, SEND_TIMEOUT if send else OBSERVE_TIMEOUT, hold)
 
-    def sign_command(self, request: Path, signed: Path) -> str:
-        """What the owner runs on the offline machine. Its two trusted files are the
-        owner's own there; only the request and the output are named from here."""
+    def sign_command(self) -> str:
+        """What the owner runs on the offline machine, in the directory that holds
+        the carried request directory. Every file is named as it is there: the two
+        trusted files are the owner's own, and no path of this machine appears."""
         return (
             f"{self.executable.name} wallet owner sign --quantum-identity wallet-identity.json "
-            f"--owner-config owner-offline.json --request {request} --output {signed}"
+            f"--owner-config owner-offline.json --request {REQUEST_DIR} --output {SIGNED_FILE}"
         )
 
 
@@ -1196,24 +1281,20 @@ class OwnerOrders:
                 "to the owner's tool and nothing was prepared: a person looks at it"
             )
 
-    def recipient_note(self, op_id: str, generation: Generation, directory: Path) -> str:
-        """What the owner is told about a transfer by identity, after the command to
-        run: what to compare on the signing screen, and with what."""
-        plan = self.view(op_id).plan
+    def recipient_note(self, plan: dict, request: dict, directory: Path) -> str:
+        """What the owner is told about a transfer by identity beyond the lines of the
+        signing screen: with what to compare the recipient's lines, and what this
+        machine gave the tool."""
         if not by_identity(plan):
             return ""
-        _, birth = read_recipient_identity(plan["order_args"]["to_identity"])
-        daily = hashlib.sha256(bytes.fromhex(birth["primary_key"])).hexdigest()
-        reported = json.loads(generation.line["request_json"]).get("recipient_reported")
+        reported = request.get("recipient_reported")
         return (
             "\nThis order pays a wallet named by its identity file; the payment is not "
             "bounceable and does not come back.\n"
-            "Before typing the operation id, the owner compares these three lines of the "
-            "signing screen with a reference obtained independently of this machine (the "
-            "wallet's own owner, by another way), not with this printout or the copied file:\n"
-            f"  recipient                            {plan['destination']}\n"
-            f"  recipient birth daily key (SHA-256)  {daily}\n"
-            f"  recipient birth rescue key           {birth['rescue_key']}\n"
+            "The three lines of the recipient above are the exception: the owner compares "
+            "them on the signing screen with a reference obtained independently of this "
+            "machine (the wallet's own owner, by another way), not with this printout or the "
+            "copied file.\n"
             "If the signing machine holds the recipient's identity file from a way the owner "
             "trusts, add `--recipient-identity FILE` to the sign command: the tool then "
             "compares, and refuses a request that pays another wallet. Without it the screen "
@@ -1224,18 +1305,35 @@ class OwnerOrders:
         )
 
     def hand_over(self, op_id: str, wallet: str, generation: Generation, tool: Tool) -> None:
-        """Tell the owner what to sign, unless the request is not to be signed."""
+        """Tell the owner what to sign, unless the request is not to be signed. All
+        of the text follows from the operation's plan and from the journaled request
+        that was compared with it, so every run that hands the same generation over
+        prints the same."""
         self.require_signable(op_id, generation)
         self.require_sequence(wallet, op_id, generation)
         directory = self.generation_dir(op_id, generation.number)
-        command = tool.sign_command(directory / REQUEST_DIR, directory / SIGNED_FILE)
+        plan = self.view(op_id).plan
+        request = json.loads(generation.line["request_json"])
+        deadline = generation.line["deadline"]
+        screen = "".join(
+            f"{name:>{SCREEN_NAME_WIDTH}}  {value}\n"
+            for name, value in screen_lines(op_id, plan, request, generation.request_hash)
+        )
         self.notify(
             f"{op_id}: generation {generation.number}, request {generation.request_hash}, "
-            f"deadline {generation.line['deadline']}.\n"
+            f"deadline {deadline} ({screen_utc(deadline)}).\n"
             f"The owner carries {directory / REQUEST_DIR} to the offline machine and runs "
-            f"there:\n  {command}\n"
-            f"then the signed order is placed at {directory / SIGNED_FILE} and this command "
-            "is run again." + self.recipient_note(op_id, generation, directory)
+            f"there, in the directory that now holds `{REQUEST_DIR}`:\n  {tool.sign_command()}\n"
+            f"The tool writes `{SIGNED_FILE}` there. It is carried back, "
+            f"the signed order is placed at {directory / SIGNED_FILE} and this command "
+            "is run again.\n"
+            "Before typing the operation id, the owner compares the signing screen with "
+            "these lines, name by name. A line that differs, or one of these that the "
+            "screen does not show, means: do not sign.\n"
+            f"{screen}"
+            "After `deadline` the screen also says how many seconds are left. Its other "
+            "lines (the network, the state the request was prepared on, the pool's "
+            "operator) have no counterpart here." + self.recipient_note(plan, request, directory)
         )
         raise OwnerWaiting(f"{op_id} waits for the owner's signature")
 

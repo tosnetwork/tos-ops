@@ -1,0 +1,247 @@
+"""The manual of a seat with an offline owner (OWNER-WALLET.md) against the script it
+describes: what it says is enabled, the commands and options it names, and the
+names and messages it quotes."""
+
+import argparse
+import re
+import shlex
+
+import pytest
+import testnet_owner as towner
+from test_elections import elections
+from testnet_support import SCRIPTS
+
+ops = elections.ops
+TESTNET = SCRIPTS.parent
+MANUAL = TESTNET / "OWNER-WALLET.md"
+# The options that name and steer the owner's tool on a command.
+OWNER_TOOL_FLAGS = {
+    "--owner-tosctl",
+    "--owner-tosctl-config",
+    "--valid-for",
+    "--owner-new-ledger",
+}
+
+
+class _Parser(Exception):
+    pass
+
+
+@pytest.fixture(scope="module")
+def commands():
+    """subcommand -> the option strings its parser takes, from the script's own
+    parser, which main() builds and hands to parse_args."""
+
+    def caught(self, *args, **kwargs):
+        raise _Parser(self)
+
+    patch = pytest.MonkeyPatch()
+    patch.setattr(argparse.ArgumentParser, "parse_args", caught)
+    try:
+        with pytest.raises(_Parser) as got:
+            elections.main(["owner-idle"])
+    finally:
+        patch.undo()
+    parser = got.value.args[0]
+    (sub,) = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    return {
+        name: {flag for action in child._actions for flag in action.option_strings}
+        for name, child in sub.choices.items()
+    }
+
+
+def manual() -> str:
+    return MANUAL.read_text()
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def code_blocks(language: str) -> list[str]:
+    return re.findall(rf"^```{language}\n(.*?)^```$", manual(), flags=re.S | re.M)
+
+
+def script_runs() -> list[list[str]]:
+    """Every run of the script in the manual's command blocks, as its words."""
+    runs = []
+    for block in code_blocks("bash"):
+        joined = block.replace("\\\n", " ")
+        for line in joined.splitlines():
+            if not line.startswith('python3 "$S" '):
+                continue
+            # Placeholders are in angle brackets; a shell would not take them.
+            words = shlex.split(re.sub(r"<[^<>]*>", "X", line), comments=True)
+            runs.append(words[2:])
+    return runs
+
+
+def test_the_manual_says_which_operations_are_enabled_as_the_script_has_them():
+    table = re.search(
+        r"<!-- enabled-operations.*?-->\n(.*?)<!-- /enabled-operations -->", manual(), re.S
+    )
+    assert table, "the table of enabled operations lost its markers"
+    rows = re.findall(r"^\| `([^`]+)` \| \d+ \| (yes|no) \|$", table.group(1), re.M)
+    assert len(rows) == len(dict(rows)) >= 8
+    said = {name for name, enabled in rows if enabled == "yes"}
+    assert said == set(elections.OFFLINE_OWNER_OPERATIONS), (
+        "OWNER-WALLET.md, 'What a seat with an offline owner can do': set the rows to "
+        "what OFFLINE_OWNER_OPERATIONS holds now, and bring the section of each operation "
+        "in line with its code"
+    )
+
+
+def test_every_command_and_option_of_an_offline_owner_is_in_the_manual(commands):
+    text = manual()
+    own = sorted(name for name in commands if name.startswith("owner-"))
+    assert own == ["owner-abandon", "owner-close", "owner-fund", "owner-idle", "owner-seen"]
+    for name in own:
+        assert f"`{name}" in text, name
+    # Every option the parser gives a command that exists only for such a seat, or
+    # that the manual is the one description of.
+    assert "fee-wallet" in commands
+    for name in (*own, "fee-wallet"):
+        for flag in commands[name] - {"-h", "--help"}:
+            assert flag in text, (name, flag)
+    for flag in ("--quantum-owner", "--owner-wallet"):
+        assert flag in commands["pool"] and flag in text
+    parser = argparse.ArgumentParser()
+    elections.owner_tool_arguments(parser)
+    tool_flags = {f for a in parser._actions for f in a.option_strings} - {"-h", "--help"}
+    assert tool_flags == OWNER_TOOL_FLAGS
+    for flag in tool_flags:
+        assert f"`{flag}" in text, flag
+    for name in ("onboard", "second-unit"):
+        assert tool_flags <= commands[name]
+
+
+def test_every_run_in_the_manual_is_one_the_script_takes(commands):
+    runs = script_runs()
+    assert len(runs) > 20
+    seen = set()
+    for words in runs:
+        name = words[0]
+        seen.add(name)
+        assert name in commands, f"the manual runs {name!r}, which the script does not have"
+        known = commands[name]
+        for word in words[1:]:
+            if word == "${C[@]}":
+                assert "--confirm-rpc" in commands[name], f"{name} takes no node options"
+            elif word == "${O[@]}":
+                assert "--owner-tosctl" in known, f"{name} takes no option of the owner's tool"
+            elif word.startswith("--"):
+                flag = word.split("=", 1)[0]
+                assert flag in known, f"the manual gives {name} the option {flag}"
+    assert {"pool", "onboard", "second-unit", "retry", "reconcile"} <= seen
+    assert {"owner-idle", "owner-seen", "owner-close", "owner-abandon"} <= seen
+    assert {"withdraw", "return-principal", "change-validator"} <= seen
+    assert {"owner-fund", "fee-wallet", "top-up"} <= seen
+
+
+def test_the_names_the_manual_quotes_are_the_scripts():
+    text = manual()
+    assert elections.WAITING_EXIT == 3 and "exit status 3" in flat(text)
+    for name in (
+        f"{elections.OWNER_WALLETS_DIR}/<WALLET>/{elections.OWNER_IDENTITY_FILE}",
+        f"{elections.OWNER_WALLETS_DIR}/<WALLET>/{elections.OWNER_CONFIG_FILE}",
+        f"{towner.REQUESTS_DIR}/<operation>/g<N>/{towner.REQUEST_DIR}/",
+        f"{towner.REQUESTS_DIR}/<operation>/g<N>/{towner.SIGNED_FILE}",
+        f"{ops.OPERATIONS_DIR}/<operation>.jsonl",
+        f"{ops.OPERATIONS_DIR}/.lock",
+        f"{towner.SEEN_DIR}/",
+        elections.OWNER_IDENTITY_SCHEMA,
+        elections.OWNER_CONFIG_SCHEMA,
+        ops.OWNER_KIND_OFFLINE,
+    ):
+        assert name in text, name
+    states = ("planned", *towner.OPEN_STATES, *towner.FINISHED_STATES)
+    for word in (*states, *towner.RESULTS):
+        assert f"`{word}`" in text, word
+    for seconds in (towner.OBSERVE_TIMEOUT, towner.PREPARE_TIMEOUT, towner.SEND_TIMEOUT):
+        assert f"{seconds} s" in text, seconds
+    tool = towner.Tool(SCRIPTS / "tosctl", SCRIPTS / "identity", SCRIPTS / "config")
+    assert f"\n  {tool.sign_command()}\n" in text
+
+
+def test_the_printed_example_is_written_as_the_script_writes_it():
+    """The block of the signing screen's lines in the manual's example, and the
+    table of what each order prints, against the function that makes the lines."""
+    text = manual()
+    digits = "<64 hex digits>"
+    plan = {
+        "order": "deposit",
+        "wallet": f"0:{digits}",
+        "destination": f"-1:{digits}",
+        "order_args": {"pool": "node-1", "amount_nanotos": 10_000 * 10**9},
+    }
+    request = {
+        "order": {"deposit": {"pool": "node-1", "amount_nanotos": 10_000 * 10**9}},
+        "terms": {"rescue": False, "epoch": 0, "nonce": 1, "deadline": 1_800_001_800},
+    }
+    lines = towner.screen_lines("principal-node-1", plan, request, digits)
+    block = "".join(f"{name:>{towner.SCREEN_NAME_WIDTH}}  {value}\n" for name, value in lines)
+    assert block in text
+    assert f"deadline 1800001800 ({towner.screen_utc(1_800_001_800)})." in text
+    for title in (*towner.SCREEN_TITLES.values(), *towner.SCREEN_TRANSFER_TITLES.values()):
+        assert f"`{title}`" in text, title
+    assert f"`{towner.screen_tos(5 * 10**9)}`" in text
+    # The words for a withdrawal of all, as the script prints them.
+    request["order"] = {
+        "withdraw": {
+            "pool": "node-1",
+            "amount_nanotos": towner.WITHDRAW_ALL_NANOTOS,
+            "attach_nanotos": towner.WITHDRAW_ATTACH_NANOTOS,
+        }
+    }
+    asked = dict(towner.screen_lines("w", dict(plan, order="withdraw"), request, digits))
+    assert f"    requested amount  {asked['requested amount']}\n" in text
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "waits for the owner's signature",
+        "expired unused",
+        "prepare this business under another name",
+        "is not handed to the owner",
+        "the wallet was used without this journal",
+        "holds the operations journal lock",
+        "wait for it, then run again",
+        "is not available yet for a seat with an offline",
+        "is not to be signed or sent",
+        "exists with another plan",
+        "and is otherwise left to expire",
+        "whether the message was sent is unknown",
+        "the owner's tool did not answer within",
+        "the owner's tool prepared no request for",
+        "name by name. A line that differs, or one of these that the",
+        "After `deadline` the screen also says how many seconds are left",
+        "The three lines of the recipient above are the exception",
+        "--new needs a new id. To go on with",
+        "another amount or another target is another operation, under a name of its own",
+        "it is settled with what the pool paid and is not sent again",
+        "A person starts another attempt with `retry --step",
+        "its address is never typed, name it with",
+        "nothing is paid into the fee wallet without its cap",
+        "this one was put here by hand",
+        "it would hold more than its cap of",
+    ],
+)
+def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
+    assert words in flat(manual()), "the manual no longer quotes it"
+    sources = "".join(
+        (SCRIPTS / name).read_text()
+        for name in ("testnet-elections.py", "testnet_owner.py", "testnet_ops.py")
+    )
+    assert words in sources, "the script no longer prints it: correct the manual"
+
+
+def test_the_documents_of_ordinary_seats_point_to_the_manual():
+    for name in ("CEREMONY.md", "README.md"):
+        assert "OWNER-WALLET.md" in (TESTNET / name).read_text(), name
+    anchors = set(
+        re.findall(r"OWNER-WALLET\.md#([a-z0-9-]+)", (TESTNET / "CEREMONY.md").read_text())
+    )
+    headings = re.findall(r"^#+ (.+)$", manual(), re.M)
+    made = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
+    assert anchors and anchors <= made, anchors - made
