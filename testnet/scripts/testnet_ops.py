@@ -2859,18 +2859,20 @@ class Operations:
     def reconcile(self, wallets: list[str]) -> dict:
         """Read only: every record against the chain, and unexplained activity."""
         report: dict = {"operations": [], "unexplained": [], "explained": []}
-        offline_seats = offline_owner_seats(self.ceremony)
-        for record in self.journal.all():
-            if not record:
-                continue
+        # One classification for the records and for the wallets: an offline owner is
+        # a registered seat's, or the wallet of any record the signing tool made,
+        # whether or not the registry still names it (then without a seat).
+        records = [record for record in self.journal.all() if record]
+        offline_owners: dict[Any, str | None] = dict(offline_owner_seats(self.ceremony))
+        for record in records:
+            if record.get("signer") == OFFLINE_SIGNER:
+                offline_owners.setdefault(record.get("wallet"), None)
+        for record in records:
             row = {
                 k: record.get(k)
                 for k in ("id", "kind", "wallet", "state", "external_hash", "predecessor")
             }
-            offline = (
-                record.get("signer") == OFFLINE_SIGNER or record.get("wallet") in offline_seats
-            )
-            if offline:
+            if record.get("wallet") in offline_owners:
                 # Listed as the journal has it: its outcome is the signing tool's
                 # answer, never a settlement read here.
                 row["signer"] = record.get("signer")
@@ -2882,10 +2884,10 @@ class Operations:
             report["operations"].append(row)
         explained = self.journal.explained()
         for wallet in wallets:
-            if wallet in offline_seats:
+            if wallet in offline_owners:
                 # No history scan: what left this wallet is proven where it signs.
                 report.setdefault("offline_owners", []).append(
-                    {"wallet": wallet, "seat": offline_seats[wallet]}
+                    {"wallet": wallet, "seat": offline_owners[wallet]}
                 )
                 continue
             try:

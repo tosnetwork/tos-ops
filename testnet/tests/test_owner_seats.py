@@ -367,17 +367,24 @@ def test_reconcile_lists_an_offline_owners_record_and_reads_no_chain_for_it(offl
     b = offline
     offline_journal_record(b, "w-1")
     offline_journal_record(b, "w-2", signer=None)
+    # A record the signing tool made for a wallet the registry does not name.
+    offline_journal_record(b, "w-3", wallet=OTHER_OWNER)
+    offline_journal_record(b, "w-4", wallet=OTHER_OWNER, signer=None)
 
     def never(*args, **kwargs):
         raise AssertionError("the chain was read for an offline owner")
 
     monkeypatch.setattr(b["ops"], "settle", never)
     monkeypatch.setattr(b["ops"], "history", never)
-    report = b["ops"].reconcile([WALK_OWNER])
+    report = b["ops"].reconcile([WALK_OWNER, OTHER_OWNER])
     rows = {row["id"]: row for row in report["operations"]}
     assert rows["w-1"]["state"] == "broadcast" and rows["w-1"]["signer"] == "tosctl"
-    assert "chain" not in rows["w-1"] and "chain" not in rows["w-2"]
-    assert report["offline_owners"] == [{"wallet": WALK_OWNER, "seat": SEAT}]
+    assert rows["w-3"]["signer"] == "tosctl"
+    assert not any("chain" in rows[op_id] for op_id in ("w-1", "w-2", "w-3", "w-4"))
+    assert report["offline_owners"] == [
+        {"wallet": WALK_OWNER, "seat": SEAT},
+        {"wallet": OTHER_OWNER, "seat": None},
+    ]
     assert report["unexplained"] == []
 
 
