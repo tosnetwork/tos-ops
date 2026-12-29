@@ -293,9 +293,108 @@ MAX_EPOCH_BEHIND = 3600
 # The genesis set size tos scripts/prepare-pq-genesis-manifest.py packs.
 TOS_PACKER_RECORDS = 4
 
-# What `testnet-elections.py pool` writes into the ceremony before the manifest.
-STAKING_ENTRIES = {"pools.json", "wallets.json", ".wallets.json.lock", "pool-owners", "secret"}
+# What `testnet-elections.py pool` writes into the ceremony before the manifest, and
+# the directory where a person places the public files of an offline owner's wallet
+# before `pool --quantum-owner` records the seat.
+OWNER_WALLETS_DIR = "owner-wallets"
+STAKING_ENTRIES = {
+    "pools.json",
+    "wallets.json",
+    ".wallets.json.lock",
+    "pool-owners",
+    "secret",
+    OWNER_WALLETS_DIR,
+}
 STAKING_SECRET = re.compile(r"^pool-owner-[A-Za-z0-9_-]+\.pk$")
+# The two public files of an offline owner's wallet, and no other.
+OWNER_WALLET_FILES = ("owner-online.json", "wallet-identity.json")
+OWNER_KIND_COORDINATOR = "ed25519-coordinator"
+OWNER_KIND_OFFLINE = "quantum-offline"
+# Written by the manifest step when a seat has an offline owner: the SHA-256 of that
+# owner's public files as the manifest saw them. The genesis step compares again.
+OWNER_WALLETS_MANIFEST = "owner-wallets.json"
+
+
+def offline_owner_wallets(ceremony: Path) -> dict[str, tuple[str, str]]:
+    """owner wallet name -> (seat, owner address), of every seat pools.json records
+    with an offline owner."""
+    path = Path(ceremony) / "pools.json"
+    pools = json.loads(path.read_text()) if path.is_file() else {}
+    wallets: dict[str, tuple[str, str]] = {}
+    for seat, entry in pools.items():
+        kind = entry.get("owner_kind") if isinstance(entry, dict) else None
+        if kind not in (None, OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE):
+            raise lib.TestnetError(f"{path} records {seat} with the unknown owner kind {kind!r}")
+        if kind != OWNER_KIND_OFFLINE:
+            continue
+        wallet = entry.get("owner_wallet")
+        if not isinstance(wallet, str) or not wallet or wallet in wallets:
+            raise lib.TestnetError(
+                f"{path} records {seat}'s offline owner without an owner wallet of its own"
+            )
+        wallets[wallet] = (seat, str(entry.get("owner")))
+    return wallets
+
+
+def owner_wallet_files(ceremony: Path) -> dict[str, dict]:
+    """seat -> its offline owner's address, wallet name and the SHA-256 of that
+    wallet's two public files, for every seat recorded with an offline owner; or a
+    refusal.
+
+    The directory owner-wallets/ holds exactly one directory per such seat, named as
+    the seat's record names it, and each holds exactly the two public files as
+    regular files. Anything else there is refused: an extra file could be a key put
+    in the wrong place, and a directory no record names is a wallet nobody checked."""
+    ceremony = Path(ceremony)
+    wallets = offline_owner_wallets(ceremony)
+    root = ceremony / OWNER_WALLETS_DIR
+    if root.is_symlink() or (root.exists() and not root.is_dir()):
+        raise lib.TestnetError(f"{root} is not a directory")
+    present = sorted(e.name for e in root.iterdir()) if root.is_dir() else []
+    unnamed = [name for name in present if name not in wallets]
+    if unnamed:
+        raise lib.TestnetError(
+            f"{root} holds {unnamed}, which no seat recorded with an offline owner names; "
+            "use a new directory"
+        )
+    found: dict[str, dict] = {}
+    for wallet, (seat, owner) in sorted(wallets.items(), key=lambda item: item[1]):
+        directory = root / wallet
+        if directory.is_symlink() or not directory.is_dir():
+            raise lib.TestnetError(
+                f"{seat} is recorded with an offline owner, but its directory {directory} is missing"
+            )
+        names = sorted(e.name for e in directory.iterdir())
+        plain = all((directory / n).is_file() and not (directory / n).is_symlink() for n in names)
+        if names != sorted(OWNER_WALLET_FILES) or not plain:
+            raise lib.TestnetError(
+                f"{directory} holds {names}; an offline owner's directory holds exactly the "
+                f"regular files {sorted(OWNER_WALLET_FILES)}"
+            )
+        found[seat] = {
+            "owner": owner,
+            "owner_wallet": wallet,
+            "files": {n: lib.sha256_file(directory / n) for n in names},
+        }
+    return found
+
+
+def owner_wallets_unchanged(ceremony: Path) -> None:
+    """Before a genesis: the offline owners and their public files are the ones the
+    manifest step recorded. A ceremony without an offline owner has no record and
+    must not have gained one since."""
+    ceremony = Path(ceremony)
+    path = ceremony / OWNER_WALLETS_MANIFEST
+    now = owner_wallet_files(ceremony)
+    recorded = json.loads(path.read_text()) if path.is_file() else {}
+    if now != recorded:
+        changed = sorted(
+            seat for seat in set(now) | set(recorded) if now.get(seat) != recorded.get(seat)
+        )
+        raise lib.TestnetError(
+            f"the offline owner files of {changed} are not the ones the manifest step "
+            f"recorded in {path.name}; start a new ceremony directory"
+        )
 
 
 def staking_ceremony(path: Path) -> Path:
@@ -326,6 +425,26 @@ def recorded_staking_accounts(ceremony: Path) -> set[str]:
         for entry in pools.values()
         if isinstance(entry, dict) and str(entry.get("pool", "")).startswith("-1:")
     }
+
+
+def checked_owner_wallets(ceremony: Path, team: set[str]) -> dict[str, dict]:
+    """What the manifest records about the offline owners (owner_wallet_files), after
+    each was checked as every later owner command checks it: the public files name
+    the seat's owner, its one pool and its operator, on one network. Only a pool of
+    the genesis set, the team's own, may have such an owner."""
+    found = owner_wallet_files(ceremony)
+    if not found:
+        return found
+    elections = elections_module()
+    pools = json.loads((Path(ceremony) / "pools.json").read_text())
+    for seat in found:
+        elections.seat_owner(ceremony, seat)
+        if str(pools[seat].get("pool", "")).split(":")[-1].lower() not in team:
+            raise lib.TestnetError(
+                f"{seat} has an offline owner but is not a pool of the genesis set: only "
+                "the team's own pool may have one"
+            )
+    return found
 
 
 def elections_module():
@@ -1267,6 +1386,10 @@ def cmd_manifest(args: argparse.Namespace) -> None:
         )
     previous = [json.loads(Path(p).read_text()) for p in args.previous]
     lib.check_fresh_identities(records, previous)
+    owner_wallets = checked_owner_wallets(ceremony, {r["validator_id"] for r in genesis_set})
+    if owner_wallets:
+        # The first output: a rerun after an interruption is refused like any other.
+        lib.write_new_json(ceremony / OWNER_WALLETS_MANIFEST, owner_wallets)
     lib.write_new_json(ceremony / "operators.json", lib.manifest_input(genesis_set))
     lib.write_new_json(ceremony / "genesis-set.json", genesis_set)
     lib.write_new_json(ceremony / "genesis-records.json", records)
@@ -1469,6 +1592,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     manifest = ceremony / "validator-pq.pub"
     if not manifest.is_file():
         raise lib.TestnetError(f"{manifest} is missing; run the manifest step first")
+    owner_wallets_unchanged(ceremony)
     if (ceremony / "genesis.json").exists():
         raise lib.TestnetError(
             "this ceremony already has a genesis; start a new ceremony directory"
