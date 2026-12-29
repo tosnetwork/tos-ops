@@ -146,6 +146,35 @@ class Unknown(OperationRefused):
     """History or state could not be established; never evidence of absence."""
 
 
+# Who signs for a pool's owner, as the pool's record in pools.json says in
+# `owner_kind`. Without the field it is the first: a wallet v3 in the masterchain
+# whose key is on the coordinator. The second is a workchain-0 wallet whose keys
+# never reach this machine: its owner signs every order on an offline machine with
+# the wallet's own command-line tool, and a journal record of such an order names
+# that tool as its `signer`.
+OWNER_KIND_COORDINATOR = "ed25519-coordinator"
+OWNER_KIND_OFFLINE = "quantum-offline"
+OWNER_KINDS = (OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE)
+OFFLINE_SIGNER = "tosctl"
+
+
+def offline_owner_seats(ceremony: Path) -> dict[str, str]:
+    """owner address -> seat name, of every seat pools.json records with an offline
+    owner. An owner kind this version does not know is refused, never read as a
+    coordinator-held key."""
+    path = Path(ceremony) / "pools.json"
+    if not path.is_file():
+        return {}
+    seats = {}
+    for name, entry in json.loads(path.read_text()).items():
+        kind = entry.get("owner_kind", OWNER_KIND_COORDINATOR)
+        if kind not in OWNER_KINDS:
+            raise OperationRefused(f"{path} records {name} with the unknown owner kind {kind!r}")
+        if kind == OWNER_KIND_OFFLINE:
+            seats[str(entry.get("owner"))] = name
+    return seats
+
+
 def crash_point(op_id: str, point: str) -> None:
     if os.environ.get(CRASH_ENV) == f"{op_id}:{point}":
         print(f"crash hook: exiting at {op_id}:{point}", flush=True)
@@ -1843,6 +1872,28 @@ class Operations:
             newer = settled_utc >= entry.get("utc", "")
         return boundary if newer else entry["boundary"]
 
+    def refuse_offline_owner(
+        self, what: str, record: dict | None = None, wallet: str | None = None
+    ) -> None:
+        """Refuse `what` for a seat with an offline owner: a record its owner's tool
+        signs, or any record or wallet that is such an owner's.
+
+        Nothing here holds that owner's signed bytes, and its orders are settled
+        from the tool's own answer; the signing, settlement and manual paths of a
+        coordinator-held key must never run for it."""
+        if record is not None:
+            wallet = record.get("wallet")
+        seats = offline_owner_seats(self.ceremony)
+        by_tool = record is not None and record.get("signer") == OFFLINE_SIGNER
+        if wallet not in seats and not by_tool:
+            return
+        seat = seats.get(str(wallet)) or (record or {}).get("name")
+        subject = f"operation {record['id']}" if record and "id" in record else f"wallet {wallet}"
+        raise OperationRefused(
+            f"{what} is not available for a seat with an offline owner: {subject} of seat "
+            f"{seat} (owner {wallet}); nothing was signed, sent or recorded"
+        )
+
     def gate(self, wallet: str, op_id: str) -> dict | None:
         """Refuse unless the wallet's history is complete, agreed and explained, and
         no other operation of the wallet is open. Called with the journal lock held."""
@@ -1906,6 +1957,8 @@ class Operations:
         if params["kind"] not in KINDS:
             raise OperationRefused(f"unknown operation kind {params['kind']}")
         wallet = params["wallet"]
+        # Before the gate reads anything: this path signs with a key held here.
+        self.refuse_offline_owner(f"signing {step} on the coordinator", dict(params, id=step))
         if params["kind"] == "sweep" and not self.bootstrap_identity(wallet):
             raise OperationRefused(
                 "a sweep needs the pinned bootstrap wallet (genesis.json main_wallet_public_key)"
@@ -2070,6 +2123,9 @@ class Operations:
                 raise OperationRefused(f"step {step} has no attempt")
             n, newest = attempts[-1]
             record = self.journal.record(newest)
+            # The successor below copies what the attempt recorded about its
+            # signed message; an offline owner's attempt has other fields.
+            self.refuse_offline_owner("retry", record)
             if state_of(record) != "failed":
                 raise OperationRefused(
                     f"the newest attempt {newest} is {state_of(record)}; only a failed one is retried"
@@ -2125,6 +2181,7 @@ class Operations:
         if params.get("kind") not in KINDS:
             raise OperationRefused(f"unknown operation kind {params.get('kind')}")
         with self.journal.lock(params.get("wallet")):
+            self.refuse_offline_owner(f"a new attempt of {step}", dict(params, id=step))
             attempts = self.journal.attempts(step)
             if not attempts:
                 raise OperationRefused(f"step {step} has no attempt")
@@ -2467,6 +2524,7 @@ class Operations:
 
     def record_settled(self, op_id: str, hint: str, expect=None) -> dict:
         with self.journal.lock():
+            self.refuse_offline_owner("record --settled", self.journal.record(op_id))
             record = self.open_record(op_id)
             self.check_network()
             outcome, evidence = self.settle(record, expect)
@@ -2496,6 +2554,8 @@ class Operations:
         with self.journal.lock():
             lines = self.journal.lines(op_id)
             record = self.journal.record(op_id)
+            # The absence checks below are those of a message signed here.
+            self.refuse_offline_owner("record --abandoned", record)
             # A returned principal is signed through run() as well (return-principal).
             closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
@@ -2650,6 +2710,7 @@ class Operations:
 
     def record_failed(self, op_id: str, form: str, hint: str | None = None, expect=None) -> dict:
         with self.journal.lock():
+            self.refuse_offline_owner("record --failed", self.journal.record(op_id))
             record = self.open_record(op_id)
             self.check_network()
             if form in ("a", "b"):
@@ -2747,6 +2808,7 @@ class Operations:
     def resubmit(self, op_id: str, prerequisites=None, expect=None) -> dict:
         """The record's original message once more, while it can still execute."""
         with self.journal.lock():
+            self.refuse_offline_owner("resubmit", self.journal.record(op_id))
             record = self.open_record(op_id)
             if record["kind"] not in KINDS:
                 raise OperationRefused(f"operation {op_id} cannot be resubmitted")
@@ -2797,14 +2859,24 @@ class Operations:
     def reconcile(self, wallets: list[str]) -> dict:
         """Read only: every record against the chain, and unexplained activity."""
         report: dict = {"operations": [], "unexplained": [], "explained": []}
-        for record in self.journal.all():
-            if not record:
-                continue
+        # One classification for the records and for the wallets: an offline owner is
+        # a registered seat's, or the wallet of any record the signing tool made,
+        # whether or not the registry still names it (then without a seat).
+        records = [record for record in self.journal.all() if record]
+        offline_owners: dict[Any, str | None] = dict(offline_owner_seats(self.ceremony))
+        for record in records:
+            if record.get("signer") == OFFLINE_SIGNER:
+                offline_owners.setdefault(record.get("wallet"), None)
+        for record in records:
             row = {
                 k: record.get(k)
                 for k in ("id", "kind", "wallet", "state", "external_hash", "predecessor")
             }
-            if state_of(record) in ("signed", "broadcast"):
+            if record.get("wallet") in offline_owners:
+                # Listed as the journal has it: its outcome is the signing tool's
+                # answer, never a settlement read here.
+                row["signer"] = record.get("signer")
+            elif state_of(record) in ("signed", "broadcast"):
                 try:
                     row["chain"] = self.settle(record)
                 except Unknown as exc:
@@ -2812,6 +2884,12 @@ class Operations:
             report["operations"].append(row)
         explained = self.journal.explained()
         for wallet in wallets:
+            if wallet in offline_owners:
+                # No history scan: what left this wallet is proven where it signs.
+                report.setdefault("offline_owners", []).append(
+                    {"wallet": wallet, "seat": offline_owners[wallet]}
+                )
+                continue
             try:
                 retired = self.bootstrap_retired(wallet)
                 if retired:
@@ -2862,6 +2940,9 @@ class Operations:
 
     def set_baseline(self, wallet: str, reason: str) -> dict:
         with self.journal.lock(wallet):
+            # A baseline belongs to the gate's history scan, which never runs for
+            # an offline owner.
+            self.refuse_offline_owner("baseline", wallet=wallet)
             self.check_network()
             for record in self.journal.for_wallet(wallet):
                 if state_of(record) in ("planned", "signed", "broadcast"):

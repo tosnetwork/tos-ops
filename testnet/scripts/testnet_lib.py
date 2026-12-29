@@ -1897,11 +1897,22 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
     return wallets
 
 
+_HELD_RECORD_LOCKS = threading.local()
+
+
 @contextmanager
 def wallet_records_lock(ceremony: Path):
-    """Serialize wallet and pool identity updates across ceremony processes."""
+    """Serialize wallet and pool identity updates across ceremony processes.
+
+    A thread that holds a ceremony's lock may take it again (several records
+    written as one step); another thread or process waits."""
     ceremony = Path(ceremony)
     lock_path = ceremony / f".{WALLETS_FILE}.lock"
+    held = _HELD_RECORD_LOCKS.__dict__.setdefault("paths", set())
+    key = os.path.abspath(lock_path)
+    if key in held:
+        yield
+        return
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
         lock = os.open(lock_path, flags, 0o644)
@@ -1909,8 +1920,10 @@ def wallet_records_lock(ceremony: Path):
         raise TestnetError(f"cannot lock {lock_path}: {exc}") from exc
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        held.add(key)
         yield
     finally:
+        held.discard(key)
         os.close(lock)
 
 
