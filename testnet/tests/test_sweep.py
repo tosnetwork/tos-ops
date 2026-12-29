@@ -461,6 +461,13 @@ def damage_bootstrap_operation_open(w):
     w.operations.journal.append("fund-extra", {"state": "signed", "kind": "fund", "wallet": BOOT})
 
 
+def damage_owner_request_to_bootstrap_open(w):
+    # A request an offline owner may still sign would pay the wallet after it is gone.
+    plan = {"kind": "owner-fund", "wallet": "0:" + "c9" * 32, "destination": BOOT}
+    w.operations.journal.append("pay-back", dict(plan, signer="tosctl", state="planned"))
+    w.operations.journal.append("pay-back", {"state": "prepared"})
+
+
 def damage_three_pools(w):
     pools = json.loads((w.ceremony / "pools.json").read_text())
     del pools["node-4"]
@@ -510,6 +517,7 @@ def damage_external_half_onboarded(w):
         (damage_operator_below_floor, "first recovery"),
         (damage_onboarding_open, "principal-node-2.attempt-2 is not settled"),
         (damage_bootstrap_operation_open, "fund-extra is open"),
+        (damage_owner_request_to_bootstrap_open, "pay-back is open"),
         (damage_three_pools, "holds validators no funded registered pool names"),
         (damage_an_unregistered_pool, "which genesis-records.json does not register"),
         (damage_a_team_pool_unrecorded, "records no pool for genesis validators"),

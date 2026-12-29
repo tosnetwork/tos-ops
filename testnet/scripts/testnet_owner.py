@@ -814,7 +814,9 @@ class OwnerOrders:
 
     # -- one run
 
-    def run(self, step: str, plan: dict, tool: Tool, business=None, observe=None) -> dict:
+    def run(
+        self, step: str, plan: dict, tool: Tool, business=None, observe=None, settles=None
+    ) -> dict:
         """Take one operation as far as it goes now. Returns its record when it is
         settled; raises OwnerWaiting when the owner or the chain has the next move,
         and a refusal otherwise.
@@ -822,7 +824,10 @@ class OwnerOrders:
         `step` resolves to its newest attempt. `business()` is the caller's check of
         what the order may spend; it is asked when the operation is planned, before
         a request is prepared and before a signed order is sent, and never before a
-        look at what became of a request. `observe()` returns what the caller read
+        look at what became of a request. `settles(line)` is the caller's own reading
+        of a confirmed result line against the plan and the target: it returns why
+        the operation is not done by it, or None; with a reason the operation stays
+        open and is never taken for settled. `observe()` returns what the caller read
         of the target for the record of a finished operation; it decides nothing."""
         check_plan(plan)
         wallet = plan["wallet"]
@@ -858,7 +863,7 @@ class OwnerOrders:
                     f"never prepared again. Another attempt needs `retry --step {step}`"
                 )
             if view.state in OPEN_STATES:
-                return self.reconcile(view, tool, business, observe)
+                return self.reconcile(view, tool, business, observe, settles)
             return self.prepare(view, tool, business, checked)
 
     def prepare(self, view: View, tool: Tool, business, checked: bool) -> dict:
@@ -973,13 +978,13 @@ class OwnerOrders:
         )
         return result, signed
 
-    def reconcile(self, view: View, tool: Tool, business, observe) -> dict:
+    def reconcile(self, view: View, tool: Tool, business, observe, settles=None) -> dict:
         """What became of the open generation; then, only when the request is unused
         and its signed order is here, the business check and the sending run."""
         op_id, generation, wallet = view.op_id, view.current, view.plan["wallet"]
         result, signed = self.observation(view, tool)
         if result.outcome != "open":
-            return self.record_result(view, result, observe, sent=False)
+            return self.record_result(view, result, observe, sent=False, settles=settles)
         if signed is None:
             self.hand_over(op_id, wallet, generation, tool)
         self.require_signable(op_id, generation)
@@ -1002,11 +1007,19 @@ class OwnerOrders:
         )
         ops.crash_point(op_id, "sent")
         result = read_result(done, op_id, generation, view.plan, signed=True, send=True)
-        return self.record_result(view, result, observe, sent=True)
+        return self.record_result(view, result, observe, sent=True, settles=settles)
 
-    def record_result(self, view: View, result: Result, observe, *, sent: bool) -> dict:
+    def record_result(
+        self, view: View, result: Result, observe, *, sent: bool, settles=None
+    ) -> dict:
         """The journal transition of one accepted result, or none."""
         op_id, generation = view.op_id, view.current
+        if result.outcome == "confirmed" and settles is not None:
+            # The tool's confirmation alone does not finish the operation: the
+            # caller's own reading of its amounts and of the target must agree.
+            why = settles(result.line)
+            if why:
+                result = Result("unrecognised", result.line, result.raw, why)
         base = {"generation": generation.number, "request_hash": generation.request_hash}
         if result.outcome in ("confirmed", "failed"):
             state = "settled" if result.outcome == "confirmed" else "failed"

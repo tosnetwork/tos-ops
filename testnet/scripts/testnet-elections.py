@@ -272,6 +272,12 @@ ceremony has set elections.external_validators.
       (a sweep's prerequisites are checked again first); record --settled of a
       sweep takes its burn block's file with --block-boc;
       baseline accepts a wallet's history from before the journal.
+      Of these, an order of an offline owner takes only reconcile, which lists
+      it, and retry (--step STEP --reason TEXT), after it failed or a person
+      closed it as not executed: the new attempt takes over the plan and nothing
+      of a request, and has a name of its own (STEP.attempt-N). An open one is
+      finished by running its own command again; a planned one that is not
+      wanted any more is given up with owner-abandon, not record --abandoned.
 
   owner-idle  --ceremony DIR --owner-wallet WALLET
   owner-seen  --ceremony DIR --owner-wallet WALLET --reason TEXT
@@ -1368,6 +1374,223 @@ def owner_tool(args: argparse.Namespace, seat: SeatOwner) -> owner_orders.Tool:
         valid_for=int(valid_for) if valid_for is not None else None,
         new_ledger=bool(getattr(args, "owner_new_ledger", False)),
     )
+
+
+# ---------------------------------------------------------------- an offline owner's orders
+
+# The options of a command that may ask the owner's tool for an order.
+OWNER_TOOL_OPTIONS = ("owner_tosctl", "owner_tosctl_config", "valid_for", "owner_new_ledger")
+
+
+def owner_tool_arguments(parser: argparse.ArgumentParser) -> None:
+    """The options of a command that, for a seat with an offline owner, asks the
+    owner's tool for an order. A seat whose owner key is held here takes none."""
+    parser.add_argument(
+        "--owner-tosctl",
+        metavar="PATH",
+        help="for a seat with an offline owner: the owner wallet's own command-line tool",
+    )
+    parser.add_argument(
+        "--owner-tosctl-config", metavar="FILE", help="that tool's general configuration file"
+    )
+    parser.add_argument(
+        "--valid-for",
+        type=int,
+        metavar="SECONDS",
+        help="how long a request stays valid for signing (the tool's default when not given)",
+    )
+    parser.add_argument(
+        "--owner-new-ledger",
+        action="store_true",
+        help="let the tool start its ledger with this request; only for a wallet of which no "
+        "earlier signature can still be used",
+    )
+
+
+class _LookOnly(Exception):
+    """Stands in for the business check of a run that only looks at what became
+    of an open request: raised where that run would go on to prepare or to send."""
+
+
+# order -> f(args, operations, plan) -> (settles, observe): this side's own reading
+# of a confirmed result of that order against its plan and the chain, and what is
+# read of the target for the record (OwnerOrders.run). An order is entered here
+# together with its whole path; one without an entry is never prepared or sent.
+OFFLINE_ORDER_READINGS: dict = {}
+
+
+def offline_owner_record(ceremony: Path, record: dict | None) -> SeatOwner | None:
+    """The seat whose offline owner's order `record` is: the owner's tool signs it,
+    and its wallet is the registered offline owner of the seat it names. None for
+    any other record."""
+    if not record or record.get("signer") != ops.OFFLINE_SIGNER:
+        return None
+    name = record.get("name")
+    entry = read_pools(Path(ceremony)).get(name) if isinstance(name, str) else None
+    if not entry or entry.get("owner_kind") != ops.OWNER_KIND_OFFLINE:
+        return None
+    if entry.get("owner") != record.get("wallet"):
+        return None
+    return seat_owner(ceremony, name)
+
+
+def offline_owner_run(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    seat: SeatOwner,
+    step: str,
+    plan: dict,
+    business,
+) -> dict:
+    """One run of the owner's tool for one step of a seat with an offline owner
+    (OwnerOrders.run), with this side's reading of the order's result. Reached only
+    through offline_owner_order and offline_owner_look.
+
+    A pool order goes only to the pool that the seat's record names and that its
+    owner and operator derive (recorded_staking); the tool's own statement of the
+    pool is compared with it when the request is prepared, and a request for any
+    other pool is never handed to the owner. `business` is None for a run that only
+    looks."""
+    ceremony = Path(args.ceremony)
+    reading = OFFLINE_ORDER_READINGS.get(plan["order"])
+    if reading is None:
+        raise lib.TestnetError(
+            f"the order {plan['order']} is not available yet for a seat with an offline "
+            f"owner ({step}); nothing was prepared or sent"
+        )
+    if plan["order"] in owner_orders.POOL_ORDERS:
+        pool, owner, _ = recorded_staking(ceremony, seat.name, args.tos_root)
+        if owner != seat.address or plan["destination"] != pool:
+            raise lib.TestnetError(
+                f"{step} names the pool {plan['destination']} of the owner {plan['wallet']}, "
+                f"but {seat.name}'s recorded pool is {pool} of the owner {owner}; nothing was "
+                "prepared or sent"
+            )
+    settles, observe = reading(args, operations, plan)
+    orders = owner_orders.OwnerOrders(ceremony)
+    tool = owner_tool(args, seat)
+
+    def look_only() -> None:
+        raise _LookOnly()
+
+    def checked() -> None:
+        try:
+            business()
+        except lib.TestnetError as exc:
+            view = orders.view(orders.journal.newest(step))
+            if view is None or view.state not in owner_orders.OPEN_STATES:
+                raise
+            # A request is out and its signed order is here, but what it would
+            # spend is not allowed now.
+            waiting = (WaitingForSeats, WaitingForOperator, owner_orders.OwnerWaiting)
+            kind = type(exc) if isinstance(exc, waiting) else lib.TestnetError
+            current = view.current
+            raise kind(
+                f"{exc}. Nothing was sent: the signed request of {view.op_id} (generation "
+                f"{current.number}, request {current.request_hash}) is sent by this command "
+                f"only while this check passes, and is otherwise left to expire (deadline "
+                f"{current.line.get('deadline')}); after the owner's tool has proven it "
+                "expired, this command prepares the next request under the same name"
+            ) from exc
+
+    return orders.run(
+        step, plan, tool, look_only if business is None else checked, observe, settles
+    )
+
+
+def offline_owner_order(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    operation: str,
+    step: str,
+    order: str,
+    order_args: dict,
+    destination: str,
+    business,
+    intent: str | None = None,
+    value: int | None = None,
+) -> dict:
+    """The one place through which a command of a seat with an offline owner asks
+    the owner's tool for an order: `operation` must be enabled for such a seat
+    (owner_operation), the plan is made from the seat's record, and the step is
+    taken as far as it goes now (offline_owner_run). Returns the settled record.
+
+    Raises OwnerWaiting, after the instructions for the owner were printed, while
+    the owner has to sign or the tool cannot say yet what became of the request;
+    the command then ends with the waiting exit status and is run again.
+    `business()` is the command's check of what the order may spend."""
+    ceremony = Path(args.ceremony)
+    if owner_operation(ceremony, name, operation) != ops.OWNER_KIND_OFFLINE:
+        raise lib.TestnetError(
+            f"{name}'s owner key is held on this machine: {step} is signed here, not by the "
+            "owner's tool"
+        )
+    if business is None:
+        raise lib.TestnetError(f"{step} has no check of what it may spend; nothing was prepared")
+    seat = seat_owner(ceremony, name)
+    if order not in owner_orders.ORDERS:
+        raise lib.TestnetError(f"not an order of a pool owner: {order!r}")
+    plan = {
+        "kind": owner_orders.ORDERS[order][1],
+        "wallet": seat.address,
+        "destination": destination,
+        "name": name,
+        "signer": ops.OFFLINE_SIGNER,
+        "owner_wallet": seat.wallet,
+        "order": order,
+        "order_args": order_args,
+    }
+    if intent is not None:
+        plan["intent"] = intent
+    if value is not None:
+        plan["value"] = value
+    return offline_owner_run(args, operations, seat, step, plan, business)
+
+
+def offline_owner_look(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    operation: str,
+    steps: list[str],
+) -> str:
+    """The first thing a command does for a seat with an offline owner, before any
+    of its conditions: what became of the unfinished order of each of `steps`, by a
+    run that sends nothing and prepares nothing. A result is recorded whatever the
+    command's conditions would say now, so none of them can stand between a message
+    that is out and its result. A seat whose owner key is held here is left alone.
+    Returns the owner kind."""
+    ceremony = Path(args.ceremony)
+    kind = owner_operation(ceremony, name, operation)
+    if kind != ops.OWNER_KIND_OFFLINE:
+        given = [option for option in OWNER_TOOL_OPTIONS if getattr(args, option, None)]
+        if given:
+            raise lib.TestnetError(
+                f"{name}'s owner key is held on this machine: its orders are signed here and "
+                f"take no option of the owner's tool ({', '.join(given)})"
+            )
+        return kind
+    seat = seat_owner(ceremony, name)
+    journal = operations.journal
+    for step in steps:
+        record = journal.record(journal.newest(step))
+        if record is None or record.get("signer") != ops.OFFLINE_SIGNER:
+            continue
+        if record.get("state") not in ops.UNFINISHED_STATES:
+            continue
+        if record.get("wallet") != seat.address or record.get("name") != name:
+            raise lib.TestnetError(
+                f"operation {record['id']} is an order of {record.get('wallet')} for "
+                f"{record.get('name')}, not of {name}'s owner {seat.address}; reconcile it by hand"
+            )
+        first = journal.lines(record["id"])[0]
+        plan = {k: v for k, v in first.items() if k in owner_orders.PLAN_FIELDS}
+        try:
+            offline_owner_run(args, operations, seat, step, plan, None)
+        except _LookOnly:
+            pass
+    return kind
 
 
 def owner_idle(args: argparse.Namespace) -> int:
@@ -2485,7 +2708,7 @@ def sweep_prerequisites(
         if (
             record
             and BOOTSTRAP_WALLET in (record.get("wallet"), record.get("destination"))
-            and ops.state_of(record) in ("planned", "signed", "broadcast")
+            and ops.state_of(record) in ops.UNFINISHED_STATES
             and record["id"] != args.id
         ):
             raise lib.TestnetError(f"bootstrap operation {record['id']} is open")
@@ -2936,8 +3159,7 @@ def seats_that_can_stand(
                 if returning and name not in returning:
                     continue
             elif account != sending and any(
-                record.get("kind") == "withdraw"
-                and ops.state_of(record) in ("planned", "signed", "broadcast")
+                record.get("kind") == "withdraw" and ops.state_of(record) in ops.UNFINISHED_STATES
                 for record in journal.for_wallet(owners[name])
             ):
                 # A stake may be on its way out, though the pool still shows it.
@@ -2977,7 +3199,7 @@ def other_funded_seats(
         if not other or other == account:
             continue
         sent = journal.record(journal.newest(f"principal-{name}"))
-        if ops.state_of(sent) not in (None, "planned", "failed") or holds_a_principal(
+        if ops.state_of(sent) not in (None, *ops.UNSENT_STATES) or holds_a_principal(
             operations, f"-1:{other}", unit
         ):
             funded.add(other)
@@ -4070,7 +4292,8 @@ def next_return(journal: ops.Journal, name: str) -> tuple[str, dict | None]:
         op_id = f"return-{name}-{n}"
         existing = journal.record(journal.newest(op_id))
         if existing is None or (
-            existing["kind"] == "principal" and existing["state"] not in ("settled", "failed")
+            existing["kind"] == "principal"
+            and existing["state"] not in ("settled", "failed", owner_orders.CLOSED_MANUAL)
         ):
             return op_id, existing
         n += 1
@@ -7393,6 +7616,10 @@ def main(argv: list[str] | None = None) -> int:
     except WaitingForOperator as exc:
         print(f"testnet-elections: waiting for the operator: {exc}", file=sys.stderr)
         return WAITING_EXIT
+    except owner_orders.OwnerWaiting as exc:
+        # What the owner has to do was printed where the request was handed over.
+        print(f"testnet-elections: waiting for the owner: {exc}", file=sys.stderr)
+        return WAITING_EXIT
     except WaitingForSeats as exc:
         print(f"testnet-elections: the principal waits: {exc}", file=sys.stderr)
         return WAITING_EXIT
@@ -7434,7 +7661,14 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
         print(json.dumps(operations.set_baseline(check_raw_address(args.wallet), args.reason)))
         return
     if args.command == "retry":
-        successor = operations.retry(args.step, args.reason)
+        ceremony = Path(operations.ceremony)
+        newest = journal.record(journal.newest(args.step))
+        if offline_owner_record(ceremony, newest) is not None:
+            # An offline owner's order: the new attempt takes over its plan and
+            # nothing of a request, and gets a name of its own.
+            successor = owner_orders.OwnerOrders(ceremony).retry(args.step, args.reason)
+        else:
+            successor = operations.retry(args.step, args.reason)
         print(json.dumps({k: successor.get(k) for k in ("id", "state", "predecessor", "reason")}))
         return
     if (
@@ -7448,6 +7682,13 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
         print(json.dumps(operations.record_checkpoint(args.id, dry_run=args.dry_run), indent=2))
         return
     if args.command == "record" and getattr(args, "abandoned", False):
+        if offline_owner_record(Path(operations.ceremony), journal.record(args.id)) is not None:
+            print(
+                f"testnet-elections: {args.id} is an offline owner's order: one that is planned "
+                "and whose every request is proven expired is given up with `owner-abandon "
+                f"--id {args.id} --decided-by NAME --reason TEXT`",
+                file=sys.stderr,
+            )
         result = operations.record_abandoned(args.id, dry_run=getattr(args, "dry_run", False))
         print(json.dumps(result, indent=2))
         return
