@@ -1,0 +1,1 @@
+{"operation":"poor","message_hash":"7f5278f8d76ab5f641412853a663181bf61690e21749f08f2368d90c03d04d3e","result":"failed","detail":"the wallet used the request but skipped the transfer, most likely for lack of funds; nothing was sent","request_hash":"0df73808c325b047aa446dfa6df7d023d8dc6040fa2515b462f56a63c0d5e821","order":"transfer","authority_changed":false}

@@ -40,6 +40,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -107,6 +108,29 @@ ORDERS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 POOL_ORDERS = ("deploy-pool", "deposit", "withdraw", "change-operator")
+# A transfer names its recipient in one of two ways, as the tool's `transfer` does:
+# `to`, a typed address of an account that is active, in workchain 0 or in the
+# masterchain; or `to_identity`, the whole text of the public identity file of a
+# wallet that need not be active yet. The second pays the address that file's
+# birth identity produces, is not bounceable, and settles by its credit alone.
+TRANSFER_ARGUMENTS = (("to", "amount_nanotos"), ("to_identity", "amount_nanotos"))
+IDENTITY_ORDER = "transfer_to_identity"
+CREDIT_ONLY = "credit-only"
+# The copy of the recipient's identity file in a generation's directory: what the
+# tool was given for that request, kept beside it.
+RECIPIENT_FILE = "recipient-identity.json"
+# identity file format -> (wallet version, bytes of its first daily key).
+IDENTITY_FORMATS = {
+    "tos-quantum-self-pay-identity-v1": (1, 1312),
+    "tos-quantum-self-pay-identity-v2": (2, 2592),
+    "tos-quantum-self-pay-identity-v3": (3, 1952),
+}
+# What the tool reads of such a file, and the sections it passes over. Any other
+# field makes the tool refuse the file, so it is refused here.
+IDENTITY_BIRTH = ("global_id", "namespace", "wallet_id", "primary_key", "rescue_key")
+IDENTITY_SKIPPED = ("name", "pools", "current", "candidate")
+IDENTITY_MAX_BYTES = 1 << 20
+RECIPIENT_REPORTS = {"active": "active", "not_active": "not active yet"}
 # What a plan consists of, and all that a new attempt takes over from the one
 # before: nothing of a request, a deadline, a place in the wallet's sequence, a
 # message or a result.
@@ -201,6 +225,9 @@ def check_plan(plan: dict) -> dict:
     _, kind, names, _ = ORDERS[order]
     if plan["kind"] != kind:
         raise ops.OperationRefused(f"the order {order} is journaled as {kind}, not {plan['kind']}")
+    if order == "transfer" and isinstance(args, dict) and "to" not in args:
+        # The second form of a transfer: a wallet named by its identity file.
+        names = TRANSFER_ARGUMENTS[1]
     if not isinstance(args, dict) or sorted(args) != sorted(names):
         raise ops.OperationRefused(f"the order {order} takes exactly {list(names)}")
     wallet, destination = str(plan["wallet"]), str(plan["destination"])
@@ -223,19 +250,98 @@ def check_plan(plan: dict) -> dict:
             f"an operator is in the masterchain, not {args['new_operator']!r}"
         )
     if order == "transfer":
-        if args["to"] != destination or not re.match(r"^0:[0-9a-f]{64}$", destination):
+        if "to_identity" in args:
+            # The address is never typed: it is the one the identity file gives,
+            # which the tool computes again from the file's birth identity.
+            address, _ = read_recipient_identity(args["to_identity"])
+            if address != destination:
+                raise ops.OperationRefused(
+                    f"a transfer by identity pays the wallet its identity file names, {address}, "
+                    f"not {destination}"
+                )
+            # What follows holds for the address the file names.
+            args = {"to": address}
+        if args["to"] != destination or not re.match(r"^(0|-1):[0-9a-f]{64}$", destination):
             raise ops.OperationRefused(
-                f"a transfer pays its destination, an account in workchain 0, not {args['to']!r}"
+                "a transfer pays its destination, an account in workchain 0 or in the "
+                f"masterchain, not {args['to']!r}"
             )
         if destination == wallet:
             raise ops.OperationRefused("a transfer does not pay its own wallet")
     return plan
 
 
+def _each_key_once(pairs: list[tuple[str, object]]) -> dict:
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("a key is given twice")
+    return dict(pairs)
+
+
+def read_recipient_identity(text: object) -> tuple[str, dict]:
+    """(address, birth identity) of the wallet that a public identity file names, as
+    the tool reads the file for `transfer --to-identity`: the format, which fixes the
+    wallet version, and the five items that fix the address with it. The birth
+    identity is returned as a request file carries it. A file the tool would refuse
+    for its form is refused here; that the address is the one the birth identity
+    produces only the tool can tell, and it does when it prepares the request."""
+    if not isinstance(text, str) or len(text.encode("utf-8", "replace")) > IDENTITY_MAX_BYTES:
+        raise ops.OperationRefused("a recipient's identity file is text of at most 1 MiB")
+    try:
+        file = json.loads(text, object_pairs_hook=_each_key_once)
+    except (ValueError, RecursionError) as exc:
+        raise ops.OperationRefused(
+            "the recipient's identity file is not JSON with each key once"
+        ) from exc
+    known = ("schema", "address", *IDENTITY_BIRTH)
+    if not isinstance(file, dict):
+        raise ops.OperationRefused("the recipient's identity file is not a JSON object")
+    extra = sorted(set(file) - set(known) - set(IDENTITY_SKIPPED))
+    absent = sorted(key for key in known if key not in file)
+    if extra or absent:
+        raise ops.OperationRefused(
+            f"not a wallet's public identity file: unknown fields {extra}, missing {absent}"
+        )
+    if not isinstance(file["schema"], str) or file["schema"] not in IDENTITY_FORMATS:
+        raise ops.OperationRefused(
+            f"the recipient's identity file has the format {file['schema']!r}, which is not a "
+            "wallet's"
+        )
+    version, key_bytes = IDENTITY_FORMATS[file["schema"]]
+    address = file["address"]
+    if not isinstance(address, str) or not re.match(r"^0:[0-9a-f]{64}$", address):
+        raise ops.OperationRefused(
+            f"a wallet paid by its identity is in workchain 0, not {address!r}"
+        )
+    numbers = (("global_id", -(2**31), 2**31 - 1), ("wallet_id", 0, 2**32 - 1))
+    for key, low, high in numbers:
+        value = file[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ops.OperationRefused(f"the recipient's {key} is not a number of its range")
+    sizes = (("namespace", 32), ("rescue_key", 32), ("primary_key", key_bytes))
+    for key, size in sizes:
+        value = file[key]
+        if not isinstance(value, str) or not re.fullmatch(rf"[0-9a-f]{{{2 * size}}}", value):
+            raise ops.OperationRefused(
+                f"the recipient's {key} is not {size} bytes in lowercase hex, as its wallet "
+                "version has them"
+            )
+    return address, dict({"version": version}, **{key: file[key] for key in IDENTITY_BIRTH})
+
+
+def by_identity(plan: dict) -> bool:
+    """Whether the plan is a transfer to a wallet named by its identity file."""
+    return plan.get("order") == "transfer" and "to_identity" in (plan.get("order_args") or {})
+
+
 def expected_order(plan: dict) -> dict:
     """The order of a request file made from this plan, field for field."""
     order, args = plan["order"], plan["order_args"]
     key = ORDERS[order][0]
+    if by_identity(plan):
+        # The request carries the birth identity and no address.
+        _, birth = read_recipient_identity(args["to_identity"])
+        return {IDENTITY_ORDER: {"recipient": birth, "amount_nanotos": args["amount_nanotos"]}}
     if order in ("deploy-pool", "deposit"):
         body = {"pool": args["pool"], "amount_nanotos": args["amount_nanotos"]}
     elif order == "withdraw":
@@ -255,11 +361,20 @@ def expected_order(plan: dict) -> dict:
     return {key: body}
 
 
-def order_arguments(plan: dict) -> list[str]:
-    """The last part of the tool's `prepare` command line for this plan."""
+def order_arguments(plan: dict, recipient: Path | None = None) -> list[str]:
+    """The last part of the tool's `prepare` command line for this plan. `recipient`
+    is the file a transfer by identity names: the copy of the plan's identity file
+    in the generation's directory. Such a transfer never names an address."""
     order, args = plan["order"], plan["order_args"]
     if order == "change-operator":
         return [order, "--pool", args["pool"], "--new-operator", args["new_operator"]]
+    if by_identity(plan):
+        if recipient is None:
+            raise ops.OperationRefused(
+                "a transfer by identity names the recipient's identity file; nothing was run"
+            )
+        amount = str(args["amount_nanotos"])
+        return [order, "--to-identity", str(recipient), "--amount-nanotos", amount]
     if order == "transfer":
         return [order, "--to", args["to"], "--amount-nanotos", str(args["amount_nanotos"])]
     return [order, "--pool", args["pool"], "--amount-nanotos", str(args["amount_nanotos"])]
@@ -283,8 +398,17 @@ def read_request(text: str, op_id: str) -> tuple[dict, str]:
     except ValueError as exc:
         raise ops.OperationRefused("the request file is not JSON") from exc
     keys = ["checkpoint", "operation", "order", "request_boc", "schema", "terms"]
+    order = request.get("order") if isinstance(request, dict) else None
+    if isinstance(order, dict) and IDENTITY_ORDER in order:
+        # Only a transfer by identity says what the online side saw of the
+        # recipient's account, and it always does.
+        keys = sorted([*keys, "recipient_reported"])
     if not isinstance(request, dict) or sorted(request) != keys:
         raise ops.OperationRefused(f"the request file does not have exactly the fields {keys}")
+    if request.get("recipient_reported", "active") not in RECIPIENT_REPORTS:
+        raise ops.OperationRefused(
+            f"the request reports the recipient as {request['recipient_reported']!r}"
+        )
     if request["schema"] != REQUEST_SCHEMA:
         raise ops.OperationRefused(f"the request file has the schema {request['schema']!r}")
     if request["operation"] != op_id:
@@ -409,7 +533,8 @@ class Tool:
             argv += ["--valid-for", str(self.valid_for)]
         if self.new_ledger:
             argv.append("--new-ledger")
-        return self.call(argv + order_arguments(plan), PREPARE_TIMEOUT, hold)
+        recipient = output.parent / RECIPIENT_FILE if by_identity(plan) else None
+        return self.call(argv + order_arguments(plan, recipient), PREPARE_TIMEOUT, hold)
 
     def submit(
         self,
@@ -553,6 +678,8 @@ def requested_order(generation: Generation) -> str | None:
         return None
     key = next(iter(json.loads(text)["order"]), None)
     names = {entry[0]: name for name, entry in ORDERS.items()}
+    # A transfer by identity is a transfer in a result line.
+    names[IDENTITY_ORDER] = "transfer"
     return names.get(key, str(key).replace("_", "-"))
 
 
@@ -565,7 +692,79 @@ def amounts_mismatch(line: dict, plan: dict) -> str | None:
     requested = plan["order_args"].get("amount_nanotos")
     if requested is not None and line["requested_nanotos"] != str(requested):
         return f"confirmed for {line['requested_nanotos']} nanotos, not the planned {requested}"
+    if plan["order"] == "transfer":
+        return settlement_mismatch(line, plan)
     return None
+
+
+def settlement_mismatch(line: dict, plan: dict) -> str | None:
+    """Why a confirmed transfer is not settled the way its plan's form is. A typed
+    address is paid by a message that comes back when it is not taken, and its
+    result has no settlement of its own. A wallet named by its identity is settled
+    by its credit alone: the result says so, with what the wallet sent, what was
+    credited, what storage took, and whether the recipient ran its code."""
+    if not by_identity(plan):
+        if "settlement" in line:
+            return (
+                f"confirmed with the settlement {line['settlement']!r}, which a transfer to a "
+                "typed address does not have"
+            )
+        return None
+    if line.get("settlement") != CREDIT_ONLY:
+        return (
+            f"confirmed with the settlement {line.get('settlement')!r}, not the {CREDIT_ONLY} "
+            "of a transfer by identity"
+        )
+    for key in ("sent_nanotos", "storage_charged_nanotos"):
+        if reported_nanotos(line, key) is None:
+            return f"confirmed without the amount {key}"
+    executed, status = line.get("recipient_executed"), line.get("recipient_status")
+    if not isinstance(executed, bool):
+        return "confirmed without saying whether the recipient ran its code"
+    if status not in ("active", "uninit"):
+        return f"confirmed with the recipient {status!r}"
+    if executed and status != "active":
+        return f"confirmed with a recipient that ran its code and is {status!r}"
+    sent, credited = int(line["sent_nanotos"]), int(line["credited_nanotos"])
+    if sent != plan["order_args"]["amount_nanotos"]:
+        return f"the wallet sent {sent} nanotos, not the planned ones"
+    if not 0 < credited <= sent:
+        return f"confirmed with a credit of {credited} nanotos of the {sent} sent"
+    return None
+
+
+def reported_nanotos(line: dict | None, key: str) -> int | None:
+    """An amount of a result line, or None when the line does not carry it as the
+    tool writes amounts."""
+    value = (line or {}).get(key)
+    return int(value) if isinstance(value, str) and AMOUNT.fullmatch(value) else None
+
+
+def credited_nanotos(line: dict | None) -> int | None:
+    """What a result line says was credited, or None when it does not say."""
+    return reported_nanotos(line, "credited_nanotos")
+
+
+def after_a_failed_payment(plan: dict, line: dict | None) -> str | None:
+    """What a person is told about a failed transfer by identity, in the place of
+    the way to another attempt: such a payment does not come back, and a failed one
+    may have credited the recipient all the same (an account that the crediting
+    transaction left frozen). None for every other order."""
+    if not by_identity(plan):
+        return None
+    credited = credited_nanotos(line)
+    look = (
+        f"A person looks at the recipient's account {plan['destination']} before anything "
+        "else is done: a payment by identity does not come back, and nothing is paid again "
+        "by itself"
+    )
+    if credited:
+        return (
+            f"The wallet used the request, and the recipient was credited {credited} nanotos "
+            f"(recipient {(line or {}).get('recipient_status')!r}) although the order failed. "
+            f"{look}; `retry` is not available for it"
+        )
+    return f"The wallet used the request. {look}; only after that look may a person `retry`"
 
 
 class OwnerOrders:
@@ -899,6 +1098,9 @@ class OwnerOrders:
             if view.state == "settled":
                 return self.journal.record(op_id)
             if view.state == "failed":
+                note = after_a_failed_payment(view.plan, view.last.get("result"))
+                if note:
+                    raise ops.OperationRefused(f"operation {op_id} failed. {note}")
                 raise ops.OperationRefused(
                     f"operation {op_id} failed: the wallet used its request. A person may start "
                     f"another attempt, under a new name, with `retry --step {step}`"
@@ -935,6 +1137,7 @@ class OwnerOrders:
                 business()
             for path in (self.ceremony / REQUESTS_DIR, directory.parent, directory):
                 lib.private_dir(path)
+            self.place_recipient(directory, plan)
             ops.crash_point(op_id, "prepare")
             done = tool.prepare(op_id, request_dir, plan, hold=self.journal.lock_fd)
             ops.crash_point(op_id, "request")
@@ -977,6 +1180,49 @@ class OwnerOrders:
         self.hand_over(op_id, wallet, generation, tool)
         raise AssertionError("unreachable")
 
+    def place_recipient(self, directory: Path, plan: dict) -> None:
+        """For a transfer by identity: the recipient's public identity file, exactly
+        as the plan holds it, written into the generation's directory before the
+        tool is asked. The tool reads that copy, and it stays beside the request made
+        from it. A file found there with any other content is never replaced."""
+        if not by_identity(plan):
+            return
+        text, path = plan["order_args"]["to_identity"], directory / RECIPIENT_FILE
+        if not os.path.lexists(path):
+            lib.write_new(path, text.encode(), 0o600)
+        elif path.is_symlink() or not path.is_file() or path.read_text() != text:
+            raise ops.OperationRefused(
+                f"{path} is not the recipient's identity file of this plan; it is not given "
+                "to the owner's tool and nothing was prepared: a person looks at it"
+            )
+
+    def recipient_note(self, op_id: str, generation: Generation, directory: Path) -> str:
+        """What the owner is told about a transfer by identity, after the command to
+        run: what to compare on the signing screen, and with what."""
+        plan = self.view(op_id).plan
+        if not by_identity(plan):
+            return ""
+        _, birth = read_recipient_identity(plan["order_args"]["to_identity"])
+        daily = hashlib.sha256(bytes.fromhex(birth["primary_key"])).hexdigest()
+        reported = json.loads(generation.line["request_json"]).get("recipient_reported")
+        return (
+            "\nThis order pays a wallet named by its identity file; the payment is not "
+            "bounceable and does not come back.\n"
+            "Before typing the operation id, the owner compares these three lines of the "
+            "signing screen with a reference obtained independently of this machine (the "
+            "wallet's own owner, by another way), not with this printout or the copied file:\n"
+            f"  recipient                            {plan['destination']}\n"
+            f"  recipient birth daily key (SHA-256)  {daily}\n"
+            f"  recipient birth rescue key           {birth['rescue_key']}\n"
+            "If the signing machine holds the recipient's identity file from a way the owner "
+            "trusts, add `--recipient-identity FILE` to the sign command: the tool then "
+            "compares, and refuses a request that pays another wallet. Without it the screen "
+            "says that no trusted file was given.\n"
+            f"This machine gave the tool {directory / RECIPIENT_FILE} and reports the recipient "
+            f"as {RECIPIENT_REPORTS.get(reported, reported)}; the signing machine verifies "
+            "neither."
+        )
+
     def hand_over(self, op_id: str, wallet: str, generation: Generation, tool: Tool) -> None:
         """Tell the owner what to sign, unless the request is not to be signed."""
         self.require_signable(op_id, generation)
@@ -989,7 +1235,7 @@ class OwnerOrders:
             f"The owner carries {directory / REQUEST_DIR} to the offline machine and runs "
             f"there:\n  {command}\n"
             f"then the signed order is placed at {directory / SIGNED_FILE} and this command "
-            "is run again."
+            "is run again." + self.recipient_note(op_id, generation, directory)
         )
         raise OwnerWaiting(f"{op_id} waits for the owner's signature")
 
@@ -1076,10 +1322,14 @@ class OwnerOrders:
             self.journal.append(op_id, entry)
             ops.crash_point(op_id, "settled")
             if state == "failed":
+                note = after_a_failed_payment(view.plan, result.line)
                 raise ops.OperationRefused(
-                    f"operation {op_id} failed: {result.line.get('detail')}. The wallet used "
-                    "the request; a person may start another attempt, under a new name, with "
-                    "`retry`"
+                    f"operation {op_id} failed: {result.line.get('detail')}. "
+                    + (
+                        note
+                        or "The wallet used the request; a person may start another attempt, "
+                        "under a new name, with `retry`"
+                    )
                 )
             return self.journal.record(op_id)
         if result.outcome == "expired":
@@ -1117,6 +1367,13 @@ class OwnerOrders:
                 f"the owner's tool cannot say yet what became of generation {generation.number} "
                 f"of {op_id} ({result.line.get('detail')}); run this command again. Never "
                 "prepare this business under another name"
+                + (
+                    f". If the answer stays the same, a person looks at the recipient's account "
+                    f"{view.plan['destination']}: the transaction that credited it may have "
+                    "deleted it. Nothing is paid again by itself"
+                    if by_identity(view.plan)
+                    else ""
+                )
             )
         if result.outcome == "authority-changed":
             raise ops.OperationRefused(
@@ -1217,7 +1474,11 @@ class OwnerOrders:
                     "every request is proven expired is given up. Run its own command again"
                 )
             number, directory = self.next_generation(op_id)
-            if self.holds_something(directory):
+            if self.holds_something(directory) and (
+                directory.is_symlink()
+                or not directory.is_dir()
+                or self.holds_more_than_the_recipient(directory, view.plan)
+            ):
                 raise ops.OperationRefused(
                     f"{directory} holds something: the owner's tool may have written request "
                     f"{number} of {op_id}, and it may be in the owner's hands. Run the "
@@ -1242,6 +1503,18 @@ class OwnerOrders:
             )
             return self.journal.record(op_id)
 
+    def holds_more_than_the_recipient(self, directory: Path, plan: dict) -> bool:
+        """Whether a generation's directory holds anything but what this module wrote
+        there before the tool was asked: for a transfer by identity, the copy of the
+        plan's identity file, unchanged."""
+        for entry in directory.iterdir():
+            mine = by_identity(plan) and entry.name == RECIPIENT_FILE
+            if not mine or entry.is_symlink() or not entry.is_file():
+                return True
+            if entry.read_text() != plan["order_args"]["to_identity"]:
+                return True
+        return False
+
     def retry(self, step: str, reason: str) -> dict:
         """A new attempt, under a new name, of a step whose newest attempt failed or
         was closed by a person as not executed. It takes over the plan and nothing
@@ -1258,6 +1531,15 @@ class OwnerOrders:
                 raise ops.OperationRefused(
                     f"the newest attempt {newest} is {view.state}; only a failed one, or one a "
                     "person closed as not executed, is retried"
+                )
+            credited = credited_nanotos(view.last.get("result"))
+            if view.state == "failed" and credited:
+                # The money is out. The same payment again is a second payment, and
+                # nothing here decides that one is owed.
+                raise ops.OperationRefused(
+                    f"the newest attempt {newest} failed after {view.plan['destination']} was "
+                    f"credited {credited} nanotos: it is not retried. A person looks at that "
+                    "account; a further payment is another operation, under an id of its own"
                 )
             successor = check_name(ops.attempt_id(step, n + 1))
             plan = {k: v for k, v in self.journal.lines(newest)[0].items() if k in PLAN_FIELDS}

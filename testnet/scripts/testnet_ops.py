@@ -147,6 +147,35 @@ def burn_expect(block_boc: bytes):
     return expect
 
 
+# The fee wallet: a wallet whose key is held here and that pays the fee money of an
+# offline owner's seat. It is recorded under this label, and it may never hold
+# more than the profile's elections.fee_wallet_max_tos.
+FEE_WALLET_LABEL = "fee-wallet"
+
+
+def fee_wallet_files(ceremony: Path) -> dict[str, Path]:
+    """Where the fee wallet's key, address and self-deploy message are kept."""
+    public = Path(ceremony) / "fee-wallet"
+    return {
+        "key": Path(ceremony) / "secret" / "fee-wallet.pk",
+        "addr": public / "fee-wallet.addr",
+        "init": public / "fee-wallet-init.boc",
+    }
+
+
+def fee_wallet_cap(profile_path: Path) -> int:
+    """elections.fee_wallet_max_tos of the network's profile, in nanotos: the most
+    the fee wallet may ever hold. Without it nothing is paid into the fee wallet."""
+    cap = lib.load_profile(profile_path).get("elections", {}).get("fee_wallet_max_tos")
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
+        raise lib.TestnetError(
+            f"the profile's elections.fee_wallet_max_tos is {cap!r}, not a positive whole "
+            "number of TOS: nothing is paid into the fee wallet without its cap; set it in "
+            "the network's profile"
+        )
+    return cap * NANO
+
+
 class OperationRefused(lib.TestnetError):
     """The gate or a manual path refuses; the message says what was found."""
 
@@ -1239,6 +1268,93 @@ class Operations:
     def balance(self, address: str) -> int:
         return self.both(lambda n: int(n.account(address)["balance"]))
 
+    def fee_wallet_addresses(self) -> set[str]:
+        """Every address this ceremony records for the fee wallet: the one under its
+        label in wallets.json and the one in its address file. Empty when there is
+        none. It only reads, and it refuses nothing: a record that is missing or
+        cannot be read names no address here, so no operation that pays another
+        address is ever kept waiting for the fee wallet. Its key is not looked at:
+        a key has its name only after its address was recorded."""
+        found = set()
+        try:
+            wallets = self.ceremony / lib.WALLETS_FILE
+            if wallets.is_file() and not wallets.is_symlink():
+                recorded = lib.check_wallet_map(json.loads(wallets.read_text()), str(wallets))
+                if FEE_WALLET_LABEL in recorded:
+                    found.add(recorded[FEE_WALLET_LABEL])
+        except (OSError, ValueError, lib.TestnetError):
+            pass
+        try:
+            file = fee_wallet_files(self.ceremony)["addr"]
+            if file.is_file() and not file.is_symlink():
+                data = file.read_bytes()
+                if len(data) == 36:
+                    found.add(
+                        lib.wallet_identity(
+                            f"{int.from_bytes(data[32:], 'big', signed=True)}:{data[:32].hex()}"
+                        )
+                    )
+        except (OSError, ValueError, lib.TestnetError):
+            pass
+        return found
+
+    def fee_wallet_room(self, fee: str, value: int, op_id: str) -> None:
+        """Refuse a payment of `value` into the fee wallet unless what it holds now, as
+        both validators report it, what other unfinished operations of the journal may
+        still pay into it, and this payment stay within the cap together. A balance
+        that cannot be read refuses the payment (balance). Call it with the journal
+        lock held where a message is signed or sent."""
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise OperationRefused(f"a payment of {value!r} into the fee wallet is no amount")
+        cap = fee_wallet_cap(self.profile_path)
+        balance = self.balance(fee)
+        known = self.fee_wallet_addresses() | {lib.wallet_identity(fee)}
+        coming = 0
+        for record in self.journal.all():
+            destination = record.get("destination") if record else None
+            if (
+                record
+                and record["id"] != op_id
+                and isinstance(destination, str)
+                and state_of(record) in UNFINISHED_STATES
+                and lib.wallet_identity(destination) in known
+                and record.get("wallet") != destination
+            ):
+                amount = record.get("value")
+                if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+                    raise OperationRefused(
+                        f"operation {record['id']} pays the fee wallet an amount that cannot be "
+                        "read; finish it first"
+                    )
+                coming += amount
+        if balance + coming + value > cap:
+            raise OperationRefused(
+                f"the fee wallet {fee} holds {balance} nanotos and {coming} more may be on their "
+                f"way: with {value} nanotos it would hold more than its cap of {cap} nanotos "
+                f"(elections.fee_wallet_max_tos); at most {max(cap - balance - coming, 0)} nanotos "
+                "fit now"
+            )
+
+    def fee_wallet_guard(self, op_id: str, params: dict) -> None:
+        """Every message signed here passes this before its signature: one that pays
+        the fee wallet, whatever command made it and however its destination was
+        named, is held to the fee wallet's cap. The fee wallet's own messages to
+        itself add nothing to it and pass."""
+        known = self.fee_wallet_addresses()
+        destination = params.get("destination")
+        if not known or not isinstance(destination, str):
+            return
+        if lib.wallet_identity(destination) not in known:
+            return
+        if lib.wallet_identity(params["wallet"]) in known:
+            return
+        if params["kind"] == "sweep":
+            raise OperationRefused(
+                f"{destination} is the fee wallet: a sweep carries all its wallet holds, "
+                "which no cap can be asked about; nothing was signed"
+            )
+        self.fee_wallet_room(destination, params.get("value"), op_id)
+
     def state(self, address: str) -> str:
         return self.both(lambda n: n.account(address)["state"])
 
@@ -1965,8 +2081,14 @@ class Operations:
 
     def begin(self, op_id: str, params: dict) -> dict:
         """The operation's record, created as planned if new, with the journal lock held.
-        Recorded parameters never change."""
+        Recorded parameters never change.
+
+        A message that may still be signed is held to the fee wallet's cap here,
+        before its record exists: the lock is held until its signed line is
+        written, so no other payment can be planned between this and the signature."""
         record = self.journal.record(op_id)
+        if state_of(record) in (None, "planned"):
+            self.fee_wallet_guard(op_id, params)
         if record is None:
             self.journal.append(op_id, dict(params, state="planned"))
             crash_point(op_id, "planned")
