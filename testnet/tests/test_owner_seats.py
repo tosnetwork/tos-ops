@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from threading import Barrier, Event, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -949,3 +950,314 @@ def test_the_pool_command_takes_the_offline_owner_options(ceremony, pinned_tos, 
     assert "--quantum-owner and --owner-wallet go together" in capsys.readouterr().err
     assert elections.main(argv + ["--quantum-owner", WALK_OWNER, "--owner-wallet", SEAT]) == 0
     assert json.loads(capsys.readouterr().out)["owner_kind"] == "quantum-offline"
+
+
+# ---------------------------------------------------------------- an interrupted or racing registration
+
+
+class Interrupted(BaseException):
+    """The process stopping at a point of the registration."""
+
+
+KEY_OWNER = "-1:" + "ef" * 32
+
+
+def with_key_generator(monkeypatch, generated):
+    """Let a plain `pool` reach the real owner-key path, with a generator that
+    records that it ran and writes what the real one would."""
+
+    def generate(command, cwd, **kwargs):
+        work = Path(cwd)
+        generated.append(command)
+        if not (work / "owner.pk").exists():
+            (work / "owner.pk").write_bytes(b"\x07" * 32)
+        (work / "owner.addr").write_bytes(
+            bytes.fromhex(KEY_OWNER.split(":")[1]) + (-1).to_bytes(4, "big", signed=True)
+        )
+        (work / "owner-query.boc").write_bytes(b"init")
+        return elections.subprocess.CompletedProcess(command, 0, "", "")
+
+    def ensure(args, name, global_id, previous):
+        return REAL_ENSURE_POOL_OWNER(args, name, global_id, previous, run=generate)
+
+    monkeypatch.setattr(elections, "ensure_pool_owner", ensure)
+
+
+def no_owner_key(ceremony):
+    """No file of a coordinator-held owner: no key, no address, no init message."""
+    assert not any(
+        "pool-owner" in path or path.startswith("secret/") for path in files_of(ceremony)
+    )
+
+
+def interrupt_registration(ceremony, tos, monkeypatch, point):
+    """Stop `pool --quantum-owner` at `point`; returns the ceremony's files there."""
+    if point == "wallets without the marker":
+        # What an interruption left when the wallets were written first.
+        lib.record_wallets(
+            ceremony, {f"op-{SEAT}": WALK_OPERATOR, f"pool-owner-{SEAT}": WALK_OWNER}
+        )
+        return files_of(ceremony)
+    real = {name: getattr(elections, name) for name in ("record_pool", "record_fresh_wallets")}
+
+    def stop(*args, **kwargs):
+        raise Interrupted
+
+    def stop_after(*args, **kwargs):
+        real["record_fresh_wallets"](*args, **kwargs)
+        raise Interrupted
+
+    patch = {
+        "before the marker": ("record_pool", stop),
+        "between the marker and the wallets": ("record_fresh_wallets", stop),
+        "after the wallets": ("record_fresh_wallets", stop_after),
+    }[point]
+    monkeypatch.setattr(elections, *patch)
+    with pytest.raises(Interrupted):
+        elections.stake_pool(pool_args(ceremony, tos), 2)
+    for name, function in real.items():
+        monkeypatch.setattr(elections, name, function)
+    return files_of(ceremony)
+
+
+def registered(ceremony):
+    """Exactly what an uninterrupted registration of the walk's owner leaves."""
+    assert elections.read_pools(ceremony) == {
+        SEAT: {
+            "pool": WALK_POOL,
+            "owner": WALK_OWNER,
+            "operator": WALK_OPERATOR,
+            "owner_kind": "quantum-offline",
+            "owner_wallet": SEAT,
+        }
+    }
+    assert json.loads((ceremony / "wallets.json").read_text()) == {
+        f"op-{SEAT}": WALK_OPERATOR,
+        f"pool-owner-{SEAT}": WALK_OWNER,
+    }
+    no_owner_key(ceremony)
+
+
+INTERRUPTIONS = [
+    "before the marker",
+    "between the marker and the wallets",
+    "after the wallets",
+    "wallets without the marker",
+]
+
+
+def test_an_interruption_writes_the_marker_before_the_wallets(ceremony, pinned_tos, monkeypatch):  # noqa: F811
+    files = files_of(ceremony)
+    assert interrupt_registration(ceremony, pinned_tos, monkeypatch, "before the marker") == files
+    left = interrupt_registration(
+        ceremony, pinned_tos, monkeypatch, "between the marker and the wallets"
+    )
+    assert sorted(set(left) - set(files)) == ["pools.json"]
+    assert elections.read_pools(ceremony)[SEAT]["owner_kind"] == "quantum-offline"
+
+
+@pytest.mark.parametrize("point", INTERRUPTIONS)
+def test_the_same_command_finishes_an_interrupted_registration(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+    point,
+):
+    interrupt_registration(ceremony, pinned_tos, monkeypatch, point)
+    no_owner_key(ceremony)
+    assert elections.stake_pool(pool_args(ceremony, pinned_tos), 2)["pool"] == WALK_POOL
+    registered(ceremony)
+
+
+@pytest.mark.parametrize("point", INTERRUPTIONS[1:])
+def test_a_plain_pool_after_an_interrupted_registration_makes_no_key(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+    point,
+):
+    left = interrupt_registration(ceremony, pinned_tos, monkeypatch, point)
+    generated = []
+    with_key_generator(monkeypatch, generated)
+    plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+    message = (
+        f"wallets.json reserves {SEAT}'s pool owner as {WALK_OWNER}, which is not an owner key "
+        "held on this machine; no owner key is made or used for the seat"
+        if point == "wallets without the marker"
+        else f"^pool without --quantum-owner for {SEAT} is not available for a seat with an "
+        "offline owner"
+    )
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.stake_pool(plain, 2)
+    assert files_of(ceremony) == left and generated == []
+    no_owner_key(ceremony)
+    # And the registration it interrupted still finishes.
+    elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
+    registered(ceremony)
+
+
+def test_a_plain_pool_writes_nothing_for_a_seat_whose_owner_is_reserved(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+):
+    """Not even the operator's wallet record, here not yet written."""
+    lib.record_wallets(ceremony, {f"pool-owner-{SEAT}": WALK_OWNER})
+    left, generated = files_of(ceremony), []
+    with_key_generator(monkeypatch, generated)
+    plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+    with pytest.raises(lib.TestnetError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
+        elections.stake_pool(plain, 2)
+    assert files_of(ceremony) == left and generated == []
+
+
+def test_no_owner_key_is_made_beside_another_owners_reservation(ceremony, pinned_tos):  # noqa: F811
+    lib.record_wallets(ceremony, {f"op-{SEAT}": WALK_OPERATOR, f"pool-owner-{SEAT}": WALK_OWNER})
+    left = files_of(ceremony)
+    plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+
+    def run(*args, **kwargs):
+        raise AssertionError("the wallet generator ran")
+
+    with pytest.raises(lib.TestnetError, match="no owner key is made or used for the seat"):
+        REAL_ENSURE_POOL_OWNER(plain, SEAT, 2, [], run=run)
+    assert files_of(ceremony) == left
+
+
+def test_a_seat_with_an_owner_key_keeps_its_own_reservation(ceremony, pinned_tos, monkeypatch):  # noqa: F811
+    """A plain `pool` and its rerun: the reservation is this machine's own owner."""
+    for wallet in ("wallet-identity.json", "owner-online.json"):
+        (ceremony / "owner-wallets" / SEAT / wallet).unlink()
+    generated = []
+    with_key_generator(monkeypatch, generated)
+    plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+    first = elections.stake_pool(plain, 2)
+    assert first["owner"] == KEY_OWNER and "owner_kind" not in first
+    files = files_of(ceremony)
+    assert elections.stake_pool(plain, 2) == first
+    assert files_of(ceremony) == files and len(generated) == 2
+
+
+def test_no_marker_is_written_for_wallets_that_cannot_be_recorded(ceremony, pinned_tos):  # noqa: F811
+    lib.record_wallets(ceremony, {f"op-{SEAT}": "-1:" + "0b" * 32})
+    refused_pool(
+        ceremony,
+        pinned_tos,
+        f"wallets.json records wallet op-{SEAT} as -1:{'0b' * 32}, not {WALK_OPERATOR}; a "
+        "recorded wallet identity is never changed",
+    )
+    assert not (ceremony / "pools.json").exists()
+
+
+def test_an_offline_owner_is_not_recorded_beside_a_key_without_its_address(
+    ceremony,
+    pinned_tos,  # noqa: F811
+):
+    """A plain `pool` stopped between writing its key and the key's address."""
+    secret = ceremony / "secret"
+    secret.mkdir(mode=0o700)
+    (secret / f"pool-owner-{SEAT}.pk").write_bytes(b"\x07" * 32)
+    refused_pool(ceremony, pinned_tos, "who signs for a seat's owner never changes")
+
+
+def race(*calls):
+    """Run the calls at once; what each returned or raised."""
+    results = [None] * len(calls)
+
+    def runner(index, call):
+        try:
+            results[index] = call()
+        except BaseException as exc:  # noqa: BLE001 (reported to the test)
+            results[index] = exc
+
+    threads = [Thread(target=runner, args=item) for item in enumerate(calls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert not any(thread.is_alive() for thread in threads)
+    return results
+
+
+def test_a_plain_pool_racing_a_registration_waits_and_makes_no_key(
+    ceremony,
+    pinned_tos,  # noqa: F811
+    monkeypatch,
+):
+    """The registration stops after its last check, before its first write, until the
+    plain `pool` for the same seat is done or is seen to wait for it."""
+    checked, plain_done = Event(), Event()
+    generated = []
+    with_key_generator(monkeypatch, generated)
+    real = elections.wallets_recordable
+
+    def last_check(*args, **kwargs):
+        answer = real(*args, **kwargs)
+        checked.set()
+        plain_done.wait(2)
+        return answer
+
+    monkeypatch.setattr(elections, "wallets_recordable", last_check)
+
+    def plain():
+        assert checked.wait(60)
+        try:
+            args = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
+            return elections.stake_pool(args, 2)
+        finally:
+            plain_done.set()
+
+    registration, other = race(
+        lambda: elections.stake_pool(pool_args(ceremony, pinned_tos), 2), plain
+    )
+    assert isinstance(registration, dict) and registration["owner"] == WALK_OWNER
+    assert isinstance(other, lib.TestnetError)
+    assert "is not available for a seat with an offline owner" in str(other)
+    assert generated == []
+    registered(ceremony)
+
+
+def test_two_registrations_racing_leave_one_owner_and_only_its_wallets(
+    ceremony,
+    pinned_tos,  # noqa: F811
+):
+    place_owner_wallet(ceremony, wallet="other", identity=walk_identity(address=OTHER_OWNER))
+    start = Barrier(2)
+
+    def register(**fields):
+        def call():
+            start.wait(60)
+            return elections.stake_pool(pool_args(ceremony, pinned_tos, **fields), 2)
+
+        return call
+
+    for _ in range(5):
+        for name in ("pools.json", "wallets.json"):
+            (ceremony / name).unlink(missing_ok=True)
+        start.reset()
+        results = race(register(), register(quantum_owner=OTHER_OWNER, owner_wallet="other"))
+        won = [r for r in results if isinstance(r, dict)]
+        lost = [r for r in results if isinstance(r, lib.TestnetError)]
+        assert len(won) == 1 and len(lost) == 1
+        owner = won[0]["owner"]
+        assert elections.read_pools(ceremony)[SEAT]["owner"] == owner
+        assert json.loads((ceremony / "wallets.json").read_text()) == {
+            f"op-{SEAT}": WALK_OPERATOR,
+            f"pool-owner-{SEAT}": owner,
+        }
+        no_owner_key(ceremony)
+
+
+def test_the_records_lock_is_taken_again_by_its_holder_only(tmp_path):
+    entered = Event()
+    with lib.wallet_records_lock(tmp_path), lib.wallet_records_lock(tmp_path):
+
+        def other():
+            with lib.wallet_records_lock(tmp_path):
+                entered.set()
+
+        thread = Thread(target=other)
+        thread.start()
+        assert not entered.wait(0.3)
+    thread.join(60)
+    assert entered.is_set()

@@ -416,6 +416,49 @@ def record_fresh_wallets(
     lib.record_wallets(ceremony, lib.check_fresh_wallets(wallets, previous))
 
 
+def recorded_wallets(ceremony: Path) -> dict[str, str]:
+    """This epoch's wallets.json, label -> identity; empty before the first record."""
+    path = Path(ceremony) / lib.WALLETS_FILE
+    if path.is_symlink():
+        raise lib.TestnetError(f"{path} is a symlink")
+    return lib.check_wallet_map(json.loads(path.read_text()), str(path)) if path.exists() else {}
+
+
+def wallets_recordable(
+    ceremony: Path, wallets: dict[str, str], previous: list[dict[str, str]]
+) -> dict[str, str]:
+    """What record_fresh_wallets would refuse, refused without writing: a wallet an
+    earlier epoch used, or a label this epoch records with another identity. Called
+    with the records lock held, so the answer still holds when the wallets are
+    written. Returns `wallets` normalized."""
+    fresh = lib.check_fresh_wallets(wallets, previous)
+    existing = recorded_wallets(ceremony)
+    for label, identity in fresh.items():
+        if existing.get(label, identity) != identity:
+            raise lib.TestnetError(
+                f"{lib.WALLETS_FILE} records wallet {label} as {existing[label]}, not "
+                f"{identity}; a recorded wallet identity is never changed"
+            )
+    return fresh
+
+
+def owner_reservation_is_this_key(ceremony: Path, name: str) -> None:
+    """Before an owner key is made or used for seat NAME: refuse when wallets.json
+    already reserves the seat's owner for an address that is not this machine's own
+    recorded owner of the seat. Such a reservation is an owner signed for elsewhere
+    (a registration that was interrupted, or is still running), and a key made
+    beside it would leave the seat with two owners."""
+    reserved = recorded_wallets(ceremony).get(f"pool-owner-{name}")
+    if reserved is None:
+        return
+    addr = pool_owner_paths(ceremony, name)["addr"]
+    if not addr.is_file() or lib.wallet_identity(address_from_file(addr)) != reserved:
+        raise lib.TestnetError(
+            f"{lib.WALLETS_FILE} reserves {name}'s pool owner as {reserved}, which is not an "
+            "owner key held on this machine; no owner key is made or used for the seat"
+        )
+
+
 def parse_pool_deploy(text: str) -> str:
     """The pool address from `tosctl deploy pool --verbose`, only when it reports deployed.
 
@@ -843,8 +886,11 @@ def ensure_pool_owner(
     without its key is refused). Refused when an earlier epoch recorded the address.
     """
     ceremony = Path(args.ceremony)
-    coordinator_key_only(ceremony, name, f"an owner key for {name}")
     with lib.wallet_records_lock(ceremony):
+        # Both read under the lock that a registration of an offline owner holds
+        # from its first check to its last write.
+        coordinator_key_only(ceremony, name, f"an owner key for {name}")
+        owner_reservation_is_this_key(ceremony, name)
         paths = pool_owner_paths(ceremony, name)
         if paths["addr"].is_file() and not paths["key"].is_file():
             raise lib.TestnetError(
@@ -2930,38 +2976,50 @@ def offline_owner_pool(
     Checked before anything is written: the address is in workchain 0 and is the
     one in the owner wallet's identity file, which names this network, exactly one
     pool, the seat, and the operator given here (check_owner_wallet); no other seat
-    names the owner or the owner wallet; the seat has no owner key held here; and,
-    once the genesis records exist, the pool is the team's own (team_pool_only)."""
+    names the owner or the owner wallet; the seat has no owner key held here; its
+    wallets can be recorded (wallets_recordable); and, once the genesis records
+    exist, the pool is the team's own (team_pool_only)."""
     owner_text, wallet = getattr(args, "quantum_owner", None), getattr(args, "owner_wallet", None)
     if not (owner_text and wallet):
         raise lib.TestnetError("--quantum-owner and --owner-wallet go together")
     owner = check_raw_address(owner_text)
     if not owner.startswith("0:"):
         raise lib.TestnetError(f"the offline owner {owner} is not in workchain 0")
-    pools = read_pools(ceremony)
-    paths = pool_owner_paths(ceremony, name)
-    recorded = pools.get(name)
-    if paths["addr"].exists() or (recorded and "owner_kind" not in recorded):
-        raise lib.TestnetError(
-            f"{name} is recorded with an owner key held on this machine; who signs for a "
-            "seat's owner never changes"
+    wallets = {f"op-{name}": operator, f"pool-owner-{name}": owner}
+    previous = previous_wallets(args)
+    # One step under the records lock: every check, then the seat's record with its
+    # marker, then its wallets. A second registration, or a plain `pool` for the
+    # seat, waits and then reads what this one wrote. An interruption leaves either
+    # nothing or the marker, which already keeps any owner key from the seat; the
+    # same command run again writes what is missing.
+    with lib.wallet_records_lock(ceremony):
+        pools = read_pools(ceremony)
+        paths = pool_owner_paths(ceremony, name)
+        recorded = pools.get(name)
+        if (
+            paths["addr"].exists()
+            or paths["key"].exists()
+            or (recorded and "owner_kind" not in recorded)
+        ):
+            raise lib.TestnetError(
+                f"{name} is recorded with an owner key held on this machine; who signs for a "
+                "seat's owner never changes"
+            )
+        check_owner_wallet(ceremony, name, owner, operator, wallet, global_id)
+        pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
+        team_pool_only(ceremony, name, pool, "recording it")
+        wallets_recordable(ceremony, wallets, previous)
+        # The first write, and it refuses an owner or owner wallet another seat names.
+        record_pool(
+            ceremony,
+            name,
+            pool,
+            owner,
+            operator,
+            owner_kind=ops.OWNER_KIND_OFFLINE,
+            owner_wallet=wallet,
         )
-    check_owner_wallet(ceremony, name, owner, operator, wallet, global_id)
-    one_owner_wallet_per_seat(pools, name, owner, wallet)
-    pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
-    team_pool_only(ceremony, name, pool, "recording it")
-    record_fresh_wallets(
-        ceremony, {f"op-{name}": operator, f"pool-owner-{name}": owner}, previous_wallets(args)
-    )
-    record_pool(
-        ceremony,
-        name,
-        pool,
-        owner,
-        operator,
-        owner_kind=ops.OWNER_KIND_OFFLINE,
-        owner_wallet=wallet,
-    )
+        record_fresh_wallets(ceremony, wallets, previous)
     result = {
         "name": name,
         "validator_id": pool.split(":")[1],
@@ -2990,6 +3048,10 @@ def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
         raise lib.TestnetError(f"the operator wallet {operator} is not in the masterchain")
     if getattr(args, "quantum_owner", None) or getattr(args, "owner_wallet", None):
         return offline_owner_pool(args, global_id, name, ceremony, operator)
+    # Before the first write: a seat marked or reserved for an offline owner gets
+    # nothing from this command, not even its operator's wallet record.
+    coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")
+    owner_reservation_is_this_key(ceremony, name)
     previous = previous_wallets(args)
     record_fresh_wallets(ceremony, {f"op-{name}": operator}, previous)
     owner = ensure_pool_owner(args, name, global_id, previous)
