@@ -92,7 +92,9 @@ def tool_runs(text: str) -> list[list[str]]:
 def section(text: str, heading: str) -> str:
     """The text under one heading, up to the next heading of the same or a higher level."""
     level = len(heading) - len(heading.lstrip("#"))
-    (_, rest) = text.split(f"\n{heading}\n")
+    parts = text.split(f"\n{heading}\n")
+    assert len(parts) == 2, f"the manual has no section {heading!r}, or more than one"
+    rest = parts[1]
     return re.split(rf"^#{{1,{level}}} ", rest, maxsplit=1, flags=re.M)[0]
 
 
@@ -389,6 +391,7 @@ def test_the_signing_machine_is_enrolled_with_the_daily_key_alone():
     register = section(text, "## 3. Register the seat")
     created = [run for run in tool_runs(register) if run[:2] == ["wallet", "create"]]
     assert len(created) == 1, "the registration shows one creation of the owner's wallet"
+    assert "--only" in created[0], "the signing machine's enrolment stores both keys"
     assert created[0][created[0].index("--only") + 1] == "daily"
     # Every creation and every restore anywhere in the manual names the one key it stores.
     stored = [
