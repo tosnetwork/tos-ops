@@ -831,7 +831,11 @@ def test_a_condition_of_the_command_is_a_refusal_of_the_standing(seat, order, co
     message = condition(s, case)
     now = standing(s, case)
     assert now.refusal is not None and not now.proceeds
-    assert counted(s) == (0 if case.unit == FIRST else 1)
+    # A seat whose first principal has settled is counted whatever its second
+    # unit does, unless its owner's address no longer follows from its identity
+    # file as it is.
+    rewritten = condition is owner_of_another_seat
+    assert counted(s) == (0 if case.unit == FIRST or rewritten else 1)
     files = s.journal_files()
     with pytest.raises(lib.TestnetError, match=message) as refused:
         run(s, case)
@@ -1119,6 +1123,104 @@ def test_the_lock_of_the_wallet_records_must_be_one_the_command_can_take(seat): 
     with pytest.raises(lib.TestnetError, match="is a symlink"):
         run(s, case)
     assert not goes_on(s, case)
+
+
+# ---------------------------------------------------------------- the owner's address is established
+#
+# No key held here pays the owner or its pool, and the owner is asked for
+# nothing, unless the owner's tool derived the owner's address from the identity
+# file as it is now. The command asks the tool where that does not hold; the
+# answer never does, and is "not now".
+
+ALL_STEPS = CASES | FUNDINGS
+
+
+def checks_file(s):
+    return s.ceremony / ops.OWNER_IDENTITY_CHECKS_FILE
+
+
+def checks_lost(s) -> None:
+    checks_file(s).unlink()
+
+
+def identity_file_changed(s) -> None:
+    """The same identity, another file: what was derived was derived from the
+    file as it was."""
+    s.identity.write_text(s.identity.read_text() + "\n")
+
+
+def checked_for_a_later_use(s) -> None:
+    """Every recorded check shows a wallet whose keys have changed: none of them
+    is one on a first payment's terms."""
+    lines = [json.loads(line) for line in checks_file(s).read_text().splitlines()]
+    for line in lines:
+        line["report"]["initial_authority"] = False
+    checks_file(s).write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
+
+
+def turn_of_any(s, name) -> Case:
+    case = ALL_STEPS[name]
+    (its_turn if name in CASES else funding_turn)(s, case)
+    return case
+
+
+def acts_now(s, name, case) -> bool:
+    return goes_on(s, case) if name in CASES else funds(s, case)
+
+
+@pytest.mark.parametrize("how", [checks_lost, identity_file_changed])
+@pytest.mark.parametrize("name", sorted(ALL_STEPS))
+def test_an_address_that_is_not_established_for_the_file_as_it_is_is_not_now(seat, name, how):  # noqa: F811
+    """The answer does not ask the owner's tool. The command does, and goes on
+    where the tool derives the address again: the one difference, in the safe
+    direction."""
+    s = seat
+    case = turn_of_any(s, name)
+    assert answer(s, case)
+    how(s)
+    checks = s.tool_checks()
+    now = standing(s, case)
+    assert not now.proceeds and "holds no check" in str(now.refusal or now.held_back)
+    assert not answer(s, case)
+    assert s.tool_checks() == checks
+    if case.step == PRINCIPAL:
+        assert counted(s) == 0
+    assert acts_now(s, name, case)
+    assert s.tool_checks() > checks
+    assert ops.owner_identity_unestablished(s.ceremony, SEAT) is None
+
+
+@pytest.mark.parametrize("name", ["fund-op", "fund-owner"])
+def test_a_check_that_is_not_one_of_a_first_payment_is_not_now_before_that_payment(seat, name):  # noqa: F811
+    s = seat
+    case = turn_of_any(s, name)
+    assert answer(s, case)
+    checked_for_a_later_use(s)
+    now = standing(s, case)
+    assert not now.proceeds and "a wallet never used" in str(now.refusal or now.held_back)
+    assert not answer(s, case)
+    assert funds(s, case)
+
+
+@pytest.mark.parametrize("name", ["fund-owner", "fund-second"])
+def test_the_bootstrap_wallet_would_not_sign_for_an_owner_that_is_not_established(seat, name):  # noqa: F811
+    """What begin refuses at its guard, the question about a funding refuses too,
+    by itself: its destination is the owner's wallet."""
+    s = seat
+    case = turn_of_any(s, name)
+    step, to, value, label = elections.onboarding_funding(
+        name, SEAT, lib.pool_amounts(profile_now(), True, False), operator=s.operator, owner=s.owner
+    )
+    plan = elections.bootstrap_fund_plan(to, value, label)
+    with s.journal.reading():
+        assert s.ops.would_sign(step, plan)
+    checks_lost(s)
+    with s.journal.reading(), pytest.raises(ops.OperationRefused, match="is not paid"):
+        s.ops.would_sign(step, plan)
+    with pytest.raises(ops.OperationRefused, match="is not paid"):
+        with s.journal.lock():
+            s.ops.begin(step, plan)
+    assert case.step not in s.states()
 
 
 # ---------------------------------------------------------------- what already stands where a run writes

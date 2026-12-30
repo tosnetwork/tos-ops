@@ -5575,8 +5575,8 @@ M += [
     (
         "OS9 a funding counts as going on past the bootstrap wallet's gate",
         OPS,
-        "            self.gate(wallet, op_id)\n            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
-        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
+        "            self.gate(wallet, op_id)\n            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)",
     ),
     (
         "OS10 a funding counts as going on from a bootstrap wallet that cannot pay it",
@@ -5779,8 +5779,8 @@ M += [
     (
         "OS44 a funding is answered past the fee wallet's cap",
         OPS,
-        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)",
-        "            self.journal.appendable(op_id)",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)\n",
+        "            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)\n",
     ),
     (
         "OS45 a settled funding is answered as one to sign",
@@ -5879,6 +5879,30 @@ M += [
         "    if os.path.lexists(tmp):\n        tmp.unlink()\n",
     ),
     (
+        "OS76 a funding of an owner whose address is not established is answered as one to sign",
+        OPS,
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)\n",
+        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)\n",
+    ),
+    (
+        "OS77 a step is answered as going on for an owner whose address is not established",
+        EL,
+        "            unchecked = ops.owner_identity_unestablished(ceremony, name)\n",
+        "            unchecked = None\n",
+    ),
+    (
+        "OS78 the answer does not validate the record of the tool's identity checks",
+        EL,
+        "            lib.check_entry(ceremony / ops.OWNER_IDENTITY_CHECKS_FILE, lib.APPENDED_FILE)\n",
+        "",
+    ),
+    (
+        "OS79 a line of a ceremony record is appended without validating what stands at it",
+        EL,
+        "    lib.check_entry(path, lib.APPENDED_FILE)\n    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)",
+        "    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)",
+    ),
+    (
         "OS47 an order is answered as going on while the ceremony records no earlier epochs",
         EL,
         "                return answer(held_back=unchecked or orders.standing(step, owner))",
@@ -5911,8 +5935,8 @@ M += [
     (
         "OS52 a funding whose record is no regular file is answered as going on",
         OPS,
-        "            self.fee_wallet_guard(op_id, params)\n            self.journal.appendable(op_id)\n",
-        "            self.fee_wallet_guard(op_id, params)\n",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n            self.journal.appendable(op_id)\n",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n",
     ),
     (
         "OS53 the answer compares a plan that is no plan of an order",
@@ -5923,14 +5947,14 @@ M += [
     (
         "OS54 the onboarding without a host checks an offline seat against the epochs of its run only",
         EL,
-        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
-        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if False:\n',
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, name, owner_kind)\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
+        '        args, operations, name, "onboard --no-host", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, name, owner_kind)\n    previous = previous_wallets(args)\n    if False:\n',
     ),
     (
         "OS55 the onboarding over SSH checks an offline seat against the epochs of its run only",
         EL,
-        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
-        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    previous = previous_wallets(args)\n    if False:\n',
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, name, owner_kind)\n    previous = previous_wallets(args)\n    if owner_kind == ops.OWNER_KIND_OFFLINE:\n',
+        '        args, operations, name, "onboard", [f"deploy-pool-{name}", f"principal-{name}"]\n    )\n    before_an_offline_owner_is_funded(args, name, owner_kind)\n    previous = previous_wallets(args)\n    if False:\n',
     ),
     (
         "OS56 the epochs a run is told are not added to the ceremony's record",
@@ -6901,8 +6925,8 @@ M += [
     (
         "OI27 a key held here signs for an unestablished offline owner",
         OPS,
-        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n",
-        "            self.fee_wallet_guard(op_id, params)\n",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n        if record is None:",
+        "            self.fee_wallet_guard(op_id, params)\n        if record is None:",
     ),
     (
         "OI28 registration does not ask the owner's tool",
@@ -6961,8 +6985,8 @@ M += [
     (
         "OI37 an order after a rewritten identity file does not ask the tool",
         EL,
-        "    owner_identity_is_current(args, seat)\n    if order not in owner_orders.ORDERS:\n",
-        "    if order not in owner_orders.ORDERS:\n",
+        "    owner_identity_is_current(args, seat)\n    plan = offline_order_plan(",
+        "    plan = offline_order_plan(",
     ),
     (
         "OI38 a seat whose owner is not established counts as standing",

@@ -36,9 +36,11 @@ class Trace:
     def __init__(self):
         self.accesses: list[tuple[str, str]] = []
         self.validated: list[tuple[str, str]] = []
+        # Set while the stand-in for another process works: the owner's tool.
+        self.elsewhere = False
 
     def note(self, kind: str, path) -> None:
-        if isinstance(path, int):
+        if isinstance(path, int) or self.elsewhere:
             return
         self.accesses.append((kind, os.path.abspath(os.fspath(path))))
 
@@ -164,19 +166,29 @@ class Stopped(BaseException):
 
 
 def moves_value(command: list[str]) -> bool:
-    return "prepare" in command or "--no-broadcast" not in command
+    """Whether this call of the owner's tool prepares a request or sends an order;
+    a look at what became of one, or at the wallet's identity, does neither."""
+    return "prepare" in command or ("submit" in command and "--no-broadcast" not in command)
 
 
 @contextlib.contextmanager
-def stopping_before_value_moves(seat):
+def stopping_before_value_moves(seat, trace: Trace | None = None):
     """`seat` is the test's ceremony: its `runner` runs the owner's tool, its
-    `chain.send` takes a message."""
+    `chain.send` takes a message. What the stand-in for the tool does while it is
+    asked something else is the work of another process and is kept out of
+    `trace`."""
     runner, send = seat.runner, seat.chain.send
 
     def run(command, **options):
         if moves_value(command):
             raise Stopped()
-        return runner(command, **options)
+        if trace is not None:
+            trace.elsewhere = True
+        try:
+            return runner(command, **options)
+        finally:
+            if trace is not None:
+                trace.elsewhere = False
 
     def stop(*args, **kwargs):
         raise Stopped()
@@ -192,7 +204,7 @@ def traces(seat, ask, command) -> tuple[Trace, Trace]:
     """(what the answer did, what the command did before it moved value)."""
     with recording() as asked:
         ask()
-    with stopping_before_value_moves(seat), recording() as ran:
+    with recording() as ran, stopping_before_value_moves(seat, ran):
         with pytest.raises(Stopped):
             command()
     return asked, ran

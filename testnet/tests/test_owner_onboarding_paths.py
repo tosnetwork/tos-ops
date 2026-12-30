@@ -51,12 +51,22 @@ def wallet_record_lost(s):
     return case
 
 
+def tool_replaced(s):
+    """The principal is next and the owner's tool is another build than the one
+    that derived the owner's address: the run asks it again and records its
+    answer."""
+    case = turn("principal")(s)
+    s.executable.write_text(s.executable.read_text() + "# another build\n")
+    return case
+
+
 # scenario -> how its state is reached; it gives the step that is next there
 SCENARIOS = {
     **{name: turn(name) for name in sorted(st.CASES | st.FUNDINGS)},
     "fund-op, the first run": first_run,
     "principal, told another epoch": told_another_epoch,
     "principal, the wallet record lost": wallet_record_lost,
+    "principal, the owner's tool replaced": tool_replaced,
 }
 # What the command writes in each scenario beyond the journal and its lock: a
 # scenario that stops writing one of these no longer holds its paths against
@@ -65,6 +75,7 @@ MUST_WRITE = {
     "fund-op, the first run": {"previous-epochs.json", ".previous-epochs.json.tmp"},
     "principal, told another epoch": {"previous-epochs.json", ".previous-epochs.json.tmp"},
     "principal, the wallet record lost": {"wallets.json", ".wallets.json.tmp"},
+    "principal, the owner's tool replaced": {"owner-identity-checks.jsonl"},
     "principal": {"owner-requests/principal-node-1/g1"},
 }
 

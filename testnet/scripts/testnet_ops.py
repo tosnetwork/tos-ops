@@ -2480,7 +2480,8 @@ class Operations:
 
         It is for a message that run takes at all, of a kind and a wallet signed
         for here, and follows run and begin from there to the prerequisites: the
-        gate and the fee wallet's cap while nothing is signed, then the recorded
+        gate, the fee wallet's cap and the guard of an offline owner's address while
+        nothing is signed, then the recorded
         parameters, which never change, then the state. A change to either of the
         two belongs here as well."""
         wallet = params["wallet"]
@@ -2490,6 +2491,7 @@ class Operations:
         if state in (None, "planned"):
             self.gate(wallet, op_id)
             self.fee_wallet_guard(op_id, params)
+            self.offline_owner_guard(params)
             self.journal.appendable(op_id)
         if record is None:
             return True

@@ -1287,10 +1287,10 @@ def test_a_new_place_that_signs_or_sends_fails_the_review(tmp_path):
     (scripts / "new_tool.py").unlink()
     elections_source = scripts / "testnet-elections.py"
     text = elections_source.read_text()
-    known = "    refuse_joined_pool(ceremony, to)\n    key = ceremony"
+    known = "    key = bootstrap_may_pay(ceremony, to)\n"
     assert text.count(known) == 1
     direct = "    sign_wallet_v3(args, global_id, None, b'', to, 0, 0, '1')\n"
-    elections_source.write_text(text.replace(known, known.replace("    key", direct + "    key")))
+    elections_source.write_text(text.replace(known, direct + known))
     assert unreviewed(scripts) == [
         "('testnet-elections.py', 'fund', 'sign_wallet_v3()'): 1 found, 0 reviewed"
     ]

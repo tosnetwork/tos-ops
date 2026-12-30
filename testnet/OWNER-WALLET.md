@@ -786,6 +786,11 @@ owner's tool, and everything that cannot be known that way counts as "not now":
   seat counts for the others only once its first principal has settled;
 - a wallet of the seat that a recorded earlier epoch used: `onboard` refuses
   it, whether this run is told that epoch again or not;
+- an owner address that is not established for the identity file as it is
+  now (no line of `owner-identity-checks.jsonl` for this file; before the
+  first funding of the owner has settled, none that shows a wallet never
+  used). The count never asks the owner's tool. Run the seat's `onboard`
+  with `--owner-tosctl`: it asks the tool, records the answer, and goes on;
 - anything that stands where `onboard` writes before it asks the tool and is
   not what it writes there, for instance after a restore: a request directory
   under `owner-requests/` or the journal's directory that is not a private

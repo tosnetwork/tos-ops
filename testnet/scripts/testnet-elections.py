@@ -5301,6 +5301,7 @@ def _jsonl(ceremony: Path, name: str) -> list[dict]:
 
 def _append_jsonl(ceremony: Path, name: str, entry: dict) -> None:
     path = Path(ceremony) / name
+    lib.check_entry(path, lib.APPENDED_FILE)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     with os.fdopen(fd, "a") as out:
         out.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -5951,7 +5952,20 @@ def offline_onboarding_standing(
                 profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
             amounts = lib.pool_amounts(profile, True, False)
             orders = owner_orders.OwnerOrders(ceremony)
-            unchecked = None
+            # No key held here pays the owner or the pool, and the owner is asked
+            # for nothing, unless the owner's tool derived the owner's address
+            # from the identity file as it is now, on a first payment's terms
+            # while that payment is due. The command asks the tool where that
+            # does not hold; the tool is not asked here, so every step is "not
+            # now". The record of the tool's answers is one the command appends
+            # to.
+            lib.check_entry(ceremony / ops.OWNER_IDENTITY_CHECKS_FILE, lib.APPENDED_FILE)
+            unchecked = ops.owner_identity_unestablished(ceremony, name)
+            if unchecked is not None:
+                unchecked += (
+                    f"; only {name}'s own command asks the owner's tool (--owner-tosctl), "
+                    "which may establish it"
+                )
 
             def funding(which: str) -> bool:
                 """Whether this funding is the step that is next. A funding that is
@@ -6006,6 +6020,8 @@ def offline_onboarding_standing(
                         "only after it"
                     )
                 if funding(SECOND_FUND_STEP):
+                    # Its destination is the owner: the bootstrap wallet's own
+                    # guard has refused it where the address is not established.
                     return answer()
                 owners_order(SECOND_PRINCIPAL_STEP)
                 if not settled(step):
@@ -6031,7 +6047,7 @@ def offline_onboarding_standing(
             labels = {f"op-{name}": operator, f"pool-owner-{name}": owner}
             wallets_recordable(ceremony, labels, history or [])
             if history is None:
-                unchecked = (
+                unchecked = unchecked or (
                     f"this ceremony records no earlier epochs ({HISTORY_FILE}): whether one "
                     f"of them used a wallet of {name} is told only to its own onboarding "
                     "(--previous-ceremony), which records them"
