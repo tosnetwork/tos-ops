@@ -412,7 +412,11 @@ def test_what_was_established_holds_for_the_file_and_the_record_as_they_were(s):
     pools.write_text(recorded)
     # A line that is not of this seat, or whose report derives another address.
     checks = s.ceremony / elections.OWNER_IDENTITY_CHECKS_FILE
-    for change in ({"seat": "other"}, {"report": dict(check["report"], derived_address=OTHER)}):
+    for change in (
+        {"seat": "other"},
+        {"report": dict(check["report"], derived_address=OTHER)},
+        {"report": dict(check["report"], stated_address=OTHER)},
+    ):
         checks.write_text(json.dumps(dict(check, **change)) + "\n")
         assert unestablished(s.ceremony, SEAT) is not None, change
     checks.unlink()
@@ -539,11 +543,15 @@ def test_the_bootstrap_wallet_pays_no_typed_address_of_an_unestablished_owner(s)
     rewritten(s.identity, wallet_id=43)
     for dry_run in (False, True):
         text = nothing_done(
-            s, lambda: fund(dry_run=dry_run), "is node-1's offline owner and is not"
+            s,
+            lambda: fund(dry_run=dry_run, label="more"),
+            "is node-1's offline owner and is not",
         )
         assert "holds no check of node-1's owner wallet identity as it is now" in text
     (s.ceremony / elections.OWNER_IDENTITY_CHECKS_FILE).unlink()
-    nothing_done(s, fund, "is node-1's offline owner and is not paid")
+    nothing_done(s, lambda: fund(label="more"), "is node-1's offline owner and is not paid")
+    # A step that is settled is read, not paid again.
+    assert fund()["state"] == "settled" and s.signatures == ["main-wallet.pk"]
     assert s.tool_checks() == asked
     # Any other address is none of this.
     fund(to=OTHER, label="another")
@@ -618,6 +626,357 @@ def test_a_look_at_what_is_out_is_not_held_up(s):
     with pytest.raises(lib.TestnetError, match="exit status 3"):
         no_host(s)
     assert s.states()[DEPLOY] == "settled"
+
+
+# ---------------------------------------------------------------- the one guard
+
+ACTIVE = "0:" + "7c" * 32
+SCRIPTS = Path(elections.__file__).resolve().parent
+
+
+def typed_fund(s, to=OWNER, dry_run=False, label="extra", **fields):
+    """`fund`, which signs with the bootstrap key for any address a person types."""
+    given = dict(to=to, amount="1", label=label, op_id=None, dry_run=dry_run)
+    given.update(fields)
+    return elections.fund(elections.argparse.Namespace(**dict(vars(s.args), **given)), s.ops, 2)
+
+
+def owner_order(s):
+    """An order of the owner's own wallet, asked of its tool (owner-fund)."""
+    fields = dict(
+        id="transfer-1",
+        new=True,
+        to=ACTIVE,
+        to_wallet=None,
+        to_fee_wallet=False,
+        amount="5",
+        purpose="a test",
+        dry_run=False,
+    )
+    return elections.owner_fund(
+        elections.argparse.Namespace(**dict(vars(s.args), **fields)), s.ops, 2
+    )
+
+
+def resubmit(s, op_id):
+    args = elections.argparse.Namespace(**dict(vars(s.args), command="resubmit", id=op_id))
+    return elections.manual(args, s.ops)
+
+
+def signed_and_not_sent(s, monkeypatch, to, label):
+    """A funding message of the bootstrap wallet that was signed while its
+    destination passed and never went out: the run stopped right after signing."""
+
+    def stop(op_id, point):
+        if (op_id, point) == (label, "signed"):
+            raise KeyboardInterrupt(f"{op_id}:{point}")
+
+    monkeypatch.setattr(ops, "crash_point", stop)
+    with pytest.raises(KeyboardInterrupt):
+        typed_fund(s, to=to, label=label)
+    monkeypatch.setattr(ops, "crash_point", lambda op_id, point: None)
+    assert s.states()[label] == "signed" and s.chain.sent == []
+
+
+def checks_file(s) -> Path:
+    return s.ceremony / elections.OWNER_IDENTITY_CHECKS_FILE
+
+
+def no_record(s):
+    checks_file(s).unlink()
+
+
+def a_record_of_another_file(s):
+    rewritten(s.identity, wallet_id=43)
+
+
+def a_record_without_first_payment_terms(s):
+    """The file as it is now was checked for a later use only: its line shows a
+    wallet whose keys are being changed."""
+    (check,) = s.identity_checks()
+    later = dict(check["report"], initial_authority=False, candidate=True)
+    checks_file(s).write_text(json.dumps(dict(check, report=later), sort_keys=True) + "\n")
+
+
+# What the record can be when the owner's address does not count as established.
+UNESTABLISHED = {
+    "no record": (no_record, "holds no check of node-1's owner wallet identity as it is now"),
+    "a record of another file": (
+        a_record_of_another_file,
+        "holds no check of node-1's owner wallet identity as it is now",
+    ),
+    "a record without the terms of a first payment": (
+        a_record_without_first_payment_terms,
+        "fund-owner-node-1 is not settled, and .* shows a wallet never used",
+    ),
+}
+each_state = pytest.mark.parametrize("state", sorted(UNESTABLISHED))
+# Every address that holds value on the strength of the identity file.
+PAYEES = {"the owner wallet": lambda s: OWNER, "the pool": lambda s: s.pool}
+each_payee = pytest.mark.parametrize("payee", sorted(PAYEES))
+
+
+@each_payee
+def test_a_signed_funding_message_is_not_sent_again_once_the_owner_is_unestablished(
+    s, monkeypatch, payee
+):
+    """A message journaled as signed before the record was lost or the file was
+    swapped is the same value on its way to the same address."""
+    to = PAYEES[payee](s)
+    signed_and_not_sent(s, monkeypatch, to, "extra")
+    no_record(s)
+    text = nothing_done(s, lambda: resubmit(s, "extra"), "and is not paid")
+    assert to in text and "Nothing was sent again" in text
+    assert s.states()["extra"] == "signed"
+
+
+def test_the_bootstrap_wallet_pays_no_typed_pool_of_an_unestablished_owner(s):
+    """The pool pays out to the owner's address alone: value sent to it is as far
+    out of reach as value sent to the owner, when the keys do not give that address."""
+    asked = s.tool_checks()
+    typed_fund(s, to=s.pool)
+    assert s.states()["extra"] == "settled"
+    rewritten(s.identity, wallet_id=43)
+    for dry_run in (False, True):
+        text = nothing_done(
+            s,
+            lambda: typed_fund(s, to=s.pool, dry_run=dry_run, label="more"),
+            "is node-1's pool .* and is not paid",
+        )
+        assert "holds no check of node-1's owner wallet identity as it is now" in text
+    # An address written in another case is the same address.
+    nothing_done(
+        s, lambda: typed_fund(s, to=s.pool.upper(), label="more"), "is node-1's pool .* not paid"
+    )
+    assert s.tool_checks() == asked and not list((s.ceremony / "sent").glob("*more*"))
+
+
+def test_a_check_for_a_later_use_never_lets_the_first_payment_through(s):
+    """Before the first funding the owner's files are swapped for an identity that
+    the tool derives the same address from and that carries a change of the keys."""
+    rewritten(s.identity, current={"policy": 2}, candidate={"policy": 1})
+    tell(s, {"line": {"initial_authority": False, "candidate": True}})
+    # An order asks the tool on the terms of a first payment as long as that is due.
+    asked = s.tool_checks()
+    nothing_done(s, lambda: owner_order(s), "the initial_authority false, not true")
+    assert s.tool_checks() == asked + 1
+    for to in (OWNER, s.pool):
+        for dry_run in (False, True):
+            nothing_done(s, lambda: typed_fund(s, to=to, dry_run=dry_run), "and is not paid")
+    # Nor does a line count that such a check left behind.
+    (check,) = s.identity_checks()
+    later = dict(
+        check,
+        identity_sha256=ops.owner_identity_sha256(s.ceremony, SEAT),
+        report=dict(check["report"], initial_authority=False, candidate=True),
+    )
+    with checks_file(s).open("a") as out:
+        out.write(json.dumps(later, sort_keys=True) + "\n")
+    for to in (OWNER, s.pool):
+        for dry_run in (False, True):
+            text = nothing_done(
+                s, lambda: typed_fund(s, to=to, dry_run=dry_run), "shows a wallet never used"
+            )
+            assert "initial_authority true, candidate false" in text
+    for command in sorted(FIRST_FUNDING):
+        nothing_done(s, lambda: FIRST_FUNDING[command](s), "the initial_authority false")
+    # Once the first funding is settled, the same line is that of a later use.
+    assert ops.first_payment_is_due(s.ceremony, SEAT)
+    s.journal.append(f"fund-owner-{SEAT}", {"state": "settled"})
+    assert not ops.first_payment_is_due(s.ceremony, SEAT)
+    assert ops.owner_identity_unestablished(s.ceremony, SEAT) is None
+    # A journal that cannot be read, or a name no step carries, shows no payment.
+    step = s.journal.path(f"fund-owner-{SEAT}")
+    step.write_text(step.read_text() + "{")
+    assert ops.first_payment_is_due(s.ceremony, SEAT)
+    assert ops.first_payment_is_due(s.ceremony, "Node-1")
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [{"initial_authority": False}, {"candidate": True}, {"initial_authority": 1}, {"candidate": 0}],
+)
+def test_a_first_payment_needs_both_of_its_terms_in_the_line(s, shown):
+    (check,) = s.identity_checks()
+    line = dict(check, report=dict(check["report"], **shown))
+    checks_file(s).write_text(json.dumps(line, sort_keys=True) + "\n")
+    assert "shows a wallet never used" in ops.owner_identity_unestablished(s.ceremony, SEAT)
+    for to in (OWNER, s.pool):
+        nothing_done(s, lambda: typed_fund(s, to=to), "shows a wallet never used")
+
+
+def test_a_tool_that_was_replaced_derives_the_address_again(s):
+    """What counts as established is established by the tool as it is now, wherever
+    a command has that tool at hand."""
+    onboarded(s)
+    (check,) = s.identity_checks()
+    this = towner.Tool(s.executable, s.identity, s.identity.with_name("owner-online.json")).sha256()
+    assert check["tool_sha256"] == this
+    unestablished = ops.owner_identity_unestablished
+    assert unestablished(s.ceremony, SEAT, this) is None
+    assert "by the owner's tool as it is now" in unestablished(s.ceremony, SEAT, "ab" * 32)
+    # A line that names no tool, or not by a SHA-256, is no line.
+    for bad in (None, "AB" * 32, "ab" * 31, 7):
+        checks_file(s).write_text(json.dumps(dict(check, tool_sha256=bad)) + "\n")
+        assert unestablished(s.ceremony, SEAT) is not None, bad
+    checks_file(s).write_text(json.dumps(check, sort_keys=True) + "\n")
+    # Another executable, and nothing is due to the owner: a command that has the
+    # tool asks it, once, because the line on record is another tool's.
+    s.executable.write_text(s.executable.read_text() + "# another build\n")
+    asked = s.tool_checks()
+    for _ in range(2):
+        with pytest.raises(lib.TestnetError):
+            owner_order(s)
+        assert s.tool_checks() == asked + 1
+    assert [line["tool_sha256"] == this for line in s.identity_checks()] == [True, False]
+    # A command without the tool takes what any tool established for the file.
+    typed_fund(s)
+    assert s.states()["extra"] == "settled" and s.tool_checks() == asked + 1
+
+
+# Every way by which a key held on this side signs for, or sends again, a message
+# to an address of the seat, with no tool given to the command: `fund` as typed,
+# the resubmission of a message signed earlier, and the commands that fund a seat.
+def paying_entry_points() -> dict:
+    points = {}
+    for payee, address in PAYEES.items():
+        for dry_run in (False, True):
+            name = f"fund --to {payee}" + (" --dry-run" if dry_run else "")
+            points[name] = (
+                None,
+                lambda s, address=address, dry_run=dry_run: typed_fund(
+                    s, to=address(s), dry_run=dry_run
+                ),
+            )
+        points[f"resubmit of a funding of {payee}"] = (
+            lambda s, monkeypatch, address=address: signed_and_not_sent(
+                s, monkeypatch, address(s), "extra"
+            ),
+            lambda s: resubmit(s, "extra"),
+        )
+    for command, run in FIRST_FUNDING.items():
+        points[command] = (None, run)
+    return points
+
+
+ENTRY_POINTS = paying_entry_points()
+
+
+@each_state
+@pytest.mark.parametrize("point", sorted(ENTRY_POINTS))
+def test_no_entry_point_pays_an_unestablished_owner(s, monkeypatch, point, state):
+    """Entry point by entry point and state by state: nothing is signed, nothing is
+    sent and no record is opened."""
+    before, call = ENTRY_POINTS[point]
+    if before is not None:
+        before(s, monkeypatch)
+    UNESTABLISHED[state][0](s)
+    s.args.owner_tosctl = None
+    signed = list(s.signatures)
+    nothing_done(s, lambda: call(s), "is not paid|needs the owner's tool")
+    assert s.signatures == signed and s.chain.sent == []
+    in_flight = [i for i, now in s.states().items() if now in ("planned", "broadcast")]
+    assert in_flight == []
+
+
+def message(s, kind: str, wallet: str, destination: str) -> dict:
+    return {
+        "kind": kind,
+        "wallet": wallet,
+        "destination": destination,
+        "value": NANO,
+        "bounce": False,
+        "body_hash": elections.EMPTY_BODY_HASH,
+        "state_init_hash": None,
+        "label": "walk",
+        "subwallet": 0,
+    }
+
+
+@each_state
+@each_payee
+@pytest.mark.parametrize("kind", ops.KINDS)
+def test_no_kind_of_message_is_signed_for_an_unestablished_owner(s, kind, payee, state):
+    """The guard is where every message of a key held here is planned
+    (Operations.begin): whatever kind it is and whichever wallet pays, the signing
+    function is never reached and no record is written."""
+    UNESTABLISHED[state][0](s)
+    to = PAYEES[payee](s)
+
+    def sign(seqno):
+        raise AssertionError("a message to an unestablished owner was signed")
+
+    for wallet in (elections.BOOTSTRAP_WALLET, "-1:" + "d1" * 32):
+        params = message(s, kind, wallet, to)
+        nothing_done(s, lambda: s.ops.begin("walk-1", params), UNESTABLISHED[state][1])
+        # A sweep is refused before it is planned unless its wallet is the pinned one.
+        if kind != "sweep":
+            nothing_done(
+                s,
+                lambda: s.ops.run("walk-1", params, sign, lambda decoded: None),
+                UNESTABLISHED[state][1],
+            )
+    # The same address written in another case is the same address.
+    shouted = message(s, kind, elections.BOOTSTRAP_WALLET, to.upper())
+    nothing_done(s, lambda: s.ops.offline_owner_guard(shouted), UNESTABLISHED[state][1])
+    # A message to any other address is none of this.
+    s.ops.offline_owner_guard(message(s, kind, elections.BOOTSTRAP_WALLET, OTHER))
+
+
+def test_what_signs_and_what_sends_is_what_the_guard_was_put_before():
+    """Where a key held on this side signs and where a signed message goes out, by
+    source: a new place fails here until it is put behind the guard and listed."""
+
+    def places(name: str, pattern: str) -> list[str]:
+        lines = (SCRIPTS / name).read_text().splitlines()
+        return [line.strip() for line in lines if pattern in line]
+
+    # One function signs what a step plans, and it plans through begin().
+    assert places("testnet_ops.py", "boc = sign(seqno)") == ["boc = sign(seqno)"]
+    assert places("testnet_ops.py", "self.offline_owner_guard(") == [
+        "self.offline_owner_guard(params)",
+        'self.offline_owner_guard(record, "sent again")',
+    ]
+    assert places("testnet_ops.py", '"sendBoc"') == [
+        'self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())',
+        'self.nodes[0].call("sendBoc", boc=record["boc"])',
+    ]
+    source = (SCRIPTS / "testnet_ops.py").read_text()
+    resubmission = source[source.index("    def resubmit(") : source.index("    def reconcile(")]
+    assert resubmission.index("self.offline_owner_guard(") < resubmission.index('"sendBoc"')
+    planning = source[source.index("    def begin(") : source.index("    def run(")]
+    assert planning.index("self.offline_owner_guard(params)") < planning.index(
+        "self.journal.append("
+    )
+    running = source[source.index("    def run(") : source.index("    def check_message(")]
+    assert running.index("record = self.begin(op_id, params)") < running.index("boc = sign(seqno)")
+    # Outside it, one place signs without a record: the dry run of `fund`.
+    elections_source = "testnet-elections.py"
+    assert places(elections_source, "sign(seqno)") == ["boc = sign(seqno)"]
+    assert places(elections_source, "operations.offline_owner_guard(") == [
+        "operations.offline_owner_guard(planned)"
+    ]
+    dry_run = (SCRIPTS / elections_source).read_text()
+    dry_run = dry_run[dry_run.index("    if args.dry_run:\n        # A dry run signs too") :]
+    assert dry_run.index("operations.offline_owner_guard(planned)") < dry_run.index(
+        "boc = sign(seqno)"
+    )
+    # Every other signature of a key held here is a function handed to run().
+    signing = [
+        name
+        for name in ("testnet-elections.py", "testnet-governance.py", "testnet-coordinator.py")
+        for line in (SCRIPTS / name).read_text().splitlines()
+        if "operations.run(" in line or ".resubmit(" in line
+    ]
+    assert signing == ["testnet-elections.py"] * 8 + ["testnet-governance.py"]
+    # The one other place that sends is the load generator's own traffic.
+    assert places(elections_source, '"sendBoc"') == [
+        'self.rpc(self.url, "sendBoc", boc=base64.b64encode(boc).decode())'
+    ]
+    assert places(elections_source, ".send_boc(") == [
+        "self.chain.send_boc(payload)",
+        "route.send_boc(payload)",
+    ]
 
 
 # ---------------------------------------------------------------- the real tool

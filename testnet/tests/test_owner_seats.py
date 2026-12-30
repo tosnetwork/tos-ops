@@ -784,7 +784,12 @@ def record_identity_check(ceremony, name=SEAT) -> None:
     """The line a registration leaves for the seat's identity file as it is now."""
     seat = elections.owner_seat_record(ceremony, name)
     digest = elections.owner_identity_sha256(ceremony, seat["owner_wallet"])
-    report = {"derived_address": seat["owner"], "stated_address": seat["owner"]}
+    report = {
+        "derived_address": seat["owner"],
+        "stated_address": seat["owner"],
+        "initial_authority": True,
+        "candidate": False,
+    }
     elections.record_owner_identity(
         ceremony, dict(seat, identity_sha256=digest, tool_sha256="00" * 32, report=report)
     )

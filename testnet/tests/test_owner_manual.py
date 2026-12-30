@@ -235,7 +235,10 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "changed while the identity was",
         "recording an offline owner needs the owner's tool",
         "an offline owner's order needs the owner's tool",
-        "offline owner and is not paid:",
+        "and is not paid:",
+        "pool (it pays out to the seat's offline owner alone)",
+        "wallet never used (initial_authority true, candidate false)",
+        "sent again",
         "offline owner is not admitted:",
     ],
 )
@@ -302,6 +305,17 @@ def test_what_the_manual_says_of_the_identity_check_is_the_scripts():
     assert elections.OWNER_IDENTITY_CHECKS_FILE in manual().split("### Files and directories")[1]
     assert elections.OWNER_IDENTITY_SCHEMA in text
     assert towner.IDENTITY_FORMATS[elections.OWNER_IDENTITY_SCHEMA][0] == 2
+    # What a line must be to count, and the one place that asks for it.
+    assert elections.ops.owner_funding_step("<name>") == "fund-owner-<name>"
+    assert "**Until `fund-owner-<name>` is settled, its report shows a wallet never used**" in text
+    assert "`initial_authority` `true` and `candidate` `false`" in text
+    assert "passes one guard before its signature" in text
+    assert "passes it again before `resubmit` sends it once more" in text
+    guard = (SCRIPTS / "testnet_ops.py").read_text()
+    assert "def offline_owner_guard(" in guard and '("pool", "pool (it pays out' in guard
+    assert "The guard runs no tool" in text
+    assert "the line names the tool by its SHA-256" in text
+    assert "have no tool to compare with and take the line of any" in text
     # The registration in the manual gives the tool.
     (pool,) = [words for words in script_runs() if words[0] == "pool"]
     assert "--owner-tosctl" in pool and "--quantum-owner" in pool

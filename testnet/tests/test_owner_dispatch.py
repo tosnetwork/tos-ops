@@ -212,8 +212,19 @@ def test_an_order_after_a_rewritten_identity_asks_the_tool_for_the_address_first
     given, s.args.owner_tosctl = s.args.owner_tosctl, None
     untouched(s, lambda: order(s), "needs the owner's tool")
     s.args.owner_tosctl = given
-    # A file the tool derives the same address from counts again, with a line of
-    # its own; a wallet that changed its keys is not held to a first payment's terms.
+    # A file the tool derives the same address from and that records a change of
+    # the keys: refused as long as the first payment is due.
+    s.edit(
+        lambda state: state.update(
+            identity_check={"line": {"initial_authority": False, "candidate": True}}
+        )
+    )
+    untouched(s, lambda: order(s), "the initial_authority false, not true")
+    assert s.tool_checks() == asked + 2 and len(s.identity_checks()) == lines
+    asked += 1
+    # Once the owner was paid it counts again, with a line of its own: a wallet
+    # that changed its keys is not held to a first payment's terms.
+    s.journal.append(f"fund-owner-{SEAT}", {"kind": "fund", "state": "settled"})
     s.edit(
         lambda state: state.update(
             identity_check={"line": {"initial_authority": False, "candidate": True}}
