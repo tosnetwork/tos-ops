@@ -1001,7 +1001,12 @@ and the command is run again later.
   ```
 
   A network with two seats can therefore never return a principal with this
-  command. A seat that is the only validator is not held back.
+  command. **The one exception is the sole validator**: a seat registered at
+  genesis that returns alone (no other seat in its `--group`), while no other
+  seat stands in an open election and no other registered seat was given a
+  principal, has one sent or holds one in its pool. Nobody else's election can
+  then end with two validators, and its return is not held back by any of the
+  three rules.
 - Not while an election is open:
 
   ```text
@@ -1015,6 +1020,17 @@ and the command is run again later.
   ```text
   the principal waits: the next election may open in S s, too soon for the whole group's principals to arrive. Run this command again after that election closes
   ```
+
+**When to run the dry run again.** `return-principal --dry-run` applies the same
+rules and prepares nothing; its answer holds for the moment it is given. After
+`the principal waits:` for an open election, run it again once that election
+has closed (the time `T` in the line, as the chain's clock); after the margin's
+line, once the election that is about to open has closed; after the count of
+seats, once the other seats of the group are onboarded or named with `--group`.
+Run it again right before the real command in any case: the gap is short. The
+amount is read again as well. A request whose amount is no longer what the pool
+lacks is not sent (`POOL lacks X TOS of its principal, not Y: close this plan if
+it was never signed (owner-abandon) and run again`).
 
 **A seat whose unit is out while an election is open misses that election.**
 `withdraw` is refused while an election is open, so the unit leaves in a gap;

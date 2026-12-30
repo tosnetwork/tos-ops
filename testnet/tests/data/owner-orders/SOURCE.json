@@ -1,6 +1,7 @@
 {
  "requests": "request.json files that the owner wallet's tool wrote on a local chain (tool commit f79156bd1c669ac6b3c7c6e8b74aa6150da4acda); results-walk.json holds the result lines of the same walk",
  "results": "result lines and refusals of `wallet owner submit` written by the tool's own tests at tool commit 570e49070 (2026-12-29), copied unchanged",
+ "transcript-return.json": "one prepare and one sending submit of a return of principal by the tool at commit 368798d56126042b76c6cba220c0c600367bac7d (its sources equal the commit named in .github/owner-tool-revision), from the journal of a rehearsal on two machines, 2026-12-30; see its note",
  "sha256": {
   "requests/change.json": "61b415b1f28799217d1a0d347304dc7a32aabdc934a8bd7327099c0587b3b9ba",
   "requests/deploy.json": "f087c3350572212f1933e6f870ccbd0ca7251583845a92cdbce2d82477235897",
@@ -8,6 +9,7 @@
   "requests/expire.json": "aa3db9150f8e4ce4d102d64e81f695b874b8c715f3e808b63a7f86fb659046e0",
   "requests/transfer.json": "be751920343d2203d01a362bff0b50e17da2821555f9542f1e5216c020bc5971",
   "requests/withdraw.json": "d16282cb2c38dc91c7ecc9ba6d5e259e13989401ac834ed17671ed368c462110",
+  "results-walk.json": "c1ce1add4424aa7ee9e02dcbd90b3244c375f671bee3fe72e82738a318f83334",
   "results/confirmed-change-operator.json": "674377c7554c7bf801484eae7eb6583c35d0e8ccff032d3146031885efc952f5",
   "results/confirmed-deploy-pool.json": "e0b036ac7fa7cdaca00993ef7554a7ef7b60948a81e5c7fa4f9a97b1d07ff790",
   "results/confirmed-deposit.json": "11458a2f586b802a70944057936cbaedd37e0f5ad779e1d2388f12c8532c9a34",
@@ -28,6 +30,6 @@
   "results/refused-state-behind-the-ledger.stderr": "2cba9abdf536716532f011c758ae13fd4a2f62d21de7ac05ca502d42b8bc6ab8",
   "results/unknown-authority-changed.json": "28296164960cea8975a87a2511eac21b9c16e78051e46865ffc1c7b9d9ba30d3",
   "results/unknown.json": "1c47e25a3c7e20c664079c5a2994f5ee9eb01839004a4d32ce6c6c75ca7e5cbd",
-  "results-walk.json": "c1ce1add4424aa7ee9e02dcbd90b3244c375f671bee3fe72e82738a318f83334"
+  "transcript-return.json": "abb35f08fe9ad71508adf65744ba2fb0cc6ce1fa679d35818ca62ae2adf1151c"
  }
 }

@@ -126,3 +126,104 @@ jobs:
           TOS_ROOT: ${{ github.workspace }}/tos
         run: |
           "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider testnet/tests local/tests
+
+  owner-tool:
+    # The owner wallet's command-line tool, built from the node repository at the
+    # commit named in .github/owner-tool-revision, run by the one test that needs
+    # the real tool: the report of `wallet owner check-identity` is read as the
+    # scripts read it, and the pool address the tool computes is the one the
+    # scripts derive. The job above cannot do this: its tos revision is the node
+    # the public testnet runs (.github/tos-revision), which has no such command,
+    # and every other suite is tested against that node. Without the two
+    # variables set here the test skips, so this job fails unless it ran.
+    name: owner tool
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # No incremental state or debug symbols: they only fill the runner's disk.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/owner-target
+    steps:
+      - name: Check out tos-ops
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: tos-ops
+
+      - name: Read the owner tool's revision
+        id: pin
+        run: |
+          set -euo pipefail
+          rev=$(tr -d '[:space:]' < tos-ops/.github/owner-tool-revision)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::.github/owner-tool-revision must hold one full commit id"; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+      - name: Check out tos at that revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: tosnetwork/tos
+          ref: ${{ steps.pin.outputs.rev }}
+          path: tos-owner
+          submodules: recursive
+
+      - name: Install build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential git cmake pkg-config libssl-dev python3 curl
+
+      - name: Install Clang 21
+        run: |
+          set -euo pipefail
+          sudo tos-owner/scripts/install-llvm-toolchain.sh 21 all
+          bin=/usr/lib/llvm-21/bin
+          "$bin/clang" --version
+          printf 'CC=%s/clang\nCXX=%s/clang++\n' "$bin" "$bin" >> "$GITHUB_ENV"
+
+      - name: Install the Rust toolchain that revision pins
+        run: tos-owner/scripts/install-rust-toolchain.sh
+
+      - name: Restore the tool's build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ github.workspace }}/owner-target
+            ~/.cargo/registry
+            ~/.cargo/git
+          # One entry per revision of the tool; a new revision starts from the newest one.
+          key: ${{ runner.os }}-${{ runner.arch }}-owner-tool-${{ steps.pin.outputs.rev }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-owner-tool-
+
+      - name: Build the owner tool
+        # From inside the checkout, so that its rust-toolchain.toml selects the compiler.
+        working-directory: tos-owner
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path tosctl/src/Cargo.toml --release --locked -p tosctl --features pq-wallet
+          "$CARGO_TARGET_DIR/release/tosctl" --version
+          "$CARGO_TARGET_DIR/release/tosctl" wallet owner check-identity --help > /dev/null
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Prepare the tos Python environment and the test requirements
+        run: |
+          set -euo pipefail
+          (cd tos-owner && uv sync --python 3.14)
+          uv pip install --python tos-owner/.venv/bin/python --require-hashes -r tos-ops/requirements-test.txt
+
+      - name: Run the test of the real tool, and require that it ran
+        working-directory: tos-ops
+        env:
+          # The checkout the tool was built from: its pinned pool code is what the
+          # tool computes the pool's address with.
+          TOS_ROOT: ${{ github.workspace }}/tos-owner
+          TOS_OWNER_TOSCTL: ${{ github.workspace }}/owner-target/release/tosctl
+          TOS_OWNER_IDENTITY_SAMPLE: ${{ github.workspace }}/tos-ops/testnet/tests/data/owner-identity/wallet-identity.json
+        run: |
+          set -euo pipefail
+          "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider -rs \
+            --junitxml="$RUNNER_TEMP/owner-tool.xml" \
+            "testnet/tests/test_owner_identity.py::test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity"
+          # A skipped test ends pytest with status 0: count what ran.
+          python3 .github/scripts/require-tests-ran.py "$RUNNER_TEMP/owner-tool.xml" 1

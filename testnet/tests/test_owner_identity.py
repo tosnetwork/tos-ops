@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1310,6 +1311,32 @@ def test_a_new_place_that_signs_or_sends_fails_the_review(tmp_path):
 # ---------------------------------------------------------------- the real tool
 
 
+SAMPLE_IDENTITY = Path(__file__).parent / "data" / "owner-identity" / "wallet-identity.json"
+
+
+def test_the_committed_sample_identity_is_public_and_the_recorded_one():
+    """The file the real-tool job gives the test below: the public fields of an
+    identity file and nothing else, one pool, and the bytes its SOURCE.json records."""
+    source = json.loads(SAMPLE_IDENTITY.with_name("SOURCE.json").read_text())
+    assert source["sha256"] == {SAMPLE_IDENTITY.name: lib.sha256_file(SAMPLE_IDENTITY)}
+    assert sorted(p.name for p in SAMPLE_IDENTITY.parent.iterdir()) == [
+        "SOURCE.json",
+        SAMPLE_IDENTITY.name,
+    ]
+    identity = json.loads(SAMPLE_IDENTITY.read_text())
+    assert sorted(identity) == sorted(
+        ["schema", "name", "address", *towner.IDENTITY_BIRTH, "pools"]
+    )
+    assert len(identity["pools"]) == 1 and sorted(identity["pools"][0]) == [
+        "initial_operator",
+        "name",
+    ]
+    # No wallet of a network this repository has a profile for.
+    profiles = sorted(lib.PROFILE_PATH.parent.glob("profile*.json"))
+    tags = {json.loads(p.read_text())["genesis"]["auth_network_tag"]["value"] for p in profiles}
+    assert profiles and identity["namespace"] not in tags
+
+
 def test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity(
     tmp_path,
     pinned_tos,  # noqa: F811
@@ -1376,3 +1403,73 @@ def test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity(
     path.write_bytes(content)
     assert derived() == entry
     assert NAMESPACE and NANO
+
+
+# ---------------------------------------------------------------- the job that runs it
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+REAL_TOOL_TEST = "test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity"
+
+
+def test_a_skipped_run_of_the_real_tool_test_is_not_a_passed_one(tmp_path):
+    """The workflow's job reads the run's report with this script: one test that
+    ran and passed, and nothing else, ends it with 0."""
+    script = REPOSITORY / ".github" / "scripts" / "require-tests-ran.py"
+    report = tmp_path / "report.xml"
+
+    def judged(tests=1, skipped=0, failures=0, errors=0, expected="1", text=None) -> int:
+        suite = f'<testsuite tests="{tests}" skipped="{skipped}" failures="{failures}" errors="{errors}"/>'
+        report.write_text(text if text is not None else f"<testsuites>{suite}</testsuites>")
+        done = subprocess.run(
+            [sys.executable, str(script), str(report), expected], capture_output=True, text=True
+        )
+        return done.returncode
+
+    assert judged() == 0
+    assert judged(skipped=1) == 1
+    assert judged(failures=1) == 1
+    assert judged(errors=1) == 1
+    assert judged(tests=0) == 1
+    assert judged(tests=2) == 1
+    assert judged(tests=2, expected="2") == 0
+    assert judged(text="<testsuites/>") == 1
+    assert judged(text="not a report") == 1
+    assert judged(expected="0") == 1
+    # What pytest itself writes for a skipped test is judged so.
+    inner = tmp_path / "test_skipped.py"
+    inner.write_text("import pytest\n\n\ndef test_it():\n    pytest.skip('no tool')\n")
+    made = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            f"--junitxml={report}",
+            str(inner),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert made.returncode == 0, made.stdout
+    assert subprocess.run([sys.executable, str(script), str(report), "1"]).returncode == 1
+
+
+def test_the_workflow_builds_the_pinned_tool_and_requires_its_test_to_run():
+    workflow = (REPOSITORY / ".github" / "workflows" / "tests.yml").read_text()
+    job = workflow[workflow.index("\n  owner-tool:\n") :]
+    revision = (REPOSITORY / ".github" / "owner-tool-revision").read_text().strip()
+    assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    for needed in (
+        "tos-ops/.github/owner-tool-revision",
+        "--release --locked -p tosctl --features pq-wallet",
+        "TOS_OWNER_TOSCTL: ${{ github.workspace }}/owner-target/release/tosctl",
+        "tos-ops/testnet/tests/data/owner-identity/wallet-identity.json",
+        f"test_owner_identity.py::{REAL_TOOL_TEST}",
+        'require-tests-ran.py "$RUNNER_TEMP/owner-tool.xml" 1',
+    ):
+        assert needed in job, needed
+    assert REAL_TOOL_TEST in globals()
+    assert SAMPLE_IDENTITY.is_file()
