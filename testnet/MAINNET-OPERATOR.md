@@ -29,7 +29,6 @@ variation.
 | `tos-ops` commit | *after genesis* |
 | Zero state root hash and file hash | *after genesis* |
 | Global config and its SHA-256 | *after genesis* |
-| Explorer | *after genesis* |
 | Install directory | `/opt/tos` |
 | Services | `tos-validator`, `tos-elections` |
 | Term | 65,536 s, about 18 h 12 min |
@@ -270,9 +269,11 @@ sudo python3 /opt/tos/scripts/check-host-disk.py --min-free-gib 20
 ```
 
 1. `result.init` shows the published zero state (root hash and file hash).
-2. `result.last.seqno` rises when you ask again, and is close to the height the
-   explorer shows.
-3. `unit_active` is `active` and `head_age_seconds` is below 120.
+2. `result.last.seqno` is the block height of your node. It rises when you ask
+   again.
+3. `unit_active` is `active` and `head_age_seconds` is below 120. That is the age
+   of your newest block: a small age means that your node has caught up with the
+   network.
 
 `node not synced` is normal until the first sync has finished.
 
@@ -418,7 +419,7 @@ Leave `/opt/tos` as it is unless we name a new `tos-ops` commit.
 | What you see | What to do |
 | --- | --- |
 | Service stopped | Read `sudo journalctl -u tos-validator -n 100`. The service restarts itself after a crash. After exit status 2 it does not: that is a refusal. Do not force it; send us the line. |
-| Head does not rise | Look at the height in the explorer. If the explorer rises and you do not, check your disk, clock and network, then tell us. If both stand still, tell us at once. |
+| Head does not rise | Run the `curl` command of [section 6](#is-it-synchronized-and-on-the-right-chain) twice, a minute apart. If `result.last.seqno` is the same, send us that height and the UTC time at once: we tell you whether the network moves. Meanwhile check your disk, clock and network. |
 | Head far behind after downtime | Wait. In a rehearsal a validator caught up in 4 minutes after 18 minutes offline. `tos-elections` may restart until the node is synchronized; that is normal. |
 | Stake missing in an open election | Send us the last 40 lines of `tos-elections`. Do not send anything from the wallet. |
 | Disk filling | Tell us before free space falls below 100 GiB. Never delete files under `/var/lib/tos`. |
