@@ -1,0 +1,6 @@
+{
+ "wallet-identity.json": "A throw-away public identity file with one pool, written by the owner wallet's tool in a sandbox, for a namespace made up for the purpose (0x00…01), which is no network's. It holds public keys and addresses only; its keys were never used on a network. The tool built from commit 368798d56126042b76c6cba220c0c600367bac7d (release, --features pq-wallet --locked), whose sources equal the commit named in .github/owner-tool-revision, answers `wallet owner check-identity` for it with `result: ok` and the address the file states.",
+ "sha256": {
+  "wallet-identity.json": "a0784a41a2ada4588a15b14524286532bed69124d7884c04f72b89404fb268d8"
+ }
+}

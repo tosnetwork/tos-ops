@@ -353,3 +353,41 @@ def test_a_unit_counts_only_by_a_principal_that_is_that_step(external, how):  # 
         restored = {k: record[k] for k in ("kind", "destination", "value", "wallet", "evidence")}
         b["ops"].journal.append(f"{step}-node-1", dict(restored, state="settled"))
     assert elections.principal_due(b["args"], b["ops"], "node-1", b["pool"]) == unit
+
+
+# ---------------------------------------------------------------- the seats that can stand
+
+
+def test_a_seat_counts_as_one_that_can_stand_only_with_a_principal_to_come_or_its_own(
+    boarding,  # noqa: F811
+):
+    """A seat whose key is held here, pool deployed. With its first principal still
+    to come it counts, as it always did; with that principal failed (a person must
+    start another attempt), or with a settled record of that name that is not its
+    principal, it has no unit and none is on its way: it is not counted. The
+    question itself is never refused by another seat's record."""
+    b = boarding
+    (b["ceremony"] / elections.STANDBY_SET_FILE).write_text("[]")
+    b["chain"].account(b["pool"])["state"] = "active"
+    unit = PROFILE["elections"]["stake_tos"] * NANO
+    journal = b["ops"].journal
+
+    def count() -> int:
+        return elections.seats_that_can_stand(b["args"], b["ops"], unit, 2_000_000_000)
+
+    assert journal.record("principal-node-1") is None and count() == 1
+    plan = elections.onboarding_step_plans(b["ceremony"], PROFILE, "node-1", "principal")[-1]
+    journal.append("principal-node-1", dict(plan, state="planned"))
+    assert count() == 1
+    journal.append("principal-node-1", {"state": "failed"})
+    assert count() == 0
+    # Another attempt, started by a person, is a principal to come again.
+    journal.append("principal-node-1.attempt-2", dict(plan, state="planned"))
+    assert count() == 1
+    # A payment to another account that settled under the name.
+    paid = {"kind": "fund", "wallet": plan["wallet"], "destination": OTHER, "value": NANO}
+    evidence = {"wallet_tx": "ab" * 32, "destination_tx": "cd" * 32}
+    journal.append("principal-node-1.attempt-3", dict(paid, state="planned"))
+    journal.append("principal-node-1.attempt-3", {"state": "settled", "evidence": evidence})
+    b["chain"].account(b["pool"])["balance"] = unit + 2 * NANO
+    assert count() == 0

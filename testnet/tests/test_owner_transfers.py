@@ -1430,6 +1430,38 @@ def test_the_bootstrap_wallet_pays_a_typed_fee_wallet_only_within_its_cap(payer)
     assert payer.balance(fee) == CAP_TOS * NANO and payer.journal.record("more") is None
 
 
+def test_the_mainnet_profiles_cap_holds_to_the_nanotos(payer, monkeypatch):
+    """Against network/profile-mainnet.json as it is: what the fee wallet holds,
+    what an unfinished operation may still pay into it and the proposed payment
+    pass when they are the cap together, and are refused one nanotos above it."""
+    monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
+    fee = payer.active_fee_wallet("10")
+    mainnet = lib.PROFILE_PATH.with_name("profile-mainnet.json")
+    payer.ops.profile_path = mainnet
+    cap = ops.fee_wallet_cap(mainnet)
+    assert cap == lib.load_profile(mainnet)["elections"]["fee_wallet_max_tos"] * NANO
+    paying = {"kind": "fund", "wallet": elections.BOOTSTRAP_WALLET, "destination": fee}
+    payer.journal.append("on-its-way", dict(paying, value=20 * NANO, state="signed"))
+    held, coming = payer.balance(fee), 20 * NANO
+    assert held == 10 * NANO
+    room = cap - held - coming
+
+    def guard(value):
+        with payer.journal.lock():
+            payer.ops.fee_wallet_guard("proposed", dict(paying, value=value))
+
+    guard(room)
+    with pytest.raises(ops.OperationRefused, match="more than its cap") as refusal:
+        guard(room + 1)
+    assert f"its cap of {cap} nanotos" in str(refusal.value)
+    assert f"at most {room} nanotos fit now" in str(refusal.value)
+    # Without the operation on its way, that much more fits, and not a nanotos more.
+    payer.journal.append("on-its-way", {"state": "failed"})
+    guard(room + coming)
+    with pytest.raises(ops.OperationRefused, match="more than its cap"):
+        guard(room + coming + 1)
+
+
 @pytest.mark.parametrize("cap", [None, 0, "50"])
 def test_the_bootstrap_wallet_pays_no_fee_wallet_without_its_cap(payer, cap):
     fee = payer.active_fee_wallet("10")

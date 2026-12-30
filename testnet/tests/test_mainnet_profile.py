@@ -25,6 +25,36 @@ def test_the_mainnet_profile_loads_as_a_main_network():
     assert profile["genesis"]["source_date_epoch"] == 1798761600  # 2027-01-01 00:00 UTC
 
 
+def test_the_fee_wallet_cap_is_the_decided_one_and_follows_from_its_basis():
+    """70 TOS: one team seat, about 1.44 TOS per seat and election, a month of
+    elections at this profile's term, 20 % margin, rounded up to ten."""
+    profile = lib.load_profile(PROFILE)
+    elections = profile["elections"]
+    assert elections["fee_wallet_max_tos"] == 70
+    assert "2026-12-30" in elections["fee_wallet_max_note"]
+    term = lib.validator_schedule(profile)["elected_for"]
+    month = 30 * 86_400 // term + 1  # elections in a month, rounded up
+    assert month == 40
+    needed_millitos = 1_440 * month * 12 // 10  # 1.44 TOS each, with 20 %
+    assert needed_millitos == 69_120
+    assert -(-needed_millitos // 10_000) * 10 == elections["fee_wallet_max_tos"]
+
+
+def test_the_fee_wallet_cap_is_what_the_commands_read():
+    import testnet_ops as ops
+
+    assert ops.fee_wallet_cap(PROFILE) == 70 * 10**9
+
+
+def test_no_other_profile_sets_a_fee_wallet_cap():
+    others = sorted(p for p in PROFILE.parent.glob("profile*.json") if p != PROFILE)
+    assert others
+    for path in others:
+        import json
+
+        assert "fee_wallet_max_tos" not in json.loads(path.read_text())["elections"], path
+
+
 def test_the_schedule_is_the_decided_one():
     assert lib.validator_schedule(lib.load_profile(PROFILE)) == {
         "initial_set_valid_for": 65536,

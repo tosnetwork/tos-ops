@@ -2412,6 +2412,37 @@ def test_an_all_withdrawal_repeats_the_ordered_amount_and_the_plan_keeps_the_int
     assert read_line.outcome == "confirmed" and towner.check_plan(p)["intent"] == "all"
 
 
+def test_a_transcript_of_the_current_tool_is_read_as_this_side_reads_the_tool():
+    """One prepare and one sending submit of the tool at the revision the real-tool
+    job builds (data/owner-orders/SOURCE.json), through the readers the commands
+    use: the request file and its hash, the result line with its settlement
+    fields, and the exit status a settled order needs."""
+    script = json.loads((DATA / "transcript-return.json").read_text())
+    op_id, made, sent = script["operation"], script["prepare"], script["submit"]
+    request, request_hash = towner.read_request(made["request_json"], op_id)
+    assert made["exit_status"] == 0 and request_hash == made["request_hash"]
+    assert request["order"] == {"deposit": script["plan"]["order_args"]}
+    generation = towner.Generation(1, request_hash, {"request_json": made["request_json"]})
+
+    def read(returncode=sent["exit_status"], stdout=sent["stdout"], plan=script["plan"]):
+        answer = towner.subprocess.CompletedProcess([], returncode, stdout, "")
+        return towner.read_result(answer, op_id, generation, plan, signed=True, send=True)
+
+    result = read()
+    line = json.loads(sent["stdout"])
+    assert result.outcome == "confirmed" and result.raw == sent["stdout"].strip()
+    assert result.line == line and line["request_hash"] == request_hash
+    assert line["requested_nanotos"] == line["credited_nanotos"] == str(script["plan"]["value"])
+    # The fields of a confirmed deposit, in the order of the earlier samples.
+    earlier = json.loads((DATA / "results" / "confirmed-deposit.json").read_text())
+    assert list(line) == list(earlier)
+    # The same line with another exit status, or for another amount, settles nothing.
+    with pytest.raises(ops.OperationRefused, match="with exit status 1"):
+        read(returncode=1)
+    other = dict(script["plan"], order_args=dict(script["plan"]["order_args"], amount_nanotos=1))
+    assert read(plan=other).outcome == "unrecognised"
+
+
 def test_a_look_the_tool_refuses_to_conclude_from_changes_nothing_and_shows_why(world):
     open_with_signed(world)
     text = (DATA / "results" / "refused-state-behind-the-ledger.stderr").read_text()

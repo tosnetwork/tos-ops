@@ -669,6 +669,10 @@ AUTH network tag (tos `doc/auth-policy-v1.md`; tos assigns none). The tag is
 new one every epoch, because every epoch shares global id 2 and Quantum wallet
 keys and signatures bind the tag. Before the next reset, set `campaign_epoch`,
 `rule` and `value` to the next epoch's (`testnet_lib.derive_auth_network_tag`).
+`plan` refuses a profile whose `value` is not the hash of its `rule`
+(`genesis.auth_network_tag is not SHA-256 of '...'`), as the registration of a
+pool with an offline owner does: a wallet made for such a tag has to be made
+again.
 `genesis` takes the tag from `TOS_AUTH_NETWORK_TAG` (64 hexadecimal digits, the
 form tos tooling takes) and refuses unless it equals the profile's value, is no
 tos test namespace or the mainnet candidate's `0x42…`, and no earlier epoch
@@ -1342,6 +1346,10 @@ and runs nothing on the host. The operator runs the host-side steps
 | 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and stake unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
 | 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2 and its validator misses term 2 (exception X2; `participants` does not list it as a vacancy) | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
 | 6a | Coordinator | for a promoted standby, once the election it was promoted in has a final result: `second-unit --name <standby>` | as row 6; an unpromoted standby is refused (it holds no principal) |
+
+The command printed for row 3 names no `--tos-root`: the coordinator does not
+know the host's source directory. An operator whose tos checkout is not at
+`/var/lib/tos-build/tos` adds `--tos-root DIR` to it.
 
 For a seat recorded with `owner_kind` `quantum-offline`, `onboard` and
 `second-unit` take the same steps, but each order of the owner needs a signing

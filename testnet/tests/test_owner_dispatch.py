@@ -769,6 +769,7 @@ def peer_seat(b):
     """A second seat whose principal step the journal knows, and its owner."""
     pools = elections.read_pools(b["ceremony"])
     owner = pools["ext-02"]["owner"] = "-1:" + "cc" * 32
+    pools["ext-02"]["operator"] = "-1:" + "dd" * 32
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
     return owner
 
@@ -796,7 +797,11 @@ def test_a_withdrawal_whose_request_is_out_may_take_the_stake(taken_back):  # no
     owner = peer_seat(b)
     journal = b["ops"].journal
     done = {k: v for k, v in journal.record("principal-node-1").items() if k not in ("id", "utc")}
-    journal.append("principal-ext-02", dict(done, name="ext-02", destination=f"-1:{PEER_ACCOUNT}"))
+    # The peer's first principal as its own onboarding journals it: from its owner.
+    journal.append(
+        "principal-ext-02",
+        dict(done, name="ext-02", wallet=owner, destination=f"-1:{PEER_ACCOUNT}"),
+    )
     b["chain"].account(f"-1:{PEER_ACCOUNT}")["balance"] = UNIT + 2 * NANO
     upcoming = elections.next_election(b["ops"], elections.elector_state(b["ops"]))
 

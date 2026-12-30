@@ -189,7 +189,7 @@ derives the wallet's address first (section 3). The other options of the tool:
 | Option | Meaning |
 | --- | --- |
 | `--owner-tosctl-config FILE` | the tool's general configuration file; passed to the tool as `CONFIG_PATH`. Without it the tool looks for `tosctl-config.json` in the current directory |
-| `--valid-for SECONDS` | how long a request stays valid for signing; the tool's default (1,800 s) when not given |
+| `--valid-for SECONDS` | how long a request stays valid for signing; the tool's default (1,800 s) when not given. The tool accepts 600 to 3,600 s and nothing else (`the validity must be between 600 and 3600 s`) |
 | `--owner-new-ledger` | lets the tool start its ledger with this request. Only for a wallet of which no earlier signature can still be used; read the tool's own text on its signing ledger first |
 
 These options are refused for a seat whose owner key is held on the coordinator.
@@ -440,6 +440,11 @@ and writes the signing machine's own owner configuration (`owner-offline.json`:
 the same `global_id` and `namespace`, its ledger, its proof verifier and anchor,
 and **no** `online` section).
 
+**The signing machine needs a writable `/tmp`.** As observed in the rehearsal,
+`sign` makes a private directory there while it checks the request's proof.
+Where the tool runs in a sandbox or a container without a writable `/tmp`,
+`sign` fails; give it one (in the rehearsal: `--tmpfs /tmp`).
+
 **Directories the tool accepts.** The tool refuses to work with a vault, a
 ledger or a configuration in a directory that others could change. Each such
 directory, and every directory above it, must belong to the user who runs the
@@ -534,11 +539,24 @@ It makes no key and moves no value. It refuses unless:
   the network's global id and AUTH tag. Before genesis that is what the profile
   announces (the one named with `--profile`, or the default one); once
   `genesis.json` exists it is what that file records of the created state. A
-  wallet made for another namespace, for example the epoch before, is refused:
+  wallet made for another namespace, for example the epoch before, is refused.
+  Which of two texts is printed depends on the configuration file. The two
+  public files are compared with each other first, so when `owner-online.json`
+  names this network and the identity file another (the case of the rehearsal),
+  the text is:
+
+  ```text
+  .../owner-online.json has the namespace '<ITS NAMESPACE>', the identity '<ITS NAMESPACE>': not one network's
+  ```
+
+  When both files agree with each other and are another network's:
 
   ```text
   ... is a wallet of the namespace '<ITS NAMESPACE>', not of this network's AUTH tag <THE TAG> (<WHERE IT WAS READ>): it was made for another network or another epoch and cannot sign here; nothing is paid to it
   ```
+
+  The same holds for the global id (`... has the global_id ..., the identity
+  ...: not one network's`, or `... is of the network N, not M (...)`).
 
   The same comparison is made on **every later check of the public files**, by
   every command that acts for the owner, by the manifest step and by the genesis
@@ -706,6 +724,18 @@ compared are the profile's as it is now; were they changed after the deposit
 settled, the commands stop, and the principal is not stranded: `withdraw --all`
 does not use the comparison.
 
+**The first `onboard` of a seat needs `--owner-new-ledger`**, added to the
+command below, once: the tool on the coordinator has no ledger of requests for
+the wallet yet. Without it the bootstrap payments settle and the command then
+stops, with nothing recorded for the owner's order:
+
+```text
+the owner's tool prepared no request for deploy-pool-NAME (exit status 1): command failed: there is no signing ledger at .../online-ledger.json; copy the current one there, or pass --new-ledger if no earlier signature of this wallet can still be used; nothing was recorded
+```
+
+Run the same command again with `--owner-new-ledger`; later runs do not take
+it. Read the tool's text on its ledger first (section 2, the options).
+
 ### A host the team operates
 
 ```bash
@@ -719,6 +749,13 @@ The team pool taken this way needs `--team-operator-run`:
 ```bash
 python3 "$S" onboard "${C[@]}" --name node-1 --no-host --team-operator-run "${O[@]}"
 ```
+
+The command the coordinator prints for the host's operator (`sudo python3
+.../testnet-operator.py onboard --name NAME --pool=POOL --owner=OWNER`) names no
+source directory: the coordinator does not know the host's. On a host whose tos
+checkout is not at `/var/lib/tos-build/tos` the operator adds `--tos-root DIR`;
+without it the command stops with `cannot read the pinned pool code ...: pass
+--tos-root, the tos checkout ...`.
 
 ### The second unit
 
@@ -939,6 +976,69 @@ python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
 
 The operation is named `return-<name>-<N>` by the command. Its amount is what
 the pool lacked when the return was planned and never changes under that name.
+
+**The amount is what the pool lacks, not what the withdrawal took.** It is one
+stake (`elections.stake_tos`) for each unit of principal the seat was given and
+the Elector does not hold, less what the pool has above its reserve of 1 TOS,
+plus 1 TOS for fees. `withdraw --all` takes more: the margin of the first
+principal and the rewards. In the rehearsal a withdrawal of 10008.999 TOS was
+followed by a return of 10003 TOS (`dry run: return-NAME-1: 10003.000000000 TOS
+back to POOL; nothing prepared or sent`); the difference stays in the owner
+wallet. When nothing is lacking the command prints `NAME: the pool and the
+Elector hold its principal; nothing to return` and ends with exit status 0.
+
+**Three rules hold a return back.** They are checked when the request is
+prepared and again before the signed order is sent, the second time with the
+smaller margin. Each ends the command with exit status 3 and a line that starts
+with `testnet-elections: the principal waits:`; nothing is prepared or sent,
+and the command is run again later.
+
+- At least three seats, the team's included, must be able to stand in the next
+  election:
+
+  ```text
+  the principal waits: N seats can stand in the next election, the team's included: with fewer than 3 equal validators one offline stops the chain. Run onboard for the other seats of the group (return-principal: name them all with --group), then run this command again
+  ```
+
+  A network with two seats can therefore never return a principal with this
+  command. **The one exception is the sole validator**: a seat registered at
+  genesis that returns alone (no other seat in its `--group`), while no other
+  seat stands in an open election and no other registered seat was given a
+  principal, has one sent or holds one in its pool. Nobody else's election can
+  then end with two validators, and its return is not held back by any of the
+  three rules.
+- Not while an election is open:
+
+  ```text
+  the principal waits: election N is open until T: the principal goes out between elections, so the whole group stands in the same one. Run this command again after it closes
+  ```
+
+- Not too close to the next election. The margin is 900 s, or a quarter of the
+  gap between two elections when that is less; before the signed order is sent
+  it is 600 s, or an eighth of the gap:
+
+  ```text
+  the principal waits: the next election may open in S s, too soon for the whole group's principals to arrive. Run this command again after that election closes
+  ```
+
+**When to run the dry run again.** `return-principal --dry-run` applies the same
+rules and prepares nothing; its answer holds for the moment it is given. After
+`the principal waits:` for an open election, run it again once that election
+has closed (the time `T` in the line, as the chain's clock); after the margin's
+line, once the election that is about to open has closed; after the count of
+seats, once the other seats of the group are onboarded or named with `--group`.
+Run it again right before the real command in any case: the gap is short. The
+amount is read again as well. A request whose amount is no longer what the pool
+lacks is not sent (`POOL lacks X TOS of its principal, not Y: close this plan if
+it was never signed (owner-abandon) and run again`).
+
+**A seat whose unit is out while an election is open misses that election.**
+`withdraw` is refused while an election is open, so the unit leaves in a gap;
+if it is not back in the pool, with the margin above, before the next election
+opens, the return waits until that election has closed and the seat does not
+stand in it. Plan the withdrawal and the return for the same gap, and count
+both signing trips into it.
+
 `--group NAME` (repeatable) names other seats whose principal goes back in the
 same gap; an open return keeps its group.
 
@@ -1118,12 +1218,21 @@ the **fee wallet**:
 - it pays top-ups only, and only to the wallet that holds the validator role of
   a recorded pool.
 
-**Nothing is made or paid until the cap is set.** No profile in the repository
-sets `elections.fee_wallet_max_tos`. Until the network's profile does,
+**Nothing is made or paid until the cap is set.** The mainnet profile
+(`network/profile-mainnet.json`) sets `elections.fee_wallet_max_tos` to 70; the
+other profiles in the repository do not set it. Until a network's profile does,
 `fee-wallet` and `owner-fund --to-fee-wallet` refuse, before a key or a file is
 made, with `... nothing is paid into the fee wallet without its cap; set it in
 the network's profile`. Setting it is a decision about how much may sit under an
 online key.
+
+**Basis of the mainnet's 70 TOS** (decided by the owner on 2026-12-30): one team
+seat; a term of 65,536 s, about 18 hours, so about 40 elections in a month; an
+operator wallet passes on about 1.44 TOS per seat and election (measured); the
+owner funds the fee wallet about once a month; 20 % margin. 1.44 x 40 x 1.2 =
+69.1, rounded up to 70. The cap scales with the team's seats that have an
+offline owner: about 58 TOS per seat and month before the margin, so two such
+seats need 139, three 208. A shorter funding interval lowers it in proportion.
 
 **How the cap is held.** The journal holds it, for every message that is signed
 on the coordinator and pays an address this ceremony records for the fee wallet,
@@ -1282,6 +1391,9 @@ Exit status 3.
 - **Journal:** unchanged; `broadcast` when a sending run was started.
 - **Safe:** running the same command again, later. A later run only looks, and
   sends the same signed file again only if the tool answers `open`.
+- When the endpoint disappears after the broadcast, the sending run waits about
+  three minutes (183 s in the rehearsal) before it ends with exit status 3; the
+  next run, with the endpoint back, finds the transaction and settles.
 - **Never:** send it again by another way, prepare the business under another
   name, or `retry` it. An order whose outcome is unknown may have paid.
 - **What a person checks** when the answer stays the same: the tool searches the
@@ -1368,6 +1480,23 @@ python3 "$S" owner-seen --ceremony ./ceremony --owner-wallet <WALLET> --reason "
   wallet's proven state shows requests its ledger did not sign, and goes on only
   with `--adopt-chain-state` and a typed confirmation. The coordinator's check
   is an early warning; the signing machine's is the gate.
+- As observed in the rehearsal:
+  - `--new-ledger` and `--adopt-chain-state` exclude each other; the tool
+    refuses the two together. `--adopt-chain-state` is for a machine that has a
+    ledger; with a ledger that already accounts for the wallet's state it is
+    refused (`there is nothing to adopt. Leave out --adopt-chain-state`).
+  - **Typing `adopt chain state` records the adoption at once**, before the
+    order is shown. An owner who then declines the signature (types anything but
+    the operation id: `not confirmed; nothing was signed`) has still adopted the
+    chain's state: the next `sign` of that machine shows the order without
+    asking again.
+  - A machine without a ledger (`there is no signing ledger at ...`) starts one
+    with `--new-ledger` and the typed words `new ledger`. For a wallet that has
+    been used, the new ledger starts from the state the chain shows (`NOTE  the
+    wallet has been used (epoch E, next daily nonce N, next rescue nonce M), and
+    this ledger has no record from before`) and records the answer. A signature
+    made earlier with the lost ledger stays unknown to it and can still execute
+    until its deadline, at most 3,600 s after it was made.
 
 ### Before a pause, a lock or new keys: `owner-idle`
 
@@ -1411,6 +1540,19 @@ The coordinator's records no longer follow what the owner does then. A `pause`
 has the same effect for as long as it lasts; a migration with a working daily
 key ends it. Lock a wallet only when the daily algorithm itself is broken.
 
+**A command run after the lock leaves a plan behind.** The tool prepares
+nothing (`the owner's tool prepared no request for OP (exit status 1): command
+failed: the daily algorithm of this wallet is locked; only the rescue key signs
+(--rescue); nothing was recorded`), but the operation stays in the journal as
+`planned`, and `owner-idle` lists it and exits 1 until it is given up with
+`owner-abandon --id OP` (below). Nothing of it can ever be signed.
+
+**The tool's `--pool` takes the seat's name.** In the orders the owner prepares
+with the tool directly (`prepare ... deposit --pool <SEAT_NAME> --amount-nanotos
+N`, and `withdraw`, `change-operator` alike), `--pool` is the name under which
+the identity file lists the pool, not the pool's address. An address is refused:
+`the identity file has no pool named "-1:..."`.
+
 ### `owner-close`: the authority changed while a request was open
 
 ```text
@@ -1448,6 +1590,15 @@ python3 "$S" owner-close --ceremony ./ceremony "${O[@]}" --id <OPERATION> \
 
 - **This path is not safe; it only puts the risk in the open.** A wrong
   `--not-executed` leads to a second payment that nothing here can notice.
+- **Nothing checks what is typed after `--executed`.** The command does not look
+  up `--tx` or `--lt`, on the chain or anywhere else. In the rehearsal it
+  accepted a transaction of the wallet that was not the request's (the pause
+  itself) and recorded the operation as `settled`. Its own question says so:
+  `Close OP (generation N, request HASH) as executed, decided by WHO? The tool
+  cannot check this. Type the operation id to confirm:`. A wrong `--executed`
+  records as done a payment that was never made (for a deposit: principal that
+  is not in the pool), and no later command notices. The transaction named is
+  the owner's statement and nothing more.
 - Afterwards the next request of the wallet stands in a new epoch: record it
   with `owner-seen` as above.
 
@@ -1681,37 +1832,43 @@ and work in the copy while a tool is alive.
 
 ### Verified in rehearsal
 
-Nothing in this manual has been exercised against a real chain with the real
-tool yet: the commands were tested with a stand-in for the tool and a simulated
-chain, and against result lines and request files that the real tool wrote. A
-later step fills this table in from a rehearsal on a local network.
+The commands were first tested with a stand-in for the tool and a simulated
+chain, and against result lines and request files that the real tool wrote.
+On 2026-12-30 they were rehearsed with the real tool, built from the branch that
+carries it, on two machines: one chain with two seats, and a second with three
+seats for the return of principal. No finding of that rehearsal put value at
+risk; what it showed the manual had wrong is corrected in the sections named.
 
 | What | Verified in rehearsal |
 | --- | --- |
-| `pool --quantum-owner`; the manifest and genesis admit the public files | no |
-| `check-identity` of the real tool at registration and before `fund-owner-` and `fund-second-`, in a ceremony | no (the real tool's report of one sample identity was read by the scripts' own test, with its pool address equal to the one derived from the pinned pool code) |
+| `pool --quantum-owner`; the manifest and genesis admit the public files | yes, both runs |
+| `check-identity` of the real tool at registration and before `fund-owner-` and `fund-second-`, in a ceremony | yes, both runs |
 | A refusal of `check-identity` (status 3, status 1) with the real tool leaves nothing signed | no |
-| An identity file rewritten by the real tool after a pause or a migration is derived again and the seat counts again | no |
-| `fund-owner-` to a workchain-0 owner settles on both validators | no |
-| `onboard --host`: `principal-` through one signing trip | no |
-| `onboard --no-host --team-operator-run`: `deploy-pool-` and `principal-` | no |
-| `second-unit`: `principal2-` | no |
-| The pool address computed by the tool equals the recorded one | no |
-| The signing screen lines named in section 2, for each order | no |
-| Time needed for one signing trip against the 1,800 s default | no |
-| `withdraw --amount`, `withdraw --all`, a short payment | no |
-| `return-principal`, also with a changed gap | no |
-| `change-validator` to a second host | no |
-| `owner-fund --to` (workchain 0 and masterchain) | no |
-| `owner-fund --to-wallet` to a wallet that is not active yet | no |
-| `fee-wallet --activate`, `owner-fund --to-fee-wallet`, `top-up` from the fee wallet | no |
-| A request left to expire; the next generation under the same name | no |
-| A lost signed file; a signed file in the wrong directory | no |
-| A command killed before and after sending | no |
-| A signed order withheld by a changed condition | no |
-| `owner-seen` after a use outside the journal | no |
-| `owner-idle`, then a pause; `owner-close` in both forms | no |
-| `owner-abandon` | no |
-| A hung tool found with `fuser` and ended by its id | no |
-| `keep-state`, `restore-state` for a frozen account | no |
-| Where the coordinator's `prepare` gets its proofs from; the endpoint in the tool's `chain_rpc` | no |
+| A wallet made for another network is refused at registration | yes (the text for two public files that disagree; section 3) |
+| An identity file rewritten by the real tool after a pause or a migration is derived again and the seat counts again | partly: an order after a migration ran; the count of seats was not looked at |
+| `fund-owner-` to a workchain-0 owner settles on both validators | yes |
+| `onboard --host`: `principal-` through one signing trip | no (the offline seat was onboarded with `--no-host`) |
+| `onboard --no-host --team-operator-run`: `deploy-pool-` and `principal-` | yes, both runs |
+| `second-unit`: `principal2-` | yes |
+| The pool address computed by the tool equals the recorded one | yes |
+| The signing screen lines named in section 2, for each order | yes: 31 comparisons of the printed lines with the screen, all equal |
+| Time needed for one signing trip against the 1,800 s default | not measured; every trip of both runs fitted the default |
+| `withdraw --amount`, `withdraw --all`, a short payment | `--amount` and `--all` yes, and the refusals while an election is open and for too much; a short payment no |
+| `return-principal`, also with a changed gap | yes, twice, on a chain with three seats, and its hold-back while an election is open; a changed gap no |
+| `change-validator` to a second host | yes, and back |
+| `owner-fund --to` (workchain 0 and masterchain) | yes |
+| `owner-fund --to-wallet` to a wallet that is not active yet | yes |
+| `fee-wallet --activate`, `owner-fund --to-fee-wallet`, `top-up` from the fee wallet | yes |
+| A request left to expire; the next generation under the same name | yes (validity 600 s) |
+| A lost signed file; a signed file in the wrong directory | yes |
+| A command killed before and after sending | at the crash points request, send, broadcast and settled yes; a kill by a signal no |
+| The endpoint lost before and after the broadcast (`unknown`) | yes |
+| A signed order withheld by a changed condition | yes |
+| `owner-seen` after a use outside the journal | yes |
+| `owner-idle`, then a pause; `owner-close` in both forms | yes; `--executed` as a command path only, with a transaction that was not the request's (section 7) |
+| `owner-abandon` | yes |
+| A lock; a new ledger on the signing machine; `--adopt-chain-state` | yes |
+| A hung tool found with `fuser` and ended by its id | yes |
+| `keep-state`, `restore-state` for a frozen account | `keep-state` and the refusal of `restore-state` yes; a frozen account no |
+| Where the coordinator's `prepare` gets its proofs from; the endpoint in the tool's `chain_rpc` | yes: the coordinator's full node over JSON-RPC, workchain 0 included |
+| The tool's key import | no |
