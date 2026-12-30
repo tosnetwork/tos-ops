@@ -455,7 +455,7 @@ def test_rescue_and_migration_say_what_to_do_with_the_ledger_of_the_machine_that
         "*The new signing machine's first signature* takes `--new-ledger`",
         "the typed words `new ledger`",
         "Never put the coordinator's online ledger in its place",
-        "do not sign with `--rescue` a payment that the lost machine may also have signed",
+        'An answer of `unknown` is not "not paid"',
     ):
         assert words in ledger, words
     assert "**The signing machine keeps its ledger**: no `--new-ledger`" in migration
