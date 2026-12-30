@@ -1114,9 +1114,9 @@ def test_the_lock_of_the_wallet_records_must_be_one_the_command_can_take(seat): 
         lock.unlink()
     lock.symlink_to(s.ceremony / "elsewhere")
     now = standing(s, case)
-    assert "cannot lock" in str(now.refusal)
+    assert str(now.refusal) == f"{lock} is a symlink"
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="cannot lock"):
+    with pytest.raises(lib.TestnetError, match="is a symlink"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1180,27 +1180,9 @@ def test_a_request_directory_that_is_not_private_is_not_prepared_in(seat, order,
         assert str(refused.value) == now.held_back == f"{path} is a symlink"
 
 
-@pytest.mark.parametrize("entry", ["the record", "where its first line is written"])
-@pytest.mark.parametrize("name", sorted(set(CASES) | set(FUNDINGS)))
-def test_a_record_is_not_written_through_a_symlink(seat, name, entry):  # noqa: F811
-    s = seat
-    case = (CASES | FUNDINGS)[name]
-    (its_turn if name in CASES else funding_turn)(s, case)
-    assert answer(s, case)
-    path = s.journal.path(case.step)
-    if entry != "the record":
-        path = path.with_name(f".{path.name}.tmp")
-    path.symlink_to(s.journal.dir / "nowhere")
-    now = standing(s, case)
-    assert "is a symlink" in str(now.refusal or now.held_back)
-    assert not answer(s, case)
-    if case.step == PRINCIPAL:
-        assert counted(s) == 0
-    before = len(s.calls())
-    with pytest.raises((lib.TestnetError, OSError)):
-        run(s, case)
-    assert s.calls()[before:] == []
-    assert s.states().get(case.step) is None
+# What stands at the operation's record, at the name its first line is written
+# under, and at every other path a run writes before it moves value is held
+# against the answer in test_owner_onboarding_paths.py, from a trace of the run.
 
 
 def test_a_request_the_journal_does_not_know_holds_back_a_step_that_is_not_journaled(seat):  # noqa: F811

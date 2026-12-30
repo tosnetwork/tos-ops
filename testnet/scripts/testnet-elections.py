@@ -592,12 +592,8 @@ def recorded_history(ceremony: Path) -> list[dict[str, str]] | None:
     each a map of wallet identities, is refused. It reads one file and changes
     nothing."""
     path = Path(ceremony) / HISTORY_FILE
-    if path.is_symlink():
-        raise lib.TestnetError(f"{path} is a symlink")
-    if not os.path.lexists(path):
+    if not lib.check_entry(path, lib.RECORD_FILE):
         return None
-    if not path.is_file():
-        raise lib.TestnetError(f"{path} is not a regular file")
     try:
         epochs = json.loads(path.read_text())["epochs"]
     except (ValueError, KeyError, TypeError) as exc:
@@ -607,6 +603,15 @@ def recorded_history(ceremony: Path) -> list[dict[str, str]] | None:
     # An epoch without a wallet is refused where the wallets are checked against
     # it (lib.check_fresh_wallets), for the command and for whoever only asks.
     return [lib.check_wallet_map(epoch, f"{path}, epoch {n}") for n, epoch in enumerate(epochs, 1)]
+
+
+def history_writable(ceremony: Path) -> None:
+    """Refuse a record of earlier epochs that the next run told one more could
+    not replace: what stands at its name, or at the name it is written under
+    first, is not a regular file. It reads two directory entries and changes
+    nothing."""
+    for path in lib.record_paths(Path(ceremony) / HISTORY_FILE):
+        lib.check_entry(path, lib.RECORD_FILE)
 
 
 def seat_history(ceremony: Path, given: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -619,16 +624,12 @@ def seat_history(ceremony: Path, given: list[dict[str, str]]) -> list[dict[str, 
     is recorded."""
     ceremony = Path(ceremony)
     with lib.wallet_records_lock(ceremony):
+        history_writable(ceremony)
         recorded = recorded_history(ceremony) or []
         named = [lib.check_wallet_map(epoch, "a previous epoch's wallet record") for epoch in given]
         added = [epoch for n, epoch in enumerate(named) if epoch not in recorded + named[:n]]
         if added:
-            path = ceremony / HISTORY_FILE
-            tmp = ceremony / f".{HISTORY_FILE}.{os.getpid()}.tmp"
-            if tmp.exists() or tmp.is_symlink():
-                tmp.unlink()
-            lib.write_new_json(tmp, {"epochs": recorded + added})
-            os.replace(tmp, path)
+            lib.replace_record(ceremony / HISTORY_FILE, {"epochs": recorded + added})
         return recorded + added
 
 
@@ -6020,10 +6021,15 @@ def offline_onboarding_standing(
             # or that this epoch records under another identity, is refused.
             # Without recorded epochs the check cannot be made here, and every
             # step is "not now".
+            # What the command locks and may write for that is checked as its
+            # writers check it.
+            lib.check_entry(lib.wallet_records_lock_path(ceremony), lib.LOCK_FILE)
+            history_writable(ceremony)
+            for path in lib.record_paths(ceremony / lib.WALLETS_FILE):
+                lib.check_entry(path, lib.RECORD_FILE)
             history = recorded_history(ceremony)
             labels = {f"op-{name}": operator, f"pool-owner-{name}": owner}
             wallets_recordable(ceremony, labels, history or [])
-            lib.wallet_records_lockable(ceremony)
             if history is None:
                 unchecked = (
                     f"this ceremony records no earlier epochs ({HISTORY_FILE}): whether one "

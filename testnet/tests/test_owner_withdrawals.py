@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 import fakechain
+import path_trace
 import pytest
 import testnet_lib as lib
 import testnet_owner as towner
@@ -2503,6 +2504,37 @@ def test_a_return_is_not_counted_where_its_request_directory_is_not_private(seat
     with pytest.raises(lib.TestnetError, match="is accessible to group or others"):
         back(s)
     assert s.calls() == asked and not goes_on(s, lambda: back(s))
+
+
+def test_the_returns_answer_validates_every_path_its_command_writes(seat, tmp_path):
+    """Taken from a run of return-principal itself, stopped where it asks the
+    owner's tool to prepare: every path it changes or locks before that is
+    validated by the answer others read, through the helper its writer calls; and
+    with any entry its writer refuses at such a path the answer is "not now"
+    where the command refuses."""
+    s = seat
+    emptied(s)
+
+    def ask():
+        return elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+
+    assert ask().proceeds
+    kept = path_trace.keep(s.ceremony, tmp_path)
+    asked, ran = path_trace.traces(s, ask, lambda: back(s))
+    assert f"owner-requests/{RETURN}/g1" in ran.under(s.ceremony)
+    assert path_trace.unvalidated(s.ceremony, asked, ran) == []
+    rows = 0
+    for path, wrong in path_trace.each_wrong_entry(s.ceremony, kept, ran, tmp_path):
+        row = f"{wrong} at {path}"
+        rows += 1
+        assert not ask().proceeds, row
+        assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT]), row
+        calls = s.calls()
+        with pytest.raises(lib.TestnetError):
+            back(s)
+        assert not any(path_trace.moves_value(argv) for argv in s.calls()[len(calls) :]), row
+    assert rows >= 3 * len(ran.under(s.ceremony))
+    print(f"\nrows return-principal: {rows}; paths {len(ran.under(s.ceremony))}")
 
 
 def test_the_fields_of_a_return_that_are_not_read_from_its_journal_are_all_rows():

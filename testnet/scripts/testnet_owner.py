@@ -1181,7 +1181,7 @@ class OwnerOrders:
             # What stands where the request would be prepared must be what the
             # preparation accepts; nothing is created here.
             for path in self.request_dirs(op_id, number):
-                lib.private_dir_if_any(path)
+                lib.check_entry(path, lib.PRIVATE_DIR)
             self.journal.appendable(op_id)
         except lib.TestnetError as exc:
             return str(exc)

@@ -786,10 +786,14 @@ owner's tool, and everything that cannot be known that way counts as "not now":
   seat counts for the others only once its first principal has settled;
 - a wallet of the seat that a recorded earlier epoch used: `onboard` refuses
   it, whether this run is told that epoch again or not;
-- a request directory under `owner-requests/` that exists and is not a private
-  directory of the coordinator's user (mode 0700, no link), for instance after
-  a restore: `onboard` refuses it before it asks the tool. Restore the
-  ceremony directory with its modes;
+- anything that stands where `onboard` writes before it asks the tool and is
+  not what it writes there, for instance after a restore: a request directory
+  under `owner-requests/` or the journal's directory that is not a private
+  directory of the coordinator's user (mode 0700, no link); a link or a
+  directory where a file of the journal, a lock file, `wallets.json` or
+  `previous-epochs.json` belongs, or where one of them is first written
+  (`.NAME.tmp` beside it). `onboard` names the path and refuses. Restore the
+  ceremony directory with its modes and without links;
 - a step of the onboarding that is journaled with another amount or another
   wallet than the profile and the seat's records give it now, whether that step
   is settled or not. `onboard` refuses such a step ("exists with other
@@ -802,6 +806,23 @@ owner's tool, and everything that cannot be known that way counts as "not now":
 The question itself changes nothing: it runs no program and writes no file. In
 a ceremony that has no operations journal yet it leaves the journal's empty
 directory and lock file, as any command would.
+
+What the count guarantees, and what it cannot. Where it counts a seat with an
+offline owner, that seat's `onboard`, run in the same state, goes on to prepare
+the principal: the two agree on the journal, the plans, the recorded wallets
+and earlier epochs, the chain as both validators read it, and the type,
+ownership and mode of every path `onboard` writes or locks before it asks the
+tool. It cannot foresee what happens only at the moment of the write: a full
+disk, an I/O error, a file that changes between the count and the run. Then
+the seat's own `onboard` refuses or waits and names the cause; fix it and run
+`onboard` again. A principal that another seat was sent on the earlier count
+is not lost and needs no undoing: it is in that seat's own pool, owned by its
+owner, its operation `principal-NAME` settled or finished by a rerun of that
+seat's `onboard`, and the pool stakes it. What is open until the delayed seat
+has its principal is the size of the next validator set, which may fall below
+three; if that seat cannot be finished before the election opens, the owner of
+the seat that was sent a principal can take it back between elections with
+`withdraw --name NAME --id ID --new --all`.
 
 `onboard` prepares the principal's request in the same run that settles the
 step before it. In practice such a seat therefore counts for the others from
