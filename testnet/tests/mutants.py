@@ -7409,7 +7409,7 @@ M += [
         "",
     ),
     (
-        "PL1 plan takes a profile whose AUTH tag is not the hash of its rule",
+        "PL4 plan takes a profile whose AUTH tag is not the hash of its rule",
         CO,
         "    lib.profile_auth_network_tag(profile)\n    intake = getattr(args",
         "    intake = getattr(args",
