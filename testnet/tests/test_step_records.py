@@ -302,3 +302,54 @@ def test_an_owners_order_counts_with_its_request_and_its_result(external):  # no
     journal.append("an-order", {"signer": None, "state": "settled"})
     with pytest.raises(ops.OperationRefused, match="evidence.wallet_tx, evidence.destination_tx"):
         operations.settled_as("an-order", [plan])
+
+
+# ---------------------------------------------------------------- the units a pool was given
+
+
+def squat(b, label):
+    """A bootstrap payment to another account that settles under `label`: the
+    command `fund --id`, no journal line written by hand."""
+    paid = dict(to=OTHER, amount="1", label="other", op_id=label, dry_run=False)
+    elections.fund(argparse.Namespace(**dict(vars(b["args"]), **paid)), b["ops"], 2)
+    assert b["ops"].journal.record(label)["state"] == "settled"
+
+
+def test_a_payment_named_like_the_second_principal_sends_no_extra_unit(taken_back):  # noqa: F811
+    """A seat has its one principal in its pool, and its owner holds another unit.
+    A payment to some other account settles under the name of the second principal:
+    the pool does not count as given two units, and return-principal sends nothing."""
+    b = taken_back
+    named = dict(group=["ext-02"])
+    unit = PROFILE["elections"]["stake_tos"] * NANO
+    assert give_back(b, **named)["nanotos"] > unit
+    assert give_back(b, **named)["nanotos"] == 0
+    b["chain"].account(b["owner"])["balance"] = 10_015 * NANO
+    assert give_back(b, **named)["nanotos"] == 0
+    squat(b, "principal2-node-1")
+    before = moved(b)
+    message = "^operation principal2-node-1 is settled and is not the step its name says"
+    for dry in (True, False):
+        with pytest.raises(ops.OperationRefused, match=message):
+            give_back(b, dry_run=dry, **named)
+    with pytest.raises(ops.OperationRefused, match=message):
+        elections.principal_due(b["args"], b["ops"], "node-1", b["pool"])
+    assert moved(b) == before and b["ops"].journal.record("return-node-1-2") is None
+
+
+@pytest.mark.parametrize("how", sorted(NOT_THE_STEP))
+def test_a_unit_counts_only_by_a_principal_that_is_that_step(external, how):  # noqa: F811
+    b = external
+    onboarded(b)
+    election_one_is_final(b)
+    second(b)
+    unit = PROFILE["elections"]["stake_tos"] * NANO
+    assert elections.principal_due(b["args"], b["ops"], "node-1", b["pool"]) == unit
+    for step in ("principal", "principal2"):
+        record = b["ops"].journal.record(f"{step}-node-1")
+        changed(b, f"{step}-node-1", how)
+        with pytest.raises(ops.OperationRefused, match=f"^operation {step}-node-1 is settled"):
+            elections.principal_due(b["args"], b["ops"], "node-1", b["pool"])
+        restored = {k: record[k] for k in ("kind", "destination", "value", "wallet", "evidence")}
+        b["ops"].journal.append(f"{step}-node-1", dict(restored, state="settled"))
+    assert elections.principal_due(b["args"], b["ops"], "node-1", b["pool"]) == unit

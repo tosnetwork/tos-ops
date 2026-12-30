@@ -138,8 +138,8 @@ M = [
     (
         "S15 onboarding not required before the sweep",
         EL,
-        '            if state != "settled":',
-        "            if False:",
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        "            if False:\n                op_id = journal.newest(",
     ),
     (
         "S16 sweep receipt bound to send mode 3",
@@ -1411,8 +1411,8 @@ M += [
     (
         "P15 a half-onboarded external is waited for silently",
         EL,
-        '            if state != "settled":\n',
-        "            if False:\n",
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        "            if False:\n                op_id = journal.newest(",
     ),
     (
         "P16 an external pool may change tosctl's default factor",
@@ -5371,7 +5371,7 @@ M += [
     (
         "OX43 an offline owner returns a principal the seat never had",
         EL,
-        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
         '            if False:\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
     ),
     (
@@ -5521,7 +5521,7 @@ M += [
     (
         "OX68 a return is planned for an owner that cannot pay it",
         EL,
-        "            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n            if in_run:",
+        "            owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n            if in_run:",
         "            if in_run:",
     ),
     (
@@ -5713,13 +5713,13 @@ M += [
     (
         "OF131 an offline owner's transfer does not ask what the owner keeps",
         EL,
-        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n",
+        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n",
         "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n",
     ),
     (
         "OF132 an offline owner's transfer spends the second unit that waits",
         EL,
-        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n",
+        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n",
         "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value)\n",
     ),
     (
@@ -6895,8 +6895,8 @@ M += [
     (
         "SR25 a principal is returned on the state of the first principal alone",
         EL,
-        '    if onboarding_state(args, operations, name, "principal") != "settled":\n',
-        '    if ops.state_of(operations.journal.record(operations.journal.newest(f"principal-{name}"))) != "settled":\n',
+        '    journal = operations.journal\n    if onboarding_state(args, operations, name, "principal") != "settled":\n',
+        '    journal = operations.journal\n    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n',
     ),
     (
         "SR26 a settled deployment under the step's name is taken as the host's",
@@ -6915,6 +6915,60 @@ M += [
         OPS,
         "        mismatch = plan_differences(record, params)\n",
         "        mismatch = {}\n",
+    ),
+    (
+        "SR29 an offline return is prepared on the state of the first principal alone",
+        EL,
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had',
+        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had',
+    ),
+    (
+        "SR30 a unit counts as given by the state of a principal's record alone",
+        EL,
+        '    given = [state(name, step) == "settled" for step in ("principal", SECOND_PRINCIPAL_STEP)]\n',
+        '    given = [ops.state_of(operations.journal.record(operations.journal.newest(f"{step}-{name}"))) == "settled" for step in ("principal", SECOND_PRINCIPAL_STEP)]\n',
+    ),
+    (
+        "SR31 the second unit that waits is released by the state of a record alone",
+        EL,
+        '    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]\n',
+        '    return 0 if unsent or ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))) == "settled" else funded["value"]\n',
+    ),
+    (
+        "SR32 the funding of the second unit is read by its state alone",
+        EL,
+        '    unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")\n',
+        '    unsent = funded is None or funded["state"] in ("planned", "failed")\n',
+    ),
+    (
+        "SR33 the sweep reads a standby's funding by its state alone",
+        EL,
+        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
+    ),
+    (
+        "SR34 the sweep reads a late promoted standby's steps by their state alone",
+        EL,
+        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
+    ),
+    (
+        "SR35 the sweep reads a pool's onboarding by the state of its records alone",
+        EL,
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        '            if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                op_id = journal.newest(',
+    ),
+    (
+        "SR36 the sweep takes a late promoted standby's second unit by its state alone",
+        EL,
+        '        if late and step_state(name, "principal2") != "settled":\n',
+        '        if late and ops.state_of(journal.record(journal.newest(f"principal2-{name}"))) != "settled":\n',
+    ),
+    (
+        "SR37 a pool whose records are not its steps cannot be excluded from the sweep",
+        EL,
+        "        begun = any(\n",
+        "        [step_state(name, step) for step in ONBOARDING_STEPS]\n        begun = any(\n",
     ),
 ]
 

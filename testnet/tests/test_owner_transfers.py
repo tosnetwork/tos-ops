@@ -583,7 +583,7 @@ def test_a_transfer_that_is_not_well_formed_is_refused_before_the_tool(payer, fi
 def test_the_owner_keeps_a_withdrawal_and_the_second_unit_that_waits(payer, monkeypatch):
     payer.chain.account(OWNER)["balance"] = 100 * NANO
     refused(payer, "cannot pay", lambda: payer.fund(to=ACTIVE, amount="99.9"))
-    monkeypatch.setattr(elections, "reserved_second_unit", lambda operations, name: 96 * NANO)
+    monkeypatch.setattr(elections, "reserved_second_unit", lambda args, operations, name: 96 * NANO)
     refused(payer, "cannot pay 101.000000000 TOS", lambda: payer.fund(to=ACTIVE, amount="5"))
     assert payer.nothing_happened()
     payer.pay(to=ACTIVE, amount="2")

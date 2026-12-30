@@ -1366,7 +1366,10 @@ that costs a pool an election is exception X2. The sweep waits for both operatio
 **A settled step counts only as the step its name says.** `onboard` (both forms),
 `second-unit`, `promote` and `return-principal` go on from an earlier step
 (`fund-op-`, `fund-owner-`, `activate-owner-`, `deploy-pool-`, `principal-`,
-`fund-second-`) only when its settled record is that step for this seat: the
+`fund-second-`) only when its settled record is that step for this seat; the
+same holds for the units a pool counts as given (`principal-`, `principal2-`:
+`return-principal`, `withdraw --amount`, `owner-fund` and what an owner's wallet
+keeps for its second unit) and for every step the `sweep` waits for. That step is: the
 kind, the paying wallet, the destination, the amount of the profile, and the
 transactions of its settlement. Any command that takes `--id` can write a record
 under any name; one that settled under a step's name and is something else stops
@@ -1376,6 +1379,14 @@ or `operation <id> is settled without the evidence of its settlement (...)`.
 Nothing was sent. Do not edit the journal: find out which command wrote the
 record (its `label` and `destination` say what was paid), and bring the case to
 the owner; the step cannot be run under that name while the record stands.
+A pool whose record is not its step is kept out of the sweep's way only by
+`sweep --exclude <name> --reason TEXT`.
+
+The amounts compared are those of the profile as it is now. A profile whose
+amounts were changed after a step settled therefore stops the commands above
+for that seat; it does not strand the principal: `withdraw --all` does not use
+the comparison and takes the whole principal out of the pool to its owner. The
+way on is to restore the profile's amounts to those the steps were paid with.
 
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
