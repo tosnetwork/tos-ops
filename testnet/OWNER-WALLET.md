@@ -694,6 +694,18 @@ What differs is who signs for the owner:
 With `onboard --host` the host's operator wallet deploys the pool as before, so
 only `principal-<name>` needs the owner.
 
+As for every seat, a command goes on from an earlier step only when its settled
+record is that step for this seat, not merely a record of that name
+([CEREMONY.md §8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)):
+for an order of the owner that is its plan (the order, the pool, the amount) with
+the request and the tool's result. Otherwise the command stops with
+`operation <id> is settled and is not the step its name says` before a request
+is prepared. `return-principal` holds the seat's first principal to the same: no
+return is prepared on a record of that name that is not the deposit. The amounts
+compared are the profile's as it is now; were they changed after the deposit
+settled, the commands stop, and the principal is not stranded: `withdraw --all`
+does not use the comparison.
+
 ### A host the team operates
 
 ```bash

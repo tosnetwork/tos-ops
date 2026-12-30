@@ -401,7 +401,7 @@ def test_a_signed_deposit_is_not_sent_to_a_pool_that_changed(seat, step):  # noq
 @pytest.mark.parametrize("call", ["principal", "deploy"])
 def test_no_order_is_planned_before_the_owner_was_funded(seat, call):  # noqa: F811
     s = seat
-    steps = elections.journal_steps(s.ops, SEAT)
+    steps = elections.journal_steps(s.args, s.ops, SEAT)
     common = (s.args, s.ops, 2, SEAT, s.pool, s.owner, s.operator)
     with pytest.raises(lib.TestnetError, match=f"operation fund-owner-{SEAT} is not settled"):
         if call == "principal":
@@ -420,7 +420,7 @@ def test_no_order_is_planned_before_the_owner_was_funded(seat, call):  # noqa: F
 
 def test_a_principal_outside_an_enabled_command_is_refused(seat):  # noqa: F811
     s = seat
-    steps = elections.journal_steps(s.ops, SEAT)
+    steps = elections.journal_steps(s.args, s.ops, SEAT)
     with pytest.raises(lib.TestnetError, match=f"^{PRINCIPAL} is not available yet for a seat"):
         elections.send_principal(
             s.args, s.ops, 2, SEAT, s.pool, s.owner, s.operator, AMOUNTS["principal"], steps

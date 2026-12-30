@@ -3065,7 +3065,7 @@ def offline_return_standing(
                 raise lib.TestnetError(
                     f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}"
                 )
-            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
+            if onboarding_state(args, operations, name, "principal") != "settled":
                 raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
             if existing is not None:
                 value, kept = existing.get("value") or 0, return_group(existing)
@@ -3088,7 +3088,7 @@ def offline_return_standing(
                     return answer()
             pool_to_refill(args, operations, name)
             same_gap(args, operations, name, pool, value, "owner-abandon")
-            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+            owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
             if in_run:
                 return answer()
             return answer(held_back=owner_orders.OwnerOrders(ceremony).standing(op_id, owner))
@@ -3426,7 +3426,7 @@ def owner_fund(args: argparse.Namespace, operations: ops.Operations, global_id: 
     def prerequisites() -> None:
         operations.check_network()
         bootstrap_still_funds(operations, destination)
-        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
 
     if args.dry_run:
         prerequisites()
@@ -3726,8 +3726,16 @@ def fee_wallet(args: argparse.Namespace, operations: ops.Operations, global_id: 
         raise lib.TestnetError("fee-wallet takes --amount only with --activate")
     fee = ensure_fee_wallet(args, global_id, create=True)
     if activate:
-        _, settled, require = journal_steps(operations, FEE_WALLET_LABEL)
         first = operations.journal.record(operations.journal.newest(FEE_WALLET_FUND_STEP))
+
+        def settled(step: str) -> bool:
+            journal = operations.journal
+            return ops.state_of(journal.record(journal.newest(step))) == "settled"
+
+        def require(step: str) -> None:
+            if not settled(step):
+                raise lib.TestnetError(f"operation {step} is not settled")
+
         if first is not None and first.get("value") != value:
             raise lib.TestnetError(
                 f"operation {first['id']} is the fee wallet's first money as planned, "
@@ -4130,7 +4138,7 @@ def offline_owner_fund(
         if fee is not None:
             fee_wallet_is_active(operations, ceremony, fee)
             fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))
-        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
 
     if args.dry_run:
         business()
@@ -4308,10 +4316,16 @@ def recorded_exclusions(journal) -> dict[str, dict]:
 
 
 def sweep_standing(
-    ceremony: Path, journal, exclude: dict[str, str] | None = None, test_ended: bool = False
+    ceremony: Path,
+    journal,
+    step_state,
+    exclude: dict[str, str] | None = None,
+    test_ended: bool = False,
 ) -> dict:
     """Which pools the sweep waits for, from pools.json, the genesis records and the
-    journal; refuses an unfinished onboarding.
+    journal; refuses an unfinished onboarding. `step_state(name, step)` is step_states:
+    a step counts as settled only as the step its name says, so that no record of
+    another payment stands for a funding the sweep must wait for.
 
     Returns {"wanted": name -> pool (every team pool and every external pool whose
     principal- settled and that is not excluded), "excluded": name -> pool (recorded
@@ -4365,11 +4379,10 @@ def sweep_standing(
     # burn the funding second-unit sends); only after the test is it excluded.
     for name in sorted(pools):
         account = str(pools[name]["pool"]).split(":")[-1].lower()
-        second = journal.record(journal.newest(f"principal2-{name}"))
         # A promoted standby vacated in its turn is excluded by its vacancy instead
         # (second-unit refuses a vacated pool, so waiting for it would never end).
-        missing = ops.state_of(second) != "settled"
-        if account in promoted and account not in vacated and missing:
+        late = account in promoted and account not in vacated
+        if late and step_state(name, "principal2") != "settled":
             if not test_ended:
                 raise lib.TestnetError(
                     f"promoted standby {name} has no second unit yet: run `testnet-elections.py "
@@ -4377,7 +4390,7 @@ def sweep_standing(
                     "then sweep (or sweep --test-ended after the test)"
                 )
             for step in ("fund-op", "fund-owner", PROMOTE_FUND_STEP, "principal"):
-                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
+                if step_state(name, step) != "settled":
                     raise lib.TestnetError(
                         f"promoted standby {name}: operation {step}-{name} is not settled"
                     )
@@ -4389,34 +4402,37 @@ def sweep_standing(
         team = account in genesis_set
         if account in unpromoted and name not in reasons:
             for step in STANDBY_ONBOARDING_STEPS:
-                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
+                if step_state(name, step) != "settled":
                     raise lib.TestnetError(
                         f"standby {name}: operation {step}-{name} is not settled; finish its "
                         f"onboarding, or exclude it with `sweep --exclude {name} --reason TEXT`"
                     )
             standby[name] = pool
             continue
-        states = {
-            step: ops.state_of(journal.record(journal.newest(f"{step}-{name}")))
+        # Whether anything was journaled under the pool's steps at all: an
+        # exclusion and the list of pools never funded go by that alone, so that a
+        # pool whose records are not its steps can still be excluded.
+        begun = any(
+            journal.record(journal.newest(f"{step}-{name}")) is not None
             for step in ONBOARDING_STEPS
-        }
+        )
         if name in reasons:
             if team:
                 raise lib.TestnetError(
                     f"{name} is a team pool: a genesis validator is never excluded"
                 )
-            if all(state is None for state in states.values()):
+            if not begun:
                 raise lib.TestnetError(
                     f"{name} was never funded: it needs no exclusion, the sweep lists it as "
                     "not onboarded"
                 )
             excluded[name] = pool
             continue
-        if not team and all(state is None for state in states.values()):
+        if not team and not begun:
             not_onboarded.append(name)
             continue
-        for step, state in states.items():
-            if state != "settled":
+        for step in ONBOARDING_STEPS:
+            if step_state(name, step) != "settled":
                 op_id = journal.newest(f"{step}-{name}")
                 hint = (
                     ""
@@ -4466,7 +4482,11 @@ def sweep_prerequisites(
     # registered external that was never funded left its allocation in the wallet,
     # and the sweep burns it.
     standing = sweep_standing(
-        ceremony, journal, exclude, test_ended=bool(getattr(args, "test_ended", False))
+        ceremony,
+        journal,
+        step_states(args, operations),
+        exclude,
+        test_ended=bool(getattr(args, "test_ended", False)),
     )
     sets = elected_sets(operations, standing["wanted"], standing["excluded"])
     floor = FIRST_RECOVERY_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS
@@ -5381,16 +5401,142 @@ def staking_readiness(operations, host, pool: str, stake_nanotos: int) -> None:
     check_custody(host, pool)
 
 
-def journal_steps(operations: ops.Operations, name: str):
+# The steps a seat's onboarding journals as STEP-NAME, in the commands that run
+# them: onboard (either form), promote and second-unit.
+ONBOARDING_STEP_NAMES = (
+    "fund-op",
+    "fund-owner",
+    "activate-owner",
+    "deploy-pool",
+    "principal",
+    "fund-promote",
+    "fund-second",
+    "principal2",
+)
+
+
+def onboarding_step_plans(ceremony: Path, profile: dict, name: str, step: str) -> list[dict]:
+    """What STEP-NAME is for seat NAME as it is recorded now: who pays whom how
+    much, as the step's own command would journal it (fund, owner_transfer,
+    host_operation, offline_owner_order). More than one plan where the step has
+    more than one form: a pool is deployed from its team host's operator wallet or
+    by its owner. Empty for a step the seat does not have.
+
+    It is what a settled record under that name is compared with before anything
+    is done on its account (Operations.settled_as); the amounts are the seat's own
+    (lib.pool_amounts): a pool that began as a standby was funded without a
+    principal and got a seat's principal at its promotion."""
+    if step not in ONBOARDING_STEP_NAMES:
+        raise lib.TestnetError(f"{step}-{name} is no step of a seat's onboarding")
+    ceremony = Path(ceremony)
+    entry = read_pools(ceremony).get(name) or {}
+    if not all(entry.get(k) for k in ("pool", "owner", "operator")):
+        raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no staking pool for {name}")
+    pool, owner, operator = entry["pool"], entry["owner"], entry["operator"]
+    offline = seat_owner_kind(ceremony, name) == ops.OWNER_KIND_OFFLINE
+    account = pool.split(":")[1].lower()
+    began_as_standby = account in standby_validator_ids(ceremony)
+    team = genesis_staking_account(ceremony, pool) == "team"
+    amounts = lib.pool_amounts(profile, team, began_as_standby)
+    seat_principal = lib.pool_amounts(profile, team)["principal"]
+
+    def from_bootstrap(to: str, value: int) -> dict:
+        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}
+
+    def from_owner(kind: str, order: str, value: int) -> dict:
+        if not offline:
+            return {"kind": kind, "wallet": owner, "destination": pool, "value": value}
+        return {
+            "kind": owner_orders.ORDERS[order][1],
+            "wallet": owner,
+            "destination": pool,
+            "value": value,
+            "name": name,
+            "signer": ops.OFFLINE_SIGNER,
+            "owner_wallet": entry.get("owner_wallet"),
+            "order": order,
+            "order_args": {"pool": name, "amount_nanotos": value},
+        }
+
+    if step == "fund-op":
+        return [from_bootstrap(operator, amounts["operator_funding"])]
+    if step == "fund-owner":
+        return [from_bootstrap(owner, amounts["owner_funding"])]
+    if step == "fund-promote":
+        return [from_bootstrap(owner, seat_principal)] if began_as_standby else []
+    if step == "fund-second":
+        return [from_bootstrap(owner, amounts["second_unit"])]
+    if step == "activate-owner":
+        # An offline owner's wallet deploys itself with its first order.
+        if offline:
+            return []
+        return [{"kind": "activate-owner", "wallet": owner, "destination": owner, "value": 0}]
+    if step == "deploy-pool":
+        from_host = {
+            "kind": "deploy-pool",
+            "wallet": operator,
+            "destination": pool,
+            "value": amounts["deploy"],
+            "owner": owner,
+        }
+        return [from_host, from_owner(OWNER_DEPLOY_KIND, "deploy-pool", amounts["deploy"])]
+    if step == "principal":
+        return [from_owner("principal", "deposit", seat_principal)]
+    return [from_owner("principal", "deposit", amounts["second_unit"])]
+
+
+def step_states(args: argparse.Namespace, operations: ops.Operations, profile: dict | None = None):
+    """state(name, step): the state of the newest attempt of NAME's onboarding step
+    (None without a record), for whoever decides something by it.
+
+    "settled" is answered only for a record that is the step its name says
+    (onboarding_step_plans, Operations.settled_as); a settled record under that
+    name that is anything else is a refusal that names it and what differs. The
+    profile is read once, and only when a settled record has to be compared."""
+    ceremony = Path(args.ceremony)
+    known = {"profile": profile}
+
+    def state(name: str, step: str) -> str | None:
+        label = f"{step}-{name}"
+        journal = operations.journal
+        found = ops.state_of(journal.record(journal.newest(label)))
+        if found == "settled":
+            if known["profile"] is None:
+                known["profile"] = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
+            plans = onboarding_step_plans(ceremony, known["profile"], name, step)
+            operations.settled_as(label, plans)
+        return found
+
+    return state
+
+
+def onboarding_state(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    step: str,
+    profile: dict | None = None,
+) -> str | None:
+    """step_states for one question."""
+    return step_states(args, operations, profile)(name, step)
+
+
+def journal_steps(
+    args: argparse.Namespace, operations: ops.Operations, name: str, profile: dict | None = None
+):
     """(step, settled, require) for one validator's onboarding."""
+    state = step_states(args, operations, profile)
+    suffix = f"-{name}"
 
     def step(text: str) -> None:
         print(f"== {name}: {text}", flush=True)
 
     def settled(step: str) -> bool:
-        """Whether a step's newest attempt is settled (a retried step is its successor)."""
-        journal = operations.journal
-        return ops.state_of(journal.record(journal.newest(step))) == "settled"
+        """Whether a step's newest attempt is settled (a retried step is its
+        successor) and is that step (step_states)."""
+        if not step.endswith(suffix):
+            raise lib.TestnetError(f"{step} is not a step of {name}")
+        return state(name, step[: -len(suffix)]) == "settled"
 
     def require(op_id: str) -> None:
         if not settled(op_id):
@@ -5634,7 +5780,7 @@ def onboard(
     amounts = lib.pool_amounts(profile, role == "team", role == "standby")
     host = Host(args.host, args.ssh_key)
     scripts = vh.names(host).scripts
-    steps = journal_steps(operations, name)
+    steps = journal_steps(args, operations, name, profile)
     step, settled, require = steps
 
     step("operator tool")
@@ -5849,7 +5995,8 @@ def owner_deploys_pool(
     replaces = None
     if earlier is not None and earlier.get("kind") != OWNER_DEPLOY_KIND:
         state = ops.state_of(earlier)
-        if state == "settled":
+        if state == "settled" and settled(op_id):
+            # Taken as done, as the deployment of this pool from its team host.
             return
         if state == "failed" and offline:
             raise lib.TestnetError(
@@ -6003,7 +6150,7 @@ def onboard_external(
                 "election task to an external pool's factor"
             )
     amounts = lib.pool_amounts(profile, team=team, standby=role == "standby")
-    steps = journal_steps(operations, name)
+    steps = journal_steps(args, operations, name, profile)
     step = steps[0]
     step(f"operator wallet {operator}, staking pool {pool} (operator-run host, no access)")
     record_fresh_wallets(ceremony, {f"op-{name}": operator}, previous)
@@ -6169,7 +6316,7 @@ def second_unit(
     pool, owner, operator = recorded_staking(Path(args.ceremony), name, args.tos_root)
     role = genesis_staking_account(Path(args.ceremony), pool)
     amounts = lib.pool_amounts(profile, role == "team", role == "standby")
-    steps = journal_steps(operations, name)
+    steps = journal_steps(args, operations, name, profile)
     step, settled, require = steps
     second = amounts["second_unit"]
     if role == "standby":
@@ -6265,16 +6412,15 @@ def second_unit(
     return result
 
 
-def reserved_second_unit(operations: ops.Operations, name: str) -> int:
-    """The second unit that waits in the owner's wallet for second-unit, in nanotos."""
+def reserved_second_unit(args: argparse.Namespace, operations: ops.Operations, name: str) -> int:
+    """The second unit that waits in the owner's wallet for second-unit, in nanotos.
+    It is released only by a second principal that is that step (step_states)."""
     journal = operations.journal
-    funded, sent = (
-        journal.record(journal.newest(f"{step}-{name}"))
-        for step in (SECOND_FUND_STEP, SECOND_PRINCIPAL_STEP)
-    )
+    state = step_states(args, operations)
+    funded = journal.record(journal.newest(f"{SECOND_FUND_STEP}-{name}"))
     # A signed funding may have arrived before the journal knows it.
-    unsent = funded is None or funded["state"] in ("planned", "failed")
-    return 0 if unsent or ops.state_of(sent) == "settled" else funded["value"]
+    unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")
+    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]
 
 
 # A payout that takes longer leaves the pool with a unit too much, not a loss: the owner
@@ -6331,7 +6477,7 @@ def can_return_its_principal(
             return False
     try:
         operations.gate(owner, existing["id"] if existing else op_id)
-        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
     except lib.TestnetError:
         return False
     return True
@@ -6341,11 +6487,10 @@ def principal_due(args: argparse.Namespace, operations: ops.Operations, name: st
     """What NAME's pool must hold itself, above its reserve, in nanotos: a stake for each
     unit of principal it was given, less those the Elector has (in an election that is
     not decided yet, frozen, or as credit)."""
-    journal = operations.journal
-    given = [
-        ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) == "settled"
-        for step in ("principal", SECOND_PRINCIPAL_STEP)
-    ]
+    # A unit counts as given only by a principal that is that step: a settled
+    # record of that name that is anything else is a refusal, not a unit.
+    state = step_states(args, operations)
+    given = [state(name, step) == "settled" for step in ("principal", SECOND_PRINCIPAL_STEP)]
     unit = seat_unit(args)
     held = _elector_holdings(operations, pool)
     away = held["credit_nanotos"] // unit
@@ -6428,7 +6573,7 @@ def return_prerequisites(
         same_gap(args, operations, name, pool, value, abandon)
 
     still_missing()
-    owner_keeps(operations, owner, value + reserved_second_unit(operations, name))
+    owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
     if signing:
         # A payout of the Elector on its way to the pool is in neither: let it arrive.
         operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
@@ -6492,7 +6637,7 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
     if unknown:
         raise lib.TestnetError(f"{ceremony / POOLS_FILE} records no pool for {', '.join(unknown)}")
     journal = operations.journal
-    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":
+    if onboarding_state(args, operations, name, "principal") != "settled":
         raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")
     op_id, existing = next_return(journal, name)
     if existing is None:
@@ -7049,8 +7194,9 @@ def standby_ready(
             f"{STANDBY_READY_PROBE_SECONDS // 3600} h (skip-standby --name {name} --reason "
             "not-ready passes it over)"
         )
+    state = step_states(args, operations)
     for step in ("fund-op", "fund-owner", "activate-owner", "deploy-pool"):
-        if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":
+        if state(name, step) != "settled":
             raise lib.TestnetError(
                 f"standby {name} is not ready: {step}-{name} is not settled (skip-standby "
                 f"--name {name} --reason not-ready passes it over)"
@@ -7265,7 +7411,7 @@ def promote(
         }
         _append_jsonl(ceremony, PROMOTIONS_FILE, mine)
     amounts = lib.pool_amounts(profile, team=False)
-    steps = journal_steps(operations, name)
+    steps = journal_steps(args, operations, name, profile)
     step, settled, require = steps
     require(f"fund-owner-{name}")
     require(f"activate-owner-{name}")
@@ -9790,7 +9936,7 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
                 owner_keeps(
                     operations,
                     record["wallet"],
-                    record["value"] + reserved_second_unit(operations, record["name"]),
+                    record["value"] + reserved_second_unit(args, operations, record["name"]),
                 )
 
         if record["kind"] in ("principal", "withdraw"):

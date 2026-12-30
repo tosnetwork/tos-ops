@@ -466,7 +466,7 @@ def test_what_was_established_holds_for_the_file_and_the_record_as_they_were(s):
 
 def fund_owner_alone(s):
     """fund-owner- as the onboarding reaches it, without the check at its entry."""
-    steps = elections.journal_steps(s.ops, SEAT)
+    steps = elections.journal_steps(s.args, s.ops, SEAT)
     return elections.fund_owner(
         s.args, s.ops, 2, SEAT, OWNER, [], AMOUNTS, steps, "quantum-offline"
     )

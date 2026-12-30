@@ -196,7 +196,8 @@ def test_an_ordinary_return_of_principal_runs_and_records_what_it_always_did(
 
 PROBE = "-1:" + "9c" * 32
 REWARDS = 20 * NANO
-PRINCIPAL = UNIT + 8 * NANO
+# The first principal of the profile, as onboarding sends it.
+PRINCIPAL = lib.pool_amounts(lib.load_profile(), True)["principal"]
 # What the stand-in for the owner's tool reports as arrived beyond what the pool
 # paid: the 0.5 TOS a withdrawal carries, less the pool's fees.
 CARRIED_BACK = 497_461_500
@@ -330,6 +331,7 @@ def seat(boarding, tmp_path, monkeypatch):  # noqa: F811
                     {"pool": SEAT, "amount_nanotos": amount},
                     s.pool,
                     lambda: None,
+                    value=amount,
                 )
             )
     set_elector({"chain": s.chain})
@@ -1652,6 +1654,36 @@ def test_a_return_needs_the_seats_first_principal_and_known_seats(seat):
     refused(s, lambda: back(s, group=["ext-9"]), "records no pool for ext-9")
     s.journal.append(f"principal-{SEAT}", {"state": "failed"})
     refused(s, lambda: back(s), f"{SEAT} never had its first principal")
+
+
+NOT_THE_FIRST_PRINCIPAL = {
+    "another kind": {"kind": "owner-fund"},
+    "another order": {"order": "deploy-pool"},
+    "another pool": {"destination": "-1:" + "5e" * 32},
+    "another amount": {"value": PRINCIPAL + NANO},
+    "another amount ordered": {"order_args": {"pool": SEAT, "amount_nanotos": NANO}},
+    "another wallet": {"wallet": "0:" + "5e" * 32},
+    "signed here": {"signer": None},
+    "no request": {"request_hash": None},
+    "no result": {"result": None},
+}
+
+
+@pytest.mark.parametrize("how", sorted(NOT_THE_FIRST_PRINCIPAL))
+def test_no_return_is_prepared_on_a_record_that_is_not_the_first_principal(seat, how):
+    """The pool is deployed, the owner can pay, and the pool lacks a principal: a
+    settled record under the first principal's name that is not that deposit is no
+    ground for a return. No request is prepared and none is handed to the owner,
+    in a dry run as in a run."""
+    s = seat
+    emptied(s)
+    s.journal.append(f"principal-{SEAT}", dict(NOT_THE_FIRST_PRINCIPAL[how], state="settled"))
+    message = f"^operation principal-{SEAT} is settled"
+    refused(s, lambda: back(s), message)
+    refused(s, lambda: back(s, dry_run=True), message)
+    standing = elections.offline_return_standing(s.args, s.ops, SEAT, None)
+    assert standing.refusal is not None and standing.from_records and not standing.value
+    assert not (s.ceremony / "owner-requests" / RETURN).exists()
 
 
 def test_the_amount_of_a_return_never_changes_under_its_name(seat):

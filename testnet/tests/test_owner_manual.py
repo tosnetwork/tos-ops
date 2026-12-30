@@ -240,6 +240,7 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "wallet never used (initial_authority true, candidate false)",
         "the journal holds no settled first funding of",
         "sent again",
+        "is settled and is not the step its name says",
         "offline owner is not admitted:",
     ],
 )

@@ -138,8 +138,8 @@ M = [
     (
         "S15 onboarding not required before the sweep",
         EL,
-        '            if state != "settled":',
-        "            if False:",
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        "            if False:\n                op_id = journal.newest(",
     ),
     (
         "S16 sweep receipt bound to send mode 3",
@@ -1411,8 +1411,8 @@ M += [
     (
         "P15 a half-onboarded external is waited for silently",
         EL,
-        '            if state != "settled":\n',
-        "            if False:\n",
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        "            if False:\n                op_id = journal.newest(",
     ),
     (
         "P16 an external pool may change tosctl's default factor",
@@ -5371,7 +5371,7 @@ M += [
     (
         "OX43 an offline owner returns a principal the seat never had",
         EL,
-        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
         '            if False:\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
     ),
     (
@@ -5521,7 +5521,7 @@ M += [
     (
         "OX68 a return is planned for an owner that cannot pay it",
         EL,
-        "            owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n            if in_run:",
+        "            owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n            if in_run:",
         "            if in_run:",
     ),
     (
@@ -5713,13 +5713,13 @@ M += [
     (
         "OF131 an offline owner's transfer does not ask what the owner keeps",
         EL,
-        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n",
+        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n",
         "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n",
     ),
     (
         "OF132 an offline owner's transfer spends the second unit that waits",
         EL,
-        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(operations, name))\n",
+        "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))\n",
         "            fee_wallet_within_cap(operations, fee, value, journal.newest(args.id))\n        owner_keeps(operations, owner, value)\n",
     ),
     (
@@ -6747,6 +6747,222 @@ M += [
         IDENTITY_TESTS,
         "        if found.get(site, 0) != expected:\n",
         "        if found.get(site, 0) < expected:\n",
+    ),
+    (
+        "SR1 a settled step is not compared with what its name says",
+        EL,
+        "            operations.settled_as(label, plans)\n",
+        "            del plans\n",
+    ),
+    (
+        "SR2 a settled record that differs from its step counts as the step",
+        OPS,
+        "        if differences:\n",
+        "        if False:\n",
+    ),
+    (
+        "SR3 a settled record without the evidence of its settlement counts",
+        OPS,
+        "        if unproven:\n",
+        "        if False:\n",
+    ),
+    (
+        "SR4 a settled record needs no transaction of its wallet",
+        OPS,
+        '    wanted = ["wallet_tx"]\n',
+        "    wanted = []\n",
+    ),
+    (
+        "SR5 a settled record needs no transaction of its destination",
+        OPS,
+        '    if record.get("wallet") != record.get("destination"):\n        wanted.append("destination_tx")\n',
+        "",
+    ),
+    (
+        "SR6 an owner's order counts without its request",
+        OPS,
+        '        missing = [] if isinstance(request, str) and request else ["request_hash"]\n',
+        "        missing = []\n",
+    ),
+    (
+        "SR7 an owner's order counts without the tool's result",
+        OPS,
+        '        return missing if record.get("result") is not None else [*missing, "result"]\n',
+        "        return missing\n",
+    ),
+    (
+        "SR8 a settled record counts for a step the seat does not have",
+        OPS,
+        "        if not plans:\n",
+        "        if False:\n",
+    ),
+    (
+        "SR9 a bootstrap funding of another kind counts as the step",
+        EL,
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}\n',
+        '        return {"wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}\n',
+    ),
+    (
+        "SR10 a funding by another wallet counts as the step",
+        EL,
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}\n',
+        '        return {"kind": "fund", "destination": to, "value": value}\n',
+    ),
+    (
+        "SR11 a funding of another account counts as the step",
+        EL,
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}\n',
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "value": value}\n',
+    ),
+    (
+        "SR12 a funding of another amount counts as the step",
+        EL,
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to, "value": value}\n',
+        '        return {"kind": "fund", "wallet": BOOTSTRAP_WALLET, "destination": to}\n',
+    ),
+    (
+        "SR13 an owner's message of another kind counts as the step",
+        EL,
+        '            return {"kind": kind, "wallet": owner, "destination": pool, "value": value}\n',
+        '            return {"wallet": owner, "destination": pool, "value": value}\n',
+    ),
+    (
+        "SR14 a message of another wallet counts as the owner's step",
+        EL,
+        '            return {"kind": kind, "wallet": owner, "destination": pool, "value": value}\n',
+        '            return {"kind": kind, "destination": pool, "value": value}\n',
+    ),
+    (
+        "SR15 an owner's message to another account counts as the step",
+        EL,
+        '            return {"kind": kind, "wallet": owner, "destination": pool, "value": value}\n',
+        '            return {"kind": kind, "wallet": owner, "value": value}\n',
+    ),
+    (
+        "SR16 an owner's message of another amount counts as the step",
+        EL,
+        '            return {"kind": kind, "wallet": owner, "destination": pool, "value": value}\n',
+        '            return {"kind": kind, "wallet": owner, "destination": pool}\n',
+    ),
+    (
+        "SR17 a record of another kind counts as the owner's activation",
+        EL,
+        '        return [{"kind": "activate-owner", "wallet": owner, "destination": owner, "value": 0}]\n',
+        '        return [{"wallet": owner, "destination": owner, "value": 0}]\n',
+    ),
+    (
+        "SR18 another wallet's record counts as the owner's activation",
+        EL,
+        '        return [{"kind": "activate-owner", "wallet": owner, "destination": owner, "value": 0}]\n',
+        '        return [{"kind": "activate-owner", "destination": owner, "value": 0}]\n',
+    ),
+    (
+        "SR19 a message to another account counts as the owner's activation",
+        EL,
+        '        return [{"kind": "activate-owner", "wallet": owner, "destination": owner, "value": 0}]\n',
+        '        return [{"kind": "activate-owner", "wallet": owner, "value": 0}]\n',
+    ),
+    (
+        "SR20 a message with a value counts as the owner's activation",
+        EL,
+        '        return [{"kind": "activate-owner", "wallet": owner, "destination": owner, "value": 0}]\n',
+        '        return [{"kind": "activate-owner", "wallet": owner, "destination": owner}]\n',
+    ),
+    (
+        "SR21 a pool that began as a standby is held to a seat's first funding",
+        EL,
+        "    amounts = lib.pool_amounts(profile, team, began_as_standby)\n",
+        "    amounts = lib.pool_amounts(profile, team)\n",
+    ),
+    (
+        "SR22 a promoted standby's principal is held to a standby's amounts",
+        EL,
+        '    seat_principal = lib.pool_amounts(profile, team)["principal"]\n',
+        '    seat_principal = amounts["principal"]\n',
+    ),
+    (
+        "SR23 the steps of an onboarding are read by their state alone",
+        EL,
+        '        return state(name, step[: -len(suffix)]) == "settled"\n',
+        '        return ops.state_of(operations.journal.record(operations.journal.newest(step))) == "settled"\n',
+    ),
+    (
+        "SR24 a standby is ready by the state of its steps alone",
+        EL,
+        '        if state(name, step) != "settled":\n            raise lib.TestnetError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
+        '        if ops.state_of(operations.journal.record(operations.journal.newest(f"{step}-{name}"))) != "settled":\n            raise lib.TestnetError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
+    ),
+    (
+        "SR25 a principal is returned on the state of the first principal alone",
+        EL,
+        '    journal = operations.journal\n    if onboarding_state(args, operations, name, "principal") != "settled":\n',
+        '    journal = operations.journal\n    if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n',
+    ),
+    (
+        "SR26 a settled deployment under the step's name is taken as the host's",
+        EL,
+        '        if state == "settled" and settled(op_id):\n',
+        '        if state == "settled":\n',
+    ),
+    (
+        "SR27 a step of another seat is asked of this one",
+        EL,
+        "        if not step.endswith(suffix):\n",
+        "        if False:\n",
+    ),
+    (
+        "SR28 the step that would run is not compared with its record",
+        OPS,
+        "        mismatch = plan_differences(record, params)\n",
+        "        mismatch = {}\n",
+    ),
+    (
+        "SR29 an offline return is prepared on the state of the first principal alone",
+        EL,
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had',
+        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had',
+    ),
+    (
+        "SR30 a unit counts as given by the state of a principal's record alone",
+        EL,
+        '    given = [state(name, step) == "settled" for step in ("principal", SECOND_PRINCIPAL_STEP)]\n',
+        '    given = [ops.state_of(operations.journal.record(operations.journal.newest(f"{step}-{name}"))) == "settled" for step in ("principal", SECOND_PRINCIPAL_STEP)]\n',
+    ),
+    (
+        "SR31 the second unit that waits is released by the state of a record alone",
+        EL,
+        '    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]\n',
+        '    return 0 if unsent or ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))) == "settled" else funded["value"]\n',
+    ),
+    (
+        "SR32 the funding of the second unit is read by its state alone",
+        EL,
+        '    unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")\n',
+        '    unsent = funded is None or funded["state"] in ("planned", "failed")\n',
+    ),
+    (
+        "SR33 the sweep reads a standby's funding by its state alone",
+        EL,
+        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
+    ),
+    (
+        "SR34 the sweep reads a late promoted standby's steps by their state alone",
+        EL,
+        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
+    ),
+    (
+        "SR35 the sweep reads a pool's onboarding by the state of its records alone",
+        EL,
+        '            if step_state(name, step) != "settled":\n                op_id = journal.newest(',
+        '            if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                op_id = journal.newest(',
+    ),
+    (
+        "SR36 a pool whose records are not its steps cannot be excluded from the sweep",
+        EL,
+        "        begun = any(\n",
+        "        [step_state(name, step) for step in ONBOARDING_STEPS]\n        begun = any(\n",
     ),
 ]
 
