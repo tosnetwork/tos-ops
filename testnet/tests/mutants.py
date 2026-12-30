@@ -29,6 +29,7 @@ FAILED = re.compile(r"\b[1-9]\d* failed\b")
 ERRORS = re.compile(r"\b[1-9]\d* errors?\b")
 OPS = W / "scripts/testnet_ops.py"
 EL = W / "scripts/testnet-elections.py"
+IDENTITY_TESTS = W / "tests/test_owner_identity.py"
 CO = W / "scripts/testnet-coordinator.py"
 OW = W / "scripts/testnet_owner.py"
 HO = W / "scripts/check-handover.py"
@@ -6468,8 +6469,8 @@ M += [
     (
         "OI26 a line whose report derives another address counts",
         OPS,
-        '        and line["report"].get("derived_address") == seat["owner"]\n',
-        "",
+        '        and line.get("identity_sha256") == digest\n        and line["report"].get("derived_address") == seat["owner"]\n',
+        '        and line.get("identity_sha256") == digest\n',
     ),
     (
         "OI27 a key held here signs for an unestablished offline owner",
@@ -6486,8 +6487,8 @@ M += [
     (
         "OI29 registration holds the wallet to no first payment's terms",
         EL,
-        '            first_funding=ops.first_payment_is_due(ceremony, name),\n            profile=getattr(args, "profile", None),\n',
-        '            first_funding=False,\n            profile=getattr(args, "profile", None),\n',
+        "            first_funding=ops.first_payment_is_due(\n                ceremony, owner_seat_record(ceremony, name, proposed)\n            ),\n",
+        "            first_funding=False,\n",
     ),
     (
         "OI30 registration records nothing of what the tool derived",
@@ -6510,20 +6511,20 @@ M += [
     (
         "OI33 the first funding itself does not ask the tool",
         EL,
-        '    if not settled(f"fund-owner-{name}"):\n        # Before the bootstrap wallet signs: the tool derives the address from the\n        # identity file as it is now, whatever an earlier run established.\n        establish_owner_identity(args, seat)\n    else:',
-        "    if False:\n        establish_owner_identity(args, seat)\n    else:",
+        "    if ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, name)):\n        # Before the bootstrap wallet signs: the tool derives the address from the\n",
+        "    if False:\n        # Before the bootstrap wallet signs: the tool derives the address from the\n",
     ),
     (
         "OI34 a check before the first payment does not hold the wallet to its terms",
         EL,
-        "        first_funding=ops.first_payment_is_due(ceremony, seat.name),\n",
+        "        first_funding=ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, seat.name)),\n",
         "        first_funding=False,\n",
     ),
     (
         "OI35 a line of a later use lets the first payment through",
         OPS,
-        "    if first and not any(\n",
-        "    if False and not any(\n",
+        '    if first_payment_is_due(ceremony, seat):\n        of_file = [line for line in of_file if shows_a_wallet_never_used(line["report"])]\n',
+        '    if False:\n        of_file = [line for line in of_file if shows_a_wallet_never_used(line["report"])]\n',
     ),
     (
         "OI36 the second payment does not ask the tool",
@@ -6564,7 +6565,7 @@ M += [
     (
         "OI42 a later payment holds the owner to a first payment's terms",
         EL,
-        "        first_funding=ops.first_payment_is_due(ceremony, seat.name),\n",
+        "        first_funding=ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, seat.name)),\n",
         "        first_funding=True,\n",
     ),
     (
@@ -6606,14 +6607,14 @@ M += [
     (
         "OI49 a first payment passes with a line that shows a changed authority",
         OPS,
-        '        line["report"].get("initial_authority") is True and line["report"].get("candidate") is False\n',
-        '        line["report"].get("candidate") is False\n',
+        '    return report.get("initial_authority") is True and report.get("candidate") is False\n',
+        '    return report.get("candidate") is False\n',
     ),
     (
         "OI50 a first payment passes with a line that shows a pending change",
         OPS,
-        '        line["report"].get("initial_authority") is True and line["report"].get("candidate") is False\n',
-        '        line["report"].get("initial_authority") is True\n',
+        '    return report.get("initial_authority") is True and report.get("candidate") is False\n',
+        '    return report.get("initial_authority") is True\n',
     ),
     (
         "OI51 a line of another tool counts for a command that has the tool",
@@ -6630,14 +6631,14 @@ M += [
     (
         "OI53 the first payment never counts as due",
         OPS,
-        '        return state_of(journal.record(journal.newest(owner_funding_step(name)))) != "settled"\n',
-        "        return False\n",
+        "    return first_payment(ceremony, seat) is None\n",
+        "    return False\n",
     ),
     (
         "OI54 a journal that cannot be read counts as a settled first payment",
         OPS,
-        "        # needs a person): nothing shows a payment, and the stricter terms hold.\n        return True\n",
-        "        # needs a person): nothing shows a payment, and the stricter terms hold.\n        return False\n",
+        '    except lib.TestnetError:\n        return None\n    if (\n        state_of(record) != "settled"\n',
+        '    except lib.TestnetError:\n        return {}\n    if (\n        state_of(record) != "settled"\n',
     ),
     (
         "OI55 a command with the tool never asks it again",
@@ -6654,14 +6655,98 @@ M += [
     (
         "OI57 a line whose report states another address counts",
         OPS,
-        '        and line["report"].get("stated_address") == seat["owner"]\n',
-        "",
+        '        and line["report"].get("stated_address") == seat["owner"]\n        and isinstance(line.get("tool_sha256"), str)\n',
+        '        and isinstance(line.get("tool_sha256"), str)\n',
     ),
     (
         "OI58 the entry of an onboarding does not ask the tool before the first payment",
         EL,
-        "    if ops.first_payment_is_due(ceremony, name):\n        establish_owner_identity(args, seat_owner(ceremony, name))\n",
+        "    if ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, name)):\n        establish_owner_identity(args, seat_owner(ceremony, name))\n",
         "    if False:\n        establish_owner_identity(args, seat_owner(ceremony, name))\n",
+    ),
+    (
+        "OI59 a step of that name that is not settled counts as the first payment",
+        OPS,
+        '        state_of(record) != "settled"\n        or record.get("kind") != "fund"\n',
+        '        record.get("kind") != "fund"\n',
+    ),
+    (
+        "OI60 a settled record of another kind counts as the first payment",
+        OPS,
+        '        or record.get("kind") != "fund"\n',
+        "",
+    ),
+    (
+        "OI61 a payment by another wallet counts as the first payment",
+        OPS,
+        '        or record.get("wallet") != BOOTSTRAP_WALLET\n',
+        "",
+    ),
+    (
+        "OI62 a settled payment to another account counts as the first payment",
+        OPS,
+        '        or record["destination"].lower() != seat["owner"].lower()\n',
+        "",
+    ),
+    (
+        "OI63 a record without the transactions of its settlement counts as the first payment",
+        OPS,
+        '        for key in ("wallet_tx", "destination_tx")\n',
+        "        for key in ()\n",
+    ),
+    (
+        "OI64 the first payment need not be signed on the check it names",
+        OPS,
+        "            and all(line.get(key) == signed_on[key] for key in OWNER_IDENTITY_CHECK_HASHES)\n",
+        "",
+    ),
+    (
+        "OI65 the check a first payment was signed on need not show a wallet never used",
+        OPS,
+        '            and shows_a_wallet_never_used(line["report"])\n',
+        "",
+    ),
+    (
+        "OI66 the check a first payment was signed on may be another seat's",
+        OPS,
+        '            and line.get("seat") == seat["seat"]\n',
+        "",
+    ),
+    (
+        "OI67 the check a first payment was signed on may be of another owner",
+        OPS,
+        '            and line.get("owner") == seat["owner"]\n',
+        "",
+    ),
+    (
+        "OI68 the signed line does not name the check a payment was signed on",
+        OPS,
+        "                extra[OWNER_IDENTITY_CHECK_FIELD] = checked\n",
+        "                pass\n",
+    ),
+    (
+        "OI69 a new attempt takes over the check its failed predecessor was signed on",
+        OPS,
+        "                    OWNER_IDENTITY_CHECK_FIELD,\n",
+        "",
+    ),
+    (
+        "OI70 a first payment's check may name more than its two hashes",
+        OPS,
+        "    if not isinstance(signed_on, dict) or set(signed_on) != set(OWNER_IDENTITY_CHECK_HASHES):\n",
+        "    if not isinstance(signed_on, dict) or not set(signed_on) >= set(OWNER_IDENTITY_CHECK_HASHES):\n",
+    ),
+    (
+        "OI71 the message is signed without the guard being asked again",
+        OPS,
+        "            checked = self.offline_owner_guard(params)\n",
+        "            checked = None\n",
+    ),
+    (
+        "OI72 the review of signing and sending sites passes a site nobody listed",
+        IDENTITY_TESTS,
+        "        if found.get(site, 0) != expected:\n",
+        "        if found.get(site, 0) < expected:\n",
     ),
 ]
 

@@ -243,6 +243,21 @@ class Seat:
         number = number or self.orders.view(op_id).current.number
         return self.ceremony / "owner-requests" / op_id / f"g{number}"
 
+    def first_funding(self) -> dict:
+        """The seat's first funding, settled: the bootstrap wallet pays the owner
+        under the step's name, on the check that counts for the identity file as it
+        is now. No tool is run."""
+        fields = dict(
+            to=OWNER,
+            amount="1",
+            label=f"pool-owner-{SEAT}",
+            op_id=f"fund-owner-{SEAT}",
+            dry_run=False,
+        )
+        return elections.fund(
+            elections.argparse.Namespace(**dict(vars(self.args), **fields)), self.ops, 2
+        )
+
     def journal_files(self) -> dict:
         if not self.journal.dir.is_dir():
             return {}

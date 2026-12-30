@@ -170,9 +170,10 @@ ceremony has set elections.external_validators.
       again before the bootstrap wallet pays the owner (onboard, second-unit).
       No key held here signs a message to that owner's address or to the seat's
       pool, and no such message is resubmitted, unless a line counts for the
-      identity file as it is then: until fund-owner-NAME is settled only one
-      whose report shows a wallet never used (testnet_ops.py,
-      Operations.offline_owner_guard). The manifest and the genesis refuse such
+      identity file as it is then: until fund-owner-NAME is settled as the
+      bootstrap wallet's payment to that owner, only one whose report shows a
+      wallet never used (testnet_ops.py, Operations.offline_owner_guard,
+      first_payment). The manifest and the genesis refuse such
       an owner likewise. One owner wallet owns
       one seat, who signs for a
       seat's owner never changes, and only the team's own pool may have such an
@@ -1672,7 +1673,7 @@ def establish_owner_identity(args: argparse.Namespace, seat: SeatOwner) -> dict:
         ceremony,
         seat.name,
         owner_tool(args, seat),
-        first_funding=ops.first_payment_is_due(ceremony, seat.name),
+        first_funding=ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, seat.name)),
     )
     record_owner_identity(ceremony, entry)
     return entry
@@ -1700,7 +1701,7 @@ def before_an_offline_owner_is_funded(args: argparse.Namespace, name: str, kind:
     if kind != ops.OWNER_KIND_OFFLINE:
         return
     ceremony = Path(args.ceremony)
-    if ops.first_payment_is_due(ceremony, name):
+    if ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, name)):
         establish_owner_identity(args, seat_owner(ceremony, name))
 
 
@@ -5276,19 +5277,24 @@ def offline_owner_pool(
                 "wallet's address from its identity: --owner-tosctl PATH"
             )
         files = owner_wallet_paths(ceremony, wallet)
+        proposed = {
+            "owner_kind": ops.OWNER_KIND_OFFLINE,
+            "owner": owner,
+            "operator": operator,
+            "pool": pool,
+            "owner_wallet": wallet,
+        }
         derived = owner_address_is_derived(
             ceremony,
             name,
             owner_orders.Tool(Path(args.owner_tosctl), files["identity"], files["config"]),
-            first_funding=ops.first_payment_is_due(ceremony, name),
+            # A seat that is being recorded is held to a first payment's terms
+            # unless the journal holds that payment to the address proposed here.
+            first_funding=ops.first_payment_is_due(
+                ceremony, owner_seat_record(ceremony, name, proposed)
+            ),
             profile=getattr(args, "profile", None),
-            record={
-                "owner_kind": ops.OWNER_KIND_OFFLINE,
-                "owner": owner,
-                "operator": operator,
-                "pool": pool,
-                "owner_wallet": wallet,
-            },
+            record=proposed,
         )
         team_pool_only(ceremony, name, pool, "recording it")
         wallets_recordable(ceremony, wallets, previous)
@@ -5495,7 +5501,7 @@ def fund_offline_owner(
             f"the offline owner of {name} is {seat.address} ({seat.kind}), not the recorded "
             f"owner {owner}; nothing was funded"
         )
-    if not settled(f"fund-owner-{name}"):
+    if ops.first_payment_is_due(ceremony, owner_seat_record(ceremony, name)):
         # Before the bootstrap wallet signs: the tool derives the address from the
         # identity file as it is now, whatever an earlier run established.
         establish_owner_identity(args, seat)

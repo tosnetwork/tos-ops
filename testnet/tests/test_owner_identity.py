@@ -3,8 +3,11 @@ derive the wallet's address from the identity file's keys (`check-identity`): wh
 the tool's answer must be, every path by which value reaches such a wallet, and
 that a refusal leaves nothing signed, sent or recorded."""
 
+import ast
+import collections
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -348,6 +351,35 @@ def test_registration_refuses_an_identity_the_tool_does_not_derive(ceremony, pin
     elections.stake_pool(seats.pool_args(ceremony, pinned_tos), 2)
     seats.registered(ceremony)
     assert len(seats.identity_checks(ceremony)) == 1
+
+
+@pytest.mark.parametrize("case", sorted(NEVER_USED))
+def test_registration_is_held_to_a_first_payments_terms_whatever_a_step_is_named(
+    ceremony,  # noqa: F811
+    pinned_tos,  # noqa: F811
+    case,
+):
+    """A settled bootstrap payment to another account under the name of the seat's
+    first funding is on record before the seat is: the seat is still one that
+    nothing was paid to."""
+    ops.Journal(ceremony).append(
+        f"fund-owner-{seats.SEAT}",
+        {
+            "state": "settled",
+            "kind": "fund",
+            "wallet": ops.BOOTSTRAP_WALLET,
+            "destination": OTHER,
+            "value": NANO,
+            "evidence": {"wallet_tx": "ab" * 32, "destination_tx": "cd" * 32},
+            "owner_identity_check": {"identity_sha256": "ab" * 32, "tool_sha256": "cd" * 32},
+        },
+    )
+    told, message = NEVER_USED[case]
+    tool = seats.owner_tool(ceremony, pinned_tos, **told)
+    files = seats.files_of(ceremony)
+    with pytest.raises(lib.TestnetError, match=message):
+        elections.stake_pool(seats.pool_args(ceremony, pinned_tos, owner_tosctl=tool), 2)
+    assert seats.files_of(ceremony) == files and seats.CHECKS not in files
 
 
 def test_registration_needs_the_tool_and_runs_the_one_it_is_given(ceremony, pinned_tos):  # noqa: F811
@@ -707,7 +739,7 @@ UNESTABLISHED = {
     ),
     "a record without the terms of a first payment": (
         a_record_without_first_payment_terms,
-        "fund-owner-node-1 is not settled, and .* shows a wallet never used",
+        "the journal holds no settled first funding of node-1's owner .* shows a wallet never used",
     ),
 }
 each_state = pytest.mark.parametrize("state", sorted(UNESTABLISHED))
@@ -754,6 +786,7 @@ def test_the_bootstrap_wallet_pays_no_typed_pool_of_an_unestablished_owner(s):
 def test_a_check_for_a_later_use_never_lets_the_first_payment_through(s):
     """Before the first funding the owner's files are swapped for an identity that
     the tool derives the same address from and that carries a change of the keys."""
+    original = s.identity.read_text()
     rewritten(s.identity, current={"policy": 2}, candidate={"policy": 1})
     tell(s, {"line": {"initial_authority": False, "candidate": True}})
     # An order asks the tool on the terms of a first payment as long as that is due.
@@ -780,16 +813,125 @@ def test_a_check_for_a_later_use_never_lets_the_first_payment_through(s):
             assert "initial_authority true, candidate false" in text
     for command in sorted(FIRST_FUNDING):
         nothing_done(s, lambda: FIRST_FUNDING[command](s), "the initial_authority false")
-    # Once the first funding is settled, the same line is that of a later use.
-    assert ops.first_payment_is_due(s.ceremony, SEAT)
-    s.journal.append(f"fund-owner-{SEAT}", {"state": "settled"})
-    assert not ops.first_payment_is_due(s.ceremony, SEAT)
+    # Once the wallet never used was paid, the same line is that of a later use.
+    recorded = ops.owner_seat_record(s.ceremony, SEAT)
+    assert ops.first_payment_is_due(s.ceremony, recorded)
+    changed = s.identity.read_text()
+    s.identity.write_text(original)
+    assert s.first_funding()["state"] == "settled"
+    s.identity.write_text(changed)
+    assert not ops.first_payment_is_due(s.ceremony, recorded)
     assert ops.owner_identity_unestablished(s.ceremony, SEAT) is None
+    typed_fund(s, label="later")
+    assert s.states()["later"] == "settled"
+
+
+def write_checks(s, lines: list) -> None:
+    checks_file(s).write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
+
+
+def test_the_first_payment_is_a_record_that_is_that_payment(s):
+    """What ends the terms of a first payment is the settled funding of this owner
+    by the bootstrap wallet, signed on a check made on those terms; anything less,
+    under whatever name, leaves them in force."""
+    step = f"fund-owner-{SEAT}"
+    recorded = ops.owner_seat_record(s.ceremony, SEAT)
+
+    def due(of=recorded) -> bool:
+        return ops.first_payment_is_due(s.ceremony, of)
+
+    def amended(**fields) -> None:
+        """One more line of the record: every line of the journal names a state."""
+        s.journal.append(step, dict({"state": "settled"}, **fields))
+
+    (check,) = s.identity_checks()
+    assert due() and ops.first_payment(s.ceremony, recorded) is None
+    paid = s.first_funding()
+    assert paid["owner_identity_check"] == {
+        "identity_sha256": check["identity_sha256"],
+        "tool_sha256": check["tool_sha256"],
+    }
+    assert not due() and ops.first_payment(s.ceremony, recorded)["id"] == step
+    # The same record is no payment of another owner, nor of another seat.
+    assert due(dict(recorded, owner=OTHER)) and due(dict(recorded, seat="node-2"))
+    # A record that is not this payment, field by field.
+    evidence = paid["evidence"]
+    assert evidence["wallet_tx"] and evidence["destination_tx"]
+    other_check = dict(paid["owner_identity_check"], identity_sha256="ab" * 32)
+    not_it = {
+        "kind": "owner-fund",
+        "wallet": "-1:" + "d1" * 32,
+        "destination": OTHER,
+        "state": "failed",
+        "evidence": {k: v for k, v in evidence.items() if k != "destination_tx"},
+        "owner_identity_check": other_check,
+    }
+    for field, value in not_it.items():
+        amended(**{field: value})
+        assert due(), field
+        amended(**{field: paid[field]})
+        assert not due(), field
+    for evidence_or_check in (
+        {"evidence": None},
+        {"evidence": dict(evidence, wallet_tx="")},
+        {"owner_identity_check": None},
+        {"owner_identity_check": dict(paid["owner_identity_check"], more=1)},
+    ):
+        amended(**evidence_or_check)
+        assert due(), evidence_or_check
+        amended(evidence=evidence, owner_identity_check=paid["owner_identity_check"])
+        assert not due(), evidence_or_check
+    # The check it names must be on record, for this seat and owner, and made on
+    # the terms of a first payment.
+    for line in (
+        dict(check, seat="other"),
+        dict(check, owner=OTHER),
+        dict(check, tool_sha256="ab" * 32),
+        dict(check, report=dict(check["report"], candidate=True)),
+        dict(check, report=dict(check["report"], initial_authority=False)),
+        dict(check, report=dict(check["report"], derived_address=OTHER)),
+        dict(check, report=dict(check["report"], stated_address=OTHER)),
+    ):
+        write_checks(s, [line])
+        assert due(), line
+    write_checks(s, [])
+    assert due()
+    checks_file(s).write_text("not a line\n")
+    assert due()
+    write_checks(s, [check])
+    assert not due()
+    # A new attempt after a failure takes nothing over of the check the failed one
+    # was signed on.
+    amended(state="failed")
+    successor = s.ops.retry(step, "a second attempt")
+    assert successor["state"] == "planned" and "owner_identity_check" not in successor
+    assert successor["destination"] == OWNER and due()
+    s.journal.path(successor["id"]).unlink()
+    amended(state="settled")
+    assert not due()
+    # A newer attempt of the step that is not settled: the step is not settled.
+    s.journal.append(f"{step}.attempt-2", dict(paid, state="planned", predecessor=step))
+    assert due()
+    s.journal.path(f"{step}.attempt-2").unlink()
+    assert not due()
     # A journal that cannot be read, or a name no step carries, shows no payment.
-    step = s.journal.path(f"fund-owner-{SEAT}")
-    step.write_text(step.read_text() + "{")
-    assert ops.first_payment_is_due(s.ceremony, SEAT)
-    assert ops.first_payment_is_due(s.ceremony, "Node-1")
+    path = s.journal.path(step)
+    path.write_text(path.read_text() + "{")
+    assert due() and due(dict(recorded, seat="Node-1"))
+
+
+def test_a_settled_payment_to_another_account_is_not_the_first_payment(s):
+    """The name of a step proves nothing: a bootstrap payment to some other account
+    under the name of the seat's first funding leaves the first payment due."""
+    typed_fund(s, to=OTHER, label=f"fund-owner-{SEAT}")
+    assert s.states()[f"fund-owner-{SEAT}"] == "settled"
+    # An identity the tool derives the same address from, with a change of the keys.
+    rewritten(s.identity, current={"policy": 2}, candidate={"policy": 1})
+    tell(s, {"line": {"initial_authority": False, "candidate": True}})
+    nothing_done(s, lambda: owner_order(s), "the initial_authority false, not true")
+    for to in (OWNER, s.pool):
+        for dry_run in (False, True):
+            nothing_done(s, lambda: typed_fund(s, to=to, dry_run=dry_run), "and is not paid")
 
 
 @pytest.mark.parametrize(
@@ -923,23 +1065,182 @@ def test_no_kind_of_message_is_signed_for_an_unestablished_owner(s, kind, payee,
     s.ops.offline_owner_guard(message(s, kind, elections.BOOTSTRAP_WALLET, OTHER))
 
 
-def test_what_signs_and_what_sends_is_what_the_guard_was_put_before():
-    """Where a key held on this side signs and where a signed message goes out, by
-    source: a new place fails here until it is put behind the guard and listed."""
+# What produces a signature or puts a message on the chain, by the names under
+# which the scripts do it. Derived from the places where that happens: a wallet
+# transfer is signed by sign_wallet_v3 (which runs wallet-v3.fif), a wallet's
+# self-deployment by new-wallet-v3.fif or new-pq-highload-wallet.fif, the load
+# generator's externals by its fift() programs, a key object by its sign(), and a
+# step's message by the function it hands to Operations.run, which calls it as
+# sign(); the command-line tool signs and sends for the keys of a host (tosctl(),
+# tosctl_command(), a command line that begins with `wallet send` or `wallet
+# activate`, or the words send and submit in an argument list) and the owner's
+# tool for the owner (runner()); a signed message goes out by the node's sendBoc,
+# or a send_boc() that wraps it.
+SIGNING_AND_SENDING_CALLS = frozenset(
+    {"sign_wallet_v3", "sign", "send_boc", "tosctl", "tosctl_command", "runner", "fift"}
+)
+SIGNING_AND_SENDING_TEXTS = frozenset(
+    {"sendBoc", "wallet-v3.fif", "new-wallet-v3.fif", "new-pq-highload-wallet.fif"}
+)
+CLI_COMMANDS = ("wallet send ", "wallet activate ")
+CLI_WORDS = frozenset({"send", "submit"})
+# In a script that is not Python, any of these is a site.
+OTHER_SCRIPTS = re.compile(r"sendBoc|wallet-v3\.fif|wallet +(send|activate)")
+NOT_SCRIPTS = (".md", ".json", ".pyc")
 
-    def places(name: str, pattern: str) -> list[str]:
-        lines = (SCRIPTS / name).read_text().splitlines()
-        return [line.strip() for line in lines if pattern in line]
 
-    # One function signs what a step plans, and it plans through begin().
-    assert places("testnet_ops.py", "boc = sign(seqno)") == ["boc = sign(seqno)"]
-    assert places("testnet_ops.py", "self.offline_owner_guard(") == [
-        "self.offline_owner_guard(params)",
-        'self.offline_owner_guard(record, "sent again")',
-    ]
-    assert places("testnet_ops.py", '"sendBoc"') == [
-        'self.nodes[0].call("sendBoc", boc=base64.b64encode(boc).decode())',
-        'self.nodes[0].call("sendBoc", boc=record["boc"])',
+def signing_and_sending_sites(directory: Path) -> collections.Counter:
+    """(file, enclosing function, primitive) -> how often, over every script of
+    `directory`: each call of a function or method named in
+    SIGNING_AND_SENDING_CALLS, each string that is one of
+    SIGNING_AND_SENDING_TEXTS or begins with one of CLI_COMMANDS, and each of
+    CLI_WORDS as an element of a list or tuple."""
+    found: collections.Counter = collections.Counter()
+
+    def walk(name: str, node: ast.AST, where: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = where
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = child.name if where == "<module>" else f"{where}.{child.name}"
+            if isinstance(child, ast.Call):
+                called = child.func
+                named = getattr(called, "id", None) or getattr(called, "attr", None)
+                if named in SIGNING_AND_SENDING_CALLS:
+                    found[(name, inner, f"{named}()")] += 1
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                if child.value in SIGNING_AND_SENDING_TEXTS:
+                    found[(name, inner, child.value)] += 1
+                elif child.value.startswith(CLI_COMMANDS):
+                    found[(name, inner, " ".join(child.value.split()[:2]))] += 1
+            if isinstance(child, (ast.List, ast.Tuple)):
+                for element in child.elts:
+                    if isinstance(element, ast.Constant) and element.value in CLI_WORDS:
+                        found[(name, inner, f"[{element.value}]")] += 1
+            walk(name, child, inner)
+
+    for path in sorted(Path(directory).rglob("*")):
+        if not path.is_file() or path.suffix in NOT_SCRIPTS:
+            continue
+        name = str(path.relative_to(directory))
+        if path.suffix == ".py":
+            walk(name, ast.parse(path.read_text()), "<module>")
+        else:
+            for line in path.read_text(errors="replace").splitlines():
+                if OTHER_SCRIPTS.search(line):
+                    found[(name, "<text>", line.strip())] += 1
+    return found
+
+
+# What was decided about each site when it was looked at.
+GUARDED = "behind Operations.offline_owner_guard: begin() before run() signs and sends, the guard before the dry run signs, the guard first in resubmit()"
+HANDED = "the signing function of a step, handed to Operations.run and called only there"
+PRIMITIVE = "the script sign_wallet_v3 runs; every caller of it is listed"
+HOST_SIGNED = "the operator wallet's message, signed on the host and not sent there (--build-only): journaled, guarded and sent by Operations.run"
+HOST_CLI = "the wrapper through which a host's command-line tool is run; every caller of tosctl() is listed"
+HOST_CONFIG = "configuration of the host's tool (pools and bindings): signs nothing"
+HOST_ACTIVATION = (
+    "the operator wallet deploys itself on its host: its own key, no value to another address"
+)
+SELF_DEPLOYMENT = "a wallet's key and self-deployment message are made: sent, if ever, as an activate-owner step of Operations.run, to itself"
+LOAD = "the load generator: its own wallet and relayers, which pay among themselves; they are funded through owner_transfer"
+OWNER_TOOL = "the owner's own tool: a key that is never held here, gated where an order is asked (offline_owner_order)"
+WORD = "a name in a list of names: nothing is run"
+READS = "runs a program that reads: no signature, nothing sent"
+SERVICE_CASES = (
+    "another program: service test cases with wallets of their own; no ceremony key and no seat"
+)
+TOKEN_SIGNER = "another program: signs for token test senders with keys of their own"
+LOAD_SWEEP = (
+    "another program: returns the load wallets' balance to the bench wallet, with the bench key"
+)
+REVIEWED = {
+    ("coordinator-monitor.py", "collect", "runner()"): (1, READS),
+    ("coordinator-monitor.py", "dispatch", "runner()"): (1, READS),
+    ("coordinator-monitor.py", "flush_alerts", "runner()"): (1, READS),
+    ("service-public-cases.py", "PlanRunner.registry_send", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Rpc.send_boc", "sendBoc"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc02", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc04", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc05", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc05x", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc06", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc07", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc08", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_sc08x", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.case_scsa", "[send]"): (2, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.refusal_broadcast", "send_boc()"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.registry_send", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.registry_send", "send_boc()"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.return_funds", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.sa_policy_argv", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.sa_return", "[send]"): (1, SERVICE_CASES),
+    ("service-public-cases.py", "Runner.sa_withdraw", "[send]"): (1, SERVICE_CASES),
+    ("t1-sweep.py", "sweep_one", "sign()"): (1, LOAD_SWEEP),
+    ("testnet-elections.py", "Chain.send_boc", "sendBoc"): (1, LOAD),
+    ("testnet-elections.py", "Host.tosctl", "tosctl_command()"): (1, HOST_CLI),
+    ("testnet-elections.py", "LoadDriver.build", "fift()"): (2, LOAD),
+    ("testnet-elections.py", "LoadDriver.deploy", "send_boc()"): (1, LOAD),
+    ("testnet-elections.py", "LoadDriver.ensure_keys", "new-pq-highload-wallet.fif"): (1, LOAD),
+    ("testnet-elections.py", "LoadDriver.ensure_keys", "new-wallet-v3.fif"): (1, LOAD),
+    ("testnet-elections.py", "LoadDriver.send", "send_boc()"): (1, LOAD),
+    ("testnet-elections.py", "derive_fee_wallet", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
+    ("testnet-elections.py", "ensure_pool_owner", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
+    ("testnet-elections.py", "fee_wallet_top_up.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("testnet-elections.py", "fund", "sign()"): (1, GUARDED),
+    ("testnet-elections.py", "fund.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("testnet-elections.py", "host_build", "tosctl()"): (1, HOST_SIGNED),
+    ("testnet-elections.py", "host_build", "wallet send"): (1, HOST_SIGNED),
+    ("testnet-elections.py", "onboard", "tosctl()"): (1, HOST_ACTIVATION),
+    ("testnet-elections.py", "onboard", "wallet activate"): (1, HOST_ACTIVATION),
+    ("testnet-elections.py", "owner_transfer.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("testnet-elections.py", "sign_wallet_v3", "wallet-v3.fif"): (1, PRIMITIVE),
+    ("testnet-elections.py", "sweep.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("testnet-governance.py", "payer_signer.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("testnet-operator.py", "onboard_host", "tosctl()"): (1, HOST_ACTIVATION),
+    ("testnet-operator.py", "onboard_host", "wallet activate"): (1, HOST_ACTIVATION),
+    ("testnet_lib.py", "<module>", "sendBoc"): (1, WORD),
+    ("testnet_lib.py", "wallet_public_key", "runner()"): (1, READS),
+    ("testnet_ops.py", "Operations.resubmit", "sendBoc"): (1, GUARDED),
+    ("testnet_ops.py", "Operations.run", "sendBoc"): (1, GUARDED),
+    ("testnet_ops.py", "Operations.run", "sign()"): (1, GUARDED),
+    ("testnet_owner.py", "<module>", "[send]"): (1, WORD),
+    ("testnet_owner.py", "Tool.call", "runner()"): (1, OWNER_TOOL),
+    ("testnet_owner.py", "Tool.check_identity", "runner()"): (1, OWNER_TOOL),
+    ("testnet_owner.py", "Tool.submit", "[submit]"): (1, OWNER_TOOL),
+    ("tok01-signer.py", "signed_body", "sign()"): (1, TOKEN_SIGNER),
+    ("tok01-signer.py", "submit", "sendBoc"): (1, TOKEN_SIGNER),
+    ("validator_host.py", "LocalHost.tosctl", "tosctl_command()"): (1, HOST_CLI),
+    ("validator_host.py", "configure_pool", "tosctl()"): (3, HOST_CONFIG),
+    ("validator_host.py", "finish_binding", "tosctl()"): (1, HOST_CONFIG),
+    ("validator_host.py", "remove_owner_derived_pool", "tosctl()"): (4, HOST_CONFIG),
+}
+
+
+def unreviewed(directory: Path) -> list[str]:
+    """Every site that is not in REVIEWED as often as it was reviewed, and every
+    reviewed site that is gone."""
+    found = signing_and_sending_sites(directory)
+    wrong = []
+    for site in sorted(set(found) | set(REVIEWED)):
+        expected = REVIEWED.get(site, (0, None))[0]
+        if found.get(site, 0) != expected:
+            wrong.append(f"{site}: {found.get(site, 0)} found, {expected} reviewed")
+    return wrong
+
+
+def test_every_place_that_signs_or_sends_was_looked_at():
+    """Across every script of the directory: a new call of a signing or sending
+    primitive, one more in a known function, or one in a new file fails here until
+    it is put behind the guard, or found not to need it, and listed."""
+    assert unreviewed(SCRIPTS) == []
+    assert all(isinstance(why, str) and why for _, why in REVIEWED.values())
+    # The guarded sites, and that the guard comes first in each.
+    guarded = sorted(site for site, (_, why) in REVIEWED.items() if why is GUARDED)
+    assert guarded == [
+        ("testnet-elections.py", "fund", "sign()"),
+        ("testnet_ops.py", "Operations.resubmit", "sendBoc"),
+        ("testnet_ops.py", "Operations.run", "sendBoc"),
+        ("testnet_ops.py", "Operations.run", "sign()"),
     ]
     source = (SCRIPTS / "testnet_ops.py").read_text()
     resubmission = source[source.index("    def resubmit(") : source.index("    def reconcile(")]
@@ -949,34 +1250,61 @@ def test_what_signs_and_what_sends_is_what_the_guard_was_put_before():
         "self.journal.append("
     )
     running = source[source.index("    def run(") : source.index("    def check_message(")]
-    assert running.index("record = self.begin(op_id, params)") < running.index("boc = sign(seqno)")
-    # Outside it, one place signs without a record: the dry run of `fund`.
-    elections_source = "testnet-elections.py"
-    assert places(elections_source, "sign(seqno)") == ["boc = sign(seqno)"]
-    assert places(elections_source, "operations.offline_owner_guard(") == [
-        "operations.offline_owner_guard(planned)"
-    ]
-    dry_run = (SCRIPTS / elections_source).read_text()
+    begun, asked = (
+        "record = self.begin(op_id, params)",
+        "checked = self.offline_owner_guard(params)",
+    )
+    assert running.index(begun) < running.index(asked) < running.index("boc = sign(seqno)")
+    assert running.index("boc = sign(seqno)") < running.index('"sendBoc"')
+    dry_run = (SCRIPTS / "testnet-elections.py").read_text()
     dry_run = dry_run[dry_run.index("    if args.dry_run:\n        # A dry run signs too") :]
     assert dry_run.index("operations.offline_owner_guard(planned)") < dry_run.index(
         "boc = sign(seqno)"
     )
-    # Every other signature of a key held here is a function handed to run().
-    signing = [
-        name
-        for name in ("testnet-elections.py", "testnet-governance.py", "testnet-coordinator.py")
-        for line in (SCRIPTS / name).read_text().splitlines()
-        if "operations.run(" in line or ".resubmit(" in line
+    # A signing function that is handed over is called by run() and nowhere else.
+    handed = [site for site, (_, why) in REVIEWED.items() if why is HANDED]
+    assert len(handed) == 5 and all(site[1].endswith(".sign") for site in handed)
+
+
+def test_a_new_place_that_signs_or_sends_fails_the_review(tmp_path):
+    """The red control of the review: sites nobody looked at are reported, in a new
+    file, in a known function and in a script that is not Python."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for path in SCRIPTS.iterdir():
+        if path.is_file():
+            (scripts / path.name).write_bytes(path.read_bytes())
+    assert unreviewed(scripts) == []
+    (scripts / "new_tool.py").write_text(
+        "def pay(args, rpc, key, to):\n"
+        "    boc = sign_wallet_v3(args, 2, key, b'', to, 0, 1, '1')\n"
+        "    rpc(args.rpc, 'sendBoc', boc=boc)\n"
+    )
+    assert unreviewed(scripts) == [
+        "('new_tool.py', 'pay', 'sendBoc'): 1 found, 0 reviewed",
+        "('new_tool.py', 'pay', 'sign_wallet_v3()'): 1 found, 0 reviewed",
     ]
-    assert signing == ["testnet-elections.py"] * 8 + ["testnet-governance.py"]
-    # The one other place that sends is the load generator's own traffic.
-    assert places(elections_source, '"sendBoc"') == [
-        'self.rpc(self.url, "sendBoc", boc=base64.b64encode(boc).decode())'
+    (scripts / "new_tool.py").unlink()
+    elections_source = scripts / "testnet-elections.py"
+    text = elections_source.read_text()
+    known = "    refuse_joined_pool(ceremony, to)\n    key = ceremony"
+    assert text.count(known) == 1
+    direct = "    sign_wallet_v3(args, global_id, None, b'', to, 0, 0, '1')\n"
+    elections_source.write_text(text.replace(known, known.replace("    key", direct + "    key")))
+    assert unreviewed(scripts) == [
+        "('testnet-elections.py', 'fund', 'sign_wallet_v3()'): 1 found, 0 reviewed"
     ]
-    assert places(elections_source, ".send_boc(") == [
-        "self.chain.send_boc(payload)",
-        "route.send_boc(payload)",
+    elections_source.write_text(text)
+    (scripts / "pay.sh").write_text('#!/bin/sh\ntosctl wallet send --from op --to "$1"\n')
+    (nested := scripts / "more").mkdir()
+    (nested / "late.py").write_text("def late(node, boc):\n    node.send_boc(boc)\n")
+    assert unreviewed(scripts) == [
+        "('more/late.py', 'late', 'send_boc()'): 1 found, 0 reviewed",
+        "('pay.sh', '<text>', 'tosctl wallet send --from op --to \"$1\"'): 1 found, 0 reviewed",
     ]
+    # A reviewed site that is gone is reported too: the list does not outlive the code.
+    (scripts / "tok01-signer.py").unlink()
+    assert any("tok01-signer.py" in line and "0 found" in line for line in unreviewed(scripts))
 
 
 # ---------------------------------------------------------------- the real tool

@@ -203,7 +203,8 @@ def test_an_order_after_a_rewritten_identity_asks_the_tool_for_the_address_first
     s = enabled
     asked, lines = s.tool_checks(), len(s.identity_checks())
     path = s.identity
-    path.write_text(json.dumps(dict(json.loads(path.read_text()), wallet_id=43)))
+    original = path.read_text()
+    path.write_text(json.dumps(dict(json.loads(original), wallet_id=43)))
     s.edit(lambda state: state.update(identity_check={"derived": "0:" + "ab" * 32}))
     text = untouched(s, lambda: order(s), r"\(check-identity, exit status 3\)")
     assert "nothing was signed, sent or recorded" in text
@@ -222,9 +223,12 @@ def test_an_order_after_a_rewritten_identity_asks_the_tool_for_the_address_first
     untouched(s, lambda: order(s), "the initial_authority false, not true")
     assert s.tool_checks() == asked + 2 and len(s.identity_checks()) == lines
     asked += 1
-    # Once the owner was paid it counts again, with a line of its own: a wallet
-    # that changed its keys is not held to a first payment's terms.
-    s.journal.append(f"fund-owner-{SEAT}", {"kind": "fund", "state": "settled"})
+    # Once the owner was paid, as the wallet never used that was registered, such a
+    # file counts again, with a line of its own: a wallet that changed its keys is
+    # not held to a first payment's terms.
+    path.write_text(original)
+    assert s.first_funding()["state"] == "settled"
+    path.write_text(json.dumps(dict(json.loads(original), candidate={"policy": 1})))
     s.edit(
         lambda state: state.update(
             identity_check={"line": {"initial_authority": False, "candidate": True}}

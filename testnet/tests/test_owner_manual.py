@@ -238,6 +238,7 @@ def test_the_printed_example_is_written_as_the_script_writes_it():
         "and is not paid:",
         "pool (it pays out to the seat's offline owner alone)",
         "wallet never used (initial_authority true, candidate false)",
+        "the journal holds no settled first funding of",
         "sent again",
         "offline owner is not admitted:",
     ],
@@ -309,6 +310,8 @@ def test_what_the_manual_says_of_the_identity_check_is_the_scripts():
     assert elections.ops.owner_funding_step("<name>") == "fund-owner-<name>"
     assert "**Until `fund-owner-<name>` is settled, its report shows a wallet never used**" in text
     assert "`initial_authority` `true` and `candidate` `false`" in text
+    assert f"its signed line names (`{elections.ops.OWNER_IDENTITY_CHECK_FIELD}`)" in text
+    assert "is a `fund` of the bootstrap wallet to the seat's recorded owner" in text
     assert "passes one guard before its signature" in text
     assert "passes it again before `resubmit` sends it once more" in text
     guard = (SCRIPTS / "testnet_ops.py").read_text()

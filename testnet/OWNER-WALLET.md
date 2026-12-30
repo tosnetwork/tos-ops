@@ -600,7 +600,7 @@ and exactly the fields of that format, and when that report says:
 | `global_id`, `namespace` | this network's, read as for the registration |
 | `workchain` | 0 |
 | `pools` | exactly one: the seat's name, the recorded operator, and as `address` the recorded pool, which the coordinator derived itself from the pinned pool code |
-| `initial_authority`, `candidate` | `true` and `false`, **until `fund-owner-<name>` is settled**, whichever command runs the check: the file of a wallet that was never used records no pause and no migration. After that first payment no check asks either, because an owner may change the wallet's keys and its address stays |
+| `initial_authority`, `candidate` | `true` and `false`, **until the seat's first funding is settled** (`fund-owner-<name>`, as defined below), whichever command runs the check: the file of a wallet that was never used records no pause and no migration. After that first payment no check asks either, because an owner may change the wallet's keys and its address stays |
 
 The identity file and the tool's executable are hashed before and after the
 run; a change of either in between is a refusal. A report with a field the
@@ -645,6 +645,13 @@ A line counts when all of this holds:
 - **Until `fund-owner-<name>` is settled, its report shows a wallet never
   used**: `initial_authority` `true` and `candidate` `false`. A line without
   these never lets the first payment through, whichever command wrote it.
+  The name of the step proves nothing by itself. The first payment counts as
+  made only when the newest record of that step is a `fund` of the bootstrap
+  wallet to the seat's recorded owner, settled with the two transactions of its
+  settlement, and its signed line names (`owner_identity_check`) a line of
+  this file for this seat and owner that shows a wallet never used. A record
+  of that name that pays another account, comes from another wallet or
+  command, or is not settled leaves these terms in force.
 - For a command that is given `--owner-tosctl`: it was made by that very
   executable. A tool that was replaced by another build derives the address
   again. The guard, the manifest, the genesis step and the count of standing
@@ -667,7 +674,7 @@ line in quotes, with every character outside printable ASCII escaped:
 | `... changed while the identity was checked` | the identity file or the executable was replaced during the run | find out who writes there; run again when nobody does |
 | `recording an offline owner needs the owner's tool` / `an offline owner's order needs the owner's tool` | `--owner-tosctl` was not given | give it |
 | `... is <seat>'s offline owner and is not paid: owner-identity-checks.jsonl holds no check of ... as it is now`, or the same with `is <seat>'s pool (it pays out to the seat's offline owner alone)` | a key held by the coordinator was asked to pay the owner's address or the pool's (`fund`, `resubmit`, a step of a command), and the identity file is not one the tool derived the owner's address from. After `resubmit` the message ends with `Nothing was sent again` | do not pay by `fund` and do not resubmit; run the seat's own command (`onboard`, `second-unit`), which asks the tool. A signed message that was not sent stays as it is until it expires |
-| `... is not paid: fund-owner-<name> is not settled, and owner-identity-checks.jsonl holds no check ... that shows a wallet never used (initial_authority true, candidate false)` | the first payment is due, and the only lines for the identity file come from a file that records a pause or a migration | the owner hands over the file of the unused wallet, or makes a new wallet; then run `onboard` |
+| `... is not paid: the journal holds no settled first funding of <seat>'s owner (fund-owner-<name>, from the bootstrap wallet to ...), and owner-identity-checks.jsonl holds no check ... that shows a wallet never used (initial_authority true, candidate false)` | the first payment is due, and the only lines for the identity file come from a file that records a pause or a migration | the owner hands over the file of the unused wallet, or makes a new wallet; then run `onboard` |
 | `<seat>'s offline owner is not admitted: ...` (manifest, genesis) | the same, before genesis | run the seat's `pool --quantum-owner ... --owner-tosctl` again; it asks the tool and writes the line |
 
 ## 4. Onboarding: `onboard` and `second-unit`
