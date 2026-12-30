@@ -1410,6 +1410,36 @@ def state_of(record: dict | None) -> str | None:
     return record.get("state") if record else None
 
 
+def plan_differences(record: dict, params: dict) -> dict:
+    """field -> (recorded, planned) for every planned parameter the record does not
+    carry with that value: the one comparison of a record with a plan, for the step
+    that would run (Operations.begin) and for whoever reads the step as done
+    (Operations.settled_as)."""
+    return {k: (record.get(k), v) for k, v in params.items() if k not in record or record[k] != v}
+
+
+def settlement_unproven(record: dict) -> list[str]:
+    """What a settled record lacks of the evidence its settlement journals: the
+    wallet's transaction and, for a message to another account, the destination's;
+    for an order of an offline owner, the request and the tool's result. Empty when
+    nothing is missing."""
+    if record.get("signer") == OFFLINE_SIGNER:
+        request = record.get("request_hash")
+        missing = [] if isinstance(request, str) and request else ["request_hash"]
+        return missing if record.get("result") is not None else [*missing, "result"]
+    evidence = record.get("evidence")
+    wanted = ["wallet_tx"]
+    if record.get("wallet") != record.get("destination"):
+        wanted.append("destination_tx")
+    if not isinstance(evidence, dict):
+        return [f"evidence.{key}" for key in wanted]
+    return [
+        f"evidence.{key}"
+        for key in wanted
+        if not isinstance(evidence.get(key), str) or not evidence[key]
+    ]
+
+
 # ---------------------------------------------------------------- the operations context
 
 
@@ -2370,11 +2400,45 @@ class Operations:
             self.journal.append(op_id, dict(params, state="planned"))
             crash_point(op_id, "planned")
             return self.journal.record(op_id)
-        mismatch = {
-            k: (record.get(k), v) for k, v in params.items() if k not in record or record[k] != v
-        }
+        mismatch = plan_differences(record, params)
         if mismatch:
             raise OperationRefused(f"operation {op_id} exists with other parameters: {mismatch}")
+        return record
+
+    def settled_as(self, step: str, plans: list[dict]) -> dict | None:
+        """The settled record of `step`, when it is the step its name says: its
+        newest attempt is settled, carries one of `plans` (the parameters the step's
+        own command would give it now, as far as they say who pays whom how much)
+        and the evidence of its settlement as journaled. None while the step has
+        no record or is not settled.
+
+        The name of an operation is no evidence of what it did: any command that
+        takes an operation id can write a record under any name. A settled record
+        under this name that is something else is refused, with the name and what
+        differs: nothing may be signed, sent or handed over on its account."""
+        op_id = self.journal.newest(step)
+        record = self.journal.record(op_id)
+        if state_of(record) != "settled":
+            return None
+        if not plans:
+            raise OperationRefused(
+                f"operation {op_id} is settled, and this seat has no step {step}: it is not "
+                "taken as done; nothing was signed, sent or handed over"
+            )
+        differences = min((plan_differences(record, plan) for plan in plans), key=len)
+        if differences:
+            raise OperationRefused(
+                f"operation {op_id} is settled and is not the step its name says; it differs "
+                f"from that step in (recorded, expected) {differences}: it is not taken as "
+                "done; nothing was signed, sent or handed over"
+            )
+        unproven = settlement_unproven(record)
+        if unproven:
+            raise OperationRefused(
+                f"operation {op_id} is settled without the evidence of its settlement "
+                f"({', '.join(unproven)}): it is not taken as done; nothing was signed, sent "
+                "or handed over"
+            )
         return record
 
     def run(

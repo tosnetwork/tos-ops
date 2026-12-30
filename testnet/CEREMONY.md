@@ -1363,6 +1363,20 @@ first stake is frozen until T + 54 h. `participants` lists such a seat under
 coordinator's. A promoted standby gets its second unit as a seat (row 6a). A coordinator delay
 that costs a pool an election is exception X2. The sweep waits for both operations of every pool it keeps.
 
+**A settled step counts only as the step its name says.** `onboard` (both forms),
+`second-unit`, `promote` and `return-principal` go on from an earlier step
+(`fund-op-`, `fund-owner-`, `activate-owner-`, `deploy-pool-`, `principal-`,
+`fund-second-`) only when its settled record is that step for this seat: the
+kind, the paying wallet, the destination, the amount of the profile, and the
+transactions of its settlement. Any command that takes `--id` can write a record
+under any name; one that settled under a step's name and is something else stops
+the command before it signs anything:
+`operation <id> is settled and is not the step its name says; it differs from that step in (recorded, expected) {...}`,
+or `operation <id> is settled without the evidence of its settlement (...)`.
+Nothing was sent. Do not edit the journal: find out which command wrote the
+record (its `label` and `destination` say what was paid), and bring the case to
+the owner; the step cannot be run under that name while the record stands.
+
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
   --name node-1 --no-host --ceremony ./ceremony \

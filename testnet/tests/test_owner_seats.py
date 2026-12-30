@@ -421,7 +421,7 @@ def test_only_these_operations_are_enabled_for_an_offline_owner():
 def owner_commands(b):
     """Every command that acts for a pool owner, by the operation it names."""
     o, profile = b["ops"], unplanned_profile()
-    steps = elections.journal_steps(o, SEAT)
+    steps = elections.journal_steps(b["args"], o, SEAT, profile)
     driver = SimpleNamespace(args=namespace(b, funding_owner=SEAT))
     return {
         "withdraw": lambda: elections.withdraw(withdraw_args(b), o, 2),
