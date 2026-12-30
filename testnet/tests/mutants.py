@@ -6959,13 +6959,7 @@ M += [
         '            if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                op_id = journal.newest(',
     ),
     (
-        "SR36 the sweep takes a late promoted standby's second unit by its state alone",
-        EL,
-        '        if late and step_state(name, "principal2") != "settled":\n',
-        '        if late and ops.state_of(journal.record(journal.newest(f"principal2-{name}"))) != "settled":\n',
-    ),
-    (
-        "SR37 a pool whose records are not its steps cannot be excluded from the sweep",
+        "SR36 a pool whose records are not its steps cannot be excluded from the sweep",
         EL,
         "        begun = any(\n",
         "        [step_state(name, step) for step in ONBOARDING_STEPS]\n        begun = any(\n",

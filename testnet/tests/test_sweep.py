@@ -1459,3 +1459,9 @@ def test_the_second_unit_stays_reserved_until_its_own_principal_settled(world):
     assert elections.reserved_second_unit(w.args, w.operations, "node-1") == amounts["second_unit"]
     settle(w, "node-1", "principal2")
     assert elections.reserved_second_unit(w.args, w.operations, "node-1") == 0
+    # Nor is what waits sized by a payment under the name of its funding.
+    forget(w, "node-1", ("fund-second", "principal2"))
+    assert elections.reserved_second_unit(w.args, w.operations, "node-1") == 0
+    paid_elsewhere(w, "fund-second-node-1")
+    with pytest.raises(ops.OperationRefused, match="^operation fund-second-node-1 is settled"):
+        elections.reserved_second_unit(w.args, w.operations, "node-1")
