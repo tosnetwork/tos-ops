@@ -77,6 +77,25 @@ def script_runs() -> list[list[str]]:
     return runs
 
 
+def tool_runs(text: str) -> list[list[str]]:
+    """Every run of the owner's tool in the command blocks of `text`, as the words after
+    `tosctl`."""
+    runs = []
+    for block in re.findall(r"^ *```bash\n(.*?)^ *```$", text, flags=re.S | re.M):
+        for line in block.replace("\\\n", " ").splitlines():
+            words = shlex.split(re.sub(r"<[^<>]*>", "X", line), comments=True)
+            if words and words[0] == "tosctl":
+                runs.append(words[1:])
+    return runs
+
+
+def section(text: str, heading: str) -> str:
+    """The text under one heading, up to the next heading of the same or a higher level."""
+    level = len(heading) - len(heading.lstrip("#"))
+    (_, rest) = text.split(f"\n{heading}\n")
+    return re.split(rf"^#{{1,{level}}} ", rest, maxsplit=1, flags=re.M)[0]
+
+
 def test_the_manual_says_which_operations_are_enabled_as_the_script_has_them():
     table = re.search(
         r"<!-- enabled-operations.*?-->\n(.*?)<!-- /enabled-operations -->", manual(), re.S
@@ -358,3 +377,86 @@ def test_the_documents_of_ordinary_seats_point_to_the_manual():
     headings = re.findall(r"^#+ (.+)$", manual(), re.M)
     made = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
     assert anchors and anchors <= made, anchors - made
+
+
+RESCUE_KEY_ABSENT = "this vault does not hold the wallet's current rescue key"
+
+
+def test_the_signing_machine_is_enrolled_with_the_daily_key_alone():
+    """Whoever follows the manual's commands has the daily key on the signing machine and
+    the rescue key elsewhere: no example stores both keys in one vault."""
+    text = manual()
+    register = section(text, "## 3. Register the seat")
+    created = [run for run in tool_runs(register) if run[:2] == ["wallet", "create"]]
+    assert len(created) == 1, "the registration shows one creation of the owner's wallet"
+    assert created[0][created[0].index("--only") + 1] == "daily"
+    # Every creation and every restore anywhere in the manual names the one key it stores.
+    stored = [
+        run
+        for run in tool_runs(text)
+        if run[:2] in (["wallet", "create"], ["wallet", "self-pay-restore"])
+    ]
+    for run in stored:
+        assert "--only" in run, f"stores both keys in one vault: {' '.join(run)}"
+    roles = {(run[1], run[run.index("--only") + 1]) for run in stored}
+    assert roles == {
+        ("create", "daily"),
+        ("self-pay-restore", "rescue"),
+        ("self-pay-restore", "daily"),
+    }
+    # No file with the words is kept beside the daily key.
+    words = flat(register)
+    assert "stores both keys in the vault" not in words
+    assert "a new private file that never leaves the owner" not in words
+    assert "**Destroy the words files** on both machines" in words
+    (signing_row,) = [
+        line for line in text.splitlines() if line.startswith("| Offline signing machine")
+    ]
+    assert "the rescue key" in signing_row.split("|")[3]
+    assert "a file with the 24 words" in signing_row.split("|")[3]
+
+
+def test_the_rescue_key_has_its_section_with_the_check_of_what_each_vault_holds():
+    text = manual()
+    register = section(text, "## 3. Register the seat")
+    keys = flat(section(register, "### The 24 words, the rescue key and the key inventory"))
+    assert "**The key inventory.**" in keys
+    # The three observations that make the inventory, and that the listing names no role.
+    assert "`tosctl key ls`" in keys and "`Keys: (1)`" in keys and "`Keys: (2)`" in keys
+    assert "does not say which key a record is" in keys
+    assert RESCUE_KEY_ABSENT in keys
+    assert "for the daily key only: this vault does not hold the rescue key." in keys
+    assert "for the rescue key only: this vault does not hold the daily key." in keys
+    # The paper is proven by a restore of the rescue key on the second machine.
+    assert "Prove one paper on the second offline machine" in keys
+    assert "is the rescue key ever restored on the daily signing machine" in keys
+    # The inventory's probe is a real command of the tool and is not run where it succeeds.
+    probes = [run for run in tool_runs(register) if run[:3] == ["wallet", "owner", "new-keys"]]
+    assert probes and "Run it on the signing machine only." in keys
+
+
+def test_rescue_and_migration_say_what_to_do_with_the_ledger_of_the_machine_that_signs_next():
+    text = manual()
+    wrong = section(text, "## 7. When things go wrong")
+    rescue = section(wrong, "### The signing machine is lost, or its key may be exposed: rescue")
+    migration = flat(section(wrong, "### New keys for a wallet that works: migration"))
+    steps = flat(rescue)
+    for order in ("`pause`", "`migrate --successor new-keys.json --policy 1`"):
+        assert order in steps, order
+    assert "**Never restore without `--only rescue`**" in steps
+    restores = [run for run in tool_runs(rescue) if run[:2] == ["wallet", "self-pay-restore"]]
+    assert [run[run.index("--only") + 1] for run in restores] == ["daily"]
+    ledger = steps.split("**The signing ledger of the machine that signs next.**")[1]
+    for words in (
+        "*The rescue machine's first signature* takes `--new-ledger`",
+        "*The new signing machine's first signature* takes `--new-ledger`",
+        "the typed words `new ledger`",
+        "Never put the coordinator's online ledger in its place",
+        "do not sign with `--rescue` a payment that the lost machine may also have signed",
+    ):
+        assert words in ledger, words
+    assert "**The signing machine keeps its ledger**: no `--new-ledger`" in migration
+    assert "`owner-idle` first" in migration
+    # The headings the two procedures are linked by.
+    assert "(#new-keys-for-a-wallet-that-works-migration)" in text
+    assert "(#the-24-words-the-rescue-key-and-the-key-inventory)" in text
