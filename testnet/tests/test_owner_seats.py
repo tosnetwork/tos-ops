@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Barrier, Event, Thread
 from types import SimpleNamespace
 
+import offline_owner
 import pytest
 import testnet_lib as lib
 import validator_host as vh
@@ -746,6 +747,54 @@ def test_a_pools_roles_decode_with_a_workchain_0_owner():
 # ---------------------------------------------------------------- recording an offline owner
 
 
+CHECKS = "owner-identity-checks.jsonl"
+
+
+def tool_state(ceremony) -> Path:
+    """The file through which the stand-in for the owner's tool is scripted."""
+    return Path(ceremony).parent / "owner-tool-state.json"
+
+
+def owner_tool(ceremony, tos, **told) -> str:
+    """The stand-in for the owner's tool, beside the ceremony. Untold, it derives
+    the address an identity file states and the pool the pinned code gives; `told`
+    is how its next `check-identity` answers instead."""
+    state = tool_state(ceremony)
+    scripted = json.loads(state.read_text()) if state.exists() else {"tos_root": str(tos)}
+    if told:
+        scripted["identity_check_once"] = told
+    state.write_text(json.dumps(scripted))
+    executable = Path(ceremony).parent / "tosctl"
+    return str(executable if executable.exists() else offline_owner.stand_in(executable, state))
+
+
+def tool_checks(ceremony) -> int:
+    """How often the stand-in was asked to derive an address."""
+    state = tool_state(ceremony)
+    return len(json.loads(state.read_text()).get("checks") or []) if state.exists() else 0
+
+
+def identity_checks(ceremony) -> list[dict]:
+    """What the ceremony records as established of its owners' addresses."""
+    path = Path(ceremony) / CHECKS
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def record_identity_check(ceremony, name=SEAT) -> None:
+    """The line a registration leaves for the seat's identity file as it is now."""
+    seat = elections.owner_seat_record(ceremony, name)
+    digest = elections.owner_identity_sha256(ceremony, seat["owner_wallet"])
+    report = {
+        "derived_address": seat["owner"],
+        "stated_address": seat["owner"],
+        "initial_authority": True,
+        "candidate": False,
+    }
+    elections.record_owner_identity(
+        ceremony, dict(seat, identity_sha256=digest, tool_sha256="00" * 32, report=report)
+    )
+
+
 def pool_args(ceremony, tos, **fields):
     base = dict(
         name=SEAT,
@@ -758,6 +807,8 @@ def pool_args(ceremony, tos, **fields):
         owner_wallet=SEAT,
     )
     base.update(fields)
+    if base["quantum_owner"] and "owner_tosctl" not in base:
+        base["owner_tosctl"] = owner_tool(ceremony, tos)
     return elections.argparse.Namespace(**base)
 
 
@@ -800,11 +851,31 @@ def test_pool_records_an_offline_owner_and_makes_no_key(ceremony, pinned_tos, ca
     }
     # Only public records: no key, no owner address file, the placed files untouched.
     assert sorted(files_of(ceremony)) == [
+        CHECKS,
         f"owner-wallets/{SEAT}/owner-online.json",
         f"owner-wallets/{SEAT}/wallet-identity.json",
         "pools.json",
         "wallets.json",
     ]
+    # And that the owner's tool derived the owner's address and the pool from the
+    # identity file as it is, with the tool that did it.
+    (check,) = identity_checks(ceremony)
+    digest = hashlib.sha256((ceremony / f"owner-wallets/{SEAT}/wallet-identity.json").read_bytes())
+    tool = hashlib.sha256((ceremony.parent / "tosctl").read_bytes()).hexdigest()
+    assert {k: v for k, v in check.items() if k != "report"} == {
+        "seat": SEAT,
+        "owner_wallet": SEAT,
+        "owner": WALK_OWNER,
+        "operator": WALK_OPERATOR,
+        "pool": WALK_POOL,
+        "identity_sha256": digest.hexdigest(),
+        "tool_sha256": tool,
+    }
+    assert check["report"]["derived_address"] == WALK_OWNER
+    assert check["report"]["pools"] == [
+        {"name": SEAT, "initial_operator": WALK_OPERATOR, "address": WALK_POOL}
+    ]
+    assert tool_checks(ceremony) == 1
     assert json.loads(files_of(ceremony)[f"owner-wallets/{SEAT}/wallet-identity.json"]) == (
         walk_identity()
     )
@@ -1085,7 +1156,13 @@ def test_the_pool_command_takes_the_offline_owner_options(ceremony, pinned_tos, 
     argv += ["--tos-root", str(pinned_tos), "--fift", "fift"]
     assert elections.main(argv + ["--quantum-owner", WALK_OWNER]) == 1
     assert "--quantum-owner and --owner-wallet go together" in capsys.readouterr().err
-    assert elections.main(argv + ["--quantum-owner", WALK_OWNER, "--owner-wallet", SEAT]) == 0
+    offline = argv + ["--quantum-owner", WALK_OWNER, "--owner-wallet", SEAT]
+    # Without the owner's tool nobody derived the address: nothing is recorded.
+    files = files_of(ceremony)
+    assert elections.main(offline) == 1
+    assert "needs the owner's tool, which derives" in capsys.readouterr().err
+    assert files_of(ceremony) == files
+    assert elections.main(offline + ["--owner-tosctl", owner_tool(ceremony, pinned_tos)]) == 0
     assert json.loads(capsys.readouterr().out)["owner_kind"] == "quantum-offline"
 
 
@@ -1360,16 +1437,18 @@ def test_two_registrations_racing_leave_one_owner_and_only_its_wallets(
 ):
     place_owner_wallet(ceremony, wallet="other", identity=walk_identity(address=OTHER_OWNER))
     start = Barrier(2)
+    tool = owner_tool(ceremony, pinned_tos)
 
     def register(**fields):
         def call():
             start.wait(60)
-            return elections.stake_pool(pool_args(ceremony, pinned_tos, **fields), 2)
+            args = pool_args(ceremony, pinned_tos, owner_tosctl=tool, **fields)
+            return elections.stake_pool(args, 2)
 
         return call
 
     for _ in range(5):
-        for name in ("pools.json", "wallets.json"):
+        for name in ("pools.json", "wallets.json", CHECKS):
             (ceremony / name).unlink(missing_ok=True)
         start.reset()
         results = race(register(), register(quantum_owner=OTHER_OWNER, owner_wallet="other"))
@@ -1382,6 +1461,8 @@ def test_two_registrations_racing_leave_one_owner_and_only_its_wallets(
             f"op-{SEAT}": WALK_OPERATOR,
             f"pool-owner-{SEAT}": owner,
         }
+        # Only the owner that was recorded counts as established.
+        assert [check["owner"] for check in identity_checks(ceremony)] == [owner]
         no_owner_key(ceremony)
 
 

@@ -72,6 +72,8 @@ def mark(ceremony, seat="node-1", name=SEAT, wallet=SEAT, place=True):
             wallet,
             seats.walk_identity(pools=[dict(seats.walk_identity()["pools"][0], name=name)]),
         )
+        # And the line that says the owner's tool derived the owner's address.
+        seats.record_identity_check(ceremony, name)
     return ceremony / "owner-wallets" / wallet
 
 
@@ -133,6 +135,8 @@ def test_the_manifest_takes_a_public_file_of_the_size_the_owners_tool_reads_and_
     (directory / name).write_bytes(content + b" " * (limit + 1 - len(content)))
     refused_manifest(tmp_path, ceremony, f"{name} is larger than 1048576 bytes")
     (directory / name).write_bytes(content + b" " * (limit - len(content)))
+    # The owner's address is established for the identity file as it is now.
+    seats.record_identity_check(ceremony)
     twi.manifest(tmp_path, ceremony)
     recorded = json.loads((ceremony / coordinator.OWNER_WALLETS_MANIFEST).read_text())
     assert (
@@ -201,6 +205,7 @@ def test_a_field_the_checks_do_not_read_is_still_only_given_once_and_in_utf8(tmp
     content = json.dumps(value, ensure_ascii=False).encode() + b"\n \t\r\n"
     # As deep as the tool follows: the object and 126 arrays in it.
     path.write_bytes(nested(content, 126))
+    seats.record_identity_check(ceremony)
     twi.manifest(tmp_path, ceremony)
 
 
@@ -283,6 +288,45 @@ def test_the_manifest_refuses_an_owner_wallet_made_for_another_namespace(tmp_pat
     )
 
 
+def test_the_manifest_refuses_an_owner_whose_address_the_owners_tool_did_not_derive(tmp_path):
+    """The validator id of the seat's pool follows from the owner's address: an
+    address nobody derived from the identity's keys is not carried into a genesis."""
+    ceremony, directory = marked_ceremony(tmp_path)
+    checks = ceremony / seats.CHECKS
+    line = checks.read_text()
+    checks.unlink()
+    refused_manifest(
+        tmp_path, ceremony, f"{SEAT}'s offline owner is not admitted: {seats.CHECKS} holds no check"
+    )
+    # Derived for the file as it was: a file with other content is another file.
+    checks.write_text(line)
+    path = directory / "wallet-identity.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), wallet_id=43)))
+    refused_manifest(tmp_path, ceremony, "owner wallet identity as it is now")
+    # A seat recorded with another pool is not the one the tool derived a pool for.
+    seats.record_identity_check(ceremony)
+    pools = json.loads((ceremony / "pools.json").read_text())
+    recorded = dict(json.loads(checks.read_text().splitlines()[-1]), pool="-1:" + "5e" * 32)
+    checks.write_text(json.dumps(recorded) + "\n")
+    refused_manifest(tmp_path, ceremony, "is not admitted")
+    assert json.loads((ceremony / "pools.json").read_text()) == pools
+    seats.record_identity_check(ceremony)
+    twi.manifest(tmp_path, ceremony)
+
+
+def test_what_a_registration_leaves_may_precede_the_manifest(tmp_path):
+    root = seats.Path(os.environ.get("TOS_ROOT", seats.Path.home() / "tos"))
+    elections = coordinator.elections_module()
+    if not (root / elections.SINGLE_NOMINATOR_CODE).is_file():
+        pytest.skip("TOS_ROOT has no single-nominator code")
+    ceremony = lib.private_dir(tmp_path / "ceremony")
+    seats.place_owner_wallet(ceremony)
+    seats.elections.stake_pool(seats.pool_args(ceremony, root), 2)
+    assert (ceremony / seats.CHECKS).is_file()
+    assert coordinator.staking_ceremony(ceremony) == ceremony
+    coordinator.owner_address_established(ceremony, SEAT)
+
+
 def test_the_manifest_admits_an_offline_owner_for_the_team_pool_only(tmp_path):
     ceremony = twi.pool_ceremony(tmp_path)
     # The second record is an external validator's.
@@ -328,6 +372,16 @@ def test_a_genesis_refuses_an_owner_wallet_of_another_namespace_that_a_manifest_
     assert coordinator.main(args) == 1
     assert f"not of this network's AUTH tag {seats.AUTH_TAG}" in capsys.readouterr().err
     assert runs == [] and not (ceremony / "genesis.json").exists()
+
+
+def test_a_genesis_refuses_an_owner_whose_address_is_not_established(tmp_path, monkeypatch, capsys):
+    ceremony, args, runs, _ = genesis_with_owner(tmp_path, monkeypatch)
+    (ceremony / seats.CHECKS).unlink()
+    assert coordinator.main(args) == 1
+    assert f"{SEAT}'s offline owner is not admitted" in capsys.readouterr().err
+    assert runs == [] and not (ceremony / "genesis.json").exists()
+    seats.record_identity_check(ceremony)
+    assert coordinator.main(args) == 0
 
 
 @pytest.mark.parametrize("changed", ["owner-online.json", "wallet-identity.json"])

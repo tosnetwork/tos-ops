@@ -82,11 +82,17 @@ What the coordinator's commands do and do not do:
   --quantum-owner` refuses a seat that already has an owner key on the
   coordinator, and a step that would make or use one is refused with `... has no
   owner key on this machine; nothing was made, signed, sent or recorded`.
-- **They do not establish that the owner holds the keys of the registered
-  address.** Registration compares public files with each other and with the
-  address given on the command line. Nothing proves possession. The first proof
-  is the first order that the wallet executes; until then the bootstrap wallet's
-  funding of that address rests on the person who placed the files.
+- **They establish that the registered address follows from the keys in the
+  identity file, and not that the owner holds those keys.** An identity file
+  states its wallet's address, and only the owner's tool can compute that
+  address from the wallet id, the network and the two birth keys. Before
+  anything is paid to the owner, the coordinator has the tool derive it
+  (`check-identity`, section 3) and refuses unless it is the registered address.
+  Value sent to a stated address that the keys do not give would be out of
+  their reach. Who holds the keys is still not proven: the first proof of
+  possession is the first order that the wallet executes; until then the
+  bootstrap wallet's funding rests on the person who placed the files having
+  placed the owner's own.
 
 Whether a request was signed, used, expired or executed is always the tool's
 answer. The journal on the coordinator records how far a piece of business has
@@ -177,7 +183,8 @@ O=(--owner-tosctl "$OWNER_TOSCTL" --owner-tosctl-config <TOSCTL_CONFIG_FILE>)
 ```
 
 `--owner-tosctl PATH` is required for every command that asks the tool for an
-order. The other options of the tool:
+order, and for every command that pays the owner wallet or records it: the tool
+derives the wallet's address first (section 3). The other options of the tool:
 
 | Option | Meaning |
 | --- | --- |
@@ -196,6 +203,7 @@ All below the ceremony directory:
 ```
 owner-wallets/<WALLET>/wallet-identity.json   the wallet's public identity file (placed by a person)
 owner-wallets/<WALLET>/owner-online.json      the online owner configuration (placed by a person)
+owner-identity-checks.jsonl                   one line for every identity file from which the tool derived a seat's owner address, append only
 owner-requests/<operation>/g<N>/request/      generation N of the operation: the request directory the tool wrote
 owner-requests/<operation>/g<N>/signed.json   the signed order, placed by a person
 operations/<operation>.jsonl                  the journal of the operation, append only
@@ -509,10 +517,14 @@ name). Then record the seat:
 ```bash
 python3 "$S" pool --name node-1 --operator <OPERATOR_WALLET> \
   --ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift" \
-  --quantum-owner <OWNER_WALLET_ADDRESS> --owner-wallet <WALLET>
+  --quantum-owner <OWNER_WALLET_ADDRESS> --owner-wallet <WALLET> \
+  --owner-tosctl "$OWNER_TOSCTL"
 ```
 
 It makes no key and moves no value. It refuses unless:
+
+- **the owner's tool derives `--quantum-owner` from the identity file** (below:
+  "The address must follow from the identity's keys");
 
 - `--quantum-owner` is in workchain 0 and is the address in the identity file;
 - the identity file has the schema `tos-quantum-self-pay-identity-v2` and
@@ -559,8 +571,111 @@ it computed itself from its own identity file.
 
 `testnet-coordinator.py manifest` admits `owner-wallets/<WALLET>/` with exactly
 these two files and records their SHA-256 in `owner-wallets.json`; `genesis`
-refuses when they changed since. The files are public. They are placed by a
-person and are not copied or rewritten by any command here.
+refuses when they changed since. Both steps also refuse a seat whose owner
+address is not established for the identity file as it is (below). The files
+are public. They are placed by a person and are not copied or rewritten by any
+command here.
+
+### The address must follow from the identity's keys
+
+The identity file states the wallet's address. Whether that address is the one
+its wallet id, the network and its two birth keys produce, only the tool can
+compute. The coordinator therefore runs, with the executable given as
+`--owner-tosctl`:
+
+```text
+<tool> wallet owner check-identity --quantum-identity ./ceremony/owner-wallets/<WALLET>/wallet-identity.json
+```
+
+The tool reads that one file, asks no network, configuration, vault or ledger
+and writes nothing. It is given only `PATH`, `HOME`, `LANG` and `TMPDIR`, and 60 s
+to answer. The check passes only when the tool ends with status 0 and prints
+exactly one line, the report `tos-owner-identity-check-v1` with the result `ok`
+and exactly the fields of that format, and when that report says:
+
+| Field of the report | Must be |
+| --- | --- |
+| `derived_address` and `stated_address` | the seat's recorded owner (`--quantum-owner`) |
+| `schema`, `wallet_version` | `tos-quantum-self-pay-identity-v2`, 2 |
+| `global_id`, `namespace` | this network's, read as for the registration |
+| `workchain` | 0 |
+| `pools` | exactly one: the seat's name, the recorded operator, and as `address` the recorded pool, which the coordinator derived itself from the pinned pool code |
+| `initial_authority`, `candidate` | `true` and `false`, **until the seat's first funding is settled** (`fund-owner-<name>`, as defined below), whichever command runs the check: the file of a wallet that was never used records no pause and no migration. After that first payment no check asks either, because an owner may change the wallet's keys and its address stays |
+
+The identity file and the tool's executable are hashed before and after the
+run; a change of either in between is a refusal. A report with a field the
+coordinator does not know is refused as well: a new field could carry a finding
+that an older coordinator would pass over, so a tool that prints more needs
+scripts that know what the addition means.
+
+**Where it runs, and the one place that asks for its result.** Each success is
+written as one line to `owner-identity-checks.jsonl`: the seat, its owner,
+operator, pool and owner wallet, the SHA-256 of the identity file and of the
+tool, and the tool's report as it was printed.
+
+Two addresses of the seat hold value on the strength of the identity file: the
+owner wallet, and the seat's pool, which pays out to the owner's address alone.
+Every message that a key held by the coordinator signs passes one guard before
+its signature, whichever command made it and however its destination was
+named, and every signed message passes it again before `resubmit` sends it
+once more. A message to one of those two addresses is refused there unless a
+line counts for the seat. The guard runs no tool; the commands that pay a seat
+do, as the table says.
+
+| When | What happens |
+| --- | --- |
+| `pool --quantum-owner` | the tool is run; nothing is recorded on a refusal |
+| `onboard`, both forms, until `fund-owner-<name>` is settled | the tool is run at the start, before the bootstrap wallet signs anything for the seat (also `fund-op-<name>`), and again right before `fund-owner-<name>` |
+| `second-unit`, until `fund-second-<name>` is settled | the tool is run before the bootstrap wallet pays the owner again |
+| `fund --to <the owner's address or the pool's>`, also with `--dry-run`; `resubmit` of a message to either; any other message of a key held by the coordinator to either | no tool is run: refused by the guard unless a line counts for the identity file as it is now |
+| the manifest and the genesis step | no tool is run: refused unless a line counts for the identity file as it is now |
+| an order of the owner (`deploy-pool`, deposits, withdrawals, transfers) | the tool's own `prepare` derives the address. The coordinator runs `check-identity` only when no line counts for the identity file and the tool as they are now, before it plans anything |
+| counting the seats that can stand | no tool is run: a seat without a line that counts for its identity file as it is now is not counted |
+
+A line counts when all of this holds:
+
+- It is for the exact content of the identity file and for the seat's record as
+  they are now. **A file that changed afterwards has another SHA-256, and
+  nothing that was established for the old file passes for the new one.** The
+  tool itself rewrites the identity file when the owner pauses or migrates the
+  wallet; the next command that pays or orders asks the tool again, and the
+  seat counts again from then on.
+- Its report gives the seat's recorded owner as the derived and as the stated
+  address, and the line names the tool by its SHA-256.
+- **Until `fund-owner-<name>` is settled, its report shows a wallet never
+  used**: `initial_authority` `true` and `candidate` `false`. A line without
+  these never lets the first payment through, whichever command wrote it.
+  The name of the step proves nothing by itself. The first payment counts as
+  made only when the newest record of that step is a `fund` of the bootstrap
+  wallet to the seat's recorded owner, settled with the two transactions of its
+  settlement, and its signed line names (`owner_identity_check`) a line of
+  this file for this seat and owner that shows a wallet never used. A record
+  of that name that pays another account, comes from another wallet or
+  command, or is not settled leaves these terms in force.
+- For a command that is given `--owner-tosctl`: it was made by that very
+  executable. A tool that was replaced by another build derives the address
+  again. The guard, the manifest, the genesis step and the count of standing
+  seats have no tool to compare with and take the line of any; which executable
+  a line must come from is not pinned (section 9).
+
+**What the operator sees on a refusal**, and what to do. A refusal of the
+check itself says `the wallet's address is not established; nothing was signed,
+sent or recorded`, and one that comes from the tool repeats the tool's own
+line in quotes, with every character outside printable ASCII escaped:
+
+| The message says | Meaning | What to do |
+| --- | --- | --- |
+| `the address the identity file states is not the one its wallet id, network and birth keys give (check-identity, exit status 3)` | the file is well formed and its `address` is not the derived one. The tool's line names both | **Pay nothing.** The file was edited, mixed from two wallets or made by another tool. Ask the owner for the file as the wallet's tool wrote it and compare the address by a second channel, then place that file and run the command again |
+| `the owner's tool refuses the identity file (check-identity, exit status 1)` | the tool's line names the defect: a cut or empty file, a key of the wrong size, an invalid pool or authority section | the same: obtain the owner's file again |
+| `exit status 2`, another status, `was ended by signal N` | the executable is not the owner's tool with this command, or it crashed | check `--owner-tosctl`; use the tool build that made the wallet |
+| `did not answer within 60 s (check-identity)` | the tool hung; it was ended | run the command again; a tool that hangs on one small file is not the right executable |
+| `ended with status 0 but ...` | no report, more than one line, another format, or a field that is missing, unknown or not of its kind | the tool and these scripts do not fit: use the matching pair, never an edited report |
+| `the owner's tool reports for ... the <field> ..., not ...` | the tool derived something else than the coordinator records: another address, network, pool or operator, or (first payment only) a file that records a pause or a migration | compare the named field with the seat's line in `pools.json` and with what the owner states. A file with a pause or a migration before the first payment: the owner hands over the file of the unused wallet, or makes a new wallet |
+| `... changed while the identity was checked` | the identity file or the executable was replaced during the run | find out who writes there; run again when nobody does |
+| `recording an offline owner needs the owner's tool` / `an offline owner's order needs the owner's tool` | `--owner-tosctl` was not given | give it |
+| `... is <seat>'s offline owner and is not paid: owner-identity-checks.jsonl holds no check of ... as it is now`, or the same with `is <seat>'s pool (it pays out to the seat's offline owner alone)` | a key held by the coordinator was asked to pay the owner's address or the pool's (`fund`, `resubmit`, a step of a command), and the identity file is not one the tool derived the owner's address from. After `resubmit` the message ends with `Nothing was sent again` | do not pay by `fund` and do not resubmit; run the seat's own command (`onboard`, `second-unit`), which asks the tool. A signed message that was not sent stays as it is until it expires |
+| `... is not paid: the journal holds no settled first funding of <seat>'s owner (fund-owner-<name>, from the bootstrap wallet to ...), and owner-identity-checks.jsonl holds no check ... that shows a wallet never used (initial_authority true, candidate false)` | the first payment is due, and the only lines for the identity file come from a file that records a pause or a migration | the owner hands over the file of the unused wallet, or makes a new wallet; then run `onboard` |
+| `<seat>'s offline owner is not admitted: ...` (manifest, genesis) | the same, before genesis | run the seat's `pool --quantum-owner ... --owner-tosctl` again; it asks the tool and writes the line |
 
 ## 4. Onboarding: `onboard` and `second-unit`
 
@@ -603,10 +718,12 @@ python3 "$S" second-unit "${C[@]}" --name node-1 "${O[@]}"
 
 ### How each of them runs
 
-1. **Operator:** run the command. Steps signed on the coordinator (`fund-op-`,
-   `fund-owner-`, `fund-second-`) run as always. At the first step that needs
-   the owner it prints the hand-over text of section 2 and ends with exit
-   status 3.
+1. **Operator:** run the command. Before the bootstrap wallet signs anything
+   for the seat, the tool must derive the owner's address from the identity
+   file (section 3); on a refusal nothing is signed. Then the steps signed on
+   the coordinator (`fund-op-`, `fund-owner-`, `fund-second-`) run as always. At
+   the first step that needs the owner it prints the hand-over text of section 2
+   and ends with exit status 3.
 2. **Owner:** carry `owner-requests/<step>/g1/request/`, sign, compare (section
    2), carry the signed file back. The very first order of a new wallet shows
    `first use  this order also activates the wallet`.
@@ -1420,8 +1537,19 @@ and work in the copy while a tool is alive.
   the coordinator moves.
 - **The seat's public files** are placed by a person. Their SHA-256 is pinned by
   the manifest for genesis only; afterwards the tool may rewrite the identity
-  file when the wallet's authority changes, and nothing here pins it.
-- **Possession of the keys is not established** by registration (section 1).
+  file when the wallet's authority changes. What holds from then on is that the
+  owner's address was derived from the file as it is
+  (`owner-identity-checks.jsonl`, section 3).
+- **`owner-identity-checks.jsonl`** is an append-only file that the commands
+  trust, like the journal. A line says that the executable with the recorded
+  SHA-256 derived the address; nothing pins which executable that must be. A
+  command that is given the tool asks for a line of that executable; the guard
+  before a signature has no tool and takes the line of any. A person who can
+  write the ceremony directory can write a line, and can write the journal
+  record that ends the terms of a first payment.
+- **Possession of the keys is not established** by registration or by
+  `check-identity` (section 1): the tool derives an address from public keys
+  and proves nothing about who holds the private ones.
 - **`owner-close` and `owner-seen` record a person's judgement.** The commands
   check the form and the preconditions, not the judgement.
 - The coordinator's sequence check is an early warning. The check that binds is
@@ -1469,6 +1597,9 @@ later step fills this table in from a rehearsal on a local network.
 | What | Verified in rehearsal |
 | --- | --- |
 | `pool --quantum-owner`; the manifest and genesis admit the public files | no |
+| `check-identity` of the real tool at registration and before `fund-owner-` and `fund-second-`, in a ceremony | no (the real tool's report of one sample identity was read by the scripts' own test, with its pool address equal to the one derived from the pinned pool code) |
+| A refusal of `check-identity` (status 3, status 1) with the real tool leaves nothing signed | no |
+| An identity file rewritten by the real tool after a pause or a migration is derived again and the seat counts again | no |
 | `fund-owner-` to a workchain-0 owner settles on both validators | no |
 | `onboard --host`: `principal-` through one signing trip | no |
 | `onboard --no-host --team-operator-run`: `deploy-pool-` and `principal-` | no |

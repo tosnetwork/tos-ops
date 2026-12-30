@@ -553,8 +553,11 @@ def test_a_recorded_pool_that_the_roles_do_not_derive_is_refused(seat, command):
     (s.ceremony / "pools.json").write_text(json.dumps(pools))
     for name in ("genesis-records.json", "genesis-set.json"):
         (s.ceremony / name).write_text(json.dumps([{"validator_id": OTHER_POOL.split(":")[1]}]))
+    # Refused by this side's own derivation, or before it by the owner's tool, which
+    # is asked again because the record is not the one it derived the pool for.
+    either = "but its owner and operator derive|the owner's tool reports for .* the pools"
     sent = list(s.chain.sent)
-    with pytest.raises(lib.TestnetError, match="but its owner and operator derive"):
+    with pytest.raises(lib.TestnetError, match=either):
         command(s)
     assert s.calls() == [] and s.journal_files() == {} and s.chain.sent == sent
 

@@ -213,6 +213,254 @@ def offline_owner_seats(ceremony: Path) -> dict[str, str]:
     return seats
 
 
+# ------------------------------------------- an offline owner's address follows from its keys
+
+# The public files of an offline owner's wallet, ceremony/owner-wallets/WALLET/: a
+# person places them, nothing here writes them, and no key is ever among them.
+OWNER_WALLETS_DIR = "owner-wallets"
+OWNER_IDENTITY_FILE = "wallet-identity.json"
+OWNER_WALLET_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+# The most the owner's tool reads of one of its JSON files. A larger public file
+# would pass here and be refused there, so it is refused here too.
+OWNER_FILE_MAX_BYTES = 1 << 20
+# One line for every identity file whose address the owner's tool derived for a
+# seat: append-only, beside pools.json.
+OWNER_IDENTITY_CHECKS_FILE = "owner-identity-checks.jsonl"
+# What one line holds beside the tool's report and the two hashes.
+OWNER_IDENTITY_CHECK_KEYS = ("seat", "owner_wallet", "owner", "operator", "pool")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+# The two hashes that name one line, and the field of a signed journal line that
+# names the check on whose strength a message to an offline owner was signed.
+OWNER_IDENTITY_CHECK_HASHES = ("identity_sha256", "tool_sha256")
+OWNER_IDENTITY_CHECK_FIELD = "owner_identity_check"
+
+
+def owner_wallet_directory(ceremony: Path, wallet: str) -> Path:
+    if not isinstance(wallet, str) or not OWNER_WALLET_NAME.match(wallet):
+        raise lib.TestnetError(f"not an owner wallet name: {wallet!r}")
+    return Path(ceremony) / OWNER_WALLETS_DIR / wallet
+
+
+def owner_public_bytes(path: Path, what: str) -> bytes:
+    """The content of one public file of an owner wallet, read up to the size the
+    owner's tool accepts and refused beyond it, before anything hashes or parses
+    it."""
+    if path.is_symlink() or not path.is_file():
+        raise lib.TestnetError(f"{what} {path} is missing (a regular file, placed by a person)")
+    with path.open("rb") as file:
+        content = file.read(OWNER_FILE_MAX_BYTES + 1)
+    if len(content) > OWNER_FILE_MAX_BYTES:
+        raise lib.TestnetError(
+            f"{what} {path} is larger than {OWNER_FILE_MAX_BYTES} bytes, the most the "
+            "owner's tool reads"
+        )
+    return content
+
+
+def owner_seat_record(ceremony: Path, name: str, record: dict | None = None) -> dict:
+    """What this side records of seat NAME's offline owner (pools.json, or `record`
+    for a seat that is being registered): its owner, operator, pool and the name of
+    its owner wallet. Refused for any other seat."""
+    if record is None:
+        path = Path(ceremony) / "pools.json"
+        record = json.loads(path.read_text()).get(name) if path.is_file() else None
+    entry = record or {}
+    if entry.get("owner_kind") != OWNER_KIND_OFFLINE:
+        raise lib.TestnetError(f"{name} has no offline owner")
+    found = {key: entry.get(key) for key in OWNER_IDENTITY_CHECK_KEYS[1:]}
+    if not all(isinstance(value, str) and value for value in found.values()):
+        raise lib.TestnetError(
+            f"pools.json records {name}'s offline owner without its owner, operator, pool "
+            "or owner wallet"
+        )
+    return dict(found, seat=name)
+
+
+def owner_identity_sha256(ceremony: Path, wallet: str) -> str:
+    """The SHA-256 of the identity file of the owner wallet `wallet`, read as every
+    check here reads it."""
+    path = owner_wallet_directory(ceremony, wallet) / OWNER_IDENTITY_FILE
+    return hashlib.sha256(owner_public_bytes(path, "the owner wallet identity")).hexdigest()
+
+
+def owner_identity_checks(ceremony: Path) -> list:
+    """The lines of OWNER_IDENTITY_CHECKS_FILE; a file that cannot be read as such
+    is refused, and never read as empty."""
+    path = Path(ceremony) / OWNER_IDENTITY_CHECKS_FILE
+    if not path.is_file():
+        return []
+    try:
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (ValueError, OSError) as exc:
+        raise lib.TestnetError(f"{path} cannot be read line by line: {exc}") from exc
+
+
+def owner_funding_step(name: str) -> str:
+    """The step by which the bootstrap wallet pays seat NAME's owner for the first time."""
+    return f"fund-owner-{name}"
+
+
+def shows_a_wallet_never_used(report: dict) -> bool:
+    """The two terms of a first payment in a report of the owner's tool: the birth
+    authority, and no pending change of it."""
+    return report.get("initial_authority") is True and report.get("candidate") is False
+
+
+def first_payment(ceremony: Path, seat: dict) -> dict | None:
+    """The journal record that is the first funding of the owner of `seat`
+    (owner_seat_record), or None while that payment is due.
+
+    The name of a step is no evidence: any command that takes an operation id can
+    write a record under it. What counts is a record that is this payment: the
+    newest attempt of the seat's funding step, settled, of the kind `fund`, paid by
+    the bootstrap wallet to the seat's owner as it is recorded now, with the two
+    transactions of its settlement, and signed on the strength of a check of the
+    owner's identity that was made on the terms of a first payment (the signed
+    line names that check, Operations.run; the check is a line of
+    OWNER_IDENTITY_CHECKS_FILE for this seat and this owner). A record that lacks
+    any of these, a journal that cannot be read and a name no step can carry leave
+    the payment due."""
+    journal = Journal(ceremony)
+    try:
+        record = journal.record(journal.newest(owner_funding_step(seat["seat"])))
+        lines = owner_identity_checks(ceremony)
+    except lib.TestnetError:
+        return None
+    if (
+        state_of(record) != "settled"
+        or record.get("kind") != "fund"
+        or record.get("wallet") != BOOTSTRAP_WALLET
+        or not isinstance(record.get("destination"), str)
+        or record["destination"].lower() != seat["owner"].lower()
+    ):
+        return None
+    evidence = record.get("evidence")
+    if not isinstance(evidence, dict) or not all(
+        isinstance(evidence.get(key), str) and evidence[key]
+        for key in ("wallet_tx", "destination_tx")
+    ):
+        return None
+    signed_on = record.get(OWNER_IDENTITY_CHECK_FIELD)
+    if not isinstance(signed_on, dict) or set(signed_on) != set(OWNER_IDENTITY_CHECK_HASHES):
+        return None
+    for line in lines:
+        if (
+            isinstance(line, dict)
+            and isinstance(line.get("report"), dict)
+            and line.get("seat") == seat["seat"]
+            and line.get("owner") == seat["owner"]
+            and all(line.get(key) == signed_on[key] for key in OWNER_IDENTITY_CHECK_HASHES)
+            and line["report"].get("derived_address") == seat["owner"]
+            and line["report"].get("stated_address") == seat["owner"]
+            and shows_a_wallet_never_used(line["report"])
+        ):
+            return record
+    return None
+
+
+def first_payment_is_due(ceremony: Path, seat: dict) -> bool:
+    """Whether the owner of `seat` (owner_seat_record) still counts as a wallet
+    nothing was paid to (first_payment). Until then a check of its identity counts
+    only with the terms of a first payment."""
+    return first_payment(ceremony, seat) is None
+
+
+def owner_identity_check(
+    ceremony: Path, name: str, tool_sha256: str | None = None
+) -> tuple[dict | None, str | None]:
+    """(the line by which the address of seat NAME's offline owner counts as
+    established, None), or (None, why it does not count). Reads only, and runs no
+    tool.
+
+    A line of OWNER_IDENTITY_CHECKS_FILE must exist for exactly the seat's record as
+    it is now and for the SHA-256 of the identity file as it is now, with the
+    recorded owner as the derived and the stated address, and it must name the
+    SHA-256 of the tool that derived it. A file changed since the tool saw it has
+    another hash, so what was established for the old file never passes for the new
+    one. A caller that has the owner's tool at hand gives its hash as
+    `tool_sha256`: only a line of that very tool counts then, so a tool that was
+    replaced derives again. A caller without the tool cannot know which tool the
+    owner uses now and takes the line of any.
+
+    While the first payment is due (first_payment) the line's report must also
+    show a wallet that was never used: `initial_authority` true and `candidate`
+    false. A check made for a later use, which asks neither, never lets the first
+    payment through."""
+    ceremony = Path(ceremony)
+    try:
+        seat = owner_seat_record(ceremony, name)
+        digest = owner_identity_sha256(ceremony, seat["owner_wallet"])
+        lines = owner_identity_checks(ceremony)
+    except lib.TestnetError as exc:
+        return None, str(exc)
+    of_file = [
+        line
+        for line in lines
+        if isinstance(line, dict)
+        and isinstance(line.get("report"), dict)
+        and all(line.get(key) == seat[key] for key in OWNER_IDENTITY_CHECK_KEYS)
+        and line.get("identity_sha256") == digest
+        and line["report"].get("derived_address") == seat["owner"]
+        and line["report"].get("stated_address") == seat["owner"]
+        and isinstance(line.get("tool_sha256"), str)
+        and SHA256_HEX.match(line["tool_sha256"])
+    ]
+    if not of_file:
+        return None, (
+            f"{OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet identity as "
+            f"it is now (SHA-256 {digest}): the owner's tool has not derived the address "
+            f"{seat['owner']} from this file"
+        )
+    if tool_sha256 is not None:
+        of_file = [line for line in of_file if line["tool_sha256"] == tool_sha256]
+        if not of_file:
+            return None, (
+                f"{OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet "
+                f"identity by the owner's tool as it is now (SHA-256 {tool_sha256})"
+            )
+    if first_payment_is_due(ceremony, seat):
+        of_file = [line for line in of_file if shows_a_wallet_never_used(line["report"])]
+        if not of_file:
+            return None, (
+                f"the journal holds no settled first funding of {name}'s owner "
+                f"({owner_funding_step(name)}, from the bootstrap wallet to {seat['owner']}), "
+                f"and {OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet "
+                "identity as it is now that shows a "
+                "wallet never used (initial_authority true, candidate false): a wallet that "
+                "is paid for the first time has never changed its keys"
+            )
+    return of_file[0], None
+
+
+def owner_identity_unestablished(
+    ceremony: Path, name: str, tool_sha256: str | None = None
+) -> str | None:
+    """Why the address of seat NAME's offline owner does not count as established,
+    or None when it does (owner_identity_check)."""
+    return owner_identity_check(ceremony, name, tool_sha256)[1]
+
+
+def offline_owner_payees(ceremony: Path) -> dict[str, tuple[str, str]]:
+    """address in lowercase -> (seat, what it is of the seat), of every address that
+    holds value on the strength of an offline owner's identity file: the owner
+    wallet, whose address the file's keys must give, and the seat's pool, which
+    pays out to that address alone."""
+    path = Path(ceremony) / "pools.json"
+    if not path.is_file():
+        return {}
+    pools = json.loads(path.read_text())
+    payees = {}
+    for name in offline_owner_seats(ceremony).values():
+        for key, what in (
+            ("owner", "offline owner"),
+            ("pool", "pool (it pays out to the seat's offline owner alone)"),
+        ):
+            address = pools[name].get(key)
+            if isinstance(address, str):
+                payees[address.lower()] = (name, what)
+    return payees
+
+
 def crash_point(op_id: str, point: str) -> None:
     if os.environ.get(CRASH_ENV) == f"{op_id}:{point}":
         print(f"crash hook: exiting at {op_id}:{point}", flush=True)
@@ -1355,6 +1603,34 @@ class Operations:
             )
         self.fee_wallet_room(destination, params.get("value"), op_id)
 
+    def offline_owner_guard(self, params: dict, done: str = "signed or recorded") -> dict | None:
+        """Every message of a key held on this side passes this before its signature,
+        and every signed one before it is sent again: one whose destination is an
+        offline owner's wallet or the pool of such an owner goes out only while the
+        owner's tool has derived that owner's address from the identity file as it
+        is now (owner_identity_unestablished), whatever command made the message
+        and however its destination was named. Reads only; the commands that pay a
+        seat run the tool.
+
+        Returns the two hashes of the line that counted, or None for a message to
+        any other address: run() writes them into the signed line, so the journal
+        shows on which check a payment to an offline owner was signed."""
+        destination = params.get("destination")
+        if not isinstance(destination, str):
+            return None
+        found = offline_owner_payees(self.ceremony).get(destination.lower())
+        if found is None:
+            return None
+        name, what = found
+        line, reason = owner_identity_check(self.ceremony, name)
+        if line is None:
+            raise OperationRefused(
+                f"{destination} is {name}'s {what} and is not paid: {reason}. Nothing was "
+                f"{done}; the command that funds the seat asks the owner's tool "
+                "(--owner-tosctl)"
+            )
+        return {key: line[key] for key in OWNER_IDENTITY_CHECK_HASHES}
+
     def state(self, address: str) -> str:
         return self.both(lambda n: n.account(address)["state"])
 
@@ -2089,6 +2365,7 @@ class Operations:
         record = self.journal.record(op_id)
         if state_of(record) in (None, "planned"):
             self.fee_wallet_guard(op_id, params)
+            self.offline_owner_guard(params)
         if record is None:
             self.journal.append(op_id, dict(params, state="planned"))
             crash_point(op_id, "planned")
@@ -2151,6 +2428,11 @@ class Operations:
             # A sweep deletes its wallet, and with it the head settlement would page
             # back from; the masterchain head before signing bounds where it can run.
             extra = {"search_lt": str(self.search_floor())} if params["kind"] == "sweep" else {}
+            # Asked once more with everything else decided, and journaled with the
+            # signature: the check on whose strength an offline owner is paid.
+            checked = self.offline_owner_guard(params)
+            if checked is not None:
+                extra[OWNER_IDENTITY_CHECK_FIELD] = checked
             boc = sign(seqno)
             decoded = decode_external(boc)
             self.check_message(decoded, record, seqno)
@@ -2315,6 +2597,7 @@ class Operations:
                     "checkpoint_refusal",
                     "reason",
                     "search_lt",
+                    OWNER_IDENTITY_CHECK_FIELD,
                 }
             }
             if "plan_head" in keep:
@@ -2974,6 +3257,9 @@ class Operations:
             record = self.open_record(op_id)
             if record["kind"] not in KINDS:
                 raise OperationRefused(f"operation {op_id} cannot be resubmitted")
+            # The message was signed when its destination passed; what was
+            # established then may not hold for the files as they are now.
+            self.offline_owner_guard(record, "sent again")
             self.check_network()
             wallet = record["wallet"]
             if self.find_wallet_tx(record) is not None:

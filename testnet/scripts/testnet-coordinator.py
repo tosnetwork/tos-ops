@@ -304,6 +304,8 @@ STAKING_ENTRIES = {
     "pool-owners",
     "secret",
     OWNER_WALLETS_DIR,
+    # What `pool --quantum-owner` records of the owner's tool deriving the address.
+    "owner-identity-checks.jsonl",
 }
 STAKING_SECRET = re.compile(r"^pool-owner-[A-Za-z0-9_-]+\.pk$")
 # The two public files of an offline owner's wallet, and no other.
@@ -447,12 +449,29 @@ def checked_owner_wallets(
     pools = json.loads((Path(ceremony) / "pools.json").read_text())
     for seat in found:
         elections.seat_owner(ceremony, seat, profile)
+        owner_address_established(ceremony, seat)
         if str(pools[seat].get("pool", "")).split(":")[-1].lower() not in team:
             raise lib.TestnetError(
                 f"{seat} has an offline owner but is not a pool of the genesis set: only "
                 "the team's own pool may have one"
             )
     return found
+
+
+def owner_address_established(ceremony: Path, seat: str) -> None:
+    """Refuse a seat whose offline owner's address the owner's tool has not derived
+    from the identity file as it is now (testnet-elections.py records that when the
+    seat is registered). The validator id of the seat's pool follows from that
+    address, and the pool is paid after genesis: an address its keys do not give
+    would leave a validator of the genesis set that nobody can ever fund or run.
+    Reads only."""
+    reason = elections_module().owner_identity_unestablished(ceremony, seat)
+    if reason is not None:
+        raise lib.TestnetError(
+            f"{seat}'s offline owner is not admitted: {reason}. Run the seat's "
+            "`testnet-elections.py pool --quantum-owner ... --owner-tosctl PATH` again: it "
+            "asks the owner's tool and records the answer"
+        )
 
 
 def elections_module():
@@ -1643,6 +1662,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     # creates: a wallet made for another AUTH tag could never sign on it.
     for seat, _ in offline_owner_wallets(ceremony).values():
         elections_module().seat_owner(ceremony, seat, args.profile)
+        owner_address_established(ceremony, seat)
     for earlier in args.previous_ceremony:
         recorded = previous_auth_tag(earlier)
         if recorded == auth_tag:
