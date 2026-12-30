@@ -1330,6 +1330,9 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
 
 def cmd_plan(args: argparse.Namespace) -> None:
     profile = lib.load_profile(args.profile)
+    # The tag every owner wallet of this network is made for: refused here as the
+    # registration of a pool would refuse it, before wallets are made for it.
+    lib.profile_auth_network_tag(profile)
     intake = getattr(args, "intake", None)
     if (args.external_validators is None) == (intake is None):
         raise lib.TestnetError("give exactly one of --external-validators and --intake")

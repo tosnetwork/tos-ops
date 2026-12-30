@@ -1,7 +1,6 @@
 {
  "requests": "request.json files that the owner wallet's tool wrote on a local chain (tool commit f79156bd1c669ac6b3c7c6e8b74aa6150da4acda); results-walk.json holds the result lines of the same walk",
  "results": "result lines and refusals of `wallet owner submit` written by the tool's own tests at tool commit 570e49070 (2026-12-29), copied unchanged",
- "results-provisional.json": "see its note",
  "sha256": {
   "requests/change.json": "61b415b1f28799217d1a0d347304dc7a32aabdc934a8bd7327099c0587b3b9ba",
   "requests/deploy.json": "f087c3350572212f1933e6f870ccbd0ca7251583845a92cdbce2d82477235897",
@@ -29,7 +28,6 @@
   "results/refused-state-behind-the-ledger.stderr": "2cba9abdf536716532f011c758ae13fd4a2f62d21de7ac05ca502d42b8bc6ab8",
   "results/unknown-authority-changed.json": "28296164960cea8975a87a2511eac21b9c16e78051e46865ffc1c7b9d9ba30d3",
   "results/unknown.json": "1c47e25a3c7e20c664079c5a2994f5ee9eb01839004a4d32ce6c6c75ca7e5cbd",
-  "results-provisional.json": "c62073b41751b2e46db90c3ca70edfcc16da408cd222067d3a2bd25bbc55861b",
   "results-walk.json": "c1ce1add4424aa7ee9e02dcbd90b3244c375f671bee3fe72e82738a318f83334"
  }
 }

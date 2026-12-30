@@ -369,14 +369,14 @@ M = [
     (
         "CH23 handover collect boundary disagreement ignored",
         HO,
-        "if len(centers) != 1:\n                raise HandoverError",
-        "if False:\n                raise HandoverError",
+        "        if settled and len(centers) == 1:\n",
+        "        if settled:\n",
     ),
     (
         "CH30 handover collect boundary lookup on a lagging head accepted",
         HO,
-        "if centers and lowest >= max(int(c[2]) for c in centers) + HEAD_MARGIN:",
-        "if centers:",
+        "        settled = bool(centers) and lowest >= max(int(c[2]) for c in centers) + HEAD_MARGIN\n",
+        "        settled = bool(centers)\n",
     ),
     ("CH24 handover collect does not wait", HO, "while now() < args.boundary + 1:", "while False:"),
     ("CH25 handover certificate controls unchecked", HO, "if accepted != expect:", "if False:"),
@@ -503,20 +503,20 @@ M = [
     (
         "O38 baseline hides planned transfer",
         OPS,
-        'node.history(record["wallet"], None, since)}',
-        'node.history(record["wallet"], self.journal.baseline(record["wallet"]), since)}',
+        '                "history": node.history(record["wallet"], head, None if head else since),\n',
+        '                "history": node.history(record["wallet"], self.journal.baseline(record["wallet"]), since),\n',
     ),
     (
         "O39 nonfund plan abandoned",
         OPS,
-        'if state_of(record) != "planned" or record.get("kind") not in ABANDONABLE_KINDS:',
-        "if False:",
+        '            if state_of(record) != "planned" or not closable:\n',
+        "            if False:\n",
     ),
     (
         "O39b owner-fund plan cannot be abandoned",
         OPS,
-        'ABANDONABLE_KINDS = ("fund", "owner-fund")',
-        'ABANDONABLE_KINDS = ("fund",)',
+        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")\n',
+        'ABANDONABLE_KINDS = ("fund", "withdraw")\n',
     ),
     (
         "O39c an unexpired signed artifact does not block abandonment",
@@ -731,8 +731,8 @@ M = [
     (
         "W5 owner artifacts published without the shared ceremony lock",
         EL,
-        "    with lib.wallet_records_lock(ceremony):\n        paths = pool_owner_paths(ceremony, name)",
-        '    with __import__("contextlib").nullcontext():\n        paths = pool_owner_paths(ceremony, name)',
+        "    with lib.wallet_records_lock(ceremony):\n        pools = read_pools(ceremony)\n        paths = pool_owner_paths(ceremony, name)\n",
+        '    with __import__("contextlib").nullcontext():\n        pools = read_pools(ceremony)\n        paths = pool_owner_paths(ceremony, name)\n',
     ),
     (
         "W1 withdrawal resubmit bypasses the shared preflight",
@@ -779,8 +779,8 @@ M = [
     (
         "Q4 pool updates omit the shared lock",
         EL,
-        "    with lib.wallet_records_lock(ceremony):\n        pools = read_pools(ceremony)",
-        "    with __import__('contextlib').nullcontext():\n        pools = read_pools(ceremony)",
+        "    with lib.wallet_records_lock(ceremony):\n        pools = read_pools(ceremony)\n        entry = dict(pools.get(name, {}))\n",
+        '    with __import__("contextlib").nullcontext():\n        pools = read_pools(ceremony)\n        entry = dict(pools.get(name, {}))\n',
     ),
     (
         "O1 gate ignores unexplained activity",
@@ -936,8 +936,8 @@ M = [
     (
         "E1 pool owned by the operator",
         EL,
-        "    pool = pool_address(single_nominator_code(args.tos_root), owner, operator)",
-        "    pool = pool_address(single_nominator_code(args.tos_root), operator, operator)",
+        "        owner = ensure_pool_owner(args, name, global_id, previous)\n        pool = pool_address(single_nominator_code(args.tos_root), owner, operator)\n",
+        "        owner = ensure_pool_owner(args, name, global_id, previous)\n        pool = pool_address(single_nominator_code(args.tos_root), operator, operator)\n",
     ),
     (
         "E2 principal one TOS short",
@@ -948,7 +948,7 @@ M = [
     (
         "E3 principal without the pool check",
         EL,
-        '        require(f"activate-owner-{name}")\n        verify_pool_both(operations, args.tos_root, pool, owner, operator)\n',
+        '        require(f"activate-owner-{name}")\n        verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n',
         '        require(f"activate-owner-{name}")\n',
     ),
     (
@@ -1050,14 +1050,14 @@ M = [
     (
         "ER12 stake order algorithm not checked",
         OPS,
-        "if stake <= 0 or b.bits(16) != MLDSA44_ALGORITHM_ID:",
-        "if stake <= 0 or b.bits(16) < 0:",
+        "                if stake <= 0 or algorithm not in lib.PQ_CONSENSUS_LENGTHS:\n                    return None\n",
+        "                if stake <= 0:\n                    return None\n",
     ),
     (
         "ER13 stake order trailing data accepted",
         OPS,
-        "                b.take_ref()  # signature\n                if not b.end():\n                    return None",
-        "                b.take_ref()  # signature",
+        "                    check_consensus_bytes(signature, signature_size)\n                if not b.end():\n                    return None\n",
+        "                    check_consensus_bytes(signature, signature_size)\n",
     ),
 ]
 
@@ -1304,8 +1304,8 @@ M += [
     (
         "H4 a used ceremony directory accepted",
         CO,
-        "    if extra:\n        raise",
-        "    if False:\n        raise",
+        '    if extra:\n        raise lib.TestnetError(\n            f"{path} holds {extra}; only',
+        '    if False:\n        raise lib.TestnetError(\n            f"{path} holds {extra}; only',
     ),
 ]
 
@@ -2957,14 +2957,14 @@ M += [
     (
         "MV2 a moved seat's pool is added with its owner",
         VHOST,
-        '        by_owner = "" if moved else f" --owner {owner}"',
-        '        by_owner = f" --owner {owner}"',
+        '        by_owner = "" if moved else f" --owner {owner}"\n        host.tosctl(f"config pool add',
+        '        by_owner = f" --owner {owner}"\n        host.tosctl(f"config pool add',
     ),
     (
         "MV3 a new seat's pool is added without its owner",
         VHOST,
-        '        by_owner = "" if moved else f" --owner {owner}"',
-        '        by_owner = ""',
+        '        by_owner = "" if moved else f" --owner {owner}"\n        host.tosctl(f"config pool add',
+        '        by_owner = ""\n        host.tosctl(f"config pool add',
     ),
     (
         "MV4 a moved seat's address-only entry is not taken as registered",
@@ -6199,8 +6199,8 @@ M += [
     (
         "OF140 a message signed here pays the fee wallet whatever its cap",
         OPS,
-        '        if state_of(record) in (None, "planned"):\n            self.fee_wallet_guard(op_id, params)\n',
-        "",
+        "            self.fee_wallet_guard(op_id, params)\n            self.offline_owner_guard(params)\n        if record is None:\n            self.journal.append(",
+        "            self.offline_owner_guard(params)\n        if record is None:\n            self.journal.append(",
     ),
     (
         "OF141 an offline owner pays a pool, an owner, the blackhole or the Elector by address",
@@ -7395,6 +7395,24 @@ M += [
         EL,
         "        begun = any(\n",
         "        [step_state(name, step) for step in ONBOARDING_STEPS]\n        begun = any(\n",
+    ),
+    (
+        "SR37 a seat whose first principal failed counts as one that can stand",
+        EL,
+        '                if sent == "failed":\n                    continue\n',
+        "                if False:\n                    continue\n",
+    ),
+    (
+        "SR38 a seat counts by a settled record that is not its first principal",
+        EL,
+        '                try:\n                    step_state(name, "principal")\n                except ops.OperationRefused:\n                    continue\n',
+        "",
+    ),
+    (
+        "PL1 plan takes a profile whose AUTH tag is not the hash of its rule",
+        CO,
+        "    lib.profile_auth_network_tag(profile)\n    intake = getattr(args",
+        "    intake = getattr(args",
     ),
 ]
 

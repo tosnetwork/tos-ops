@@ -5066,7 +5066,9 @@ def seats_that_can_stand(
 ) -> int:
     """The registered seats that can stand in the election that closes at `closes`: the
     pool is deployed, the seat is not vacated or being vacated and no unpromoted
-    standby. A seat whose principal was sent must also have a unit to stake by then: not one that was taken back, nor one whose only unit is still frozen. A seat named in
+    standby. A seat whose principal was sent must also have a unit to stake by then: not one that was taken back, nor one whose only unit is still frozen. A seat whose key
+    is held here and whose first principal failed, or settled as something that is not
+    its principal, is not counted. A seat named in
     `returning` counts while its own return-principal could send what it lacks now; the
     caller has checked that itself for `sending`, the account whose return this is."""
     ceremony = Path(args.ceremony)
@@ -5082,6 +5084,7 @@ def seats_that_can_stand(
     owners = {n: e.get("owner") for n, e in read_pools(ceremony).items()}
     kinds = {n: e.get("owner_kind") for n, e in read_pools(ceremony).items()}
     journal = operations.journal
+    step_state = step_states(args, operations)
     count = 0
     for account in sorted(registered_validator_ids(ceremony) - leaving - waiting):
         pool = f"-1:{account}"
@@ -5095,8 +5098,19 @@ def seats_that_can_stand(
             ):
                 # Its owner's address does not follow from the identity file as it is.
                 continue
-            sent = journal.record(journal.newest(f"principal-{name}"))
-            if ops.state_of(sent) != "settled":
+            offline = kinds[name] == ops.OWNER_KIND_OFFLINE
+            sent = ops.state_of(journal.record(journal.newest(f"principal-{name}")))
+            if not offline:
+                # A seat whose key is held here: its first principal failed, and only
+                # a person starts another attempt; or a settled record of that name
+                # is not its principal (step_states). Neither is a unit to stake.
+                if sent == "failed":
+                    continue
+                try:
+                    step_state(name, "principal")
+                except ops.OperationRefused:
+                    continue
+            if sent != "settled":
                 # Its first principal is still to come: a returning group must name it.
                 if returning and name not in returning:
                     continue
