@@ -69,8 +69,8 @@ team's own pool may have an offline owner: see [Limits](#9-limits).
 | Place | Holds | Never holds |
 | --- | --- | --- |
 | Paper, with the owner | the wallet's 24 words: the only backup, and both keys of the wallet | |
-| Offline signing machine, with the owner | the daily key, and only that key, in the tool's local vault; the tool; the wallet's identity file; the offline owner configuration (`owner-offline.json`); the tool's signing ledger | a network connection; the rescue key; a file with the 24 words once the wallet is made |
-| Second offline machine, with the owner, for the rescue key | the rescue key in a vault of its own, restored from the paper; the tool; the identity file; an owner configuration and a signing ledger of its own | a network connection; the wallet's daily key. (While a migration is made it holds both new keys: section 7) |
+| Offline signing machine, with the owner | the daily key, and only that key, in the tool's local vault, received in a transfer file; the tool; the wallet's identity file; the offline owner configuration (`owner-offline.json`); the tool's signing ledger | a network connection; the rescue key; the 24 words, in a file or typed, at any time |
+| Rescue machine: a second offline machine, with the owner | the rescue key in a vault of its own; the tool; the identity file; an owner configuration and a signing ledger of its own. The wallet is made here, so it holds both keys until the daily key is handed over (section 3), and both new keys while a migration is made (section 7) | a network connection; the wallet's daily key once it is handed over |
 | Coordinator | the tool (for `prepare` and `submit` only); the wallet's **public** identity file and the online owner configuration; the request directories; the operations journal; the tool's online ledger | any key of the owner wallet, its 24 words, a vault for it |
 
 What the coordinator's commands do and do not do:
@@ -409,7 +409,12 @@ without delay and keep the signing machine's clock right.
 
 Before genesis.
 
-**Owner, on the signing machine: create the wallet.** The operator names the
+**Owner, on the rescue machine: create the wallet.** The wallet is not made on
+the machine that will sign the seat's orders. Both keys follow from the 24
+words, so the machine that makes the wallet holds both keys for a moment: it
+must be the second offline machine, the *rescue machine*, which keeps the
+rescue key. The signing machine is given the daily key alone, in a transfer
+file, and never sees the words (next section). The operator names the
 network's two values: its global id and its AUTH tag (64 hex digits; before
 genesis they are `global_id.value` and `genesis.auth_network_tag.value` of the
 network's profile, afterwards ConfigParams 19 and 48 of the chain). The tag
@@ -419,29 +424,30 @@ changes with every epoch of the testnet.
 tosctl wallet create --name <WALLET_NAME> --type quantum --algorithm mldsa87 \
   --quantum-global-id <GLOBAL_ID> --quantum-namespace <AUTH_TAG_HEX> \
   --quantum-identity wallet-identity.json \
-  --mnemonic-backup-file <WORDS_DIRECTORY>/wallet-words.txt --only daily
+  --mnemonic-backup-file <WORDS_DIRECTORY>/wallet-words.txt
 ```
 
 - `--algorithm mldsa87` makes the wallet whose identity file has the schema
   `tos-quantum-self-pay-identity-v2`, the only one registration accepts.
-- **`--only daily` stores the daily key alone** in the vault that `VAULT_URL`
-  names: a vault in a local file (`file://`), nothing else. The rescue key is
-  then in no vault; it exists in the 24 words until it is restored on another
-  machine. Without `--only` the command stores both keys in this one vault, and
-  whoever gets that vault can pause, lock and migrate the wallet as well as
-  spend from it: do not make an owner's wallet that way.
+- **It stores both keys** in the vault that `VAULT_URL` names: a vault in a
+  local file (`file://`), nothing else. Whoever gets a vault with both keys can
+  pause, lock and migrate the wallet as well as spend from it. The vault does
+  not stay like that: the next section takes the daily key out of it before
+  any value is sent to the wallet.
 - It prints the wallet's address and public keys, and writes the public
   identity file `wallet-identity.json` and the 24 words (`wallet-words.txt`, a
   new private file). The words are written to that file only, never to the
   screen. **Both keys follow from the 24 words**, so the file is not left on
-  this machine: the next section says where to put it and when it goes.
+  this machine, and it never reaches the signing machine: the next section
+  says where the words go.
 - `tosctl wallet owner new-keys` is **not** this command: it makes the new keys
   of a migration of an existing wallet.
 
 ### The 24 words, the rescue key and the key inventory
 
 The owner does this once, when the wallet is made and before any value is sent
-to it. It needs a second offline machine with the tool; no network on either.
+to it. It needs the two offline machines with the tool; no network on either.
+Steps 1 to 5 are done on the rescue machine.
 
 1. **Keep the words file off the disk.** Before the command above is run,
    `<WORDS_DIRECTORY>` is made: a new directory of the owner's user alone on a
@@ -459,62 +465,108 @@ to it. It needs a second offline machine with the tool; no network on either.
 2. **Write the 24 words on paper by hand**, in their order, twice. The two
    papers are kept in two places, apart from each other and from both machines.
    No photograph, no printer, no file anywhere else.
-3. **Prove one paper on the second offline machine.** Bring the public file
-   `wallet-identity.json`. There, type the words from the paper into a new file
-   in a directory made as in step 1 (the file must have mode 0600; the tool
-   refuses a words file that its group or others can read), and restore the
-   rescue key alone, into that machine's own vault:
+3. **Prove one paper, still on the rescue machine.** Type the words from the
+   paper into a new file in the directory of step 1 (the file must have mode
+   0600; the tool refuses a words file that its group or others can read), and
+   run:
 
    ```bash
    tosctl wallet self-pay-restore --quantum-identity wallet-identity.json \
-     --mnemonic-backup-file <WORDS_DIRECTORY>/wallet-words.txt --only rescue
+     --mnemonic-backup-file <WORDS_DIRECTORY>/typed-words.txt --only rescue
    ```
 
    It prints `restored the wallet's first keys` and the wallet's address. Words
    that do not give both keys of the identity file are refused, so this answer
-   says that the paper restores the daily key as well. Do not fund the wallet
+   says that the paper restores the daily key as well. The record that is
+   already in the vault is checked and left as it is. Do not fund the wallet
    before this has worked.
-4. **Destroy the words files** on both machines (`shred -u`, then switch the
-   machine off). From here the 24 words are on paper only.
-5. **Decide where the rescue key waits.** The tool supports both:
-   - *On paper only (the procedure for the team's seat).* Destroy the second
-     machine's vault file. When the rescue key is needed, step 3 is repeated on
-     an offline machine with the paper. The signing ledger of that machine is
-     kept (it holds no key).
-   - *In the second machine's vault.* The machine then stays offline, switched
+4. **Destroy the words files** (`shred -u`). From here the 24 words are on
+   paper only. They are never typed on the signing machine.
+5. **Write the daily key into a transfer file and take it out of this vault.**
+   `tosctl key ls` shows two rows for the wallet here, one with the role
+   `daily` and one with the role `rescue`. Then:
+
+   ```bash
+   tosctl wallet owner export-daily-key --quantum-identity wallet-identity.json \
+     --output daily-key.transfer --remove-from-vault
+   ```
+
+   It asks for a passphrase twice, without showing it. It writes the daily key
+   alone into the new file, sealed under the passphrase, reads the file back
+   from the disk and opens it, and only then takes the daily key out of this
+   vault. It prints the wallet's address, `daily key (SHA-256)` with the key's
+   fingerprint, and `The daily key was taken out of this machine's vault. It is
+   now in the transfer file and in the 24 words only.` The command has no way
+   to write a rescue key. **The transfer file is only as strong as its
+   passphrase**: the tool takes one of 12 bytes or more (at most 1,024); use a
+   long random one. `tosctl key ls` now shows one row, `rescue`.
+6. **On the signing machine: import the daily key.** Carry the transfer file
+   and the public `wallet-identity.json` there on a medium, and the passphrase
+   apart from them: not on the same medium and not in the same message. On the
+   signing machine:
+
+   ```bash
+   tosctl wallet owner import-daily-key --quantum-identity wallet-identity.json \
+     --transfer-file daily-key.transfer
+   ```
+
+   It asks for the passphrase once and prints the wallet's address, the same
+   fingerprint as the export, `the current daily key of the identity file` and
+   `The daily key is stored in this machine's vault and signs for the public
+   key above. Destroy the transfer file.` It makes one signature with the
+   stored key and verifies it with the public key of the identity file.
+   `tosctl key ls` here shows one row, `daily`. **Destroy the transfer
+   file** (`shred -u`) on both machines and on the medium.
+
+   What the import refuses, each with `nothing was written`:
+
+   ```text
+   command failed: the transfer file does not open: the passphrase is wrong, or the file was changed after it was written; nothing was written
+   command failed: this machine's vault holds a rescue key of this wallet. The daily key is imported on the signing machine, which never holds the rescue key; nothing was written
+   command failed: the transfer file holds another daily key than the identity file names. Use the identity file that names this key, or --successor with the public file of the new keys; nothing was written
+   ```
+7. **Decide where the rescue key waits.** The tool supports both:
+   - *On paper only (the procedure for the team's seat).* After step 6,
+     destroy the rescue machine's vault file. No machine holds the rescue key
+     then. When it is needed, an offline machine that is not the signing
+     machine is made ready (the tool, the proof verifier and anchor, the
+     identity file, an owner configuration of its own), and the rescue key
+     alone is restored there from the paper with the command of step 3. The
+     signing ledger of the rescue machine is kept (it holds no key).
+   - *In the rescue machine's vault.* The machine then stays offline, switched
      off and locked away like the paper. It saves typing 24 words in an
      emergency and is one more thing to guard.
 
-   In neither case is the rescue key ever restored on the daily signing
-   machine, and the daily key is never restored on the second machine.
-6. **Check the inventory of both vaults** (below), and write down the date.
+   In neither case is the rescue key ever on the daily signing machine, and
+   `self-pay-restore` is never run there: a machine that has read the words
+   could hold the rescue key.
+8. **Check the inventory of both vaults** (below), and write down the date.
 
-**The key inventory.** The tool has no command that names the role of each key
-in a vault. What it does say, as observed in the rehearsal:
+**The key inventory.** `tosctl key ls`, on each machine with that machine's
+`VAULT_URL`, prints `Keys: (N)` and one row per record, with the algorithm and
+a `Role` column: `daily` or `rescue` for a key of an owner's wallet. The row
+cuts a long name, so the full name follows on a line of its own. As observed in
+the rehearsal, on the signing machine after step 6:
 
-- `tosctl key ls`, on each machine with that machine's `VAULT_URL`, prints
-  `Keys: (N)` and one line per record. A record of the wallet begins
-  `self-pay:<the wallet's address>`; the listing cuts the name after 30
-  characters and shows `None` as its algorithm, so it does not say which key a
-  record is. After this section the signing machine shows `Keys: (1)` and so
-  does the second machine, if it keeps its vault (with the rescue key on paper
-  only there is no second vault to list). A vault that was made without `--only` shows
-  `Keys: (2)`.
-- **The signing machine holds no rescue key** when this command, run there, is
-  refused:
+```text
+OK Keys: (1)
 
-  ```bash
-  tosctl wallet owner new-keys --quantum-identity wallet-identity.json \
-    --mnemonic-backup-file <NEW_FILE> --output <ANOTHER_NEW_FILE>
-  ```
+  Name                           Algorithm          Role     Extractable  Created              Public Key
+  self-pay:0:<16 hex digits>...  ml-dsa-87          daily    Yes          <DATE>
+      record self-pay:0:<64 hex digits>:ml-dsa-87
+```
 
-  ```text
-  command failed: this vault does not hold the wallet's current rescue key. New keys are made on the machine that signs the migration; nothing was written
-  ```
-
-  Run it on the signing machine only. On a machine that holds the rescue key it
-  succeeds, and puts two unused keys into that vault and 24 words into the
-  file.
+- **After this section** the signing machine shows `Keys: (1)` with the role
+  `daily`, and the rescue machine `Keys: (1)` with the role `rescue`, if it
+  keeps its vault (with the rescue key on paper only there is no second vault
+  to list). A vault that shows both roles for the wallet, `Keys: (2)`, is one
+  that can do everything: only the rescue machine's, and only between the
+  creation and step 5.
+- A key that a migration installed has the first 32 hex digits of the SHA-256
+  of its public key after the algorithm in its `record` line; compare them
+  with the fingerprint that `new-keys`, the export and the import print.
+- `Created` is the time the key was made, also on the machine that imported
+  it.
 - **The first signature on a machine says which key it holds**, when the wallet
   has been used before: after the words `new ledger` (section 2, the options)
   the screen says `The new ledger starts from this state; your answer is
@@ -525,21 +577,27 @@ in a vault. What it does say, as observed in the rehearsal:
   The tool shows the order and asks for the operation id first, and then ends
   with `command failed: this machine's vault does not hold the wallet's current
   rescue key` (or `... daily key`); no signed file is written.
-- The counts change with a migration, because the tool never removes a key: see
+- The export takes out the one key it writes; no other command removes a key.
+  The counts therefore change with a migration: see
   [new keys](#new-keys-for-a-wallet-that-works-migration).
+- **An old copy of a vault file still holds a key that was removed.** The
+  removal rewrites the vault file; a backup, a snapshot or a copy on another
+  disk made before it is a vault with both keys. Make none of the rescue
+  machine's vault between the creation and step 5, and destroy any that
+  exists.
 
-Repeat the inventory after every restore and every migration.
+Repeat the inventory after every import, every restore and every migration.
 
-Then the owner adds the seat's pool to `wallet-identity.json` (the tool's own
-documentation, "Files to provision"):
+Then the owner adds the seat's pool to `wallet-identity.json`, the same in the
+copy of each machine (the tool's own documentation, "Files to provision"):
 
 ```json
 "pools": [{ "name": "<SEAT_NAME>", "initial_operator": "-1:<64 hex digits>" }]
 ```
 
-and writes the signing machine's own owner configuration (`owner-offline.json`:
-the same `global_id` and `namespace`, its ledger, its proof verifier and anchor,
-and **no** `online` section).
+and writes each offline machine's own owner configuration (`owner-offline.json`:
+the same `global_id` and `namespace`, a ledger on that machine, its proof
+verifier and anchor, and **no** `online` section).
 
 **The signing machine needs a writable `/tmp`.** As observed in the rehearsal,
 `sign` makes a private directory there while it checks the request's proof.
@@ -1680,8 +1738,8 @@ CONFIG_PATH=<TOSCTL_CONFIG_FILE> "$OWNER_TOSCTL" wallet owner submit "${I[@]}" \
    current), and an owner configuration of its own that names a ledger on this
    machine. If the rescue key waits on paper, restore it here
    ([section 3](#the-24-words-the-rescue-key-and-the-key-inventory), step 3)
-   and check `tosctl key ls`. **Never restore without `--only rescue`** on this
-   machine.
+   and check `tosctl key ls`: one row, `rescue`. **Never restore without
+   `--only rescue`** on this machine.
 3. **Pause, when the daily key may be in other hands.** `<ORDER>` is `pause`.
    The rescue machine signs it; `submit` answers `confirmed` with `the daily key
    is paused: the wallet has policy 2; it is in epoch N`. From then on the
@@ -1703,36 +1761,73 @@ CONFIG_PATH=<TOSCTL_CONFIG_FILE> "$OWNER_TOSCTL" wallet owner submit "${I[@]}" \
 
    It needs the rescue key in this vault, makes 24 new words, stores **both**
    new keys in this vault and prints the new rescue key and the SHA-256 of the
-   new daily key. The tool has no way to make them apart. Write the new words
-   on paper, twice, as in section 3; carry the public `new-keys.json` to the
-   coordinator.
+   new daily key. Both must be here until the migration is signed: `sign`
+   proves each of them from this vault. The new daily key leaves it in step 7.
+   Write the new words on paper, twice, as in section 3; carry the public
+   `new-keys.json` to the coordinator.
 6. **Migrate.** `<ORDER>` is `migrate --successor new-keys.json --policy 1`. On
    the rescue machine's screen compare the two keys under `AFTERWARDS` with
    what `new-keys` printed, then sign. `submit` answers `confirmed` with `the
    wallet holds the new keys; it is in epoch N`. The coordinator's identity
    file now names the new keys as the current ones.
-7. **A new signing machine for the new daily key.** A machine with a new vault:
-   the coordinator's identity file as it is now, an owner configuration of its
-   own, and the new daily key alone, from the new paper:
+7. **A new signing machine for the new daily key.** The new key is handed
+   over as the first one was (section 3, steps 5 and 6); the new words are not
+   typed on any signing machine. On the rescue machine, after `submit` has
+   answered `confirmed`:
 
    ```bash
-   tosctl wallet self-pay-restore --quantum-identity wallet-identity.json \
-     --mnemonic-backup-file <WORDS_DIRECTORY>/new-words.txt --only daily
+   tosctl wallet owner export-daily-key --quantum-identity wallet-identity.json \
+     --successor new-keys.json --output new-daily.transfer --remove-from-vault
    ```
 
-   It prints `restored the current keys of the identity file`. This also
-   proves the new paper. Check the inventory (`Keys: (1)`, and `new-keys`
-   refused).
+   It prints the fingerprint of the new daily key and that the key was taken
+   out of this vault. Before that it says `This is the daily key of a change
+   that no proof has shown installed yet.` when the rescue machine's own
+   identity file still holds the migration as a candidate, which is the case
+   until that machine sees a later request of the wallet.
+
+   **The removal is refused until a migration to the new key was signed on
+   this machine**, before any passphrase is asked:
+
+   ```text
+   command failed: the identity file does not name the new daily key yet: no migration to it was signed on this machine, and `sign` needs both new keys in this vault for that. Export without --remove-from-vault now, and with it after the migration is confirmed; nothing was written
+   ```
+
+   The tool allows the removal from the signature on. Wait for `confirmed` all
+   the same: a migration that fails or expires is signed again, and that needs
+   both new keys in this vault.
+
+   Then, on a machine with a new vault, with the coordinator's identity file as
+   it is now, an owner configuration of its own, the transfer file, and the
+   passphrase carried apart:
+
+   ```bash
+   tosctl wallet owner import-daily-key --quantum-identity wallet-identity.json \
+     --transfer-file new-daily.transfer
+   ```
+
+   It prints `the current daily key of the identity file`. An identity file
+   from before the migration is refused (`the transfer file holds another
+   daily key than the identity file names. ...`). Destroy the transfer file on
+   both machines and on the medium. Check the inventory: `Keys: (1)` with the
+   role `daily` here, and no row of the new daily key on the rescue machine.
 8. **One small order from the new signing machine**, until `submit` answers
    `confirmed`. Only then is the new daily key known to work. For a seat, the
    next coordinator command is held back once (`the wallet was used without
    this journal`); record what was done with `owner-seen`.
 9. **Clear up.**
-   - The rescue machine's vault now holds the old rescue key and both new keys
-     (`Keys: (3)`). Destroy that vault file, destroy every words file, and
-     restore the new rescue key from the new paper with `--only rescue`, now or
-     when it is next needed (`restored the current keys of the identity file`,
-     `Keys: (1)`).
+   - The rescue machine's vault now holds the old rescue key and the new one
+     (`Keys: (2)`, both with the role `rescue`), and the new daily key as well
+     if step 7 was done without `--remove-from-vault`. Where the rescue key
+     waits on paper only (the team's seat): destroy that vault file and every
+     words file, and restore the new rescue key from the new paper with
+     `--only rescue` when it is next needed (`restored the current keys of the
+     identity file`, `Keys: (1)`). Where the vault is kept: the record of the
+     old rescue key does no harm; destroy every words file.
+   - A machine that once held both keys and from which the current daily key
+     was exported keeps the daily keys of earlier migrations (rows with the
+     role `daily` whose `record` line names another fingerprint). They sign
+     nothing for the wallet.
    - Destroy the old papers. The old keys sign nothing for the wallet any more,
      but an account that was deleted for unpaid storage and is opened again
      obeys the wallet's **first** keys: this is one more reason to keep at
@@ -1797,10 +1892,12 @@ A planned change of both keys, with the signing machine at hand.
    nothing about the daily key's orders, which were signed elsewhere by
    arrangement.
 3. On the signing machine: put the coordinator's identity file, which now names
-   the new keys, in the place of the old one, and restore the new daily key
-   from the new paper with `--only daily` (step 7 above). The vault then holds
-   the old daily key and the new one (`Keys: (2)`); the tool never removes a
-   key, and it signs with the new one. **The signing machine keeps its
+   the new keys, in the place of the old one, and import the new daily key
+   from the transfer file that the rescue machine wrote after the confirmed
+   migration (step 7 above: `export-daily-key --successor new-keys.json
+   --remove-from-vault` there, `import-daily-key` here). The vault then holds
+   the old daily key and the new one (`Keys: (2)`, both with the role
+   `daily`); the import replaces no record, and `sign` uses the new one. **The signing machine keeps its
    ledger**: no `--new-ledger`, no `--adopt-chain-state`, and `sign` asks no
    question about the migration, which a machine with the daily key alone is
    not asked about. Until the new identity file and the new key are there,
@@ -2091,12 +2188,18 @@ and work in the copy while a tool is alive.
 - **One owner wallet owns one seat's pool.**
 - A pause, a lock, a migration and every use of the rescue key are the owner's,
   with the tool directly.
-- **The tool has no inventory of a vault by role**, and cannot make the two new
-  keys of a migration on two machines: `new-keys` puts both into the vault that
-  holds the rescue key (section 7).
-- **Both keys follow from one set of 24 words.** The tool cannot make a rescue
-  key that the words of the daily key do not give. Whoever reads the paper has
-  both keys; the split is between the machines, not in the backup.
+- **Both keys follow from one set of 24 words**, so the machine that creates
+  the wallet, or the new keys of a migration, holds both for a moment: it must
+  be the offline rescue machine. The tool cannot make a rescue key that the
+  words of the daily key do not give. Whoever reads the paper has both keys;
+  the split is between the machines, not in the backup.
+- **Old copies and backups of a vault file still contain a key that was
+  removed from it.** `export-daily-key --remove-from-vault` rewrites the vault
+  file of that machine and nothing else (section 3).
+- **The transfer file is only as strong as its passphrase.** The tool accepts
+  one of 12 bytes; use a long random one, carry it apart from the file, and
+  destroy the file after the import. Until then, whoever has the file and the
+  passphrase has the daily key.
 - The owner wallet's history is not scanned on the coordinator (the gate that a
   wallet whose key is held there passes before every signature). The fence, the
   sequence check and the signing machine's ledger stand in its place.
@@ -2114,6 +2217,12 @@ wallet with a pool of its own, used with the tool directly, its daily key on
 one machine and its rescue key on another, each machine in a sandbox without a
 network. That wallet owns no seat, so the coordinator's journal took no part in
 those rows.
+Last, on the same chain, the hand-over of the daily key in a transfer file was
+rehearsed as section 3 and section 7 now describe it, with a build of the tool
+that has the two commands: a new wallet made on the rescue machine, and the
+registered owner of a seat, whose keys were put apart in the same way, for the
+coordinator's journal. An offline machine was a unix user in a sandbox without
+a network there as well: 44 runs of the tool, no network system call.
 
 | What | Verified in rehearsal |
 | --- | --- |
@@ -2148,12 +2257,17 @@ those rows.
 | `keep-state`, `restore-state` for a frozen account | `keep-state` and the refusal of `restore-state` yes; a frozen account no |
 | Where the coordinator's `prepare` gets its proofs from; the endpoint in the tool's `chain_rpc` | yes: the coordinator's full node over JSON-RPC, workchain 0 included |
 | The tool's key import | no |
-| `wallet create --only daily`; the words carried to a second machine and restored with `--only rescue`; `Keys: (1)` on both; `new-keys` refused on the signing machine | yes. The words went from machine to machine encrypted, in the place of a paper typed by hand |
+| The wallet made on the rescue machine, both keys in its vault; the words proven there with `--only rescue`; `key ls` with the roles `daily` and `rescue`; `export-daily-key --remove-from-vault`; `import-daily-key` on the signing machine; one row on each machine afterwards | yes. The words were proven from a file in memory, in the place of a paper typed by hand; the passphrase was not carried by a person |
+| An order of the imported daily key, its machine's first signature with `--new-ledger`, settled on the chain | yes: `confirmed`, for the new wallet, and `settled` for an operation of the seat's owner through the coordinator |
+| The import refused: a wrong passphrase; a vault that holds a rescue key of the wallet; an identity file that names another daily key. The removal of a new daily key refused before its migration is signed | yes, with the texts quoted in sections 3 and 7 |
+| Rescue with the signing machine gone and the keys handed over by file: pause, new keys, migration, the new daily key exported with removal after `confirmed`, imported on a new machine, that machine's first order | yes: `confirmed`; the rescue machine listed `rescue` rows only afterwards |
+| The rescue key alone restored with `--only rescue` on a machine without a vault of the wallet (rehearsed with the earlier procedure, in which the wallet was made on the signing machine with `--only daily`) | yes. The words went from machine to machine encrypted, in the place of a paper typed by hand |
 | A words file in a private directory under `/dev/shm`, for `wallet create` and for `self-pay-restore`; a words file with mode 0644 refused | yes, with a wallet made for this test only |
 | An order of the daily key from the signing machine; a rescue request refused there; a daily request refused on the rescue machine | yes |
 | Rescue with the signing machine gone: pause, a withdrawal with `--rescue`, new keys, migration, a new signing machine with the new daily key, an order from it | yes |
 | The lost machine afterwards: `sign` refused with its own and with the new identity file; an order it had signed before, sent after the migration | yes: nothing signed; `unknown` with `authority_changed` true, no transaction |
 | The rescue machine's vault destroyed and the rescue key restored from the new words, then signing with the ledger it had | yes, twice |
-| A planned migration with the signing machine at hand: the new daily key restored beside the old one, the ledger kept, no question at `sign` | yes |
-| `owner-seen` and `owner-close` for a seat after a rescue with the keys apart | no (rehearsed before with both keys in one vault) |
-| A paper written and typed by hand; machines without any network hardware | no |
+| A planned migration with the signing machine at hand: the new daily key beside the old one (imported from a transfer file, and in the earlier run restored from the words), the ledger kept, no question at `sign` | yes, both ways |
+| `owner-idle`, `owner-close` and `owner-seen` for a seat after a rescue with the keys apart | yes, for a registered owner: an operation that was open, and signed on the lost machine, was answered with the text of `owner-close` and closed with `--not-executed`; the next operation was held back once, recorded with `owner-seen`, signed with the new daily key and `settled`; `owner-idle` exits 0 again. `--executed` after such a rescue no |
+| A physical air gap on the owner's own hardware: machines without any network hardware, disk encryption, swap | no |
+| A paper written and typed by hand; a passphrase carried by a person; a transfer file or an old copy of a vault that was left undestroyed | no |

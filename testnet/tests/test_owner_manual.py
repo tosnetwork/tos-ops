@@ -381,61 +381,97 @@ def test_the_documents_of_ordinary_seats_point_to_the_manual():
     assert anchors and anchors <= made, anchors - made
 
 
-RESCUE_KEY_ABSENT = "this vault does not hold the wallet's current rescue key"
+RESCUE_KEY_ABSENT = "this machine's vault does not hold the wallet's current rescue key"
+KEYS_HEADING = "### The 24 words, the rescue key and the key inventory"
 
 
-def test_the_signing_machine_is_enrolled_with_the_daily_key_alone():
-    """Whoever follows the manual's commands has the daily key on the signing machine and
-    the rescue key elsewhere: no example stores both keys in one vault."""
+def owner_runs(runs: list[list[str]], command: str) -> list[list[str]]:
+    return [run for run in runs if run[:3] == ["wallet", "owner", command]]
+
+
+def test_the_wallet_is_made_on_the_rescue_machine_and_the_daily_key_is_handed_over():
+    """Whoever follows the manual's commands makes the wallet on the rescue machine, takes
+    the daily key out of that vault, and has it alone on the signing machine, which is
+    never given the 24 words."""
     text = manual()
     register = section(text, "## 3. Register the seat")
-    created = [run for run in tool_runs(register) if run[:2] == ["wallet", "create"]]
+    runs = tool_runs(register)
+    created = [run for run in runs if run[:2] == ["wallet", "create"]]
     assert len(created) == 1, "the registration shows one creation of the owner's wallet"
-    assert "--only" in created[0], "the signing machine's enrolment stores both keys"
-    assert created[0][created[0].index("--only") + 1] == "daily"
-    # Every creation and every restore anywhere in the manual names the one key it stores.
-    stored = [
-        run
-        for run in tool_runs(text)
-        if run[:2] in (["wallet", "create"], ["wallet", "self-pay-restore"])
-    ]
-    for run in stored:
-        assert "--only" in run, f"stores both keys in one vault: {' '.join(run)}"
-    roles = {(run[1], run[run.index("--only") + 1]) for run in stored}
-    assert roles == {
-        ("create", "daily"),
-        ("self-pay-restore", "rescue"),
-        ("self-pay-restore", "daily"),
-    }
-    # No file with the words is kept beside the daily key.
+    # Both keys are made where the rescue key stays: on the rescue machine, without --only.
+    assert "--only" not in created[0]
+    assert "**Owner, on the rescue machine: create the wallet.**" in register
+    assert "on the signing machine: create the wallet" not in register
+    # The creation is followed by the export that takes the daily key out of that vault,
+    # and that by the import.
+    exports, imports = owner_runs(runs, "export-daily-key"), owner_runs(runs, "import-daily-key")
+    assert len(exports) == 1 and len(imports) == 1
+    assert "--remove-from-vault" in exports[0], "the daily key stays beside the rescue key"
+    assert runs.index(created[0]) < runs.index(exports[0]) < runs.index(imports[0])
+    # The signing machine's step is the import, and no command there reads the words.
+    keys = section(register, KEYS_HEADING)
+    signing = keys.split("6. **On the signing machine: import the daily key.**")[1]
+    signing = signing.split("7. **Decide where the rescue key waits.**")[0]
+    assert [run[:3] for run in tool_runs(signing)] == [["wallet", "owner", "import-daily-key"]]
+    for forbidden in ("--mnemonic-backup-file", "self-pay-restore", "wallet create", "words"):
+        assert forbidden not in signing, forbidden
+    # Anywhere in the manual: the one command that reads words into a vault of a wallet
+    # that exists stores the rescue key alone, and every export removes what it wrote.
+    for run in tool_runs(text):
+        if run[:2] == ["wallet", "self-pay-restore"]:
+            assert run[run.index("--only") + 1] == "rescue", " ".join(run)
+        if run[:3] == ["wallet", "owner", "export-daily-key"]:
+            assert "--remove-from-vault" in run, " ".join(run)
     words = flat(register)
-    assert "stores both keys in the vault" not in words
-    assert "a new private file that never leaves the owner" not in words
-    assert "**Destroy the words files** on both machines" in words
+    assert "**Destroy the words files**" in words
+    assert "They are never typed on the signing machine." in words
+    assert "**Destroy the transfer file**" in words
+    assert "the passphrase apart from them" in words
     (signing_row,) = [
         line for line in text.splitlines() if line.startswith("| Offline signing machine")
     ]
     assert "the rescue key" in signing_row.split("|")[3]
-    assert "a file with the 24 words" in signing_row.split("|")[3]
+    assert "the 24 words, in a file or typed, at any time" in signing_row.split("|")[3]
 
 
-def test_the_rescue_key_has_its_section_with_the_check_of_what_each_vault_holds():
+def test_the_rescue_key_has_its_section_with_the_inventory_by_role():
     text = manual()
     register = section(text, "## 3. Register the seat")
-    keys = flat(section(register, "### The 24 words, the rescue key and the key inventory"))
+    keys = flat(section(register, KEYS_HEADING))
     assert "**The key inventory.**" in keys
-    # The three observations that make the inventory, and that the listing names no role.
-    assert "`tosctl key ls`" in keys and "`Keys: (1)`" in keys and "`Keys: (2)`" in keys
-    assert "does not say which key a record is" in keys
+    # The inventory is the listing's Role column, on each machine.
+    assert "`tosctl key ls`" in keys and "a `Role` column: `daily` or `rescue`" in keys
+    assert "`Keys: (1)` with the role `daily`" in keys
+    assert "`Keys: (1)` with the role `rescue`" in keys
+    assert "A vault that shows both roles for the wallet, `Keys: (2)`" in keys
     assert RESCUE_KEY_ABSENT in keys
     assert "for the daily key only: this vault does not hold the rescue key." in keys
     assert "for the rescue key only: this vault does not hold the daily key." in keys
-    # The paper is proven by a restore of the rescue key on the second machine.
-    assert "Prove one paper on the second offline machine" in keys
-    assert "is the rescue key ever restored on the daily signing machine" in keys
-    # The inventory's probe is a real command of the tool and is not run where it succeeds.
-    probes = [run for run in tool_runs(register) if run[:3] == ["wallet", "owner", "new-keys"]]
-    assert probes and "Run it on the signing machine only." in keys
+    # It is not taken with the command that adds two keys to a vault with the rescue key.
+    assert not owner_runs(tool_runs(register), "new-keys")
+    # The paper is proven where the wallet was made, and the words go nowhere else.
+    assert "Prove one paper, still on the rescue machine" in keys
+    assert "is the rescue key ever on the daily signing machine" in keys
+    assert "`self-pay-restore` is never run there" in keys
+    # The team's default, and what a rescue needs then.
+    assert "*On paper only (the procedure for the team's seat).*" in keys
+    assert "destroy the rescue machine's vault file" in keys
+    assert "restored there from the paper with the command of step 3" in keys
+    # What the hand-over does not do.
+    assert "An old copy of a vault file still holds a key that was removed" in keys
+    assert "12 bytes or more" in keys and "use a long random one" in keys
+    limits = flat(section(text, "## 9. Limits"))
+    for gone in ("has no inventory of a vault by role", "cannot make the two new keys"):
+        assert gone not in limits, gone
+    for words in (
+        "**Two ledgers do not see each other.**",
+        "holds both for a moment: it must be the offline rescue machine",
+        "**Old copies and backups of a vault file still contain a key that was removed",
+        "**The transfer file is only as strong as its passphrase.**",
+        "one of 12 bytes",
+        "destroy the file after the import",
+    ):
+        assert words in limits, words
 
 
 def test_rescue_and_migration_say_what_to_do_with_the_ledger_of_the_machine_that_signs_next():
@@ -447,8 +483,28 @@ def test_rescue_and_migration_say_what_to_do_with_the_ledger_of_the_machine_that
     for order in ("`pause`", "`migrate --successor new-keys.json --policy 1`"):
         assert order in steps, order
     assert "**Never restore without `--only rescue`**" in steps
-    restores = [run for run in tool_runs(rescue) if run[:2] == ["wallet", "self-pay-restore"]]
-    assert [run[run.index("--only") + 1] for run in restores] == ["daily"]
+    # The new daily key goes to the signing machine in a transfer file: no command of the
+    # rescue reads words on a signing machine.
+    runs = tool_runs(rescue)
+    assert not [run for run in runs if run[:2] == ["wallet", "self-pay-restore"]]
+    assert [run[2] for run in runs if run[:2] == ["wallet", "owner"]] == [
+        "new-keys",
+        "export-daily-key",
+        "import-daily-key",
+    ]
+    (handed,) = owner_runs(runs, "export-daily-key")
+    assert "--successor" in handed and "--remove-from-vault" in handed
+    (taken,) = owner_runs(runs, "import-daily-key")
+    assert "--mnemonic-backup-file" not in taken
+    assert "the new words are not typed on any signing machine" in steps
+    assert "after `submit` has answered `confirmed`" in steps
+    assert (
+        "**The removal is refused until a migration to the new key was signed on this machine**"
+        in steps
+    )
+    assert "the identity file does not name the new daily key yet" in steps
+    assert "import the new daily key from the transfer file" in migration
+    assert "`--only daily`" not in steps and "`--only daily`" not in migration
     ledger = steps.split("**The signing ledger of the machine that signs next.**")[1]
     for words in (
         "*The rescue machine's first signature* takes `--new-ledger`",
