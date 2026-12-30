@@ -52,8 +52,11 @@ def test_commands_use_mainnet_names_and_existing_scripts():
 
 def test_the_height_comes_from_the_operators_own_node():
     assert "explorer" not in GUIDE.lower()
-    calls = [b for b in blocks("bash") if "getMasterchainInfo" in b]
-    assert calls and all("http://127.0.0.1:8081/" in b for b in calls)
+    assert any("tosctl node status" in b for b in blocks("bash"))
+    assert set(re.findall(r"https?://[\w.:-]+", "\n".join(blocks("bash")))) <= {
+        "http://127.0.0.1:8081",
+        "https://github.com",
+    }
 
 
 def test_every_shell_block_parses():

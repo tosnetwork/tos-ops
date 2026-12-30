@@ -259,23 +259,33 @@ created the chain.
 So start as early as you can, and always use the newest published config for a
 new install. A node that is already running does not need a newer one.
 
-### Is it synchronized, and on the right chain?
+### Is it synchronized?
+
+```bash
+sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuser -u tos-ctl -- tosctl node status'
+date -u
+sudo python3 /opt/tos/scripts/check-host-disk.py --min-free-gib 20
+```
+
+1. `Last MC block` is the block height of your node. It rises when you ask again.
+2. `Block time` is within two minutes of `date -u`. A block that recent means that
+   your node has caught up with the network. **Do not go by `Sync status`:** it
+   says `synced` whenever the node answers, even when it is far behind.
+3. `unit_active` is `active` and `head_age_seconds` is below 120.
+
+An error such as `node not synced` is normal until the first sync has finished.
+
+### Is it on the right chain?
+
+Check this once, after the first sync:
 
 ```bash
 curl -fsS --max-time 5 http://127.0.0.1:8081/ -H 'Content-Type: application/json' \
   --data '{"jsonrpc":"2.0","id":1,"method":"getMasterchainInfo","params":{}}' \
   | python3 -m json.tool
-sudo python3 /opt/tos/scripts/check-host-disk.py --min-free-gib 20
 ```
 
-1. `result.init` shows the published zero state (root hash and file hash).
-2. `result.last.seqno` is the block height of your node. It rises when you ask
-   again.
-3. `unit_active` is `active` and `head_age_seconds` is below 120. That is the age
-   of your newest block: a small age means that your node has caught up with the
-   network.
-
-`node not synced` is normal until the first sync has finished.
+`result.init` shows the published zero state (root hash and file hash).
 
 ## 7. Join the elections
 
@@ -419,7 +429,7 @@ Leave `/opt/tos` as it is unless we name a new `tos-ops` commit.
 | What you see | What to do |
 | --- | --- |
 | Service stopped | Read `sudo journalctl -u tos-validator -n 100`. The service restarts itself after a crash. After exit status 2 it does not: that is a refusal. Do not force it; send us the line. |
-| Head does not rise | Run the `curl` command of [section 6](#is-it-synchronized-and-on-the-right-chain) twice, a minute apart. If `result.last.seqno` is the same, send us that height and the UTC time at once: we tell you whether the network moves. Meanwhile check your disk, clock and network. |
+| Head does not rise | Run `tosctl node status` as in [section 6](#is-it-synchronized) twice, a minute apart. If `Last MC block` is the same, send us that height and the UTC time at once: we tell you whether the network moves. Meanwhile check your disk, clock and network. |
 | Head far behind after downtime | Wait. In a rehearsal a validator caught up in 4 minutes after 18 minutes offline. `tos-elections` may restart until the node is synchronized; that is normal. |
 | Stake missing in an open election | Send us the last 40 lines of `tos-elections`. Do not send anything from the wallet. |
 | Disk filling | Tell us before free space falls below 100 GiB. Never delete files under `/var/lib/tos`. |
