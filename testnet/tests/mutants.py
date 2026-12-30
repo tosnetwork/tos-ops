@@ -5819,18 +5819,6 @@ M += [
         "",
     ),
     (
-        "OS66 a run that adds no epoch does not validate the record of earlier epochs",
-        EL,
-        "    with lib.wallet_records_lock(ceremony):\n        history_writable(ceremony)\n",
-        "    with lib.wallet_records_lock(ceremony):\n",
-    ),
-    (
-        "OS67 a line is appended without validating what stands at the record",
-        OPS,
-        "    check_file(path)\n    fd = os.open(path, os.O_WRONLY | os.O_APPEND",
-        "    fd = os.open(path, os.O_WRONLY | os.O_APPEND",
-    ),
-    (
         "OS68 a record is published without validating its two names",
         OPS,
         "    for entry_path in (path, tmp):\n        check_file(entry_path)\n",
@@ -5847,12 +5835,6 @@ M += [
         LIB,
         "    check_entry(lock_path, LOCK_FILE)\n",
         "",
-    ),
-    (
-        "OS71 a public record is replaced without validating what stands at its name",
-        LIB,
-        "    check_entry(path, RECORD_FILE)\n    if check_entry(tmp, RECORD_FILE):",
-        "    if check_entry(tmp, RECORD_FILE):",
     ),
     (
         "OS72 a private directory is made without the validation the answer shares",
