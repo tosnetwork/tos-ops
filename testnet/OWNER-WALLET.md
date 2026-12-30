@@ -497,7 +497,8 @@ in a vault. What it does say, as observed in the rehearsal:
   `self-pay:<the wallet's address>`; the listing cuts the name after 30
   characters and shows `None` as its algorithm, so it does not say which key a
   record is. After this section the signing machine shows `Keys: (1)` and so
-  does the second machine. A vault that was made without `--only` shows
+  does the second machine, if it keeps its vault (with the rescue key on paper
+  only there is no second vault to list). A vault that was made without `--only` shows
   `Keys: (2)`.
 - **The signing machine holds no rescue key** when this command, run there, is
   refused:
@@ -1754,15 +1755,25 @@ own ledger, and no ledger knows what another machine signed.
   rescue key only: this vault does not hold the daily key.` The tool's warning
   there (wait until the deadline of every earlier signature has passed, at most
   3,600 s) is about one payment made twice. A pause and a migration pay
-  nothing and void what the lost machine signed, so they are signed at once.
-  Before the pause or the migration is `confirmed`, do not sign with `--rescue`
-  a payment that the lost machine may also have signed: the two ledgers cannot
-  see each other, and both could execute.
+  nothing, so they are signed at once. Once one of them is `confirmed`, a
+  request the lost machine signed and that has not been executed can no longer
+  be executed. It proves nothing about a request that was executed before it:
+  the lost machine may have signed a payment that went through while its
+  confirmation never reached you.
+- *A payment made in the place of one the lost machine may have made* is
+  therefore signed only after you have settled what happened to the first one,
+  also when the pause or the migration is already confirmed. Look at the
+  wallet's transactions on the chain from the last result you hold up to the
+  confirmed pause or migration, and at the balance of the account that was to
+  be paid. An answer of `unknown` is not "not paid", and a deadline that has
+  passed does not undo a payment that was executed. The two ledgers cannot see
+  each other, so no tool refuses the second payment; this check is yours.
 - *The new signing machine's first signature* takes `--new-ledger` and the
   words `new ledger` in the same way, and says `for the daily key only: this
-  vault does not hold the rescue key.` After a confirmed migration nothing has
-  to be waited for: what the lost machine signed is void. A new ledger is what
-  was rehearsed. Never put the coordinator's online ledger in its place, and
+  vault does not hold the rescue key.` After a confirmed migration no deadline
+  has to be waited for: what the lost machine signed and was not executed can
+  no longer be executed. A payment that repeats one of the lost machine's
+  still needs the check above. A new ledger is what was rehearsed. Never put the coordinator's online ledger in its place, and
   an older copy of the lost machine's ledger makes `sign` ask about everything
   that copy does not know.
 - *Later signatures of the rescue machine* use the ledger it has. Keep that
