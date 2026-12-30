@@ -565,8 +565,8 @@ OK Keys: (1)
 - A key that a migration installed has the first 32 hex digits of the SHA-256
   of its public key after the algorithm in its `record` line; compare them
   with the fingerprint that `new-keys`, the export and the import print.
-- `Created` is the time the key was made, also on the machine that imported
-  it.
+- `Created` is when this vault's record was made: on the machine that imported
+  a key it is the time of the import, not of the key's creation.
 - **The first signature on a machine says which key it holds**, when the wallet
   has been used before: after the words `new ledger` (section 2, the options)
   the screen says `The new ledger starts from this state; your answer is
@@ -577,8 +577,9 @@ OK Keys: (1)
   The tool shows the order and asks for the operation id first, and then ends
   with `command failed: this machine's vault does not hold the wallet's current
   rescue key` (or `... daily key`); no signed file is written.
-- The export takes out the one key it writes; no other command removes a key.
-  The counts therefore change with a migration: see
+- The export takes out the one key it writes. A migration does not remove the
+  older keys by itself, so the counts change with a migration; follow the
+  export procedure and do not delete a key's record by hand (`key rm`): see
   [new keys](#new-keys-for-a-wallet-that-works-migration).
 - **An old copy of a vault file still holds a key that was removed.** The
   removal rewrites the vault file; a backup, a snapshot or a copy on another
