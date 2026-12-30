@@ -1156,9 +1156,27 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+def check_file(path: Path, kind: str = lib.APPENDED_FILE) -> bool:
+    """lib.check_entry for a file of the journal's directory, refused as an
+    operation is refused. The journal's readers call it too: what a writer would
+    not write to is not read as a record either."""
+    try:
+        return lib.check_entry(path, kind)
+    except lib.TestnetError as exc:
+        raise OperationRefused(f"{exc}; the journal holds regular files only") from exc
+
+
+def new_file_paths(path: Path) -> tuple[Path, Path]:
+    """A record file that is published whole, and the name its line is written
+    under first."""
+    path = Path(path)
+    return path, path.with_name(f".{path.name}.tmp")
+
+
 def append_line(path: Path, entry: dict) -> None:
     """One JSON line appended in full and fsynced with its directory, or a refusal."""
     data = (json.dumps(entry, sort_keys=True) + "\n").encode()
+    check_file(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         written = 0
@@ -1181,7 +1199,9 @@ def publish_new(path: Path, entry: dict) -> None:
     only a hidden temporary file, which nothing reads and the next attempt replaces.
     """
     data = (json.dumps(entry, sort_keys=True) + "\n").encode()
-    tmp = path.with_name(f".{path.name}.tmp")
+    path, tmp = new_file_paths(path)
+    for entry_path in (path, tmp):
+        check_file(entry_path)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     try:
         written = 0
@@ -1236,7 +1256,7 @@ class Journal:
 
     def lines(self, op_id: str) -> list[dict]:
         path = self.path(op_id)
-        if not path.exists():
+        if not check_file(path):
             return []
         text = path.read_text()
         if text and not text.endswith("\n"):
@@ -1270,6 +1290,16 @@ class Journal:
             append_line(path, entry)
         else:
             publish_new(path, entry)
+
+    def appendable(self, op_id: str) -> None:
+        """Refuse an operation whose next line could not be written, as the writers
+        of a line refuse it (append_line, publish_new): what stands at its record,
+        or without a record where its first line is written before it gets its
+        name, is not a regular file. It reads the two directory entries and
+        changes nothing."""
+        path, tmp = new_file_paths(self.path(op_id))
+        if not check_file(path):
+            check_file(tmp)
 
     def all(self) -> list[dict]:
         if not self.dir.is_dir():
@@ -1314,6 +1344,7 @@ class Journal:
         keeps the lock until it ends too, also when this process is killed first.
         Leaving the block therefore only closes the descriptor here."""
         self.ensure()
+        check_file(self.dir / ".lock", lib.LOCK_FILE)
         fd = os.open(self.dir / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -2440,6 +2471,41 @@ class Operations:
                 "or handed over"
             )
         return record
+
+    def would_sign(self, step: str, params: dict) -> bool:
+        """Whether run(step, params) would go on to its prerequisites and sign now:
+        False where it would return the settled record, a refusal where it would
+        refuse before its prerequisites. Nothing is journaled and nothing is signed;
+        call it with the journal lock held.
+
+        It is for a message that run takes at all, of a kind and a wallet signed
+        for here, and follows run and begin from there to the prerequisites: the
+        gate, the fee wallet's cap and the guard of an offline owner's address while
+        nothing is signed, then the recorded
+        parameters, which never change, then the state. A change to either of the
+        two belongs here as well."""
+        wallet = params["wallet"]
+        op_id = self.journal.newest(step)
+        record = self.journal.record(op_id)
+        state = state_of(record)
+        if state in (None, "planned"):
+            self.gate(wallet, op_id)
+            self.fee_wallet_guard(op_id, params)
+            self.offline_owner_guard(params)
+            self.journal.appendable(op_id)
+        if record is None:
+            return True
+        other = plan_differences(record, params)
+        if other:
+            raise OperationRefused(f"operation {op_id} exists with other parameters: {other}")
+        if state == "settled":
+            return False
+        if state != "planned":
+            raise OperationRefused(
+                f"operation {op_id} is {state}: a run does not sign it again; a person "
+                "reconciles it, records its result or starts another attempt"
+            )
+        return True
 
     def run(
         self, step: str, params: dict, sign, validate, prerequisites=None, expect=None, export=None

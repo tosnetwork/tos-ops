@@ -581,6 +581,58 @@ def record_fresh_wallets(
     lib.record_wallets(ceremony, lib.check_fresh_wallets(wallets, previous))
 
 
+# The earlier epochs whose wallets a seat with an offline owner was checked against:
+# one label -> identity map per epoch, public, kept in the ceremony.
+HISTORY_FILE = "previous-epochs.json"
+
+
+def recorded_history(ceremony: Path) -> list[dict[str, str]] | None:
+    """The earlier epochs this ceremony records (HISTORY_FILE), or None when it
+    records none. A record that is not a regular file holding at least one epoch,
+    each a map of wallet identities, is refused. It reads one file and changes
+    nothing."""
+    path = Path(ceremony) / HISTORY_FILE
+    if not lib.check_entry(path, lib.RECORD_FILE):
+        return None
+    try:
+        epochs = json.loads(path.read_text())["epochs"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise lib.TestnetError(f"{path} is not a record of earlier epochs ({exc!r})") from exc
+    if not isinstance(epochs, list) or not epochs:
+        raise lib.TestnetError(f"{path} records no earlier epoch")
+    # An epoch without a wallet is refused where the wallets are checked against
+    # it (lib.check_fresh_wallets), for the command and for whoever only asks.
+    return [lib.check_wallet_map(epoch, f"{path}, epoch {n}") for n, epoch in enumerate(epochs, 1)]
+
+
+def history_writable(ceremony: Path) -> None:
+    """Refuse a record of earlier epochs that the next run told one more could
+    not replace: what stands at its name, or at the name it is written under
+    first, is not a regular file. It reads two directory entries and changes
+    nothing."""
+    for path in lib.record_paths(Path(ceremony) / HISTORY_FILE):
+        lib.check_entry(path, lib.RECORD_FILE)
+
+
+def seat_history(ceremony: Path, given: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The earlier epochs a seat with an offline owner is checked against: those the
+    ceremony records and those this run was given (--previous-ceremony), which are
+    added to the record before anything is checked against them. The record only
+    grows: whoever asks about the seat later, for its own sake or another seat's,
+    reads the same epochs (recorded_history), also when this run then refuses.
+    Without a record and without --previous-ceremony there are none, and nothing
+    is recorded."""
+    ceremony = Path(ceremony)
+    with lib.wallet_records_lock(ceremony):
+        history_writable(ceremony)
+        recorded = recorded_history(ceremony) or []
+        named = [lib.check_wallet_map(epoch, "a previous epoch's wallet record") for epoch in given]
+        added = [epoch for n, epoch in enumerate(named) if epoch not in recorded + named[:n]]
+        if added:
+            lib.replace_record(ceremony / HISTORY_FILE, {"epochs": recorded + added})
+        return recorded + added
+
+
 def recorded_wallets(ceremony: Path) -> dict[str, str]:
     """This epoch's wallets.json, label -> identity; empty before the first record."""
     path = Path(ceremony) / lib.WALLETS_FILE
@@ -803,6 +855,44 @@ def refuse_joined_pool(ceremony: Path, to: str) -> None:
         )
 
 
+def bootstrap_may_pay(ceremony: Path, to: str) -> Path:
+    """Refuse a bootstrap transfer to a pool that joined after genesis, or one for
+    which the bootstrap key is not here. Returns the key's path."""
+    refuse_joined_pool(ceremony, to)
+    key = Path(ceremony) / "secret" / "main-wallet.pk"
+    if not key.is_file():
+        raise lib.TestnetError(f"{key} is missing; the bootstrap key stays with the coordinator")
+    return key
+
+
+def bootstrap_not_swept(operations: ops.Operations) -> None:
+    """Refuse a bootstrap transfer once the bootstrap wallet has been swept."""
+    retired = operations.bootstrap_retired(BOOTSTRAP_WALLET)
+    if retired:
+        raise lib.TestnetError(
+            f"the bootstrap wallet has been swept ({retired}); it funds nothing any more: "
+            "use top-up (an owner-fund operation from a pool owner)"
+        )
+
+
+def bootstrap_fund_plan(to: str, value: int, label: str, init_hash: str | None = None) -> dict:
+    """The recorded parameters of a bootstrap transfer: the one place that makes
+    them, for the command that journals and signs it (fund) and for whoever asks
+    whether that command would go on with what is journaled."""
+    return {
+        "kind": "fund",
+        "wallet": BOOTSTRAP_WALLET,
+        "destination": to,
+        "value": value,
+        "bounce": False,
+        "body_hash": EMPTY_BODY_HASH,
+        "state_init_hash": init_hash,
+        "label": label,
+        # The bootstrap wallet is wallet v3 with subwallet 0 (gen-zerostate.fif).
+        "subwallet": 0,
+    }
+
+
 def fund(args: argparse.Namespace, operations: ops.Operations, global_id: int) -> dict | None:
     """A bootstrap transfer as operation fund `args.op_id` (default: its label)."""
     to = check_raw_address(args.to)
@@ -810,19 +900,11 @@ def fund(args: argparse.Namespace, operations: ops.Operations, global_id: int) -
         raise lib.TestnetError(f"amount must be a positive number of TOS: {args.amount!r}")
     value = parse_tos(str(args.amount), "--amount")
     ceremony = Path(args.ceremony)
-    refuse_joined_pool(ceremony, to)
-    key = ceremony / "secret" / "main-wallet.pk"
-    if not key.is_file():
-        raise lib.TestnetError(f"{key} is missing; the bootstrap key stays with the coordinator")
+    key = bootstrap_may_pay(ceremony, to)
     init = getattr(args, "init", None)
     init_hash = lib.parse_boc(Path(init).read_bytes()).hash().hex() if init else None
     op_id = getattr(args, "op_id", None) or args.label
-    retired = operations.bootstrap_retired(BOOTSTRAP_WALLET)
-    if retired:
-        raise lib.TestnetError(
-            f"the bootstrap wallet has been swept ({retired}); it funds nothing any more: "
-            "use top-up (an owner-fund operation from a pool owner)"
-        )
+    bootstrap_not_swept(operations)
 
     def sign(seqno: int) -> bytes:
         return sign_wallet_v3(
@@ -856,18 +938,7 @@ def fund(args: argparse.Namespace, operations: ops.Operations, global_id: int) -
         if balance < value + ops.FEE_ALLOWANCE_NANOTOS:
             raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")
 
-    params = {
-        "kind": "fund",
-        "wallet": BOOTSTRAP_WALLET,
-        "destination": to,
-        "value": value,
-        "bounce": False,
-        "body_hash": EMPTY_BODY_HASH,
-        "state_init_hash": init_hash,
-        "label": args.label,
-        # The bootstrap wallet is wallet v3 with subwallet 0 (gen-zerostate.fif).
-        "subwallet": 0,
-    }
+    params = bootstrap_fund_plan(to, value, args.label, init_hash)
     record = operations.run(op_id, params, sign, lambda decoded: None, prerequisites)
     print(f"{op_id}: {args.amount} TOS to {to} settled ({record['evidence']['destination_tx']})")
     return record
@@ -1883,6 +1954,37 @@ def offline_owner_run(
     )
 
 
+def offline_order_plan(
+    seat: SeatOwner,
+    order: str,
+    order_args: dict,
+    destination: str,
+    intent: str | None = None,
+    value: int | None = None,
+) -> dict:
+    """The plan of one order of a seat's offline owner, from the seat's record and
+    what the command names: the one place that makes it, for the command that
+    journals and runs it (offline_owner_order) and for whoever asks whether that
+    command would go on with the plan that is journaled."""
+    if order not in owner_orders.ORDERS:
+        raise lib.TestnetError(f"not an order of a pool owner: {order!r}")
+    plan = {
+        "kind": owner_orders.ORDERS[order][1],
+        "wallet": seat.address,
+        "destination": destination,
+        "name": seat.name,
+        "signer": ops.OFFLINE_SIGNER,
+        "owner_wallet": seat.wallet,
+        "order": order,
+        "order_args": order_args,
+    }
+    if intent is not None:
+        plan["intent"] = intent
+    if value is not None:
+        plan["value"] = value
+    return plan
+
+
 def offline_owner_order(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -1917,23 +2019,65 @@ def offline_owner_order(
     # Asked again when the identity file or the tool is not the one of the last
     # check, so that the seat counts as established for both as they are now.
     owner_identity_is_current(args, seat)
-    if order not in owner_orders.ORDERS:
-        raise lib.TestnetError(f"not an order of a pool owner: {order!r}")
-    plan = {
-        "kind": owner_orders.ORDERS[order][1],
-        "wallet": seat.address,
-        "destination": destination,
-        "name": name,
-        "signer": ops.OFFLINE_SIGNER,
-        "owner_wallet": seat.wallet,
-        "order": order,
-        "order_args": order_args,
-    }
-    if intent is not None:
-        plan["intent"] = intent
-    if value is not None:
-        plan["value"] = value
+    plan = offline_order_plan(seat, order, order_args, destination, intent, value)
     return offline_owner_run(args, operations, seat, step, plan, business)
+
+
+class PoolOrder(NamedTuple):
+    """One order of an offline owner to its pool as a command names it: the
+    operation, the tool's order and what makes its plan."""
+
+    step: str
+    order: str
+    order_args: dict
+    destination: str
+    intent: str | None
+    value: int
+
+    def plan(self, seat: SeatOwner) -> dict:
+        return offline_order_plan(
+            seat, self.order, self.order_args, self.destination, self.intent, self.value
+        )
+
+    def run(self, args, operations, operation: str, business) -> dict:
+        """offline_owner_order for this order, as part of the command `operation`."""
+        return offline_owner_order(
+            args,
+            operations,
+            self.order_args["pool"],
+            operation,
+            self.step,
+            self.order,
+            self.order_args,
+            self.destination,
+            business,
+            intent=self.intent,
+            value=self.value,
+        )
+
+
+# The owner's orders of a seat's onboarding: step -> the tool's order, and which of
+# the pool's amounts (lib.pool_amounts) it moves.
+ONBOARDING_ORDERS = {"deploy-pool": "deploy-pool", "principal": "deposit", "principal2": "deposit"}
+ONBOARDING_AMOUNTS = {
+    "deploy-pool": "deploy",
+    "principal": "principal",
+    "principal2": "second_unit",
+}
+
+
+def onboarding_order(step: str, name: str, pool: str, amount: int) -> PoolOrder:
+    """The order of one step of NAME's onboarding: the one place that names it, for
+    the command that runs it and for whoever asks whether that command would go
+    on with the plan that is journaled."""
+    args = {"pool": name, "amount_nanotos": amount}
+    return PoolOrder(f"{step}-{name}", ONBOARDING_ORDERS[step], args, pool, None, amount)
+
+
+def return_order(op_id: str, name: str, pool: str, value: int, group: list[str]) -> PoolOrder:
+    """The order of a return of NAME's principal with its group, likewise."""
+    args = {"pool": name, "amount_nanotos": value}
+    return PoolOrder(op_id, "deposit", args, pool, f"return with {','.join(group)}", value)
 
 
 def offline_owner_look(
@@ -3089,9 +3233,13 @@ def offline_return_standing(
             pool_to_refill(args, operations, name)
             same_gap(args, operations, name, pool, value, "owner-abandon")
             owner_keeps(operations, owner, value + reserved_second_unit(args, operations, name))
+            # The plan the command would run with must be the one that is journaled.
+            orders = owner_orders.OwnerOrders(ceremony)
+            plan = return_order(op_id, name, pool, value, group).plan(seat_owner(ceremony, name))
+            orders.planned_as(op_id, plan)
             if in_run:
                 return answer()
-            return answer(held_back=owner_orders.OwnerOrders(ceremony).standing(op_id, owner))
+            return answer(held_back=orders.standing(op_id, owner))
     except lib.TestnetError as exc:
         return answer(refusal=exc)
 
@@ -3156,18 +3304,8 @@ def offline_return_principal(args: argparse.Namespace, operations: ops.Operation
         prerequisites(signing=False)
         print(f"dry run: {op_id}: {value / NANO:.9f} TOS back to {pool}; nothing prepared or sent")
         return {"dry_run": True}
-    record = offline_owner_order(
-        args,
-        operations,
-        name,
-        "return-principal",
-        op_id,
-        "deposit",
-        {"pool": name, "amount_nanotos": value},
-        pool,
-        prerequisites,
-        intent=f"return with {','.join(group)}",
-        value=value,
+    record = return_order(op_id, name, pool, value, group).run(
+        args, operations, "return-principal", prerequisites
     )
     return offline_return_report(operations, name, pool, record)
 
@@ -4962,6 +5100,12 @@ def seats_that_can_stand(
                 # Its first principal is still to come: a returning group must name it.
                 if returning and name not in returning:
                     continue
+                if seat_owner_kind(
+                    ceremony, name
+                ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(
+                    args, operations, name
+                ):
+                    continue
             elif account != sending and any(
                 record.get("kind") == "withdraw" and ops.state_of(record) in ops.UNFINISHED_STATES
                 for record in journal.for_wallet(owners[name])
@@ -5157,6 +5301,7 @@ def _jsonl(ceremony: Path, name: str) -> list[dict]:
 
 def _append_jsonl(ceremony: Path, name: str, entry: dict) -> None:
     path = Path(ceremony) / name
+    lib.check_entry(path, lib.APPENDED_FILE)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     with os.fdopen(fd, "a") as out:
         out.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -5545,6 +5690,28 @@ def journal_steps(
     return step, settled, require
 
 
+# The bootstrap wallet's payments of a seat's onboarding: step -> who is paid, which
+# of the pool's amounts (lib.pool_amounts), and the label the wallet is recorded by.
+ONBOARDING_FUNDINGS = {
+    "fund-op": ("operator", "operator_funding", "op"),
+    "fund-owner": ("owner", "owner_funding", "pool-owner"),
+    "fund-second": ("owner", "second_unit", "pool-owner"),
+}
+
+
+def onboarding_funding(
+    step: str, name: str, amounts: dict, operator: str | None = None, owner: str | None = None
+) -> tuple[str, str, int, str]:
+    """(operation, destination, nanotos, label) of one of NAME's onboarding
+    fundings: the one place that names them, for the command that sends it
+    (fund_from_bootstrap) and for whoever asks whether that command would."""
+    role, amount, label = ONBOARDING_FUNDINGS[step]
+    to = operator if role == "operator" else owner
+    if to is None:
+        raise lib.TestnetError(f"{step}-{name} pays the {role}, which was not given")
+    return f"{step}-{name}", to, amounts[amount], f"{label}-{name}"
+
+
 def fund_from_bootstrap(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5605,10 +5772,7 @@ def fund_and_activate_owner(
         operations,
         global_id,
         steps,
-        f"fund-owner-{name}",
-        owner,
-        amounts["owner_funding"],
-        f"pool-owner-{name}",
+        *onboarding_funding("fund-owner", name, amounts, owner=owner),
     )
     init_boc = pool_owner_paths(ceremony, name)["init"].read_bytes()
     if not settled(f"activate-owner-{name}"):
@@ -5662,10 +5826,7 @@ def fund_offline_owner(
         operations,
         global_id,
         steps,
-        f"fund-owner-{name}",
-        owner,
-        amounts["owner_funding"],
-        f"pool-owner-{name}",
+        *onboarding_funding("fund-owner", name, amounts, owner=owner),
     )
     return amounts["principal"]
 
@@ -5687,6 +5848,298 @@ def fund_owner(
     return fund(args, operations, global_id, name, owner, previous, amounts, steps)
 
 
+# The two parts of a seat's onboarding: `onboard` gives the pool its first unit of
+# principal, `second-unit` its second.
+FIRST_UNIT, SECOND_UNIT = "first", "second"
+
+
+class OnboardingStanding(NamedTuple):
+    """What the onboarding of a seat with an offline owner would do next, and
+    whether it would do it now."""
+
+    # The operation that is next, None when no step of this part is left; the
+    # owner's order it is, None for a step the bootstrap wallet signs; its amount.
+    step: str | None
+    order: str | None
+    value: int
+    # Why the command refuses that step now.
+    refusal: lib.TestnetError | None
+    # Why it cannot be said, without acting, that the step would go on now.
+    held_back: str | None
+
+    @property
+    def proceeds(self) -> bool:
+        return self.step is not None and self.refusal is None and self.held_back is None
+
+
+def owner_holds(operations: ops.Operations, owner: str, value: int, what: str) -> None:
+    """The owner must hold a deposit of `value` and its fee."""
+    balance = operations.balance(owner)
+    if balance < value + ops.FEE_ALLOWANCE_NANOTOS // 10:
+        raise lib.TestnetError(
+            f"the pool owner holds {balance / NANO:.9f} TOS, less than {what} and its fee"
+        )
+
+
+def offline_onboarding_standing(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    unit: str = FIRST_UNIT,
+    profile: dict | None = None,
+) -> OnboardingStanding:
+    """The one answer to "would the onboarding of NAME go on now, with which step,
+    and if not, why", for a seat with an offline owner: `onboard` (either form) for
+    the first unit, `second-unit` for the second. The command acts on it for every
+    order of the owner; whoever asks about the seat for another seat's sake only
+    reads it (seats_that_can_stand).
+
+    The steps, in the command's order: fund-op-, fund-owner-, deploy-pool- and
+    principal- for the first unit, fund-second- and principal2- for the second.
+    Every step the command passes on its way must be journaled with exactly the
+    parameters or the plan the command would give it now (onboarding_funding,
+    onboarding_order): a step that is journaled otherwise is a refusal, settled or
+    not, as it is for the command. The first step that is not settled is `step`,
+    and the answer is for that step alone.
+
+    It asks the owner's tool for nothing, asks no host for anything and runs no
+    other program; it reads the journal, the request directories, the seat's
+    records and the chain, under the journal lock. It writes no journal line, no
+    record and no request. Taking the lock creates the journal's directory and its
+    empty lock file when a ceremony has none yet, as the first step of every
+    command does, and nothing else.
+
+    What cannot be known that way is answered as "not now" (`held_back`): what
+    became of a request that is out; every step of the first unit while the
+    ceremony records no earlier epochs (recorded_history), because the command
+    checks the seat's wallets against them on every run and is told them only on
+    its command line; and whether a team host that deployed the pool itself is
+    ready for the principal. The command's own run holds the lock, has
+    done the steps before and knows what it is about to prepare or send: its check
+    (offline_onboarding_check) goes by `step`, `value` and `refusal` alone.
+
+    Not part of it: whether the seat's group can stand and whether the next
+    election leaves the time (joined_seat_may_be_funded), which the command checks
+    beside it; and what belongs to one run's command line and not to the seat (the
+    owner's tool and its options, the form of onboard, the earlier ceremonies)."""
+    if unit not in (FIRST_UNIT, SECOND_UNIT):
+        raise lib.TestnetError(f"not a part of a seat's onboarding: {unit!r}")
+    ceremony, journal = Path(args.ceremony), operations.journal
+    step = order = None
+    value = 0
+
+    def answer(refusal=None, held_back=None) -> OnboardingStanding:
+        return OnboardingStanding(step, order, value, refusal, held_back)
+
+    def settled(op_id: str) -> bool:
+        return ops.state_of(journal.record(journal.newest(op_id))) == "settled"
+
+    try:
+        if not SAFE_NAME.match(name):
+            raise lib.TestnetError(f"not a node name: {name!r}")
+        with journal.reading(name):
+            seat = seat_owner(ceremony, name)
+            pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
+            if seat.kind != ops.OWNER_KIND_OFFLINE:
+                raise lib.TestnetError(
+                    f"{name}'s owner key is held on this machine: its onboarding is signed "
+                    "here and has no standing of an offline owner"
+                )
+            # Only the team's own pool has an offline owner: its two units and
+            # no promotion.
+            team_pool_only(ceremony, name, pool, "its onboarding")
+            if profile is None:
+                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
+            amounts = lib.pool_amounts(profile, True, False)
+            orders = owner_orders.OwnerOrders(ceremony)
+            # No key held here pays the owner or the pool, and the owner is asked
+            # for nothing, unless the owner's tool derived the owner's address
+            # from the identity file as it is now, on a first payment's terms
+            # while that payment is due. The command asks the tool where that
+            # does not hold; the tool is not asked here, so every step is "not
+            # now". The record of the tool's answers is one the command appends
+            # to.
+            lib.check_entry(ceremony / ops.OWNER_IDENTITY_CHECKS_FILE, lib.APPENDED_FILE)
+            unchecked = ops.owner_identity_unestablished(ceremony, name)
+            if unchecked is not None:
+                unchecked += (
+                    f"; only {name}'s own command asks the owner's tool (--owner-tosctl), "
+                    "which may establish it"
+                )
+
+            def funding(which: str) -> bool:
+                """Whether this funding is the step that is next. A funding that is
+                journaled with other parameters, or whose turn it is and which the
+                bootstrap wallet would not sign now, is a refusal: the command runs
+                every funding again, settled or not, and refuses with it."""
+                nonlocal step, order, value
+                step, to, value, label = onboarding_funding(
+                    which, name, amounts, operator=operator, owner=owner
+                )
+                order = None
+                bootstrap_may_pay(ceremony, to)
+                bootstrap_not_swept(operations)
+                if not operations.would_sign(step, bootstrap_fund_plan(to, value, label)):
+                    return False
+                if not (ceremony / "main-wallet.addr").is_file():
+                    # Read when the message is signed, after everything else.
+                    raise lib.TestnetError(
+                        f"{ceremony / 'main-wallet.addr'} is missing: the bootstrap wallet's "
+                        "message cannot be signed"
+                    )
+                balance = operations.balance(BOOTSTRAP_WALLET)
+                if balance < value + ops.FEE_ALLOWANCE_NANOTOS:
+                    raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")
+                return True
+
+            def owners_order(which: str) -> PoolOrder:
+                """This order of the owner, journaled with no other plan than the one
+                the command would run it with now."""
+                nonlocal step, order, value
+                wanted = onboarding_order(which, name, pool, amounts[ONBOARDING_AMOUNTS[which]])
+                step, order, value = wanted.step, wanted.order, wanted.value
+                orders.planned_as(step, wanted.plan(seat))
+                return wanted
+
+            def from_the_owner() -> OnboardingStanding:
+                return answer(held_back=unchecked or orders.standing(step, owner))
+
+            if unit == SECOND_UNIT:
+                if not settled(f"principal-{name}"):
+                    raise lib.TestnetError(f"operation principal-{name} is not settled")
+                if pool.split(":")[1].lower() in vacated_validator_ids(ceremony):
+                    raise lib.TestnetError(
+                        f"{name} was vacated: its principal is withdrawn, not topped up"
+                    )
+                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(
+                    elector_state(operations)
+                ):
+                    step, value = f"{SECOND_FUND_STEP}-{name}", amounts["second_unit"]
+                    raise lib.TestnetError(
+                        "election 1's result is not final yet: the second unit is funded "
+                        "only after it"
+                    )
+                if funding(SECOND_FUND_STEP):
+                    # Its destination is the owner: the bootstrap wallet's own
+                    # guard has refused it where the address is not established.
+                    return answer()
+                owners_order(SECOND_PRINCIPAL_STEP)
+                if not settled(step):
+                    validator = seat_validator(operations, ceremony, name, pool, owner, operator)
+                    verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
+                    owner_holds(operations, owner, value, "the second unit")
+                    return from_the_owner()
+                step, order, value = None, None, 0
+                return answer()
+
+            # Every run of the command checks the seat's two wallets against the
+            # earlier epochs before anything else: one that an earlier epoch used,
+            # or that this epoch records under another identity, is refused.
+            # Without recorded epochs the check cannot be made here, and every
+            # step is "not now".
+            # What the command locks and may write for that is checked as its
+            # writers check it.
+            lib.check_entry(lib.wallet_records_lock_path(ceremony), lib.LOCK_FILE)
+            history_writable(ceremony)
+            for path in lib.record_paths(ceremony / lib.WALLETS_FILE):
+                lib.check_entry(path, lib.RECORD_FILE)
+            history = recorded_history(ceremony)
+            labels = {f"op-{name}": operator, f"pool-owner-{name}": owner}
+            wallets_recordable(ceremony, labels, history or [])
+            if history is None:
+                unchecked = unchecked or (
+                    f"this ceremony records no earlier epochs ({HISTORY_FILE}): whether one "
+                    f"of them used a wallet of {name} is told only to its own onboarding "
+                    "(--previous-ceremony), which records them"
+                )
+            for which in ("fund-op", "fund-owner"):
+                if funding(which):
+                    return answer(held_back=unchecked)
+            step, order, value = f"deploy-pool-{name}", "deploy-pool", amounts["deploy"]
+            earlier = journal.record(journal.newest(step))
+            from_its_host = earlier is not None and earlier.get("kind") != OWNER_DEPLOY_KIND
+            if from_its_host and not settled(step):
+                raise lib.TestnetError(
+                    f"{journal.newest(step)} is a deployment from the operator wallet on "
+                    f"{name}'s team host that is {ops.state_of(earlier)}: only a run of "
+                    "onboard on that host says how it goes on"
+                )
+            if not from_its_host:
+                # A host only its operator touches: the form of onboard in which the
+                # owner deploys the pool, with that form's own condition.
+                team_operator_run_factors(profile)
+            if earlier is None and operations.state(pool) == "active":
+                # Deployed already, and by no operation here: no order is needed.
+                verify_pool_both(operations, args.tos_root, pool, owner, operator)
+            elif not from_its_host:
+                owners_order("deploy-pool")
+                if not settled(step):
+                    owner_keeps(
+                        operations,
+                        owner,
+                        value + amounts["principal"] + ops.FEE_ALLOWANCE_NANOTOS // 10,
+                    )
+                    return from_the_owner()
+            owners_order("principal")
+            if settled(step):
+                step, order, value = None, None, 0
+                return answer()
+            verify_pool_both(operations, args.tos_root, pool, owner, operator)
+            owner_holds(operations, owner, value, "the principal")
+            if from_its_host:
+                return answer(
+                    held_back=unchecked
+                    or f"{name}'s pool was deployed from its team host: whether that "
+                    "host is ready for the principal is seen only by a run of onboard on it"
+                )
+            return from_the_owner()
+    except lib.TestnetError as exc:
+        return answer(refusal=exc)
+
+
+def offline_principal_to_come(
+    args: argparse.Namespace, operations: ops.Operations, name: str
+) -> bool:
+    """Whether the first principal of a seat with an offline owner can be counted
+    on before it has settled: only while the seat's own onboarding, run now, would
+    ask the owner for exactly that deposit (offline_onboarding_standing)."""
+    standing = offline_onboarding_standing(args, operations, name)
+    return standing.proceeds and standing.step == f"principal-{name}"
+
+
+def offline_onboarding_check(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    name: str,
+    unit: str,
+    step: str,
+    value: int,
+    profile: dict | None,
+) -> None:
+    """The check of a run of NAME's onboarding, before a request of the owner's
+    order `step` is prepared and before its signed order is sent: the onboarding's
+    standing, asked now, must name this step and this amount and refuse nothing.
+    What holds the step back for those who only ask is this run's own business: the
+    owner's orders decide under the same lock what is prepared and what is sent."""
+    now = offline_onboarding_standing(args, operations, name, unit, profile)
+    if now.step != step:
+        if now.step is not None:
+            # A step before this one is still to be done.
+            raise lib.TestnetError(f"operation {now.step} is not settled")
+        if now.refusal is not None:
+            raise now.refusal
+        raise lib.TestnetError(
+            f"{step} is not what {name}'s onboarding would do now; run this command again"
+        )
+    if now.refusal is not None:
+        raise now.refusal
+    if now.value != value:
+        raise lib.TestnetError(
+            f"{step} would move {now.value} nanotos now, not the {value} of this run; run "
+            "this command again"
+        )
+
+
 def send_principal(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5699,22 +6152,21 @@ def send_principal(
     steps,
     validator: str | None = None,
     operation: str | None = None,
+    profile: dict | None = None,
 ) -> None:
     """principal-: the owner sends the stake principal to the verified pool. The
     pool's validator role must be `operator`, unless `validator` names another
     (seat_validator: a promotion serves a seat that may have moved).
 
-    For a seat with an offline owner the same conditions hold and the owner's tool
-    carries the deposit out, as part of the command `operation`."""
+    For a seat with an offline owner the owner's tool carries the deposit out, as
+    part of the command `operation`, while the onboarding's standing names this
+    step and refuses nothing (offline_onboarding_check)."""
     step, settled, require = steps
     offline = seat_owner_kind(Path(args.ceremony), name) == ops.OWNER_KIND_OFFLINE
 
     def principal_prerequisites() -> None:
         require(f"fund-owner-{name}")
-        if not offline:
-            # An offline owner's wallet has no activation step: it deploys itself
-            # with this order.
-            require(f"activate-owner-{name}")
+        require(f"activate-owner-{name}")
         verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
         joined_seat_may_be_funded(args, operations, pool, signing=True)
         balance = operations.balance(owner)
@@ -5723,21 +6175,23 @@ def send_principal(
                 f"the pool owner holds {balance / NANO:.9f} TOS, less than the principal and its fee"
             )
 
+    def offline_prerequisites() -> None:
+        if validator is not None:
+            raise lib.TestnetError(
+                f"principal-{name} of an offline owner goes to the pool of its recorded "
+                f"operator, not to one whose validator role is {validator}"
+            )
+        offline_onboarding_check(
+            args, operations, name, FIRST_UNIT, f"principal-{name}", principal, profile
+        )
+        joined_seat_may_be_funded(args, operations, pool, signing=True)
+
     if not settled(f"principal-{name}"):
         joined_seat_may_be_funded(args, operations, pool)
         step(f"the pool owner sends the principal, {principal // NANO} TOS, to the pool")
     if offline:
-        offline_owner_order(
-            args,
-            operations,
-            name,
-            operation or f"principal-{name}",
-            f"principal-{name}",
-            "deposit",
-            {"pool": name, "amount_nanotos": principal},
-            pool,
-            principal_prerequisites,
-            value=principal,
+        onboarding_order("principal", name, pool, principal).run(
+            args, operations, operation or f"principal-{name}", offline_prerequisites
         )
     else:
         owner_transfer(
@@ -5769,6 +6223,8 @@ def onboard(
     )
     before_an_offline_owner_is_funded(args, name, owner_kind)
     previous = previous_wallets(args)
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        previous = seat_history(ceremony, previous)
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)
@@ -5814,10 +6270,7 @@ def onboard(
         operations,
         global_id,
         steps,
-        f"fund-op-{name}",
-        operator,
-        amounts["operator_funding"],
-        f"op-{name}",
+        *onboarding_funding("fund-op", name, amounts, operator=operator),
     )
     if operations.state(operator) != "active":
         # No value moves: the wallet deploys itself from its own credit.
@@ -5870,6 +6323,7 @@ def onboard(
             principal,
             steps,
             operation="onboard",
+            profile=profile,
         )
         step(f"readiness: a {role} stake in the pool, the node bound to the pool")
         staking_readiness(operations, host, pool, amounts["stake"])
@@ -5975,6 +6429,7 @@ def owner_deploys_pool(
     principal: int,
     steps,
     owner_kind: str = ops.OWNER_KIND_COORDINATOR,
+    profile: dict | None = None,
 ) -> None:
     """deploy-pool-: the owner sends the pool's StateInit with `deploy_nanotos`.
 
@@ -5985,8 +6440,10 @@ def owner_deploys_pool(
     a failed operator-wallet deployment, the owner's deployment is its successor
     attempt, naming it as predecessor; any other operator-wallet attempt refuses.
 
-    An offline owner deploys the pool by an order of its own tool, under the same
-    conditions; it does not take over a failed operator-wallet deployment."""
+    An offline owner deploys the pool by an order of its own tool, while the
+    onboarding's standing names this step and refuses nothing
+    (offline_onboarding_check); it does not take over a failed operator-wallet
+    deployment."""
     step, settled, require = steps
     op_id = f"deploy-pool-{name}"
     offline = owner_kind == ops.OWNER_KIND_OFFLINE
@@ -6032,17 +6489,17 @@ def owner_deploys_pool(
         return
 
     def prerequisites() -> None:
-        if offline:
-            # The wallet deploys itself with this order: it has no activation step
-            # and is not active before.
-            require(f"fund-owner-{name}")
-        else:
-            require(f"activate-owner-{name}")
-            if operations.state(owner) != "active":
-                raise lib.TestnetError(f"the pool owner {owner} is not active on both validators")
+        require(f"activate-owner-{name}")
+        if operations.state(owner) != "active":
+            raise lib.TestnetError(f"the pool owner {owner} is not active on both validators")
         # The owner pays the deployment and still the principal, both fees and a
         # withdrawal message afterwards.
         owner_keeps(operations, owner, deploy_nanotos + principal + ops.FEE_ALLOWANCE_NANOTOS // 10)
+
+    def offline_prerequisites() -> None:
+        # The wallet deploys itself with this order: it has no activation step and
+        # is not active before.
+        offline_onboarding_check(args, operations, name, FIRST_UNIT, op_id, deploy_nanotos, profile)
 
     def deployed(operations_, record, delivery, evidence):
         return pool_deployment_outcome(operations_, args.tos_root, pool, owner, operator, evidence)
@@ -6066,17 +6523,8 @@ def owner_deploys_pool(
     if offline:
         # The tool makes the pool's StateInit from the owner's identity file; the
         # pool it states is compared with this one before the owner sees a request.
-        offline_owner_order(
-            args,
-            operations,
-            name,
-            "onboard --no-host",
-            op_id,
-            "deploy-pool",
-            {"pool": name, "amount_nanotos": deploy_nanotos},
-            pool,
-            prerequisites,
-            value=deploy_nanotos,
+        onboarding_order("deploy-pool", name, pool, deploy_nanotos).run(
+            args, operations, "onboard --no-host", offline_prerequisites
         )
         return
     with tempfile.TemporaryDirectory(prefix="pool-init-") as work:
@@ -6101,6 +6549,20 @@ def owner_deploys_pool(
         )
 
 
+def team_operator_run_factors(profile: dict) -> None:
+    """The team pool is onboarded without access to its host only while its own
+    stake factor equals an external pool's: the host runs testnet-operator.py
+    onboard, which stakes with an external pool's factor."""
+    own = lib.tosctl_max_factor(profile)
+    external = lib.tosctl_max_factor(profile, "external_max_factor")
+    if own != external:
+        raise lib.TestnetError(
+            f"--team-operator-run needs elections.max_factor ({own}) to equal "
+            f"elections.external_max_factor ({external}): the host-side step sets the "
+            "election task to an external pool's factor"
+        )
+
+
 def onboard_external(
     args: argparse.Namespace, operations: ops.Operations, global_id: int, profile: dict
 ) -> dict:
@@ -6122,6 +6584,8 @@ def onboard_external(
     )
     before_an_offline_owner_is_funded(args, name, owner_kind)
     previous = previous_wallets(args)
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        previous = seat_history(ceremony, previous)
     elections = profile["elections"]
     pool, owner, operator = recorded_staking(ceremony, name, args.tos_root)
     role = genesis_staking_account(ceremony, pool)
@@ -6139,16 +6603,7 @@ def onboard_external(
             "the genesis set, so plain --no-host onboards it"
         )
     if team:
-        # The host runs testnet-operator.py onboard, which stakes with an external
-        # pool's factor; the team pool is taken this way only while the two agree.
-        own = lib.tosctl_max_factor(profile)
-        external = lib.tosctl_max_factor(profile, "external_max_factor")
-        if own != external:
-            raise lib.TestnetError(
-                f"--team-operator-run needs elections.max_factor ({own}) to equal "
-                f"elections.external_max_factor ({external}): the host-side step sets the "
-                "election task to an external pool's factor"
-            )
+        team_operator_run_factors(profile)
     amounts = lib.pool_amounts(profile, team=team, standby=role == "standby")
     steps = journal_steps(args, operations, name, profile)
     step = steps[0]
@@ -6161,10 +6616,7 @@ def onboard_external(
         operations,
         global_id,
         steps,
-        f"fund-op-{name}",
-        operator,
-        amounts["operator_funding"],
-        f"op-{name}",
+        *onboarding_funding("fund-op", name, amounts, operator=operator),
     )
     principal = fund_owner(
         args, operations, global_id, name, owner, previous, amounts, steps, owner_kind
@@ -6181,6 +6633,7 @@ def onboard_external(
         principal,
         steps,
         owner_kind,
+        profile,
     )
     if role == "standby":
         step("readiness on chain: the pool's code and roles, and no principal (standby)")
@@ -6198,6 +6651,7 @@ def onboard_external(
             principal,
             steps,
             operation="onboard --no-host",
+            profile=profile,
         )
         step("readiness on chain: the pool's code, roles and its first stake")
         verify_pool_both(operations, args.tos_root, pool, owner, operator)
@@ -6350,10 +6804,7 @@ def second_unit(
         operations,
         global_id,
         steps,
-        f"{SECOND_FUND_STEP}-{name}",
-        owner,
-        second,
-        f"pool-owner-{name}",
+        *onboarding_funding(SECOND_FUND_STEP, name, amounts, owner=owner),
     )
 
     def prerequisites() -> None:
@@ -6374,20 +6825,23 @@ def second_unit(
                 "and its fee"
             )
 
-    if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
-        step(f"the pool owner sends the second unit, {second // NANO} TOS, to the pool")
-    if owner_kind == ops.OWNER_KIND_OFFLINE:
-        offline_owner_order(
+    def offline_prerequisites() -> None:
+        offline_onboarding_check(
             args,
             operations,
             name,
-            "second-unit",
+            SECOND_UNIT,
             f"{SECOND_PRINCIPAL_STEP}-{name}",
-            "deposit",
-            {"pool": name, "amount_nanotos": second},
-            pool,
-            prerequisites,
-            value=second,
+            second,
+            profile,
+        )
+        joined_seat_may_be_funded(args, operations, pool, second=True, signing=True)
+
+    if not settled(f"{SECOND_PRINCIPAL_STEP}-{name}"):
+        step(f"the pool owner sends the second unit, {second // NANO} TOS, to the pool")
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        onboarding_order(SECOND_PRINCIPAL_STEP, name, pool, second).run(
+            args, operations, "second-unit", offline_prerequisites
         )
     else:
         owner_transfer(

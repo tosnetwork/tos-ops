@@ -398,12 +398,30 @@ def test_a_signed_deposit_is_not_sent_to_a_pool_that_changed(seat, step):  # noq
     assert s.states()[step] == "settled"
 
 
+class Stopped(BaseException):
+    """A run that stops where it stands."""
+
+
+@pytest.mark.parametrize("funded", ["nothing", "the operator"])
 @pytest.mark.parametrize("call", ["principal", "deploy"])
-def test_no_order_is_planned_before_the_owner_was_funded(seat, call):  # noqa: F811
+def test_no_order_is_planned_before_the_owner_was_funded(seat, call, funded):  # noqa: F811
     s = seat
+    missing = "fund-op"
+    if funded == "the operator":
+
+        def stop(*args, **kwargs):
+            raise Stopped()
+
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(elections, "fund_offline_owner", stop)
+            with pytest.raises(Stopped):
+                no_host(s)
+        assert s.states() == {f"fund-op-{SEAT}": "settled"}
+        missing = "fund-owner"
+    files = s.journal_files()
     steps = elections.journal_steps(s.args, s.ops, SEAT)
     common = (s.args, s.ops, 2, SEAT, s.pool, s.owner, s.operator)
-    with pytest.raises(lib.TestnetError, match=f"operation fund-owner-{SEAT} is not settled"):
+    with pytest.raises(lib.TestnetError, match=f"operation {missing}-{SEAT} is not settled"):
         if call == "principal":
             s.chain.account(s.pool).update(state="active")
             elections.send_principal(*common, AMOUNTS["principal"], steps, operation="onboard")
@@ -415,7 +433,7 @@ def test_no_order_is_planned_before_the_owner_was_funded(seat, call):  # noqa: F
                 steps,
                 elections.ops.OWNER_KIND_OFFLINE,
             )
-    assert s.calls() == [] and s.journal_files() == {}
+    assert s.calls() == [] and s.journal_files() == files
 
 
 def test_a_principal_outside_an_enabled_command_is_refused(seat):  # noqa: F811

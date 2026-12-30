@@ -258,6 +258,17 @@ class Seat:
             elections.argparse.Namespace(**dict(vars(self.args), **fields)), self.ops, 2
         )
 
+    def journaled_otherwise(self, step, **fields) -> None:
+        """The plan the step's newest attempt was journaled with is not the one its
+        command builds now: these fields of its first line are other ones, each a
+        value or what makes it from the one that was there."""
+        path = self.journal.path(self.newest(step))
+        lines = path.read_text().splitlines()
+        first = json.loads(lines[0])
+        for key, value in fields.items():
+            first[key] = value(first.get(key)) if callable(value) else value
+        path.write_text("\n".join([json.dumps(first), *lines[1:]]) + "\n")
+
     def journal_files(self) -> dict:
         if not self.journal.dir.is_dir():
             return {}

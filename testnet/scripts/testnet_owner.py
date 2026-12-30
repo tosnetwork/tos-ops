@@ -1134,6 +1134,13 @@ class OwnerOrders:
             directory.is_symlink() or not directory.is_dir() or any(directory.iterdir())
         )
 
+    def request_dirs(self, op_id: str, number: int) -> tuple[Path, Path, Path]:
+        """The directories a request of this generation is prepared in, outermost
+        first: the one of all requests, the operation's and the generation's. Each
+        must be private before the tool is asked."""
+        directory = self.generation_dir(op_id, number)
+        return self.ceremony / REQUESTS_DIR, directory.parent, directory
+
     def standing(self, step: str, wallet: str) -> str | None:
         """Why a run of `step` for `wallet` would not go on to prepare a request now,
         or None when it would. `step` resolves to its newest attempt, as in run. It
@@ -1143,27 +1150,40 @@ class OwnerOrders:
         It answers for what can be known without asking the owner's tool. An
         operation with a request out is always a reason: whether that request is
         signed, withheld, expired or used is for the operation's own command to
-        find out. So is a planned operation whose next generation holds anything:
-        a request the journal does not know is recorded as withheld by the next
-        run and is not handed over or sent before its expiry is proven."""
+        find out. So is an operation whose next generation holds anything: a
+        request the journal does not know is recorded as withheld by the next run
+        and is not handed over or sent before its expiry is proven.
+
+        What already stands where the next run writes is checked as that run
+        checks it, without creating it: the directories of the request (the one of
+        all requests, the operation's, the generation's) must be private
+        directories of this user where they exist, and the operation's record no
+        symlink."""
         op_id = check_name(self.journal.newest(step))
         view = self.view(op_id)
-        if view is not None:
-            if view.state != "planned":
-                return (
-                    f"operation {op_id} is {view.state}: its own command says what became of "
-                    "its request"
-                )
-            number, directory = self.next_generation(op_id)
-            if self.holds_something(directory):
-                return (
-                    f"{directory} holds something the journal does not know: a request {number} "
-                    f"of {op_id} that the next run records and does not hand over or send, "
-                    "or what a preparation that did not finish left there"
-                )
+        if view is not None and view.state != "planned":
+            return (
+                f"operation {op_id} is {view.state}: its own command says what became of "
+                "its request"
+            )
+        # The generation the next run prepares: the first one of an operation that
+        # is not journaled yet.
+        number = 1 if view is None else self.next_generation(op_id)[0]
+        directory = self.generation_dir(op_id, number)
+        if self.holds_something(directory):
+            return (
+                f"{directory} holds something the journal does not know: a request {number} "
+                f"of {op_id} that the next run records and does not hand over or send, "
+                "or what a preparation that did not finish left there"
+            )
         try:
             self.fence(wallet, op_id)
-        except ops.OperationRefused as exc:
+            # What stands where the request would be prepared must be what the
+            # preparation accepts; nothing is created here.
+            for path in self.request_dirs(op_id, number):
+                lib.check_entry(path, lib.PRIVATE_DIR)
+            self.journal.appendable(op_id)
+        except lib.TestnetError as exc:
             return str(exc)
         return None
 
@@ -1363,14 +1383,7 @@ class OwnerOrders:
                 self.journal.append(op_id, dict(plan, state="planned"))
                 ops.crash_point(op_id, "planned")
                 view = self.view(op_id)
-            if view.plan != plan:
-                differing = sorted(
-                    k for k in set(view.plan) | set(plan) if view.plan.get(k) != plan.get(k)
-                )
-                raise ops.OperationRefused(
-                    f"operation {op_id} exists with another plan (differing: {differing}); "
-                    "nothing was prepared or sent"
-                )
+            self.same_plan(view, plan)
             if view.state == "settled":
                 return self.journal.record(op_id)
             if view.state == "failed":
@@ -1389,6 +1402,30 @@ class OwnerOrders:
             if view.state in OPEN_STATES:
                 return self.reconcile(view, tool, business, observe, settles)
             return self.prepare(view, tool, business, checked)
+
+    @staticmethod
+    def same_plan(view: View, plan: dict) -> None:
+        """Refuse a plan that is not, field for field, the one the operation was
+        journaled with: a plan never changes under its name."""
+        if view.plan != plan:
+            differing = sorted(
+                k for k in set(view.plan) | set(plan) if view.plan.get(k) != plan.get(k)
+            )
+            raise ops.OperationRefused(
+                f"operation {view.op_id} exists with another plan (differing: {differing}); "
+                "nothing was prepared or sent"
+            )
+
+    def planned_as(self, step: str, plan: dict) -> None:
+        """Refuse where a run of `step` with `plan` would refuse the plan itself: one
+        that is no plan of an order, or one that differs from the plan the step's
+        newest attempt was journaled with, whatever state that attempt is in. A
+        step without an operation has no plan that could differ. It reads the
+        journal only; call it with the journal lock held."""
+        check_plan(plan)
+        view = self.view(check_name(self.journal.newest(step)))
+        if view is not None:
+            self.same_plan(view, plan)
 
     def prepare(self, view: View, tool: Tool, business, checked: bool) -> dict:
         """The next generation of an operation that has none open."""
@@ -1411,7 +1448,7 @@ class OwnerOrders:
             self.fence(wallet, op_id)
             if business and not checked:
                 business()
-            for path in (self.ceremony / REQUESTS_DIR, directory.parent, directory):
+            for path in self.request_dirs(op_id, number):
                 lib.private_dir(path)
             self.place_recipient(directory, plan)
             ops.crash_point(op_id, "prepare")

@@ -757,6 +757,85 @@ either.
 A signed order whose conditions no longer hold when the operator runs the
 command again is not sent (section 7).
 
+### What other seats see of this seat's onboarding
+
+Before a principal goes to a seat that joined after genesis, or back to a
+returning group, the coordinator counts the seats that can stand in the next
+election. A seat whose pool is deployed and whose first principal has not
+settled is part of that count only while its own onboarding, run now, would ask
+the owner for exactly that deposit. For a seat with an offline owner this is
+read from the journal, the request directories and the chain, without the
+owner's tool, and everything that cannot be known that way counts as "not now":
+
+- a `principal-<name>` whose request is out, signed or not, or whose result is
+  `unknown` or `failed`;
+- a request directory that holds something the journal does not know;
+- another unfinished order of the owner wallet, a planned one included;
+- a condition of the deposit that does not hold (the pool as both validators
+  read it, what the owner holds);
+- a pool that its team host deployed (`onboard --host`): whether that host is
+  ready for the principal is seen only by a run of `onboard` on it;
+- a ceremony that records no earlier epochs. Every run of `onboard` checks the
+  seat's operator and owner wallets against the earlier epochs it is told with
+  `--previous-ceremony`. For a seat with an offline owner the run writes those
+  epochs to `previous-epochs.json` in the ceremony directory; the record only
+  grows, and a later run reads it also when it is not told again. Whoever
+  counts the seat for another seat reads that record and nothing else. Give
+  `--previous-ceremony` once for every earlier epoch at the seat's first
+  `onboard`. Where no earlier epoch exists there is nothing to record, and the
+  seat counts for the others only once its first principal has settled;
+- a wallet of the seat that a recorded earlier epoch used: `onboard` refuses
+  it, whether this run is told that epoch again or not;
+- an owner address that is not established for the identity file as it is
+  now (no line of `owner-identity-checks.jsonl` for this file; before the
+  first funding of the owner has settled, none that shows a wallet never
+  used). The count never asks the owner's tool. Run the seat's `onboard`
+  with `--owner-tosctl`: it asks the tool, records the answer, and goes on;
+- anything that stands where `onboard` writes before it asks the tool and is
+  not what it writes there, for instance after a restore: a request directory
+  under `owner-requests/` or the journal's directory that is not a private
+  directory of the coordinator's user (mode 0700, no link); a link or a
+  directory where a file of the journal, a lock file, `wallets.json` or
+  `previous-epochs.json` belongs, or where one of them is first written
+  (`.NAME.tmp` beside it). `onboard` names the path and refuses. Restore the
+  ceremony directory with its modes and without links;
+- a step of the onboarding that is journaled with another amount or another
+  wallet than the profile and the seat's records give it now, whether that step
+  is settled or not. `onboard` refuses such a step ("exists with other
+  parameters", "exists with another plan") before it comes to the principal, so
+  no other seat counts on that principal. Do not change `elections.pool_tos`,
+  `pool_deploy_tos`, `pool_owner_reserve_tos` or `operator_funding_tos` while a
+  seat's onboarding is under way: it goes on only with the amounts its steps
+  were planned with.
+
+The question itself changes nothing: it runs no program and writes no file. In
+a ceremony that has no operations journal yet it leaves the journal's empty
+directory and lock file, as any command would.
+
+What the count guarantees, and what it cannot. Where it counts a seat with an
+offline owner, that seat's `onboard`, run in the same state, goes on to prepare
+the principal: the two agree on the journal, the plans, the recorded wallets
+and earlier epochs, the chain as both validators read it, and the type,
+ownership and mode of every path `onboard` writes or locks before it asks the
+tool. It cannot foresee what happens only at the moment of the write: a full
+disk, an I/O error, a file that changes between the count and the run. Then
+the seat's own `onboard` refuses or waits and names the cause; fix it and run
+`onboard` again. A principal that another seat was sent on the earlier count
+is not lost and needs no undoing: it is in that seat's own pool, owned by its
+owner, its operation `principal-NAME` settled or finished by a rerun of that
+seat's `onboard`, and the pool stakes it. What is open until the delayed seat
+has its principal is the size of the next validator set, which may fall below
+three; if that seat cannot be finished before the election opens, the owner of
+the seat that was sent a principal can take it back between elections with
+`withdraw --name NAME --id ID --new --all`.
+
+`onboard` prepares the principal's request in the same run that settles the
+step before it. In practice such a seat therefore counts for the others from
+the moment its first principal has **settled**: finish the team seat's
+onboarding, the owner's signing trip included, before the principals of seats
+that wait for a full group. Their commands end with exit status 3 until then
+and are run again.
+
 ## 5. Withdraw, return principal, change the operator
 
 The ids, amounts and refusals are those of a seat whose key is on the
@@ -884,7 +963,8 @@ python3 "$S" return-principal "${C[@]}" --name node-1 "${O[@]}"
 Another seat that names this one in its `--group` is answered from the same
 reading: while this seat's return is failed, out, or held back by another
 unfinished order of the owner wallet, it does not count as one that can return
-its principal now.
+its principal now. Nor does a pool with an offline owner that is not the team's
+own: it is no pool to refill, for its own command or for a group.
 
 ### Change of operator
 

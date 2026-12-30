@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 import fakechain
+import path_trace
 import pytest
 import testnet_lib as lib
 import testnet_owner as towner
@@ -2399,10 +2400,15 @@ def goes_on(s, command) -> bool:
     )
 
 
+def one_nanotos_less(order_args: dict) -> dict:
+    return dict(order_args, amount_nanotos=order_args["amount_nanotos"] - 1)
+
+
+@pytest.mark.parametrize("plan", ["the plan journaled", "another plan now"])
 @pytest.mark.parametrize("expired", [False, True], ids=["not expired", "expiry provable"])
 @pytest.mark.parametrize("state", sorted(RETURN_STATES))
 def test_others_count_a_return_only_where_its_own_command_would_go_on(
-    seat, monkeypatch, state, expired
+    seat, monkeypatch, state, expired, plan
 ):
     s = seat
     emptied(s)
@@ -2411,6 +2417,18 @@ def test_others_count_a_return_only_where_its_own_command_would_go_on(
     assert s.states().get(RETURN) == journaled
     if expired and not expire_every_request(s):
         pytest.skip("no request of the return could still expire")
+    differs = plan == "another plan now"
+    if differs:
+        # An open return keeps its amount and its group, which the command reads
+        # from the journal; the order it builds from them and from the seat's
+        # records is not the one that was journaled.
+        if journaled not in ops.UNFINISHED_STATES:
+            pytest.skip("no return is open whose plan could differ")
+        s.journaled_otherwise(RETURN, order_args=one_nanotos_less)
+        now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+        # Where the pool lacks nothing any more, that is refused first.
+        text = f"{RETURN} exists with another plan (differing: ['order_args'])"
+        assert text in str(now.refusal) or "of its principal, not" in str(now.refusal)
     calls, files = s.calls(), s.journal_files()
     requests = sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
     answer = elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
@@ -2418,10 +2436,111 @@ def test_others_count_a_return_only_where_its_own_command_would_go_on(
     assert s.calls() == calls and s.journal_files() == files
     assert requests == sorted(str(p) for p in (s.ceremony / "owner-requests").rglob("*"))
     command = goes_on(s, lambda: back(s))
-    if (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
+    if differs:
+        # A plan never changes under its name: the command goes on with another
+        # one in no state, and no other seat counts on it.
+        assert (answer, command) == (False, False)
+    elif (state, expired) in ANSWER_NO_COMMAND_GOES_ON:
         assert (answer, command) == (False, True)
     else:
         assert answer == command
+
+
+# What an open return was journaled with, each field as something else than the
+# command builds now from the journaled amount and group and the seat's records.
+OTHER_RETURN_FIELDS = {
+    "kind": "owner-fund",
+    "wallet": "0:" + "ab" * 32,
+    "destination": "-1:" + "cd" * 32,
+    "name": "node-9",
+    "owner_wallet": "another-wallet",
+    "order": "withdraw",
+    "order_args": one_nanotos_less,
+}
+
+
+@pytest.mark.parametrize("field", sorted(OTHER_RETURN_FIELDS))
+def test_a_return_journaled_with_any_other_field_is_refused_as_by_its_command(
+    seat, monkeypatch, field
+):
+    s = seat
+    emptied(s)
+    stopped("planned")(s, monkeypatch)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    s.journaled_otherwise(RETURN, **{field: OTHER_RETURN_FIELDS[field]})
+    now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+    assert now.refusal is not None or now.held_back is not None
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    with pytest.raises(lib.TestnetError) as refused:
+        back(s)
+    assert not goes_on(s, lambda: back(s))
+    if "another plan" in str(refused.value):
+        # The command came as far as its comparison: the answer names the same one.
+        assert f"exists with another plan (differing: ['{field}'])" in str(now.refusal)
+        assert f"exists with another plan (differing: ['{field}'])" in str(refused.value)
+
+
+@pytest.mark.parametrize("which", ["all requests", "the operation", "the generation"])
+def test_a_return_is_not_counted_where_its_request_directory_is_not_private(seat, which):
+    """A request directory that is there and open to others, as after a restore:
+    the command refuses it before it asks the tool, and the answer for others
+    checks the same without creating anything."""
+    s = seat
+    emptied(s)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    paths = dict(
+        zip(["all requests", "the operation", "the generation"], s.orders.request_dirs(RETURN, 1))
+    )
+    for name, path in paths.items():
+        path.mkdir(mode=0o700, exist_ok=True)
+        if name == which:
+            path.chmod(0o755)
+            break
+    now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+    assert now.held_back == f"{paths[which]} is accessible to group or others"
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    # The command plans the return, then refuses the directory: nothing is asked.
+    asked = s.calls()
+    with pytest.raises(lib.TestnetError, match="is accessible to group or others"):
+        back(s)
+    assert s.calls() == asked and not goes_on(s, lambda: back(s))
+
+
+def test_the_returns_answer_validates_every_path_its_command_writes(seat, tmp_path):
+    """Taken from a run of return-principal itself, stopped where it asks the
+    owner's tool to prepare: every path it changes or locks before that is
+    validated by the answer others read, through the helper its writer calls; and
+    with any entry its writer refuses at such a path the answer is "not now"
+    where the command refuses."""
+    s = seat
+    emptied(s)
+
+    def ask():
+        return elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
+
+    assert ask().proceeds
+    kept = path_trace.keep(s.ceremony, tmp_path)
+    asked, ran = path_trace.traces(s, ask, lambda: back(s))
+    assert f"owner-requests/{RETURN}/g1" in ran.under(s.ceremony)
+    assert path_trace.unvalidated(s.ceremony, asked, ran) == []
+    rows = 0
+    for path, wrong in path_trace.each_wrong_entry(s.ceremony, kept, ran, tmp_path):
+        row = f"{wrong} at {path}"
+        rows += 1
+        assert not ask().proceeds, row
+        assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT]), row
+        calls = s.calls()
+        with pytest.raises(lib.TestnetError):
+            back(s)
+        assert not any(path_trace.moves_value(argv) for argv in s.calls()[len(calls) :]), row
+    assert rows >= 3 * len(ran.under(s.ceremony))
+    print(f"\nrows return-principal: {rows}; paths {len(ran.under(s.ceremony))}")
+
+
+def test_the_fields_of_a_return_that_are_not_read_from_its_journal_are_all_rows():
+    # The amount, the group and the signer of an open return are read from its
+    # journal by the command and by the answer alike (next_return, return_group).
+    assert set(OTHER_RETURN_FIELDS) == set(towner.PLAN_FIELDS) - {"value", "intent", "signer"}
 
 
 def test_every_crash_point_and_every_final_state_is_a_row_of_that_table():
@@ -2445,6 +2564,19 @@ def test_a_return_does_not_count_while_another_process_holds_the_journal(seat):
     finally:
         os.close(fd)
     assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+
+
+def test_only_the_teams_own_pool_is_one_an_offline_owner_refills(seat):
+    """A pool outside the genesis set that is recorded with an offline owner is no
+    pool to refill, for its own command and for whoever counts it in a group."""
+    s = seat
+    emptied(s)
+    assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    (s.ceremony / "genesis-set.json").write_text("[]")
+    with pytest.raises(lib.TestnetError, match="only the team's own pool may have one"):
+        elections.pool_to_refill(s.args, s.ops, SEAT)
+    assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
+    assert not goes_on(s, lambda: back(s))
 
 
 def test_the_answer_is_given_within_a_run_that_holds_the_journal(seat):
