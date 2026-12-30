@@ -636,9 +636,11 @@ def test_no_principal_is_to_come_after_a_step_journaled_otherwise(  # noqa: PLR0
     now = standing(s, case)
     assert now.step == step and f"operation {step} {text}" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
+    # The command reads a settled step by what it holds before it would run it
+    # again, and refuses the same operation in its own words.
     with pytest.raises(lib.TestnetError) as refused:
         run(s, case)
-    assert f"operation {step} {text}" in str(refused.value)
+    assert f"operation {step} is settled and is not the step its name says" in str(refused.value)
     assert not goes_on(s, case)
 
 
@@ -1591,7 +1593,7 @@ def test_a_deployment_that_is_planned_is_not_a_principal_to_come(seat, monkeypat
 def test_an_offline_principal_goes_only_to_the_pool_of_the_recorded_operator(seat):  # noqa: F811
     s, case = seat, CASES["principal"]
     its_turn(s, case)
-    steps, calls = elections.journal_steps(s.ops, SEAT), s.calls()
+    steps, calls = elections.journal_steps(s.args, s.ops, SEAT), s.calls()
     with pytest.raises(lib.TestnetError, match="not to one whose validator role is"):
         elections.send_principal(
             s.args,
