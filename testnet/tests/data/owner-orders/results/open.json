@@ -1,0 +1,1 @@
+{"operation":"pay-1","message_hash":"dbb7376deb4fc6b54cbddba9c7af3dc78789f0eaf18edc83ad0a85e18a5e2fca","result":"open","detail":"the wallet has not used the request and its deadline has not passed; nothing was sent","request_hash":"0377ce2f4ce1f354e337ccd0ac265bc6a9626bd5ac927fad9fc419c08c9437e0","order":"transfer","authority_changed":false}

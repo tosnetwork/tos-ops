@@ -429,6 +429,10 @@ refuses a mismatch. The coordination packet (section 5, step 0) has the intake
 and reply loop. The steps below remain the path for the team's validator and
 the manual fallback.
 
+**A team pool whose owner signs on an offline machine** is recorded with `pool
+--quantum-owner ADDRESS --owner-wallet WALLET` instead: no owner key is made on
+the coordinator. See [OWNER-WALLET.md §3](OWNER-WALLET.md#3-register-the-seat).
+
 **General standby mechanism (not used in December: S = 0, no waiting list).**
 Keep an empty `standby-set.json`; do not create standby pools, fund standby
 allocations or plan a replacement from a nonexistent queue. The following
@@ -665,6 +669,10 @@ AUTH network tag (tos `doc/auth-policy-v1.md`; tos assigns none). The tag is
 new one every epoch, because every epoch shares global id 2 and Quantum wallet
 keys and signatures bind the tag. Before the next reset, set `campaign_epoch`,
 `rule` and `value` to the next epoch's (`testnet_lib.derive_auth_network_tag`).
+`plan` refuses a profile whose `value` is not the hash of its `rule`
+(`genesis.auth_network_tag is not SHA-256 of '...'`), as the registration of a
+pool with an offline owner does: a wallet made for such a tag has to be made
+again.
 `genesis` takes the tag from `TOS_AUTH_NETWORK_TAG` (64 hexadecimal digits, the
 form tos tooling takes) and refuses unless it equals the profile's value, is no
 tos test namespace or the mainnet candidate's `0x42…`, and no earlier epoch
@@ -1339,6 +1347,15 @@ and runs nothing on the host. The operator runs the host-side steps
 | 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2 and its validator misses term 2 (exception X2; `participants` does not list it as a vacancy) | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
 | 6a | Coordinator | for a promoted standby, once the election it was promoted in has a final result: `second-unit --name <standby>` | as row 6; an unpromoted standby is refused (it holds no principal) |
 
+The command printed for row 3 names no `--tos-root`: the coordinator does not
+know the host's source directory. An operator whose tos checkout is not at
+`/var/lib/tos-build/tos` adds `--tos-root DIR` to it.
+
+For a seat recorded with `owner_kind` `quantum-offline`, `onboard` and
+`second-unit` take the same steps, but each order of the owner needs a signing
+trip to the owner's own machine:
+[OWNER-WALLET.md §4](OWNER-WALLET.md#4-onboarding-onboard-and-second-unit).
+
 **The second unit, `second-unit`.** Staged funding (owner decision 68):
 
 ```bash
@@ -1353,6 +1370,31 @@ first stake is frozen until T + 54 h. `participants` lists such a seat under
 `seats_waiting_for_second_unit`, not as a vacancy: the delay is the
 coordinator's. A promoted standby gets its second unit as a seat (row 6a). A coordinator delay
 that costs a pool an election is exception X2. The sweep waits for both operations of every pool it keeps.
+
+**A settled step counts only as the step its name says.** `onboard` (both forms),
+`second-unit`, `promote` and `return-principal` go on from an earlier step
+(`fund-op-`, `fund-owner-`, `activate-owner-`, `deploy-pool-`, `principal-`,
+`fund-second-`) only when its settled record is that step for this seat; the
+same holds for the units a pool counts as given (`principal-`, `principal2-`:
+`return-principal`, `withdraw --amount`, `owner-fund` and what an owner's wallet
+keeps for its second unit) and for every step the `sweep` waits for. That step is: the
+kind, the paying wallet, the destination, the amount of the profile, and the
+transactions of its settlement. Any command that takes `--id` can write a record
+under any name; one that settled under a step's name and is something else stops
+the command before it signs anything:
+`operation <id> is settled and is not the step its name says; it differs from that step in (recorded, expected) {...}`,
+or `operation <id> is settled without the evidence of its settlement (...)`.
+Nothing was sent. Do not edit the journal: find out which command wrote the
+record (its `label` and `destination` say what was paid), and bring the case to
+the owner; the step cannot be run under that name while the record stands.
+A pool whose record is not its step is kept out of the sweep's way only by
+`sweep --exclude <name> --reason TEXT`.
+
+The amounts compared are those of the profile as it is now. A profile whose
+amounts were changed after a step settled therefore stops the commands above
+for that seat; it does not strand the principal: `withdraw --all` does not use
+the comparison and takes the whole principal out of the pool to its owner. The
+way on is to restore the profile's amounts to those the steps were paid with.
 
 ```bash
 python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
@@ -1509,7 +1551,9 @@ command with `--reenable-elections`.
 
 **A rerun never resends value.** When an operation is open, because a run was
 interrupted or its message has not settled yet, the next run refuses and names
-it. A person then resolves it:
+it. A person then resolves it (an order of a `quantum-offline` owner is instead
+finished by running its own command again:
+[OWNER-WALLET.md §7](OWNER-WALLET.md#7-when-things-go-wrong)):
 
 ```bash
 S=/opt/tos-testnet/scripts/testnet-elections.py
@@ -1614,6 +1658,11 @@ code, owner and validator role on chain itself instead. The file also lets the r
 messages from every wallet the seat has used; an unreadable file leaves those
 unexplained instead of stopping the report. Never edit `pools.json` to follow a
 change.
+
+For a seat recorded with `owner_kind` `quantum-offline`, `change-validator`,
+`withdraw` and `return-principal` are not signed here but on the owner's own
+machine:
+[OWNER-WALLET.md §5](OWNER-WALLET.md#5-withdraw-return-principal-change-the-operator).
 
 To take principal out, between elections (a stake at the Elector comes back
 to the pool only when the election task recovers it, `stake_held_for` after
@@ -1783,6 +1832,10 @@ refuses; withdraw rewards from the pool first. Both kinds settle by message and
 transaction hashes on both validators (the operator's credit equals the value),
 and repeating the same id reports it and does not fund twice. `--dry-run` of `top-up` signs nothing. These commands move value; do not
 run them as part of deployment verification.
+
+For a seat recorded with `owner_kind` `quantum-offline`, `top-up` is paid by the
+fee wallet and `owner-fund` is an order the owner signs on their own machine:
+[OWNER-WALLET.md §6](OWNER-WALLET.md#6-owner-transfers-the-fee-wallet-and-top-ups).
 
 #### Sweeping the bootstrap wallet
 

@@ -100,6 +100,8 @@
     "stake_order_nanotos": 1200000000,
     "pool_new_stake_cost_nanotos": 21178500,
     "stake_order_note": "The value the election task attaches to a stake order it sends from the operator wallet to the pool: ELECTOR_STAKE_FEE (1 TOS) + NPOOL_COMPUTE_FEE (0.2 TOS), tos tosctl/src/node-control/elections/src/runner.rs send_stake; the pool forwards the stake itself. The history gate explains exactly one outbound internal message to the recorded operator pool: new-stake (at most this value), recover-stake, update-validator-set, validator-deposit or process-withdraw-requests, each with its decoded body and documented value limit (CEREMONY.md, Election task history). Only new-stake carries an election id and requires its transaction time inside that election window, using current ConfigParam 15 on both validators only when it equals genesis. No historical state read is needed.",
+    "fee_wallet_max_tos": 70,
+    "fee_wallet_max_note": "Decided by the owner on 2026-12-30: the most the fee wallet, whose key is on the coordinator, may hold. One team seat with an offline owner, about 1.44 TOS per seat and election (measured), about 40 elections a month at 65,536 s terms, the owner funds it about monthly, 20 % margin: 1.44 x 40 x 1.2 = 69.1, rounded up to 70. Scale with the number of such seats.",
     "operator_funding_tos": 100,
     "operator_funding_note": "An operator wallet passes on about 1.44 TOS a term (measured in the second local rehearsal, 2026-12-27), so 100 TOS lasts about 69 terms, 52 days at 65,536 s. Nothing tops it up automatically.",
     "bootstrap_reserve_tos": 79869,

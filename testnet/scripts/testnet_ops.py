@@ -122,6 +122,15 @@ COORDINATOR_KINDS = (
 HOST_KINDS = ("deploy-pool",)
 KINDS = COORDINATOR_KINDS + HOST_KINDS
 STATES = ("planned", "signed", "broadcast", "settled", "failed")
+# Two more that only the record of an offline owner's order has (testnet_owner.py):
+# a request was written for the owner to sign, and a person closed the operation
+# as not executed. No path of a key held here acts on either.
+OFFLINE_STATES = ("prepared", "closed-manual")
+# The states in which something of an operation may still be sent or may be out:
+# its plan, a message signed here, or a request an offline owner may sign. And
+# those in which nothing of it was sent or can be any more.
+UNFINISHED_STATES = ("planned", "signed", "broadcast", "prepared")
+UNSENT_STATES = ("planned", "failed", "closed-manual")
 # Test hook: TESTNET_OPS_CRASH_AT=<id>:<point> makes the process exit at that
 # point, as a crash would, so the rehearsal can kill a run at each boundary.
 CRASH_ENV = "TESTNET_OPS_CRASH_AT"
@@ -138,12 +147,318 @@ def burn_expect(block_boc: bytes):
     return expect
 
 
+# The fee wallet: a wallet whose key is held here and that pays the fee money of an
+# offline owner's seat. It is recorded under this label, and it may never hold
+# more than the profile's elections.fee_wallet_max_tos.
+FEE_WALLET_LABEL = "fee-wallet"
+
+
+def fee_wallet_files(ceremony: Path) -> dict[str, Path]:
+    """Where the fee wallet's key, address and self-deploy message are kept."""
+    public = Path(ceremony) / "fee-wallet"
+    return {
+        "key": Path(ceremony) / "secret" / "fee-wallet.pk",
+        "addr": public / "fee-wallet.addr",
+        "init": public / "fee-wallet-init.boc",
+    }
+
+
+def fee_wallet_cap(profile_path: Path) -> int:
+    """elections.fee_wallet_max_tos of the network's profile, in nanotos: the most
+    the fee wallet may ever hold. Without it nothing is paid into the fee wallet."""
+    cap = lib.load_profile(profile_path).get("elections", {}).get("fee_wallet_max_tos")
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
+        raise lib.TestnetError(
+            f"the profile's elections.fee_wallet_max_tos is {cap!r}, not a positive whole "
+            "number of TOS: nothing is paid into the fee wallet without its cap; set it in "
+            "the network's profile"
+        )
+    return cap * NANO
+
+
 class OperationRefused(lib.TestnetError):
     """The gate or a manual path refuses; the message says what was found."""
 
 
 class Unknown(OperationRefused):
     """History or state could not be established; never evidence of absence."""
+
+
+# Who signs for a pool's owner, as the pool's record in pools.json says in
+# `owner_kind`. Without the field it is the first: a wallet v3 in the masterchain
+# whose key is on the coordinator. The second is a workchain-0 wallet whose keys
+# never reach this machine: its owner signs every order on an offline machine with
+# the wallet's own command-line tool, and a journal record of such an order names
+# that tool as its `signer`.
+OWNER_KIND_COORDINATOR = "ed25519-coordinator"
+OWNER_KIND_OFFLINE = "quantum-offline"
+OWNER_KINDS = (OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE)
+OFFLINE_SIGNER = "tosctl"
+
+
+def offline_owner_seats(ceremony: Path) -> dict[str, str]:
+    """owner address -> seat name, of every seat pools.json records with an offline
+    owner. An owner kind this version does not know is refused, never read as a
+    coordinator-held key."""
+    path = Path(ceremony) / "pools.json"
+    if not path.is_file():
+        return {}
+    seats = {}
+    for name, entry in json.loads(path.read_text()).items():
+        kind = entry.get("owner_kind", OWNER_KIND_COORDINATOR)
+        if kind not in OWNER_KINDS:
+            raise OperationRefused(f"{path} records {name} with the unknown owner kind {kind!r}")
+        if kind == OWNER_KIND_OFFLINE:
+            seats[str(entry.get("owner"))] = name
+    return seats
+
+
+# ------------------------------------------- an offline owner's address follows from its keys
+
+# The public files of an offline owner's wallet, ceremony/owner-wallets/WALLET/: a
+# person places them, nothing here writes them, and no key is ever among them.
+OWNER_WALLETS_DIR = "owner-wallets"
+OWNER_IDENTITY_FILE = "wallet-identity.json"
+OWNER_WALLET_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+# The most the owner's tool reads of one of its JSON files. A larger public file
+# would pass here and be refused there, so it is refused here too.
+OWNER_FILE_MAX_BYTES = 1 << 20
+# One line for every identity file whose address the owner's tool derived for a
+# seat: append-only, beside pools.json.
+OWNER_IDENTITY_CHECKS_FILE = "owner-identity-checks.jsonl"
+# What one line holds beside the tool's report and the two hashes.
+OWNER_IDENTITY_CHECK_KEYS = ("seat", "owner_wallet", "owner", "operator", "pool")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+# The two hashes that name one line, and the field of a signed journal line that
+# names the check on whose strength a message to an offline owner was signed.
+OWNER_IDENTITY_CHECK_HASHES = ("identity_sha256", "tool_sha256")
+OWNER_IDENTITY_CHECK_FIELD = "owner_identity_check"
+
+
+def owner_wallet_directory(ceremony: Path, wallet: str) -> Path:
+    if not isinstance(wallet, str) or not OWNER_WALLET_NAME.match(wallet):
+        raise lib.TestnetError(f"not an owner wallet name: {wallet!r}")
+    return Path(ceremony) / OWNER_WALLETS_DIR / wallet
+
+
+def owner_public_bytes(path: Path, what: str) -> bytes:
+    """The content of one public file of an owner wallet, read up to the size the
+    owner's tool accepts and refused beyond it, before anything hashes or parses
+    it."""
+    if path.is_symlink() or not path.is_file():
+        raise lib.TestnetError(f"{what} {path} is missing (a regular file, placed by a person)")
+    with path.open("rb") as file:
+        content = file.read(OWNER_FILE_MAX_BYTES + 1)
+    if len(content) > OWNER_FILE_MAX_BYTES:
+        raise lib.TestnetError(
+            f"{what} {path} is larger than {OWNER_FILE_MAX_BYTES} bytes, the most the "
+            "owner's tool reads"
+        )
+    return content
+
+
+def owner_seat_record(ceremony: Path, name: str, record: dict | None = None) -> dict:
+    """What this side records of seat NAME's offline owner (pools.json, or `record`
+    for a seat that is being registered): its owner, operator, pool and the name of
+    its owner wallet. Refused for any other seat."""
+    if record is None:
+        path = Path(ceremony) / "pools.json"
+        record = json.loads(path.read_text()).get(name) if path.is_file() else None
+    entry = record or {}
+    if entry.get("owner_kind") != OWNER_KIND_OFFLINE:
+        raise lib.TestnetError(f"{name} has no offline owner")
+    found = {key: entry.get(key) for key in OWNER_IDENTITY_CHECK_KEYS[1:]}
+    if not all(isinstance(value, str) and value for value in found.values()):
+        raise lib.TestnetError(
+            f"pools.json records {name}'s offline owner without its owner, operator, pool "
+            "or owner wallet"
+        )
+    return dict(found, seat=name)
+
+
+def owner_identity_sha256(ceremony: Path, wallet: str) -> str:
+    """The SHA-256 of the identity file of the owner wallet `wallet`, read as every
+    check here reads it."""
+    path = owner_wallet_directory(ceremony, wallet) / OWNER_IDENTITY_FILE
+    return hashlib.sha256(owner_public_bytes(path, "the owner wallet identity")).hexdigest()
+
+
+def owner_identity_checks(ceremony: Path) -> list:
+    """The lines of OWNER_IDENTITY_CHECKS_FILE; a file that cannot be read as such
+    is refused, and never read as empty."""
+    path = Path(ceremony) / OWNER_IDENTITY_CHECKS_FILE
+    if not path.is_file():
+        return []
+    try:
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (ValueError, OSError) as exc:
+        raise lib.TestnetError(f"{path} cannot be read line by line: {exc}") from exc
+
+
+def owner_funding_step(name: str) -> str:
+    """The step by which the bootstrap wallet pays seat NAME's owner for the first time."""
+    return f"fund-owner-{name}"
+
+
+def shows_a_wallet_never_used(report: dict) -> bool:
+    """The two terms of a first payment in a report of the owner's tool: the birth
+    authority, and no pending change of it."""
+    return report.get("initial_authority") is True and report.get("candidate") is False
+
+
+def first_payment(ceremony: Path, seat: dict) -> dict | None:
+    """The journal record that is the first funding of the owner of `seat`
+    (owner_seat_record), or None while that payment is due.
+
+    The name of a step is no evidence: any command that takes an operation id can
+    write a record under it. What counts is a record that is this payment: the
+    newest attempt of the seat's funding step, settled, of the kind `fund`, paid by
+    the bootstrap wallet to the seat's owner as it is recorded now, with the two
+    transactions of its settlement, and signed on the strength of a check of the
+    owner's identity that was made on the terms of a first payment (the signed
+    line names that check, Operations.run; the check is a line of
+    OWNER_IDENTITY_CHECKS_FILE for this seat and this owner). A record that lacks
+    any of these, a journal that cannot be read and a name no step can carry leave
+    the payment due."""
+    journal = Journal(ceremony)
+    try:
+        record = journal.record(journal.newest(owner_funding_step(seat["seat"])))
+        lines = owner_identity_checks(ceremony)
+    except lib.TestnetError:
+        return None
+    if (
+        state_of(record) != "settled"
+        or record.get("kind") != "fund"
+        or record.get("wallet") != BOOTSTRAP_WALLET
+        or not isinstance(record.get("destination"), str)
+        or record["destination"].lower() != seat["owner"].lower()
+    ):
+        return None
+    evidence = record.get("evidence")
+    if not isinstance(evidence, dict) or not all(
+        isinstance(evidence.get(key), str) and evidence[key]
+        for key in ("wallet_tx", "destination_tx")
+    ):
+        return None
+    signed_on = record.get(OWNER_IDENTITY_CHECK_FIELD)
+    if not isinstance(signed_on, dict) or set(signed_on) != set(OWNER_IDENTITY_CHECK_HASHES):
+        return None
+    for line in lines:
+        if (
+            isinstance(line, dict)
+            and isinstance(line.get("report"), dict)
+            and line.get("seat") == seat["seat"]
+            and line.get("owner") == seat["owner"]
+            and all(line.get(key) == signed_on[key] for key in OWNER_IDENTITY_CHECK_HASHES)
+            and line["report"].get("derived_address") == seat["owner"]
+            and line["report"].get("stated_address") == seat["owner"]
+            and shows_a_wallet_never_used(line["report"])
+        ):
+            return record
+    return None
+
+
+def first_payment_is_due(ceremony: Path, seat: dict) -> bool:
+    """Whether the owner of `seat` (owner_seat_record) still counts as a wallet
+    nothing was paid to (first_payment). Until then a check of its identity counts
+    only with the terms of a first payment."""
+    return first_payment(ceremony, seat) is None
+
+
+def owner_identity_check(
+    ceremony: Path, name: str, tool_sha256: str | None = None
+) -> tuple[dict | None, str | None]:
+    """(the line by which the address of seat NAME's offline owner counts as
+    established, None), or (None, why it does not count). Reads only, and runs no
+    tool.
+
+    A line of OWNER_IDENTITY_CHECKS_FILE must exist for exactly the seat's record as
+    it is now and for the SHA-256 of the identity file as it is now, with the
+    recorded owner as the derived and the stated address, and it must name the
+    SHA-256 of the tool that derived it. A file changed since the tool saw it has
+    another hash, so what was established for the old file never passes for the new
+    one. A caller that has the owner's tool at hand gives its hash as
+    `tool_sha256`: only a line of that very tool counts then, so a tool that was
+    replaced derives again. A caller without the tool cannot know which tool the
+    owner uses now and takes the line of any.
+
+    While the first payment is due (first_payment) the line's report must also
+    show a wallet that was never used: `initial_authority` true and `candidate`
+    false. A check made for a later use, which asks neither, never lets the first
+    payment through."""
+    ceremony = Path(ceremony)
+    try:
+        seat = owner_seat_record(ceremony, name)
+        digest = owner_identity_sha256(ceremony, seat["owner_wallet"])
+        lines = owner_identity_checks(ceremony)
+    except lib.TestnetError as exc:
+        return None, str(exc)
+    of_file = [
+        line
+        for line in lines
+        if isinstance(line, dict)
+        and isinstance(line.get("report"), dict)
+        and all(line.get(key) == seat[key] for key in OWNER_IDENTITY_CHECK_KEYS)
+        and line.get("identity_sha256") == digest
+        and line["report"].get("derived_address") == seat["owner"]
+        and line["report"].get("stated_address") == seat["owner"]
+        and isinstance(line.get("tool_sha256"), str)
+        and SHA256_HEX.match(line["tool_sha256"])
+    ]
+    if not of_file:
+        return None, (
+            f"{OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet identity as "
+            f"it is now (SHA-256 {digest}): the owner's tool has not derived the address "
+            f"{seat['owner']} from this file"
+        )
+    if tool_sha256 is not None:
+        of_file = [line for line in of_file if line["tool_sha256"] == tool_sha256]
+        if not of_file:
+            return None, (
+                f"{OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet "
+                f"identity by the owner's tool as it is now (SHA-256 {tool_sha256})"
+            )
+    if first_payment_is_due(ceremony, seat):
+        of_file = [line for line in of_file if shows_a_wallet_never_used(line["report"])]
+        if not of_file:
+            return None, (
+                f"the journal holds no settled first funding of {name}'s owner "
+                f"({owner_funding_step(name)}, from the bootstrap wallet to {seat['owner']}), "
+                f"and {OWNER_IDENTITY_CHECKS_FILE} holds no check of {name}'s owner wallet "
+                "identity as it is now that shows a "
+                "wallet never used (initial_authority true, candidate false): a wallet that "
+                "is paid for the first time has never changed its keys"
+            )
+    return of_file[0], None
+
+
+def owner_identity_unestablished(
+    ceremony: Path, name: str, tool_sha256: str | None = None
+) -> str | None:
+    """Why the address of seat NAME's offline owner does not count as established,
+    or None when it does (owner_identity_check)."""
+    return owner_identity_check(ceremony, name, tool_sha256)[1]
+
+
+def offline_owner_payees(ceremony: Path) -> dict[str, tuple[str, str]]:
+    """address in lowercase -> (seat, what it is of the seat), of every address that
+    holds value on the strength of an offline owner's identity file: the owner
+    wallet, whose address the file's keys must give, and the seat's pool, which
+    pays out to that address alone."""
+    path = Path(ceremony) / "pools.json"
+    if not path.is_file():
+        return {}
+    pools = json.loads(path.read_text())
+    payees = {}
+    for name in offline_owner_seats(ceremony).values():
+        for key, what in (
+            ("owner", "offline owner"),
+            ("pool", "pool (it pays out to the seat's offline owner alone)"),
+        ):
+            address = pools[name].get(key)
+            if isinstance(address, str):
+                payees[address.lower()] = (name, what)
+    return payees
 
 
 def crash_point(op_id: str, point: str) -> None:
@@ -841,9 +1156,27 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+def check_file(path: Path, kind: str = lib.APPENDED_FILE) -> bool:
+    """lib.check_entry for a file of the journal's directory, refused as an
+    operation is refused. The journal's readers call it too: what a writer would
+    not write to is not read as a record either."""
+    try:
+        return lib.check_entry(path, kind)
+    except lib.TestnetError as exc:
+        raise OperationRefused(f"{exc}; the journal holds regular files only") from exc
+
+
+def new_file_paths(path: Path) -> tuple[Path, Path]:
+    """A record file that is published whole, and the name its line is written
+    under first."""
+    path = Path(path)
+    return path, path.with_name(f".{path.name}.tmp")
+
+
 def append_line(path: Path, entry: dict) -> None:
     """One JSON line appended in full and fsynced with its directory, or a refusal."""
     data = (json.dumps(entry, sort_keys=True) + "\n").encode()
+    check_file(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         written = 0
@@ -866,7 +1199,9 @@ def publish_new(path: Path, entry: dict) -> None:
     only a hidden temporary file, which nothing reads and the next attempt replaces.
     """
     data = (json.dumps(entry, sort_keys=True) + "\n").encode()
-    tmp = path.with_name(f".{path.name}.tmp")
+    path, tmp = new_file_paths(path)
+    for entry_path in (path, tmp):
+        check_file(entry_path)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     try:
         written = 0
@@ -903,8 +1238,12 @@ class Journal:
     (no per-wallet locks to take in two orders), binds an id to its wallet and
     parameters atomically, and serializes attempts after failures."""
 
+    # The lock files this process holds now (lock, reading).
+    held_here: set[str] = set()
+
     def __init__(self, ceremony: Path):
         self.dir = Path(ceremony) / OPERATIONS_DIR
+        self.lock_fd: int | None = None
 
     def ensure(self) -> Path:
         lib.private_dir(self.dir)
@@ -917,7 +1256,7 @@ class Journal:
 
     def lines(self, op_id: str) -> list[dict]:
         path = self.path(op_id)
-        if not path.exists():
+        if not check_file(path):
             return []
         text = path.read_text()
         if text and not text.endswith("\n"):
@@ -928,7 +1267,7 @@ class Journal:
                 entry = json.loads(line)
             except ValueError as exc:
                 raise OperationRefused(f"{path} line {number} is not JSON") from exc
-            if entry.get("state") not in STATES:
+            if entry.get("state") not in STATES + OFFLINE_STATES:
                 raise OperationRefused(f"{path} line {number} has no known state")
             out.append(entry)
         return out
@@ -951,6 +1290,16 @@ class Journal:
             append_line(path, entry)
         else:
             publish_new(path, entry)
+
+    def appendable(self, op_id: str) -> None:
+        """Refuse an operation whose next line could not be written, as the writers
+        of a line refuse it (append_line, publish_new): what stands at its record,
+        or without a record where its first line is written before it gets its
+        name, is not a regular file. It reads the two directory entries and
+        changes nothing."""
+        path, tmp = new_file_paths(self.path(op_id))
+        if not check_file(path):
+            check_file(tmp)
 
     def all(self) -> list[dict]:
         if not self.dir.is_dir():
@@ -988,22 +1337,44 @@ class Journal:
 
     @contextlib.contextmanager
     def lock(self, wallet: str | None = None):
-        """The journal lock; `wallet` is only named in the refusal."""
+        """The journal lock; `wallet` is only named in the refusal.
+
+        While it is held, `lock_fd` is its descriptor. The lock belongs to the open
+        file, not to the process: a program started with that descriptor passed on
+        keeps the lock until it ends too, also when this process is killed first.
+        Leaving the block therefore only closes the descriptor here."""
         self.ensure()
+        check_file(self.dir / ".lock", lib.LOCK_FILE)
         fd = os.open(self.dir / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             os.close(fd)
             raise OperationRefused(
-                f"another run holds the operations journal lock ({wallet or 'journal'}); "
+                f"another run, or a signing tool that a run started and that is still "
+                f"running, holds the operations journal lock ({wallet or 'journal'}); "
                 "wait for it, then run again"
             ) from exc
+        held = os.path.realpath(self.dir / ".lock")
+        Journal.held_here.add(held)
+        self.lock_fd = fd
         try:
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            Journal.held_here.discard(held)
+            self.lock_fd = None
             os.close(fd)
+
+    @contextlib.contextmanager
+    def reading(self, wallet: str | None = None):
+        """The journal lock for a read that decides something: taken here, or the one
+        a run of this process holds already, within which a check of that run asks.
+        Refused, as lock() refuses, while another process holds it."""
+        if os.path.realpath(self.dir / ".lock") in Journal.held_here:
+            yield
+            return
+        with self.lock(wallet):
+            yield
 
     def baseline(self, wallet: str) -> dict | None:
         entry = self.baseline_entry(wallet)
@@ -1068,6 +1439,36 @@ class Journal:
 
 def state_of(record: dict | None) -> str | None:
     return record.get("state") if record else None
+
+
+def plan_differences(record: dict, params: dict) -> dict:
+    """field -> (recorded, planned) for every planned parameter the record does not
+    carry with that value: the one comparison of a record with a plan, for the step
+    that would run (Operations.begin) and for whoever reads the step as done
+    (Operations.settled_as)."""
+    return {k: (record.get(k), v) for k, v in params.items() if k not in record or record[k] != v}
+
+
+def settlement_unproven(record: dict) -> list[str]:
+    """What a settled record lacks of the evidence its settlement journals: the
+    wallet's transaction and, for a message to another account, the destination's;
+    for an order of an offline owner, the request and the tool's result. Empty when
+    nothing is missing."""
+    if record.get("signer") == OFFLINE_SIGNER:
+        request = record.get("request_hash")
+        missing = [] if isinstance(request, str) and request else ["request_hash"]
+        return missing if record.get("result") is not None else [*missing, "result"]
+    evidence = record.get("evidence")
+    wanted = ["wallet_tx"]
+    if record.get("wallet") != record.get("destination"):
+        wanted.append("destination_tx")
+    if not isinstance(evidence, dict):
+        return [f"evidence.{key}" for key in wanted]
+    return [
+        f"evidence.{key}"
+        for key in wanted
+        if not isinstance(evidence.get(key), str) or not evidence[key]
+    ]
 
 
 # ---------------------------------------------------------------- the operations context
@@ -1175,6 +1576,121 @@ class Operations:
 
     def balance(self, address: str) -> int:
         return self.both(lambda n: int(n.account(address)["balance"]))
+
+    def fee_wallet_addresses(self) -> set[str]:
+        """Every address this ceremony records for the fee wallet: the one under its
+        label in wallets.json and the one in its address file. Empty when there is
+        none. It only reads, and it refuses nothing: a record that is missing or
+        cannot be read names no address here, so no operation that pays another
+        address is ever kept waiting for the fee wallet. Its key is not looked at:
+        a key has its name only after its address was recorded."""
+        found = set()
+        try:
+            wallets = self.ceremony / lib.WALLETS_FILE
+            if wallets.is_file() and not wallets.is_symlink():
+                recorded = lib.check_wallet_map(json.loads(wallets.read_text()), str(wallets))
+                if FEE_WALLET_LABEL in recorded:
+                    found.add(recorded[FEE_WALLET_LABEL])
+        except (OSError, ValueError, lib.TestnetError):
+            pass
+        try:
+            file = fee_wallet_files(self.ceremony)["addr"]
+            if file.is_file() and not file.is_symlink():
+                data = file.read_bytes()
+                if len(data) == 36:
+                    found.add(
+                        lib.wallet_identity(
+                            f"{int.from_bytes(data[32:], 'big', signed=True)}:{data[:32].hex()}"
+                        )
+                    )
+        except (OSError, ValueError, lib.TestnetError):
+            pass
+        return found
+
+    def fee_wallet_room(self, fee: str, value: int, op_id: str) -> None:
+        """Refuse a payment of `value` into the fee wallet unless what it holds now, as
+        both validators report it, what other unfinished operations of the journal may
+        still pay into it, and this payment stay within the cap together. A balance
+        that cannot be read refuses the payment (balance). Call it with the journal
+        lock held where a message is signed or sent."""
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise OperationRefused(f"a payment of {value!r} into the fee wallet is no amount")
+        cap = fee_wallet_cap(self.profile_path)
+        balance = self.balance(fee)
+        known = self.fee_wallet_addresses() | {lib.wallet_identity(fee)}
+        coming = 0
+        for record in self.journal.all():
+            destination = record.get("destination") if record else None
+            if (
+                record
+                and record["id"] != op_id
+                and isinstance(destination, str)
+                and state_of(record) in UNFINISHED_STATES
+                and lib.wallet_identity(destination) in known
+                and record.get("wallet") != destination
+            ):
+                amount = record.get("value")
+                if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+                    raise OperationRefused(
+                        f"operation {record['id']} pays the fee wallet an amount that cannot be "
+                        "read; finish it first"
+                    )
+                coming += amount
+        if balance + coming + value > cap:
+            raise OperationRefused(
+                f"the fee wallet {fee} holds {balance} nanotos and {coming} more may be on their "
+                f"way: with {value} nanotos it would hold more than its cap of {cap} nanotos "
+                f"(elections.fee_wallet_max_tos); at most {max(cap - balance - coming, 0)} nanotos "
+                "fit now"
+            )
+
+    def fee_wallet_guard(self, op_id: str, params: dict) -> None:
+        """Every message signed here passes this before its signature: one that pays
+        the fee wallet, whatever command made it and however its destination was
+        named, is held to the fee wallet's cap. The fee wallet's own messages to
+        itself add nothing to it and pass."""
+        known = self.fee_wallet_addresses()
+        destination = params.get("destination")
+        if not known or not isinstance(destination, str):
+            return
+        if lib.wallet_identity(destination) not in known:
+            return
+        if lib.wallet_identity(params["wallet"]) in known:
+            return
+        if params["kind"] == "sweep":
+            raise OperationRefused(
+                f"{destination} is the fee wallet: a sweep carries all its wallet holds, "
+                "which no cap can be asked about; nothing was signed"
+            )
+        self.fee_wallet_room(destination, params.get("value"), op_id)
+
+    def offline_owner_guard(self, params: dict, done: str = "signed or recorded") -> dict | None:
+        """Every message of a key held on this side passes this before its signature,
+        and every signed one before it is sent again: one whose destination is an
+        offline owner's wallet or the pool of such an owner goes out only while the
+        owner's tool has derived that owner's address from the identity file as it
+        is now (owner_identity_unestablished), whatever command made the message
+        and however its destination was named. Reads only; the commands that pay a
+        seat run the tool.
+
+        Returns the two hashes of the line that counted, or None for a message to
+        any other address: run() writes them into the signed line, so the journal
+        shows on which check a payment to an offline owner was signed."""
+        destination = params.get("destination")
+        if not isinstance(destination, str):
+            return None
+        found = offline_owner_payees(self.ceremony).get(destination.lower())
+        if found is None:
+            return None
+        name, what = found
+        line, reason = owner_identity_check(self.ceremony, name)
+        if line is None:
+            raise OperationRefused(
+                f"{destination} is {name}'s {what} and is not paid: {reason}. Nothing was "
+                f"{done}; the command that funds the seat asks the owner's tool "
+                "(--owner-tosctl)"
+            )
+        return {key: line[key] for key in OWNER_IDENTITY_CHECK_HASHES}
 
     def state(self, address: str) -> str:
         return self.both(lambda n: n.account(address)["state"])
@@ -1843,6 +2359,28 @@ class Operations:
             newer = settled_utc >= entry.get("utc", "")
         return boundary if newer else entry["boundary"]
 
+    def refuse_offline_owner(
+        self, what: str, record: dict | None = None, wallet: str | None = None
+    ) -> None:
+        """Refuse `what` for a seat with an offline owner: a record its owner's tool
+        signs, or any record or wallet that is such an owner's.
+
+        Nothing here holds that owner's signed bytes, and its orders are settled
+        from the tool's own answer; the signing, settlement and manual paths of a
+        coordinator-held key must never run for it."""
+        if record is not None:
+            wallet = record.get("wallet")
+        seats = offline_owner_seats(self.ceremony)
+        by_tool = record is not None and record.get("signer") == OFFLINE_SIGNER
+        if wallet not in seats and not by_tool:
+            return
+        seat = seats.get(str(wallet)) or (record or {}).get("name")
+        subject = f"operation {record['id']}" if record and "id" in record else f"wallet {wallet}"
+        raise OperationRefused(
+            f"{what} is not available for a seat with an offline owner: {subject} of seat "
+            f"{seat} (owner {wallet}); nothing was signed, sent or recorded"
+        )
+
     def gate(self, wallet: str, op_id: str) -> dict | None:
         """Refuse unless the wallet's history is complete, agreed and explained, and
         no other operation of the wallet is open. Called with the journal lock held."""
@@ -1880,18 +2418,94 @@ class Operations:
 
     def begin(self, op_id: str, params: dict) -> dict:
         """The operation's record, created as planned if new, with the journal lock held.
-        Recorded parameters never change."""
+        Recorded parameters never change.
+
+        A message that may still be signed is held to the fee wallet's cap here,
+        before its record exists: the lock is held until its signed line is
+        written, so no other payment can be planned between this and the signature."""
         record = self.journal.record(op_id)
+        if state_of(record) in (None, "planned"):
+            self.fee_wallet_guard(op_id, params)
+            self.offline_owner_guard(params)
         if record is None:
             self.journal.append(op_id, dict(params, state="planned"))
             crash_point(op_id, "planned")
             return self.journal.record(op_id)
-        mismatch = {
-            k: (record.get(k), v) for k, v in params.items() if k not in record or record[k] != v
-        }
+        mismatch = plan_differences(record, params)
         if mismatch:
             raise OperationRefused(f"operation {op_id} exists with other parameters: {mismatch}")
         return record
+
+    def settled_as(self, step: str, plans: list[dict]) -> dict | None:
+        """The settled record of `step`, when it is the step its name says: its
+        newest attempt is settled, carries one of `plans` (the parameters the step's
+        own command would give it now, as far as they say who pays whom how much)
+        and the evidence of its settlement as journaled. None while the step has
+        no record or is not settled.
+
+        The name of an operation is no evidence of what it did: any command that
+        takes an operation id can write a record under any name. A settled record
+        under this name that is something else is refused, with the name and what
+        differs: nothing may be signed, sent or handed over on its account."""
+        op_id = self.journal.newest(step)
+        record = self.journal.record(op_id)
+        if state_of(record) != "settled":
+            return None
+        if not plans:
+            raise OperationRefused(
+                f"operation {op_id} is settled, and this seat has no step {step}: it is not "
+                "taken as done; nothing was signed, sent or handed over"
+            )
+        differences = min((plan_differences(record, plan) for plan in plans), key=len)
+        if differences:
+            raise OperationRefused(
+                f"operation {op_id} is settled and is not the step its name says; it differs "
+                f"from that step in (recorded, expected) {differences}: it is not taken as "
+                "done; nothing was signed, sent or handed over"
+            )
+        unproven = settlement_unproven(record)
+        if unproven:
+            raise OperationRefused(
+                f"operation {op_id} is settled without the evidence of its settlement "
+                f"({', '.join(unproven)}): it is not taken as done; nothing was signed, sent "
+                "or handed over"
+            )
+        return record
+
+    def would_sign(self, step: str, params: dict) -> bool:
+        """Whether run(step, params) would go on to its prerequisites and sign now:
+        False where it would return the settled record, a refusal where it would
+        refuse before its prerequisites. Nothing is journaled and nothing is signed;
+        call it with the journal lock held.
+
+        It is for a message that run takes at all, of a kind and a wallet signed
+        for here, and follows run and begin from there to the prerequisites: the
+        gate, the fee wallet's cap and the guard of an offline owner's address while
+        nothing is signed, then the recorded
+        parameters, which never change, then the state. A change to either of the
+        two belongs here as well."""
+        wallet = params["wallet"]
+        op_id = self.journal.newest(step)
+        record = self.journal.record(op_id)
+        state = state_of(record)
+        if state in (None, "planned"):
+            self.gate(wallet, op_id)
+            self.fee_wallet_guard(op_id, params)
+            self.offline_owner_guard(params)
+            self.journal.appendable(op_id)
+        if record is None:
+            return True
+        other = plan_differences(record, params)
+        if other:
+            raise OperationRefused(f"operation {op_id} exists with other parameters: {other}")
+        if state == "settled":
+            return False
+        if state != "planned":
+            raise OperationRefused(
+                f"operation {op_id} is {state}: a run does not sign it again; a person "
+                "reconciles it, records its result or starts another attempt"
+            )
+        return True
 
     def run(
         self, step: str, params: dict, sign, validate, prerequisites=None, expect=None, export=None
@@ -1906,6 +2520,8 @@ class Operations:
         if params["kind"] not in KINDS:
             raise OperationRefused(f"unknown operation kind {params['kind']}")
         wallet = params["wallet"]
+        # Before the gate reads anything: this path signs with a key held here.
+        self.refuse_offline_owner(f"signing {step} on the coordinator", dict(params, id=step))
         if params["kind"] == "sweep" and not self.bootstrap_identity(wallet):
             raise OperationRefused(
                 "a sweep needs the pinned bootstrap wallet (genesis.json main_wallet_public_key)"
@@ -1927,6 +2543,12 @@ class Operations:
                 raise OperationRefused(
                     f"operation {op_id} is open ({record['state']}); run reconcile, then record or resubmit"
                 )
+            if state_of(record) != "planned":
+                # A state of another signer's record: nothing is signed over it.
+                raise OperationRefused(
+                    f"operation {op_id} is {record['state']}, which is not a state of a message "
+                    "signed here; nothing was signed"
+                )
             if prerequisites:
                 prerequisites()
             witness = self.gate(wallet, op_id) if self.bootstrap_identity(wallet) else None
@@ -1936,6 +2558,11 @@ class Operations:
             # A sweep deletes its wallet, and with it the head settlement would page
             # back from; the masterchain head before signing bounds where it can run.
             extra = {"search_lt": str(self.search_floor())} if params["kind"] == "sweep" else {}
+            # Asked once more with everything else decided, and journaled with the
+            # signature: the check on whose strength an offline owner is paid.
+            checked = self.offline_owner_guard(params)
+            if checked is not None:
+                extra[OWNER_IDENTITY_CHECK_FIELD] = checked
             boc = sign(seqno)
             decoded = decode_external(boc)
             self.check_message(decoded, record, seqno)
@@ -2070,6 +2697,9 @@ class Operations:
                 raise OperationRefused(f"step {step} has no attempt")
             n, newest = attempts[-1]
             record = self.journal.record(newest)
+            # The successor below copies what the attempt recorded about its
+            # signed message; an offline owner's attempt has other fields.
+            self.refuse_offline_owner("retry", record)
             if state_of(record) != "failed":
                 raise OperationRefused(
                     f"the newest attempt {newest} is {state_of(record)}; only a failed one is retried"
@@ -2097,6 +2727,7 @@ class Operations:
                     "checkpoint_refusal",
                     "reason",
                     "search_lt",
+                    OWNER_IDENTITY_CHECK_FIELD,
                 }
             }
             if "plan_head" in keep:
@@ -2125,6 +2756,7 @@ class Operations:
         if params.get("kind") not in KINDS:
             raise OperationRefused(f"unknown operation kind {params.get('kind')}")
         with self.journal.lock(params.get("wallet")):
+            self.refuse_offline_owner(f"a new attempt of {step}", dict(params, id=step))
             attempts = self.journal.attempts(step)
             if not attempts:
                 raise OperationRefused(f"step {step} has no attempt")
@@ -2467,6 +3099,7 @@ class Operations:
 
     def record_settled(self, op_id: str, hint: str, expect=None) -> dict:
         with self.journal.lock():
+            self.refuse_offline_owner("record --settled", self.journal.record(op_id))
             record = self.open_record(op_id)
             self.check_network()
             outcome, evidence = self.settle(record, expect)
@@ -2496,6 +3129,8 @@ class Operations:
         with self.journal.lock():
             lines = self.journal.lines(op_id)
             record = self.journal.record(op_id)
+            # The absence checks below are those of a message signed here.
+            self.refuse_offline_owner("record --abandoned", record)
             # A returned principal is signed through run() as well (return-principal).
             closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
@@ -2650,6 +3285,7 @@ class Operations:
 
     def record_failed(self, op_id: str, form: str, hint: str | None = None, expect=None) -> dict:
         with self.journal.lock():
+            self.refuse_offline_owner("record --failed", self.journal.record(op_id))
             record = self.open_record(op_id)
             self.check_network()
             if form in ("a", "b"):
@@ -2747,9 +3383,13 @@ class Operations:
     def resubmit(self, op_id: str, prerequisites=None, expect=None) -> dict:
         """The record's original message once more, while it can still execute."""
         with self.journal.lock():
+            self.refuse_offline_owner("resubmit", self.journal.record(op_id))
             record = self.open_record(op_id)
             if record["kind"] not in KINDS:
                 raise OperationRefused(f"operation {op_id} cannot be resubmitted")
+            # The message was signed when its destination passed; what was
+            # established then may not hold for the files as they are now.
+            self.offline_owner_guard(record, "sent again")
             self.check_network()
             wallet = record["wallet"]
             if self.find_wallet_tx(record) is not None:
@@ -2797,14 +3437,28 @@ class Operations:
     def reconcile(self, wallets: list[str]) -> dict:
         """Read only: every record against the chain, and unexplained activity."""
         report: dict = {"operations": [], "unexplained": [], "explained": []}
-        for record in self.journal.all():
-            if not record:
-                continue
+        # One classification for the records and for the wallets: an offline owner is
+        # a registered seat's, or the wallet of any record the signing tool made,
+        # whether or not the registry still names it (then without a seat).
+        records = [record for record in self.journal.all() if record]
+        offline_owners: dict[Any, str | None] = dict(offline_owner_seats(self.ceremony))
+        for record in records:
+            if record.get("signer") == OFFLINE_SIGNER:
+                offline_owners.setdefault(record.get("wallet"), None)
+        for record in records:
             row = {
                 k: record.get(k)
                 for k in ("id", "kind", "wallet", "state", "external_hash", "predecessor")
             }
-            if state_of(record) in ("signed", "broadcast"):
+            if record.get("wallet") in offline_owners:
+                # Listed as the journal has it: its outcome is the signing tool's
+                # answer, never a settlement read here.
+                row["signer"] = record.get("signer")
+                answer = record.get("result") if isinstance(record.get("result"), dict) else {}
+                row["generation"] = record.get("generation")
+                row["request_hash"] = record.get("request_hash")
+                row["result"] = answer.get("result")
+            elif state_of(record) in ("signed", "broadcast"):
                 try:
                     row["chain"] = self.settle(record)
                 except Unknown as exc:
@@ -2812,6 +3466,12 @@ class Operations:
             report["operations"].append(row)
         explained = self.journal.explained()
         for wallet in wallets:
+            if wallet in offline_owners:
+                # No history scan: what left this wallet is proven where it signs.
+                report.setdefault("offline_owners", []).append(
+                    {"wallet": wallet, "seat": offline_owners[wallet]}
+                )
+                continue
             try:
                 retired = self.bootstrap_retired(wallet)
                 if retired:
@@ -2862,6 +3522,9 @@ class Operations:
 
     def set_baseline(self, wallet: str, reason: str) -> dict:
         with self.journal.lock(wallet):
+            # A baseline belongs to the gate's history scan, which never runs for
+            # an offline owner.
+            self.refuse_offline_owner("baseline", wallet=wallet)
             self.check_network()
             for record in self.journal.for_wallet(wallet):
                 if state_of(record) in ("planned", "signed", "broadcast"):

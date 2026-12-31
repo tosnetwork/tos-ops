@@ -20,6 +20,9 @@ from testnet_support import SCRIPTS, unplanned_profile
 spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "testnet-elections.py")
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)
+# The AUTH tag of the network the test ceremonies are for: the one the profile every
+# tool reads by default announces, and the one their genesis.json records.
+AUTH_TAG = lib.profile_auth_network_tag(lib.load_profile())["tag"].hex()
 REAL_ENSURE_POOL_OWNER = elections.ensure_pool_owner
 
 
@@ -974,7 +977,15 @@ def boarding(tmp_path, pinned_tos, monkeypatch):
     ceremony = tmp_path / "ceremony"
     (ceremony / "secret").mkdir(parents=True, mode=0o700)
     ceremony.chmod(0o700)
-    (ceremony / "genesis.json").write_text(json.dumps({"zero_state": chain.zero_state}))
+    (ceremony / "genesis.json").write_text(
+        json.dumps(
+            {
+                "zero_state": chain.zero_state,
+                "global_id": 2,
+                "auth_policy": {"network_tag_hex": AUTH_TAG},
+            }
+        )
+    )
     (ceremony / "secret" / "main-wallet.pk").write_bytes(b"\x01" * 32)
     (ceremony / "main-wallet.addr").write_bytes(
         bytes.fromhex("11" * 32) + (-1).to_bytes(4, "big", signed=True)

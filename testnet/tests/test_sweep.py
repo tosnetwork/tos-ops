@@ -22,6 +22,7 @@ spec = importlib.util.spec_from_file_location(
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)
 ops = elections.ops
+PROFILE = lib.load_profile()
 
 BOOT = elections.BOOTSTRAP_WALLET
 BLACK = ops.BLACKHOLE
@@ -109,20 +110,11 @@ class Sweep:
             clock=lambda: chain.now,
             sleep=lambda s: chain.tick(),
         )
-        journal = self.operations.journal
+        # The onboarding payments of this world are journaled, not sent (settle).
+        monkeypatch.setattr(ops, "settlement_unproven", lambda record: [])
         for name in NAMES:
-            for step, wallet in (
-                ("fund-op", BOOT),
-                ("fund-owner", BOOT),
-                ("principal", owner_of(name)),
-                # Staged funding: the second unit, after election 1.
-                ("fund-second", BOOT),
-                ("principal2", owner_of(name)),
-            ):
-                journal.append(
-                    f"{step}-{name}", {"state": "planned", "kind": "fund", "wallet": wallet}
-                )
-                journal.append(f"{step}-{name}", {"state": "settled"})
+            # Staged funding: the second unit, after election 1.
+            settle(self, name, *elections.ONBOARDING_STEPS)
         self.first = chainbuild.validator_set(pool_ids(), GENESIS_T + 21600, GENESIS_T + 28800)
         self.second = chainbuild.validator_set(pool_ids(), GENESIS_T + 28800, GENESIS_T + 36000)
         self.members = {pid: (10_002 * NANO, False) for pid in pool_ids()}
@@ -204,6 +196,27 @@ class Sweep:
         return boc
 
 
+def settle(w, name, *steps):
+    """NAME's onboarding steps, settled with what their own commands journal of
+    who pays whom how much, for the seat as the ceremony records it now
+    (onboarding_step_plans). Called again after a seat's role changed, it journals
+    the step as that role's.
+
+    This world sends none of these payments, so the records name no transactions:
+    it reads a settled step by its plan alone (Sweep.__init__), and the
+    transactions are the matter of test_step_records.py."""
+    journal = w.operations.journal
+    for step in steps:
+        plan = elections.onboarding_step_plans(w.ceremony, PROFILE, name, step)[-1]
+        journal.append(f"{step}-{name}", dict(plan, state="planned"))
+        journal.append(f"{step}-{name}", {"state": "settled"})
+
+
+def states(w):
+    """What sweep_standing reads a step's state with."""
+    return elections.step_states(w.args, w.operations, PROFILE)
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     return Sweep(tmp_path, monkeypatch)
@@ -248,9 +261,11 @@ def test_an_unpromoted_standby_needs_only_its_onboarding_funding(world):
     w = world
     standby = pool_of("node-4").split(":")[1]
     (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    # A standby was funded without a principal.
+    settle(w, "node-4", "fund-op", "fund-owner")
     forget(w, "node-4", ("principal", "fund-second", "principal2"))
     without(w, "node-4")
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     assert "node-4" not in standing["wanted"] and standing["standby"] == {
         "node-4": pool_of("node-4")
     }
@@ -258,26 +273,25 @@ def test_an_unpromoted_standby_needs_only_its_onboarding_funding(world):
     # Without its onboarding funding it is refused.
     forget(w, "node-4", ("fund-owner",))
     with pytest.raises(lib.TestnetError, match="standby node-4: operation fund-owner-node-4"):
-        elections.sweep_standing(w.ceremony, w.operations.journal)
+        elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
 
 
 def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     w = world
     standby = pool_of("node-4").split(":")[1]
     (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    # A standby was funded without a principal.
+    settle(w, "node-4", "fund-op", "fund-owner")
     promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
     elections._append_jsonl(w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="intent"))
     # An unfinished promotion stops the sweep.
     with pytest.raises(lib.TestnetError, match=r"promotion of \['node-4'\] is not complete"):
-        elections.sweep_standing(w.ceremony, w.operations.journal)
+        elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     elections._append_jsonl(
         w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
     )
-    w.operations.journal.append(
-        "fund-promote-node-4", {"state": "planned", "kind": "fund", "wallet": BOOT}
-    )
-    w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    settle(w, "node-4", "fund-promote")
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     assert "node-4" in standing["wanted"] and standing["standby"] == {}
     # The last standby was just promoted and has no second unit yet: the sweep is
     # refused (it would burn that unit) and names the command to run.
@@ -286,7 +300,9 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
         run_sweep(w, dry_run=True)
     # After the test, a promoted standby without its second unit is excluded.
     without(w, "node-4")
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal, test_ended=True)
+    standing = elections.sweep_standing(
+        w.ceremony, w.operations.journal, states(w), test_ended=True
+    )
     assert standing["exclusions"]["node-4"].startswith("promoted late")
     # second-unit runs: the sweep is allowed again, with node-4 standing as a seat.
     w.first, w.second = (
@@ -295,12 +311,10 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     )
     w.members = {pid: (10_002 * NANO, False) for pid in pool_ids()}
     w.install()
-    for step, wallet in (("fund-second", BOOT), ("principal2", owner_of("node-4"))):
-        w.operations.journal.append(
-            f"{step}-node-4", {"state": "planned", "kind": "fund", "wallet": wallet}
-        )
-        w.operations.journal.append(f"{step}-node-4", {"state": "settled"})
-    assert "node-4" in elections.sweep_standing(w.ceremony, w.operations.journal)["wanted"]
+    settle(w, "node-4", "fund-second", "principal2")
+    assert (
+        "node-4" in elections.sweep_standing(w.ceremony, w.operations.journal, states(w))["wanted"]
+    )
     run_sweep(w, dry_run=True)
 
 
@@ -310,14 +324,13 @@ def test_a_promoted_standby_vacated_before_its_second_unit_does_not_block(world)
     w = world
     standby = pool_of("node-4").split(":")[1]
     (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    # A standby was funded without a principal.
+    settle(w, "node-4", "fund-op", "fund-owner")
     promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
     elections._append_jsonl(
         w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
     )
-    w.operations.journal.append(
-        "fund-promote-node-4", {"state": "planned", "kind": "fund", "wallet": BOOT}
-    )
-    w.operations.journal.append("fund-promote-node-4", {"state": "settled"})
+    settle(w, "node-4", "fund-promote")
     forget(w, "node-4", ("fund-second", "principal2"))
     without(w, "node-4")
     with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
@@ -327,7 +340,7 @@ def test_a_promoted_standby_vacated_before_its_second_unit_does_not_block(world)
         elections.VACANCIES_FILE,
         {"name": "node-4", "validator_id": standby, "state": "complete"},
     )
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     assert standing["exclusions"]["node-4"].startswith("vacated")
     run_sweep(w, dry_run=True)
 
@@ -338,6 +351,8 @@ def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
     w = world
     standby = pool_of("node-4").split(":")[1]
     (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    # A standby was funded without a principal.
+    settle(w, "node-4", "fund-op", "fund-owner")
     forget(w, "node-4", ("principal", "fund-second", "principal2"))
     without(w, "node-4")
     with pytest.raises(lib.TestnetError, match="may still be promoted"):
@@ -390,7 +405,7 @@ def test_a_vacated_seat_is_excluded_by_its_vacancy(world):
         elections.VACANCIES_FILE,
         {"name": "node-3", "validator_id": vacated, "state": "complete"},
     )
-    standing = elections.sweep_standing(w.ceremony, w.operations.journal)
+    standing = elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     assert "node-3" in standing["excluded"]
     assert standing["exclusions"]["node-3"].startswith("vacated")
 
@@ -461,6 +476,13 @@ def damage_bootstrap_operation_open(w):
     w.operations.journal.append("fund-extra", {"state": "signed", "kind": "fund", "wallet": BOOT})
 
 
+def damage_owner_request_to_bootstrap_open(w):
+    # A request an offline owner may still sign would pay the wallet after it is gone.
+    plan = {"kind": "owner-fund", "wallet": "0:" + "c9" * 32, "destination": BOOT}
+    w.operations.journal.append("pay-back", dict(plan, signer="tosctl", state="planned"))
+    w.operations.journal.append("pay-back", {"state": "prepared"})
+
+
 def damage_three_pools(w):
     pools = json.loads((w.ceremony / "pools.json").read_text())
     del pools["node-4"]
@@ -510,6 +532,7 @@ def damage_external_half_onboarded(w):
         (damage_operator_below_floor, "first recovery"),
         (damage_onboarding_open, "principal-node-2.attempt-2 is not settled"),
         (damage_bootstrap_operation_open, "fund-extra is open"),
+        (damage_owner_request_to_bootstrap_open, "pay-back is open"),
         (damage_three_pools, "holds validators no funded registered pool names"),
         (damage_an_unregistered_pool, "which genesis-records.json does not register"),
         (damage_a_team_pool_unrecorded, "records no pool for genesis validators"),
@@ -920,10 +943,6 @@ def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeyp
 
 
 def test_an_owner_fund_leaves_a_second_unit_that_waits(world):
-    world.operations.journal.append(
-        "fund-second-node-1",
-        {"state": "settled", "kind": "fund", "wallet": BOOT, "value": 2 * NANO},
-    )
     world.operations.journal.append("principal2-node-1", {"state": "failed"})
     with pytest.raises(lib.TestnetError, match="cannot pay"):
         elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
@@ -1321,3 +1340,128 @@ def test_an_unreadable_change_file_is_refused(world, line, message):
     (world.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(line + "\n")
     with pytest.raises(lib.TestnetError, match=message):
         lib.change_wallets(world.ceremony, "node-1", pool_of("node-1"))
+
+
+# ---------------------------------------------------------------- a settled step is that step
+
+OTHER = "-1:" + "5e" * 32
+
+
+def paid_elsewhere(w, label):
+    """A bootstrap payment to another account, settled under `label`, as `fund --id`
+    journals it."""
+    plan = {"kind": "fund", "wallet": BOOT, "destination": OTHER, "value": NANO, "label": "x"}
+    w.operations.journal.append(label, dict(plan, state="planned"))
+    w.operations.journal.append(label, {"state": "settled"})
+
+
+def an_unfunded_standby(w):
+    """node-4 as a standby that was never promoted and never funded."""
+    standby = pool_of("node-4").split(":")[1]
+    (w.ceremony / elections.STANDBY_SET_FILE).write_text(json.dumps([{"validator_id": standby}]))
+    forget(w, "node-4")
+    without(w, "node-4")
+    return standby
+
+
+@pytest.mark.parametrize("squatted", ["fund-op", "fund-owner"])
+def test_the_sweep_waits_for_a_standbys_funding_whatever_is_named_like_it(world, squatted):
+    """The sweep burns what the bootstrap wallet still holds, a standby's funding
+    included. Two payments to other accounts under the names of that funding are not
+    the funding: nothing is signed, with --test-ended as without."""
+    w = world
+    an_unfunded_standby(w)
+    for step in ("fund-op", "fund-owner"):
+        if step == squatted:
+            paid_elsewhere(w, f"{step}-node-4")
+        else:
+            settle(w, "node-4", step)
+    message = f"^operation {squatted}-node-4 is settled and is not the step its name says"
+    for dry in (True, False):
+        with pytest.raises(ops.OperationRefused, match=message) as refused:
+            run_sweep(w, dry_run=dry, test_ended=True)
+        assert "'destination'" in str(refused.value)
+    # Without --test-ended the sweep waits for the standby itself.
+    with pytest.raises(lib.TestnetError, match="may still be promoted"):
+        run_sweep(w, dry_run=True)
+    assert w.signed == [] and w.chain.sent == []
+    assert w.operations.journal.record("sweep-bootstrap")["state"] == "planned"
+    # The same standby with its funding as its own commands journal it.
+    settle(w, "node-4", squatted)
+    run_sweep(w, dry_run=True, test_ended=True)
+
+
+@pytest.mark.parametrize("squatted", ["fund-op", "fund-owner", "fund-promote", "principal"])
+def test_the_sweep_holds_a_late_promoted_standby_to_its_own_steps(world, squatted):
+    """After the test a promoted standby without its second unit is excluded, once
+    its funding, its promotion's funding and its principal are settled: each as
+    that step."""
+    w = world
+    standby = an_unfunded_standby(w)
+    promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
+    elections._append_jsonl(
+        w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
+    )
+    for step in ("fund-op", "fund-owner", "fund-promote", "principal"):
+        if step == squatted:
+            paid_elsewhere(w, f"{step}-node-4")
+        else:
+            settle(w, "node-4", step)
+    message = f"^operation {squatted}-node-4 is settled and is not the step its name says"
+    with pytest.raises(ops.OperationRefused, match=message):
+        run_sweep(w, dry_run=True, test_ended=True)
+    settle(w, "node-4", squatted)
+    standing = elections.sweep_standing(
+        w.ceremony, w.operations.journal, states(w), test_ended=True
+    )
+    assert standing["exclusions"]["node-4"].startswith("promoted late")
+
+
+@pytest.mark.parametrize("step", elections.ONBOARDING_STEPS)
+def test_the_sweep_holds_a_seat_to_its_own_steps_and_can_still_exclude_it(world, step):
+    w = world
+    paid_elsewhere(w, f"{step}-node-4")
+    message = f"^operation {step}-node-4 is settled and is not the step its name says"
+    with pytest.raises(ops.OperationRefused, match=message):
+        run_sweep(w, dry_run=True)
+    assert w.signed == []
+    # The exclusion is the way on for a pool whose records are not its steps: it
+    # asks only whether anything was journaled for the pool.
+    without(w, "node-4")
+    report = run_sweep(w, dry_run=True, exclude=["node-4"], reason="its records are not its steps")
+    assert report["prerequisites"]["excluded"] == {"node-4": "its records are not its steps"}
+
+
+def test_a_pool_with_a_record_under_a_steps_name_is_not_listed_as_never_funded(world):
+    w = world
+    forget(w, "node-4")
+    without(w, "node-4")
+    assert elections.sweep_prerequisites(w.args, w.operations)["not_onboarded"] == ["node-4"]
+    paid_elsewhere(w, "fund-op-node-4")
+    with pytest.raises(ops.OperationRefused, match="^operation fund-op-node-4 is settled and is"):
+        elections.sweep_prerequisites(w.args, w.operations)
+
+
+def test_the_second_unit_stays_reserved_until_its_own_principal_settled(world):
+    """A payment under the name of the second principal does not release what
+    waits in the owner's wallet for second-unit."""
+    w = world
+    forget(w, "node-1", ("principal2",))
+    paid_elsewhere(w, "principal2-node-1")
+    message = "^operation principal2-node-1 is settled and is not the step its name says"
+    with pytest.raises(ops.OperationRefused, match=message):
+        elections.owner_fund(owner_fund_args(w, to=BOOT), w.operations, 2)
+    with pytest.raises(ops.OperationRefused, match=message):
+        elections.reserved_second_unit(w.args, w.operations, "node-1")
+    assert w.signed == []
+    forget(w, "node-1", ("principal2",))
+    amounts = lib.pool_amounts(PROFILE, True)
+    assert elections.reserved_second_unit(w.args, w.operations, "node-1") == amounts["second_unit"]
+    settle(w, "node-1", "principal2")
+    assert elections.reserved_second_unit(w.args, w.operations, "node-1") == 0
+    # Nor is what waits sized by a payment under the name of its funding.
+    forget(w, "node-1", ("fund-second", "principal2"))
+    assert elections.reserved_second_unit(w.args, w.operations, "node-1") == 0
+    paid_elsewhere(w, "fund-second-node-1")
+    with pytest.raises(ops.OperationRefused, match="^operation fund-second-node-1 is settled"):
+        elections.reserved_second_unit(w.args, w.operations, "node-1")

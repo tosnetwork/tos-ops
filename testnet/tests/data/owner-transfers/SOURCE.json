@@ -1,0 +1,28 @@
+{
+ "results": "result lines, refusals and signing screens of the owner wallet tool's two transfer forms (a typed address, a wallet named by its identity file), written by the tool's own tests at tool commit cdeed7046 (2026-12-29), copied unchanged",
+ "sha256": {
+  "results/confirmed-transfer-masterchain.json": "c5dd10eda9b83b42bd40a538e4ce5954e68838bdcd662f3f745b5a70d11e441e",
+  "results/credit-only-confirmed-active.json": "ed4ae769e06539f9770f21214c09aac2e385cbb3489f564be967833fdcdbff7f",
+  "results/credit-only-confirmed-no-account.json": "17849d8d104807dd7d1158b297d56b3dc38e5e5444556594ce0ab2f7d2d819bf",
+  "results/credit-only-confirmed-storage-debt.json": "dcc856b260e3d1029be1348e6e08c637c4a6ecc082aabae003ac10dbbba0429d",
+  "results/credit-only-confirmed-uninitialized.json": "1a2245cb5882d7a646ce68afdfd4fdd09f37ba531319c8358e4523f0f55fe47f",
+  "results/credit-only-failed-frozen.json": "36ad4c4ecd214b3cae121462d59cf343a46af15d41ed15cbbaa1909560c80252",
+  "results/credit-only-failed-not-sent.json": "26a4750b02e477dc3a2beddc229b7935030a64db7520816bb73859aea276b885",
+  "results/credit-only-unknown-account-deleted.json": "6de566f634f5e0711e3b793edaf82e0e6097d7bdedf8ecc3577b3db7b69af12a",
+  "results/credit-only-unknown-all-taken-by-debt.json": "492d6b67d9983919456a98a658f0c0694108f06d01fe3b3cecd2a7c100a98403",
+  "results/credit-only-unknown-balance-grew-without-receipt.json": "d6d2387321d7ac105510755b85e61b1e84069e83901bf40dff1ea9cff69ea6bf",
+  "results/credit-only-unknown-receipt-missing.json": "8214e56bd20e3b6abf1d93b2ba7e466bd114a09ac67bcbc9b0883b92b52b289f",
+  "results/refused-another-wallet-than-the-trusted-file.stderr": "871f40a96c78e6ed90eb983c2319ba3397e114c76fe58846880d733ac991d68e",
+  "results/refused-identity-file-address.stderr": "bb23dbada57cc7fb915a1edf018c505eec2c14f0f99457509d0b6650398008e4",
+  "results/refused-identity-file-other-network.stderr": "43ce38cb4d8071283261a7826ed36774512a95dd59936f2c68008ba34ae86d86",
+  "results/refused-payment-below-storage-debt.stderr": "564447234f4a6b9ff33cc9ad91c33e95ac45835122a2f09a218d0b6c3b1e1ea6",
+  "results/refused-recipient-frozen.stderr": "9c7fe2701e51e75eb734d2e5ab565371ad8757ac30a46548228cadd6ae33e099",
+  "results/refused-recipient-identity-for-a-typed-transfer.stderr": "69cb53e9add6e91a641349562e4aca861b34a5b7792799169abb839658e55a3a",
+  "results/refused-self-payment.stderr": "92e330ced046a78fe00799816b070505dc98c43345badf784df29e8e949accac",
+  "results/refused-typed-recipient-not-active.stderr": "911e91a1426038d9bda3c1cf41f05b140ad963b75ee8981a7f8b097f964d71cc",
+  "results/screen-to-identity-active-recipient.txt": "9e04dd24ed445abf4f0300a6c0f777f7084e6d16ad8c2a5763a88667d4b8d1e9",
+  "results/screen-to-identity-swapped-without-reference.txt": "da999ec0ca0058fc64caec1267bd131b39a043055c6ce72647f03bcd448a12dd",
+  "results/screen-to-identity-with-reference.txt": "c56a7631b9d9f860767d040c33aeb77f2e59958502e4ae49801d1879f19a94bc",
+  "results/screen-to-identity-without-reference.txt": "f3e82ed229a2e75e6d424c7b09bcc436147712c305a03614e03aecc9f2688a0c"
+ }
+}

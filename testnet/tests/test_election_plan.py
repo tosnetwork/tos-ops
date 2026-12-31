@@ -545,6 +545,30 @@ def test_the_plan_command_writes_a_planned_copy(tmp_path, capsys):
     assert coordinator.main(["plan", "--external-validators", "21"]) == 1
 
 
+def test_the_plan_command_refuses_a_tag_that_is_not_the_hash_of_its_rule(tmp_path, capsys):
+    """A profile whose AUTH tag was derived for another epoch than its rule names:
+    refused by `plan` as the registration of a pool refuses it, before a wallet
+    is made for it; nothing is written."""
+    coordinator = load_coordinator()
+    edited = json.loads(lib.PROFILE_PATH.read_text())
+    entry = edited["genesis"]["auth_network_tag"]
+    other = lib.derive_auth_network_tag(
+        edited["network"], edited["global_id"]["value"], entry["campaign_epoch"] + 1
+    )
+    entry["value"] = other.hex()
+    source, out = tmp_path / "profile.json", tmp_path / "planned.json"
+    source.write_text(json.dumps(edited))
+    asked = ["--profile", str(source), "plan", "--external-validators", "3", "--write", str(out)]
+    assert coordinator.main(asked) == 1
+    assert "genesis.auth_network_tag is not SHA-256 of" in capsys.readouterr().err
+    assert not out.exists()
+    entry["value"] = lib.derive_auth_network_tag(
+        edited["network"], edited["global_id"]["value"], entry["campaign_epoch"]
+    ).hex()
+    source.write_text(json.dumps(edited))
+    assert coordinator.main(asked) == 0 and out.exists()
+
+
 @pytest.mark.parametrize("external", [1, 5, 20])
 def test_the_plan_command_for_the_launch_sizes(external, capsys):
     assert load_coordinator().main(["plan", "--external-validators", str(external)]) == 0

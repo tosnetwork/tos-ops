@@ -24,6 +24,7 @@ PROFILE = lib.load_profile()
 GLOBAL_ID = lib.confirmed_global_id(PROFILE)
 REVISION = (PROFILE["genesis"].get("tos_revision") or {}).get("value") or "ab" * 20
 UNIT = PROFILE["elections"]["stake_tos"] * NANO
+BOOTSTRAP = elections.ops.BOOTSTRAP_WALLET
 
 
 def seat(name, digit, ip):
@@ -511,6 +512,27 @@ def settled_copy(b, op_id, **changes):
     journal.append(op_id, dict(done, **changes))
 
 
+def settled_step(b, step, name="node-1"):
+    """NAME's onboarding step, settled as its own command journals it: who pays
+    whom how much is the seat's (onboarding_step_plans), the rest as in the first
+    principal of node-1."""
+    plan = elections.onboarding_step_plans(b["ceremony"], PROFILE, name, step)[-1]
+    journal, chain = b["ops"].journal, b["chain"]
+    if plan["wallet"] not in (journal.record("principal-node-1")["wallet"], BOOTSTRAP):
+        # Another owner's message: the gate of that wallet reads its history up to
+        # the transaction the record names.
+        lt = chain.record_tx(plan["wallet"], {}, [])
+        sent = chain.account(plan["wallet"])["txs"][-1]["transaction_id"]["hash"]
+        sent = elections.ops.b64hash(sent).hex()
+        plan["evidence"] = dict(
+            journal.record("principal-node-1")["evidence"],
+            wallet_tx=sent,
+            wallet_tx_lt=str(lt),
+            explains=[sent],
+        )
+    settled_copy(b, f"{step}-{name}", **plan)
+
+
 PEER_OPERATOR = "-1:" + "dd" * 32
 
 
@@ -569,7 +591,7 @@ def test_a_withdrawn_principal_goes_back_once(taken_back):
     set_elector(b, past_members={own: (UNIT, False)})
     assert give_back(b, **named)["nanotos"] == 0
     # An election that is decided and still shown as open is not counted twice.
-    settled_copy(b, "principal2-node-1")
+    settled_step(b, "principal2")
     election = {"election_id": ELECTION_1, "participants": {own: UNIT}, "finished": True}
     set_elector(b, elect=election, past_members={own: (UNIT, False)})
     assert give_back(b, dry_run=True, **named) == {"dry_run": True}
@@ -583,7 +605,7 @@ def test_a_withdrawn_principal_goes_back_once(taken_back):
 
 def test_both_units_go_back_together(taken_back):
     b = taken_back
-    settled_copy(b, "principal2-node-1")
+    settled_step(b, "principal2")
     b["chain"].account(b["owner"])["balance"] = 20_020 * NANO
     assert give_back(b, group=["ext-02"])["nanotos"] == 2 * UNIT + NANO
 
@@ -594,7 +616,7 @@ def test_a_returned_principal_waits_for_its_group(taken_back):
     b = taken_back
     peer_owner = "-1:" + "cc" * 32
     pools = elections.read_pools(b["ceremony"])
-    pools["ext-02"]["owner"] = peer_owner
+    pools["ext-02"].update(owner=peer_owner, operator=PEER_OPERATOR)
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
     journal = b["ops"].journal
     sent = len(b["chain"].sent)
@@ -605,14 +627,14 @@ def test_a_returned_principal_waits_for_its_group(taken_back):
         assert journal.record("return-node-1-1") is None and len(b["chain"].sent) == sent
 
     waits()  # deployed and never funded: it must be named too
-    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    settled_step(b, "principal", "ext-02")
     peer = b["chain"].account(peer_owner)
     peer["balance"] = 10_015 * NANO
     waits()
     peer["balance"] = 5 * NANO
     waits(group=["ext-02"])
     # What waits there for its second unit is not its first.
-    settled_copy(b, "fund-second-ext-02", name="ext-02", value=UNIT)
+    settled_step(b, "fund-second", "ext-02")
     peer["balance"] = 10_015 * NANO
     waits(group=["ext-02"])
     # Half of the first is still in the pool, the owner returns the other half.
@@ -638,7 +660,7 @@ def test_a_returned_principal_is_refused(taken_back, monkeypatch):
     no("cannot pay")
     # The second unit waits in the owner's wallet: it is not what goes back.
     owner["balance"] = 10_015 * NANO
-    settled_copy(b, "fund-second-node-1", value=UNIT)
+    settled_step(b, "fund-second")
     no("cannot pay")
     owner["balance"] = 20_020 * NANO
     election = {"election_id": ELECTION_1, "participants": {}}
@@ -710,7 +732,7 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
     # The unit is with the Elector: what the pool holds are rewards.
     set_elector(b, past_members={own: (UNIT, False)})
     take(30)
-    settled_copy(b, "principal2-node-1")
+    settled_step(b, "principal2")
     with pytest.raises(lib.TestnetError, match="use --all"):
         take(31)
     # The command itself refuses it, before anything is signed.
@@ -729,8 +751,9 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     b = taken_back
     pools = elections.read_pools(b["ceremony"])
     owner = pools["ext-02"]["owner"] = "-1:" + "cc" * 32
+    pools["ext-02"]["operator"] = PEER_OPERATOR
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
-    settled_copy(b, "principal-ext-02", name="ext-02", destination=f"-1:{PEER}")
+    settled_step(b, "principal", "ext-02")
     pool, wallet = b["chain"].account(f"-1:{PEER}"), b["chain"].account(owner)
     pool["balance"] = NANO
     group = ["ext-02", "node-1"]
@@ -778,11 +801,9 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
     assert not elections.can_return_its_principal(b["args"], b["ops"], "ext-02", group)
     set_elector(b)
     # A second unit that may already have arrived is not what goes back.
-    settled_copy(
-        b, "fund-second-ext-02", name="ext-02", value=UNIT, wallet=elections.ops.BOOTSTRAP_WALLET
-    )
+    settled_step(b, "fund-second", "ext-02")
     b["ops"].journal.append("fund-second-ext-02", {"state": "broadcast"})
-    assert elections.reserved_second_unit(b["ops"], "ext-02") == UNIT
+    assert elections.reserved_second_unit(b["args"], b["ops"], "ext-02") == UNIT
     assert counts() == enough - 1
     b["ops"].journal.append("fund-second-ext-02", {"state": "failed"})
     assert counts() == enough

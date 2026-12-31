@@ -1,0 +1,23 @@
+{
+  "schema": "tos-owner-request-v1",
+  "operation": "owner-walk-deploy-1",
+  "order": {
+    "deploy_pool": {
+      "pool": "main",
+      "amount_nanotos": 100000000000
+    }
+  },
+  "terms": {
+    "rescue": false,
+    "authority_hash": "227962c990c8b6d8beb40fb1dceb1bc87a7698420a1ef81e96676018f03c1fe5",
+    "epoch": 0,
+    "nonce": 0,
+    "deadline": 1798507318
+  },
+  "checkpoint": {
+    "seqno": 234303,
+    "root_hash": "99f0ce73cf57e0c3fa4cfb729645a5c2796f089d69c5294cf7e2fcdc8de18c88",
+    "file_hash": "5eca166735af7b367fc896295e62d6449597426e777cd3dac1385fbafe28b679"
+  },
+  "request_boc": "te6ccgECEwEAAycAAf9RU1AyAAAAAoHZnXRAXnkZIG1HR2TDuQwcUgaNVo7S7RZda0HpjBTtgBkgKbJ2n3EHWxPDEupghmMhuapV+QmTGXdouYvjCvbQRE8sWTIZFtsX1oH2O51jeQ9O0whBQ98D0szsAx4Hg/ygIAAAAAAAAAAAAAAAAAAAAA1mYWbAEAEBCEVYRUMCAgoOw8htAwMEAAACrUgBkgKbJ2n3EHWxPDEupghmMhuapV+QmTGXdouYvjCvbQU/7UNth7NNlr29++vrO1gUk/T+hE3j9GjN4Lq1hbR7ZiOUXSHboAAAAAAAAAAAAAAAAAABGQUGART/APSkE/S88sgLBwCFgBkgKbJ2n3EHWxPDEupghmMhuapV+QmTGXdouYvjCvbQU/xJBYFAA3iVKoTbyogzEbqhlE7Tq/HzDD8hkbNmi1sNNgIBYggJArzQ7UTQ+kD6QNEixwCSXwbgA9DTAwFxsJJfBuD6QDAC0x9wIsAAIosXeMcFsCLXSsAAsI4TbCGDC8hTdqGCEDuaygCh+gLJ0JQw0z8S4lNDxwWRM+MNUjXHBZJfBuMNCgsCASAREgHEIYMLuo6g+gBTh6GCEDuaygChErYIgSAEIcIA8vRSQG2AGIBA2zzeIYEQAbqe+kBQRMhYzxYBzxbJ7VSRM+IggXcCupgC0wfUAvsAAt4gggCZA7qdAtSBIAIibvLyAfsEAt4PBPIjghBOc3RLuo/hAvpEMPgo+kQwgSADAsD/EvL0gwwBwP/y9IEgASLy9IEgBSSCEEeGjAC+8vT6ACDbPDAFgSAEBaGCEDuaygChUhC7FPL02zyCEE5zdEvIyx9SIMs/UAXPFslEMIAYgEDbPJQQNWxB4gGCEEdldCS6DA4PDQAg0w8x1DHTH9MfMdP/MdQx0QI2jxaCEEdldCTIyx/LP8nbPHBYgBiAQNs8kTDiDg8BFnH4M9DXC/9/Ads8EABIIm6zIJFxkXDiA8jLBVAGzxZQBPoCy2oDk1jMAZEw4gHJAfsAABZ0yMsCEsoHy//J0AAnvfjLk4uCo4ACo4ADa2qjkVKYi2wAFb/lB2omh9IH0gaM"
+}

@@ -1,0 +1,1 @@
+{"operation":"pay-2","message_hash":"717336f1b2cc0abf18325ce018b7410387201dae92e59b5238cc197d585f4c91","result":"unknown","detail":"the transaction of the target account is not found: receipt RPC must return one transaction; run this command again","request_hash":"7968a4820e097201ba838324567457221398313141978b37d5aeaef337b35453","order":"transfer","authority_changed":false}

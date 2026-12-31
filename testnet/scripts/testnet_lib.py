@@ -1486,19 +1486,55 @@ def write_new_json(path: Path, value: Any, mode: int = 0o644) -> None:
     write_new(path, (json.dumps(value, indent=2, sort_keys=False) + "\n").encode(), mode)
 
 
-def private_dir(path: Path) -> Path:
-    """Create (or accept) a directory that only its owner can enter."""
-    path = Path(path)
-    if path.is_symlink():
-        raise TestnetError(f"{path} is a symlink")
-    path.mkdir(mode=0o700, parents=False, exist_ok=True)
-    info = path.lstat()
+# The kinds of path a ceremony command writes. What may stand at each before it
+# is written is told by check_entry alone: the writers call it, and so does
+# whoever answers, without writing, whether a command would go on.
+APPENDED_FILE = "a file that is appended to, or written and then given its name"
+LOCK_FILE = "a lock file"
+RECORD_FILE = "a public record that is replaced as a whole"
+PRIVATE_DIR = "a private directory"
+ENTRY_KINDS = (APPENDED_FILE, LOCK_FILE, RECORD_FILE, PRIVATE_DIR)
+
+
+def check_private_dir(path: Path) -> None:
+    """Refuse what stands at `path` unless it is a directory of this user that only
+    its owner can enter. It reads the path's own entry and changes nothing."""
+    info = Path(path).lstat()
     if not stat.S_ISDIR(info.st_mode):
         raise TestnetError(f"{path} is not a directory")
     if info.st_uid != os.geteuid():
         raise TestnetError(f"{path} is owned by another user")
     if info.st_mode & 0o077:
         raise TestnetError(f"{path} is accessible to group or others")
+
+
+def check_entry(path: Path, kind: str) -> bool:
+    """Refuse what stands at `path` unless a writer of a path of this kind accepts
+    it: never a symlink, whether it leads somewhere or not; for a file of any
+    kind a regular file; for a private directory a directory of this user that
+    only its owner can enter. Nothing there is accepted, for the writer creates
+    it. It reads the path's own entry and changes nothing. Whether something is
+    there."""
+    if kind not in ENTRY_KINDS:
+        raise TestnetError(f"not a kind of path a ceremony command writes: {kind!r}")
+    path = Path(path)
+    if path.is_symlink():
+        raise TestnetError(f"{path} is a symlink")
+    if not os.path.lexists(path):
+        return False
+    if kind == PRIVATE_DIR:
+        check_private_dir(path)
+    elif not stat.S_ISREG(path.lstat().st_mode):
+        raise TestnetError(f"{path} is not a regular file: it is {kind}")
+    return True
+
+
+def private_dir(path: Path) -> Path:
+    """Create (or accept) a directory that only its owner can enter."""
+    path = Path(path)
+    check_entry(path, PRIVATE_DIR)
+    path.mkdir(mode=0o700, parents=False, exist_ok=True)
+    check_private_dir(path)
     return path
 
 
@@ -1897,11 +1933,27 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
     return wallets
 
 
+_HELD_RECORD_LOCKS = threading.local()
+
+
+def wallet_records_lock_path(ceremony: Path) -> Path:
+    return Path(ceremony) / f".{WALLETS_FILE}.lock"
+
+
 @contextmanager
 def wallet_records_lock(ceremony: Path):
-    """Serialize wallet and pool identity updates across ceremony processes."""
+    """Serialize wallet and pool identity updates across ceremony processes.
+
+    A thread that holds a ceremony's lock may take it again (several records
+    written as one step); another thread or process waits."""
     ceremony = Path(ceremony)
-    lock_path = ceremony / f".{WALLETS_FILE}.lock"
+    lock_path = wallet_records_lock_path(ceremony)
+    held = _HELD_RECORD_LOCKS.__dict__.setdefault("paths", set())
+    key = os.path.abspath(lock_path)
+    if key in held:
+        yield
+        return
+    check_entry(lock_path, LOCK_FILE)
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
         lock = os.open(lock_path, flags, 0o644)
@@ -1909,9 +1961,31 @@ def wallet_records_lock(ceremony: Path):
         raise TestnetError(f"cannot lock {lock_path}: {exc}") from exc
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        held.add(key)
         yield
     finally:
+        held.discard(key)
         os.close(lock)
+
+
+def record_paths(path: Path) -> tuple[Path, Path]:
+    """A public record and the name it is written under before it replaces the
+    one that is there. The record's lock is held by whoever writes, so that name
+    is one name."""
+    path = Path(path)
+    return path, path.with_name(f".{path.name}.tmp")
+
+
+def replace_record(path: Path, value: Any) -> None:
+    """Replace a public record as a whole: written beside itself, then given its
+    name. Call it with the record's lock held."""
+    path, tmp = record_paths(path)
+    check_entry(path, RECORD_FILE)
+    if check_entry(tmp, RECORD_FILE):
+        # What a run that was stopped while writing left there.
+        tmp.unlink()
+    write_new_json(tmp, value)
+    os.replace(tmp, path)
 
 
 def record_wallets(ceremony: Path, wallets: dict[str, str]) -> dict[str, str]:
@@ -1926,8 +2000,7 @@ def record_wallets(ceremony: Path, wallets: dict[str, str]) -> dict[str, str]:
     fresh = check_wallet_map(wallets, "the wallet record")
     path = ceremony / WALLETS_FILE
     with wallet_records_lock(ceremony):
-        if path.is_symlink():
-            raise TestnetError(f"{path} is a symlink")
+        check_entry(path, RECORD_FILE)
         existing = (
             check_wallet_map(json.loads(path.read_text()), str(path)) if path.exists() else {}
         )
@@ -1940,11 +2013,7 @@ def record_wallets(ceremony: Path, wallets: dict[str, str]) -> dict[str, str]:
                 )
             merged[label] = identity
         if merged != existing or not path.exists():
-            tmp = ceremony / f".{WALLETS_FILE}.{os.getpid()}.tmp"
-            if tmp.exists() or tmp.is_symlink():
-                tmp.unlink()
-            write_new_json(tmp, merged)
-            os.replace(tmp, path)
+            replace_record(path, merged)
         return merged
 
 

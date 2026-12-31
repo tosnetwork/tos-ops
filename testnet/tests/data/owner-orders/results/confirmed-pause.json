@@ -1,0 +1,1 @@
+{"operation":"pause-1","message_hash":"64b17e27a5361a0c9b87fc7ed374200ab45ac98ef55c8ca86e17c10991bf47df","result":"confirmed","detail":"the daily key is paused: the wallet has policy 2; it is in epoch 2","request_hash":"af14eacc6725e5cffe26905053df3bfe228e4e52a4fe879057497bf9e3055805","order":"pause","authority_changed":true}
