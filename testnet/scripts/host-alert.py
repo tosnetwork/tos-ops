@@ -165,14 +165,16 @@ def check_units():
     if all(run("systemctl", "is-active", u)[1] != "active" for u in ("ssh.service", "ssh.socket")):
         bad["unit-ssh"] = "service ssh: neither the service nor its socket is active"
     conf = settings()
-    drive_units = [] if conf.get("drives", 2) == 0 else [DRIVE_UNIT]
-    for u in (*UNITS, *drive_units, *conf.get("units", [])):
+    drive_health = conf.get("drives", 2) != 0
+    for u in (*UNITS, *([DRIVE_UNIT] if drive_health else []), *conf.get("units", [])):
         _, out = run("systemctl", "is-active", u)
         if out != "active":
             bad["unit-" + u] = f"service {u}: {out[:40]}"
     _, out = run("systemctl", "--failed", "--no-legend", "--plain")
     for line in out.splitlines():
         name = line.split()[0]
+        if not drive_health and name in (f"{DRIVE_UNIT}.service", "smartd.service"):
+            continue
         bad["failed-" + name] = f"service {name}: failed"
     return bad
 
