@@ -827,6 +827,12 @@ The peer is a heartbeat watchdog, not an independent chain observer.
    journalctl --user -u tos-testnet-alert-coordinator -n 30 --no-pager
    ```
 
+   A relay installed before `testnet/` became `ops/` runs the script at its old
+   path. When you update that checkout, install the current template again and,
+   with the approval a service restart needs, replace `enable --now` above by
+   `systemctl --user restart tos-testnet-alert-coordinator`: `enable --now` leaves
+   a running relay on the old path. Then confirm that new watch samples arrive.
+
    Arrange lingering with the human administrator if the user service must outlive
    logout. Expected: watch samples and fresh peer/coordinator heartbeat files,
    alert receipts and chat acknowledgements, not repeated credential/SSH errors.

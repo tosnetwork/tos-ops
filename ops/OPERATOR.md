@@ -1529,6 +1529,17 @@ restarts nothing. There are two cases, and they are handled differently.
 
    Verify that HEAD matches the final revision and the profile SHA-256
    matches the value received over both channels. Do not rebuild or rerun prepare.
+   Then make the final bundle, which repeats these checks:
+
+   ```bash
+   sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle --final \
+     --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \
+     --prep-revision "$PREP_COMMIT" --final-revision "$FINAL_COMMIT" \
+     --profile-sha256 <PROFILE_SHA256> --ops-checkout "$HOME/tos-ops" \
+     --global-config <PATH/global-config.json> --global-config-sha256 <PUBLISHED_SHA256> \
+     --out-dir /root/tos-bundle
+   ```
+
    For the final ceremony revision the changed files must be only
    `ops/network/profile.json` and Markdown, and `bundle --final` refuses
    anything else.
