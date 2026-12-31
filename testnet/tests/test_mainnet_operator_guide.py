@@ -19,8 +19,9 @@ def blocks(language):
 
 
 def test_every_tos_commit_is_the_pinned_one():
-    commits = set(re.findall(r"\b[0-9a-f]{40}\b", GUIDE))
-    assert commits == {PROFILE["genesis"]["tos_revision"]["value"]}
+    commits = re.findall(r"\| `tos` commit \| `([^`]*)` \||^TOS_COMMIT='([^']*)'$", GUIDE, re.M)
+    assert len(commits) == 3
+    assert {a or b for a, b in commits} == {PROFILE["genesis"]["tos_revision"]["value"]}
 
 
 def test_the_election_clock_is_the_profiles():
@@ -42,6 +43,9 @@ def test_the_schedule_snippet_runs():
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
     assert done.stdout.count("next election") == 2
+    genesis, term = PROFILE["genesis"]["source_date_epoch"], 65536
+    ids = [int(found) for found in re.findall(r", id (\d+)$", done.stdout, re.M)]
+    assert len(ids) == 2 and ids[1] - ids[0] == term and (ids[0] - genesis) % term == 0
 
 
 def test_commands_use_mainnet_names_and_existing_scripts():

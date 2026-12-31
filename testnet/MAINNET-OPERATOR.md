@@ -183,6 +183,9 @@ sudo python3 /opt/tos/scripts/preflight.py --local \
   --out /tmp/preflight-<NODE_NAME>.json
 ```
 
+Until we give you your node name in step 3, use a short name of your own here, with
+small letters, digits and hyphens. It only labels this report.
+
 There must be no `FAIL`. Fix every `FAIL` and run again with a new `--out` name.
 Expected warnings at this stage: `udp` (a host cannot prove its own ingress),
 `ufw` when you use nftables, and `sha256-backend` (`not yet verifiable`) until the
@@ -332,17 +335,23 @@ curl -fsS --max-time 5 http://127.0.0.1:8081/ -H 'Content-Type: application/json
 
 ## 7. Join the elections
 
-**Before we start**, restart the node once if it synchronized for more than an
-hour:
+**Just before we start**, look for the custody line:
+
+```bash
+sudo sh -c 'grep -ha "post-quantum consensus custody" /var/log/tos/validator/node.log*' | tail -n 1
+```
+
+If it shows your validator id, go on. The node writes this line only when it
+starts, and hours of running push it out of the log. If nothing is printed,
+restart the node, wait until it is synchronized again and look once more. Your
+node is not in the validator set yet, so this restart affects nobody:
 
 ```bash
 sudo systemctl restart tos-validator
 ```
 
-The node writes its custody line only when it starts, and hours of sync push that
-line out of the log. Without it the next command refuses with `node reports no
-post-quantum consensus custody line`. Your node is not in the validator set yet,
-so this restart affects nobody. Wait until it is synchronized again.
+Without the line, the next command refuses with `node reports no post-quantum
+consensus custody line`.
 
 Then run the QUIC test of the acceptance test once more, to the validators we
 name.
@@ -394,7 +403,7 @@ utc = lambda t: time.strftime("%Y-%m-%d %H:%M", time.gmtime(t))
 for k in (n, n + 1):
     s = G + k * T
     print(f"term {k}: starts {utc(s)}, ends {utc(s + T)}; "
-          f"next election {utc(s + T - 32768)} to {utc(s + T - 8192)}")
+          f"next election {utc(s + T - 32768)} to {utc(s + T - 8192)}, id {s + T}")
 PY
 ```
 
@@ -422,13 +431,18 @@ sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuse
 | Restarts | the number does not grow | it grows |
 | Head age | below 120 s | above, for more than 5 minutes |
 | Free disk | far above 20 GiB | below 100 GiB: tell us |
-| Stake | `stake found in elector` in every election | missing 30 minutes after an election opened: tell us at once |
+| Stake | `stake found in elector` with the `election_id` of the election that is open now | missing 30 minutes after the opening: tell us at once |
 | Operator wallet | above 15 TOS | below: tell us, we top it up. A term costs about 1.44 TOS |
+
+**Look at the stake in every election,** 30 minutes after it opens. An election
+opens every 18 hours, so one look a day misses some. The [schedule](#the-election-clock)
+prints the opening time and the election id. A line with an older id is from an
+earlier election.
 
 Never print or send `/etc/tos/tosctl.env`.
 
 **Alarms.** We cannot see your server. Set up your own alerts, at least for: the
-clock, a stopped service, head age and free disk. For the clock, put this line in
+clock, a stopped service, head age, free disk and a missing stake. For the clock, put this line in
 `/etc/cron.d/tos-clock`, and forward `tos-clock` errors to yourself:
 
 ```text
@@ -461,6 +475,9 @@ same reason ignore a `12:00 UTC` in its messages: the limit is the opening of th
 next election. It must
 end with `UPGRADE OK`; send us the lines it prints. In a rehearsal each validator
 was offline for about 45 seconds.
+
+This updates the node only, not `tosctl`. When an upgrade needs a new `tosctl` too,
+the announcement says so and gives its commands and its checks.
 
 If it fails, do not repeat it and do not reinstall an older version. Send us the
 output.
