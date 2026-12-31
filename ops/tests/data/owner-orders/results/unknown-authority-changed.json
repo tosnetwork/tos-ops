@@ -1,0 +1,1 @@
+{"operation":"deposit-2","message_hash":null,"result":"unknown","detail":"the transaction of the wallet is not found: receipt history ended without message; run this command again","request_hash":"cfa7d4b90739b63c4cef9c8c9fb2a831659bbee01c584bf1444503ef6de71529","order":"deposit","authority_changed":true}

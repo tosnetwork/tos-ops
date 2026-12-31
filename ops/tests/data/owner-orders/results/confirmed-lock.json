@@ -1,0 +1,1 @@
+{"operation":"lock-1","message_hash":"97072edb37620a6a8ea971ecf13cc4cac743ff1a54917dadbd23c308b04e401e","result":"confirmed","detail":"the daily algorithm of the wallet is locked for good; it is in epoch 3","request_hash":"579a988e519122135bbf6136092c7c3a29f9bfb4d86395d29c11edd086a10de0","order":"lock","authority_changed":true}

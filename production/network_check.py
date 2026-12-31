@@ -15,8 +15,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testnet/scripts"))
-import testnet_lib as lib  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops/scripts"))
+import tos_lib as lib  # noqa: E402
 
 SHARD = str(lib.MASTERCHAIN_SHARD)
 NetworkError = lib.TestnetError

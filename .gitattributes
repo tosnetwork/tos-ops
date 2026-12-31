@@ -1,0 +1,3 @@
+# Copies of what the owner's tool printed, pinned by hash: kept byte for byte,
+# also where they end in a blank line.
+ops/tests/data/owner-transfers/results/screen-*.txt -whitespace

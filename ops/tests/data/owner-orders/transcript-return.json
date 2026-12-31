@@ -1,0 +1,33 @@
+{
+ "note": "One return of principal as the owner wallet's tool wrote and answered it on a rehearsal chain (public data of a chain that no longer exists). `prepare.request_json` is the tool's request.json, byte for byte; `submit.stdout` is the line its sending `submit` printed. Both are as the coordinator's journal recorded them. The exit statuses were not recorded on their own: the coordinator's reader journals a request only after a `prepare` that ended with 0, and settles a `confirmed` line only with exit status 0.",
+ "tool": {
+  "commit": "368798d56126042b76c6cba220c0c600367bac7d",
+  "sha256": "a6ae42211824fcf8a36974078c8efbe3c98b223d23177fe27dd8342f7c2d3392",
+  "build": "release, --features pq-wallet --locked"
+ },
+ "operation": "return-validator-1-1",
+ "plan": {
+  "kind": "principal",
+  "wallet": "0:739e82422e9a54fde911652b47cdb5c022dbd5ce81ed9145edf06bc66943d52d",
+  "destination": "-1:095c47976eefc8564b340fafb70cfdf6f5262c61d3efa0a3768efbd03214f507",
+  "name": "validator-1",
+  "signer": "tosctl",
+  "owner_wallet": "validator-1",
+  "order": "deposit",
+  "order_args": {
+   "amount_nanotos": 10003000000000,
+   "pool": "validator-1"
+  },
+  "intent": "return with validator-1",
+  "value": 10003000000000
+ },
+ "prepare": {
+  "exit_status": 0,
+  "request_hash": "362b86832f68fb9ca65cfddfbfdfb96d26e3e8c6203a6051a49fd1bbc0665499",
+  "request_json": "{\n  \"schema\": \"tos-owner-request-v1\",\n  \"operation\": \"return-validator-1-1\",\n  \"order\": {\n    \"deposit\": {\n      \"pool\": \"validator-1\",\n      \"amount_nanotos\": 10003000000000\n    }\n  },\n  \"terms\": {\n    \"rescue\": false,\n    \"authority_hash\": \"9de567df790bb0da11dce0859c8e8a06368ea23a5aa0bf4c27c199bd67f4f63d\",\n    \"epoch\": 4,\n    \"nonce\": 2,\n    \"deadline\": 1798628472\n  },\n  \"checkpoint\": {\n    \"seqno\": 1552,\n    \"root_hash\": \"8fe41d867890ecc406b798fcd226fdd5c6784b40774e458da56178b6abd9b767\",\n    \"file_hash\": \"6e870da860ed69eeeb41186c0f5518722ed891ad5f37c2640c630891f94ce07f\"\n  },\n  \"request_boc\": \"te6ccgEBBQEA7wAB/1FTUDIAAAACB9pLSxG1t1OJziImHdGDTnzxUTcQGQzBGDkTGoVLfYiADnPQSEXTSp+9IiylaPm2uARbernQPbIovb4NeM0oeqWzvKz77yF2G0I7nBCzkdFAxtHUR0tUF+mE+DM3rP6ex6AgAAAAAAAAAIAAAAAAAAAATWacjwAQAQEIRVhFQwICCg7DyG0DAwQAAACvaADnPQSEXTSp+9IiylaPm2uARbernQPbIovb4NeM0oeqWz/CVxHl27vyFZLNA+vtwz99vUmLGHT76Cjdo770DIU9QdgkZAUL+AAAAAAAAAAAAAAAAAAAQA==\"\n}"
+ },
+ "submit": {
+  "exit_status": 0,
+  "stdout": "{\"operation\":\"return-validator-1-1\",\"message_hash\":\"93b6de9eec04560c78a83aa5ace987494f94a243021c2a9b57746ff7fd59d1f6\",\"result\":\"confirmed\",\"detail\":\"the pool -1:095c47976eefc8564b340fafb70cfdf6f5262c61d3efa0a3768efbd03214f507 received 10003.000000000 TOS (10003000000000 nanotos); its operator is -1:82de109f4d4f3f05aef16352fb39c972dfd4a8367866b2484180b4702fe7f55e\",\"request_hash\":\"362b86832f68fb9ca65cfddfbfdfb96d26e3e8c6203a6051a49fd1bbc0665499\",\"order\":\"deposit\",\"authority_changed\":false,\"requested_nanotos\":\"10003000000000\",\"credited_nanotos\":\"10003000000000\"}\n"
+ }
+}

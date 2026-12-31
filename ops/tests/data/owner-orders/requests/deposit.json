@@ -1,0 +1,23 @@
+{
+  "schema": "tos-owner-request-v1",
+  "operation": "owner-walk-deposit-1",
+  "order": {
+    "deposit": {
+      "pool": "main",
+      "amount_nanotos": 50000000000
+    }
+  },
+  "terms": {
+    "rescue": false,
+    "authority_hash": "227962c990c8b6d8beb40fb1dceb1bc87a7698420a1ef81e96676018f03c1fe5",
+    "epoch": 0,
+    "nonce": 1,
+    "deadline": 1798507445
+  },
+  "checkpoint": {
+    "seqno": 234615,
+    "root_hash": "52a265079a52e475f00966ed59583330ef0217640079eb3e5dac2fd7825266ff",
+    "file_hash": "7f01cfe8d6db52e462c41e6ddd927d4fc6ac163f2635fb6fb688eb2af9969867"
+  },
+  "request_boc": "te6ccgEBBQEA7gAB/1FTUDIAAAACgdmddEBeeRkgbUdHZMO5DBxSBo1WjtLtFl1rQemMFO2AGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBETyxZMhkW2xfWgfY7nWN5D07TCEFD3wPSzOwDHgeD/KAgAAAAAAAAAAAAAAAAAAAALWZhdqAQAQEIRVhFQwICCg7DyG0DAwQAAACtaAGSApsnafcQdbE8MS6mCGYyG5qlX5CZMZd2i5i+MK9tBT/tQ22Hs02Wvb376+s7WBST9P6ETeP0aM3gurWFtHtmI5QukO3QAAAAAAAAAAAAAAAAAABA"
+}

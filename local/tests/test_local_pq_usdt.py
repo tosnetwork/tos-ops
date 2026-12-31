@@ -22,7 +22,7 @@ m = load(
     "local_usdt",
     Path(os.environ.get("TOS_USDT_DRIVER", ROOT / "local/scripts/local-pq-usdt.py")),
 )
-f = load("cp84_cases", ROOT / "testnet/tests/test_governance_settlement_assets.py")
+f = load("cp84_cases", ROOT / "ops/tests/test_governance_settlement_assets.py")
 
 
 def test_append_preserves_every_old_value_cell():
