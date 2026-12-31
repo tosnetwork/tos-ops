@@ -138,6 +138,36 @@ def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
         assert (opt / "version").stat().st_mode & 0o022 == 0
 
 
+@pytest.mark.parametrize("preflight_passes", [True, False])
+def test_the_bundle_uses_only_a_fresh_report(tmp_path, preflight_passes):
+    block = next(b for b in blocks("bash") if "tos-operator.py bundle" in b)
+    old = tmp_path / "tos-bundle"
+    old.mkdir()
+    (old / "preflight.json").write_text("old")
+    for name in re.findall(r"<[A-Z0-9_]+>", block):
+        block = block.replace(name, "value")
+    block = block.replace("/root/", f"{tmp_path}/")
+    # Stand-ins for sudo and the tools: the report is new, or the check fails.
+    tools = f"""
+sudo() {{ if [ "$1 $2" = "mv -T" ]; then shift 2; mv "$@"; else "$@"; fi; }}
+python3() {{
+  case $1 in
+    */preflight.py) for out; do :; done
+      [ ! -e "$out" ] && {str(preflight_passes).lower()} && echo new > "$out" ;;
+    */check-clock.py) echo "clock ok: test" ;;
+    */tos-operator.py) cat {old}/preflight.json {old}/clock.txt > {tmp_path}/bundled ;;
+  esac
+}}
+"""
+    done = subprocess.run(["bash", "-c", tools + block], capture_output=True, text=True)
+    (moved,) = tmp_path.glob("tos-bundle.*")
+    assert (moved / "preflight.json").read_text() == "old"
+    assert (done.returncode == 0) is preflight_passes, done.stderr
+    assert (tmp_path / "bundled").exists() is preflight_passes
+    if preflight_passes:
+        assert (tmp_path / "bundled").read_text() == "new\nclock ok: test\n"
+
+
 def test_no_wallet_is_made_unless_the_host_is_a_mainnet_host():
     (block,) = [b for b in blocks("bash") if "init-operator.sh" in b]
     assert re.search(

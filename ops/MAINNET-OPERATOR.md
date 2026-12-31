@@ -167,8 +167,7 @@ Open the two UDP ports in your provider's firewall too. An nftables example come
 with the tools:
 
 ```bash
-python3 /opt/tos/scripts/host_naming.py render /opt/tos/firewall/tos-testnet.nft \
-  | sudo tee /root/tos.nft >/dev/null
+sudo cp /opt/tos/firewall/tos.nft /root/tos.nft
 ```
 
 Edit the `tcp dport 22` line in `/root/tos.nft` to your own address range, keep a
@@ -259,15 +258,22 @@ key.
 
 ```bash
 TOS_COMMIT='e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07'
-sudo install -d -m 0700 /root/tos-bundle
+if sudo test -e /root/tos-bundle; then
+  sudo mv -T /root/tos-bundle "/root/tos-bundle.$(date -u +%Y%m%dT%H%M%SZ)"
+fi &&
+sudo install -d -m 0700 /root/tos-bundle &&
 sudo python3 /opt/tos/scripts/preflight.py --local --name <NODE_NAME> \
-  --role validator --public-ip <PUBLIC_IPV4> --out /root/tos-bundle/preflight.json
-python3 /opt/tos/scripts/check-clock.py | sudo tee /root/tos-bundle/clock.txt
+  --role validator --public-ip <PUBLIC_IPV4> --out /root/tos-bundle/preflight.json &&
+python3 /opt/tos/scripts/check-clock.py | sudo tee /root/tos-bundle/clock.txt &&
 sudo python3 /opt/tos/scripts/tos-operator.py bundle \
   --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev "$TOS_COMMIT" \
   --pool-owner=<POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \
   --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
 ```
+
+The first lines move an older report aside, from the test network or an earlier
+run, so the bundle only ever holds a fresh one. If a check fails, the block stops
+there; fix it and run the whole block again.
 
 Run it before you start the node, and after the build: the preflight must show
 `sha256-backend` as PASS. After a restart of the server, wait until
