@@ -13,7 +13,7 @@
   alert-relay.py unsilence [--state-dir DIR | --silence-file PATH]
   silence / unsilence accept repeatable --host HOST or --key HOST:KIND scopes.
 
-coordinator runs on the coordinator. It keeps watch-testnet.py running as a
+coordinator runs on the coordinator. It keeps watch-nodes.py running as a
 child without a duration (restarting it 30 s after it exits) and reads its
 stdout. An `ANOMALY` line carries tokens such as `node-1:head_age=155s`; the
 relay keys each one by host and kind (`node-1:head_age`), ignoring the value
@@ -99,9 +99,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import preflight  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
-WATCH = Path(__file__).resolve().parent / "watch-testnet.py"
+WATCH = Path(__file__).resolve().parent / "watch-nodes.py"
 API = "https://api.telegram.org"
 REMOTE_DIR = "/var/lib/tos-alert"
 PEER_BEAT = "heartbeat-peer"
@@ -715,7 +715,7 @@ class AnomalyTracker:
             self.notifier.alert(
                 "anomaly",
                 [key],
-                f"ALERT watch-testnet.py exited with status {status}; restarting it in "
+                f"ALERT watch-nodes.py exited with status {status}; restarting it in "
                 f"{int(WATCH_RESTART_DELAY)} s. No chain observation until it is back.",
             )
 
@@ -999,7 +999,7 @@ def run_coordinator(args, telegram: Telegram) -> int:
     while True:
         now = time.time()
         if child is not None and child.poll() is not None:
-            log(f"watch-testnet.py exited {child.returncode}")
+            log(f"watch-nodes.py exited {child.returncode}")
             coordinator.tracker.child_exited(child.returncode, now)
             child, restart_at = None, now + WATCH_RESTART_DELAY
         if child is None and now >= restart_at:

@@ -4,7 +4,7 @@
 #   migrate-nonroot-services.sh --role validator   # tos-testnet-elections -> tos-ctl
 #   migrate-nonroot-services.sh --role dht         # tos-testnet-alert-peer -> tos-alert
 #
-# Install the updated testnet/ tree at /opt/tos-testnet first: the new unit is
+# Install the updated ops/ tree at /opt/tos-testnet first: the new unit is
 # taken from ../systemd beside this script.
 #
 # validator: the election task (tosctl service) runs as tos-ctl. Everything
@@ -86,8 +86,8 @@ INSTALLED=/etc/systemd/system/$UNIT
 NEW=$TESTNET/systemd/$UNIT
 
 # ---------------------------------------------------------------- 1 preconditions
-[ -f "$NEW" ] || die "$NEW is missing; install the updated testnet/ tree first"
-grep -q "^User=$SVC_USER\$" "$NEW" || die "$NEW does not run as $SVC_USER; install the updated testnet/ tree first"
+[ -f "$NEW" ] || die "$NEW is missing; install the updated ops/ tree first"
+grep -q "^User=$SVC_USER\$" "$NEW" || die "$NEW does not run as $SVC_USER; install the updated ops/ tree first"
 [ -f "$INSTALLED" ] || die "$INSTALLED is not installed; nothing to migrate"
 [ -d "$STATE" ] || die "$STATE is missing; nothing to migrate"
 for secret in "${SECRETS[@]}"; do

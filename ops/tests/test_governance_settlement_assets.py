@@ -1,4 +1,4 @@
-"""testnet-governance.py: the refusals ConfigParam 84 and the token bridge parameters need.
+"""tos-governance.py: the refusals ConfigParam 84 and the token bridge parameters need.
 
 The values are built here bit by bit from the TL-B in tos crypto/block/block.tlb, and
 data/governance/cp84-usdc-local.boc is the value tosctl's builder produced for the
@@ -12,11 +12,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 DATA = Path(__file__).resolve().parent / "data" / "governance"
-spec = importlib.util.spec_from_file_location("governance_cp84", SCRIPTS / "testnet-governance.py")
+spec = importlib.util.spec_from_file_location("governance_cp84", SCRIPTS / "tos-governance.py")
 gov = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gov)
 

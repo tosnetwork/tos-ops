@@ -14,9 +14,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import testnet_apply as ta
-import testnet_bundle as tb
-import testnet_lib as lib
+import tos_apply as ta
+import tos_bundle as tb
+import tos_lib as lib
+from ops_support import SCRIPTS, profile_fixture
 from test_onefile_submission import (
     COMMITS,
     OPS_COMMIT,
@@ -25,7 +26,6 @@ from test_onefile_submission import (
     make_application,
     preflight_report,
 )
-from testnet_support import SCRIPTS, profile_fixture
 
 PROFILE = profile_fixture()
 E = PROFILE["elections"]
@@ -40,7 +40,7 @@ def load(name, file):
     return module
 
 
-coordinator = load("testnet_coordinator_standby", "testnet-coordinator.py")
+coordinator = load("testnet_coordinator_standby", "tos-coordinator.py")
 
 
 def limits():
@@ -450,11 +450,11 @@ def test_overflow_may_take_a_seat_once_no_standby_is_left(tmp_path, monkeypatch)
 
 
 def test_the_reward_terms_reward_every_qualified_participant():
-    terms = (REPO / "VALIDATOR-REWARD-TERMS.md").read_text()
+    terms = (REPO.parent / "testnet" / "VALIDATOR-REWARD-TERMS.md").read_text()
     assert "At most 20 participants" not in terms
     assert "Every qualified participant receives the reward" in terms
     assert "standby seat" in terms and "1,000 TOS each" in terms
-    rules = (REPO / "REWARD-ACCEPTANCE-20261205.md").read_text()
+    rules = (REPO.parent / "testnet" / "REWARD-ACCEPTANCE-20261205.md").read_text()
     assert "at most 20 rewards" not in rules
     section = rules.split("## 8. Standby seats", 1)[1]
     for needed in (
@@ -478,7 +478,7 @@ def test_the_reward_terms_reward_every_qualified_participant():
     assert "December has S = 0: a missed election does not vacate the seat" in flat
     # The earlier design's stake-in-every-election criterion is gone.
     assert "S6" not in section and "standby_not_staking" not in section
-    announcement = (REPO / "ANNOUNCEMENT-20261205.md").read_text()
+    announcement = (REPO.parent / "testnet" / "ANNOUNCEMENT-20261205.md").read_text()
     assert "At most 20 participants" not in announcement
     # The seat-loss rule is in the prevailing policy and announced.
     assert "**Losing a seat.**" in terms and "permanently" in terms.split("**Losing a seat.**")[1]
@@ -587,7 +587,7 @@ def test_each_probe_is_aged_against_the_clock_when_it_returns(tmp_path):
 # ---------------------------------------------------------------- the team-host onboarding
 
 
-elections = load("testnet_elections_standby", "testnet-elections.py")
+elections = load("testnet_elections_standby", "tos-elections.py")
 
 
 def test_ssh_onboarding_enables_a_standby_pool_with_standby():
@@ -620,7 +620,7 @@ def test_a_ceremony_without_the_standby_set_is_refused(tmp_path):
     assert elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32) == "external"
 
 
-operator = load("testnet_operator_standby", "testnet-operator.py")
+operator = load("testnet_operator_standby", "tos-operator.py")
 
 
 class PoolReader:

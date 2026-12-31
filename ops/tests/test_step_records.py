@@ -12,7 +12,7 @@ differs.
 import argparse
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 from test_elections import NANO, boarding, elections, pinned_tos  # noqa: F401 (fixtures)
 from test_join import give_back, taken_back  # noqa: F401 (taken_back is a fixture)
 from test_operator_onboarding import (  # noqa: F401 (external is a fixture)

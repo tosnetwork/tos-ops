@@ -2,9 +2,9 @@
 
 Written for you, the validator operator: this is exactly what the bundle holds,
 what it never holds, and how both are enforced. The coordinator's side
-(`testnet-coordinator.py intake`) reads the same file list from this module.
+(`tos-coordinator.py intake`) reads the same file list from this module.
 
-WHAT `testnet-operator.py bundle` DOES, STEP BY STEP
+WHAT `tos-operator.py bundle` DOES, STEP BY STEP
   1. Loads the network profile of the installed tos-ops bundle (/opt/tos-testnet).
   2. Reads your post-build preflight report (the --preflight file) and refuses
      unless it has no FAIL, `sha256` and `sha256-backend` PASS and the disk floor
@@ -30,7 +30,7 @@ WHAT `testnet-operator.py bundle` DOES, STEP BY STEP
      the same inputs always give the same bytes and the same sha256.
   With --final (the final bundle) it instead checks that your tos-ops checkout is the
   final ceremony revision, that it differs from the preparation revision only in
-  testnet/network/profile.json and Markdown, that the installed profile.json has
+  ops/network/profile.json and Markdown, that the installed profile.json has
   the announced SHA-256, and that global-config.json has the announced SHA-256,
   and writes bundle-<node>-final.tar.
 
@@ -102,7 +102,7 @@ WHAT YOU SEE, AND WHAT THE COORDINATOR SEES
     Hello, your bundle for ext-02 (sha256 <...>) was checked and is not
     accepted yet:
      - <what is wrong> Fix: <what to do>
-    Please fix the items above, run testnet-operator.py bundle again and send
+    Please fix the items above, run tos-operator.py bundle again and send
     the new bundle-ext-02.tar with its sha256 before <the round's bundle deadline>.
 
 WHERE IT GOES
@@ -123,7 +123,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
-import testnet_lib as lib
+import tos_lib as lib
 
 FORMAT = "tos-testnet.operator-bundle.v1"
 KIND_PREPARATION = "preparation"
@@ -192,7 +192,7 @@ def pool_address(code: lib.Cell, owner: str, operator: str) -> str:
     """The masterchain address of the single-nominator pool of this owner and operator.
 
     The StateInit is the pinned code and a data cell of the two addresses, owner
-    first, exactly as testnet-elections.py pool_address and tosctl build it.
+    first, exactly as tos-elections.py pool_address and tosctl build it.
     """
     data = lib.cell_from_bits(address_bits(owner) + address_bits(operator))
     state_init = lib.cell_from_bits("00110", [code, data])
@@ -342,10 +342,10 @@ def forwarding_instructions(node: str, standby: bool = False) -> str:
         f"{roles} --public-ip <PUBLIC_IPV4> --listen-seconds 120 "
         f"--expect-from <SENDER_NAME>@<SENDER_IPV4> --out {report}\n"
         "On the other machine, within those 120 seconds:\n"
-        "python3 testnet/scripts/preflight.py --send-probes --name <SENDER_NAME> "
+        "python3 ops/scripts/preflight.py --send-probes --name <SENDER_NAME> "
         f"--to <PUBLIC_IPV4> {roles}\n"
         "Both udp:30001 and udp:31001 must be PASS. Use this complete post-build report "
-        f"with testnet-operator.py bundle{' --standby' if standby else ''} "
+        f"with tos-operator.py bundle{' --standby' if standby else ''} "
         f"--preflight {report} (alongside the other bundle arguments). "
         "It must be in the first bundle; the coordinator does not send these probes."
     )
@@ -620,7 +620,7 @@ def build_preparation(
     return pack(KIND_PREPARATION, files, secrets)
 
 
-ALLOWED_FINAL_CHANGE = "testnet/network/profile.json"
+ALLOWED_FINAL_CHANGE = "ops/network/profile.json"
 
 
 def final_change_problems(changed: list[str]) -> list[str]:
@@ -671,12 +671,12 @@ def build_final(
     problems += final_change_problems(changed)
     for what, value in (
         ("the installed /opt/tos-testnet/network/profile.json", installed_profile_sha256),
-        ("the checkout's testnet/network/profile.json", checkout_profile_sha256),
+        ("the checkout's ops/network/profile.json", checkout_profile_sha256),
     ):
         if value != profile_sha256:
             problems.append(
                 f"{what} has SHA-256 {value}, not the announced {profile_sha256}: copy the final "
-                "revision into /opt/tos-testnet again (packet section 3.5, step 7)"
+                "revision into /opt/tos-testnet again (OPERATOR.md#update-the-operations-bundle)"
             )
     if global_config_sha256 != announced_global_config_sha256:
         problems.append(
@@ -719,14 +719,14 @@ class Problem:
         return {"check": self.check, "problem": self.text, "fix": self.fix}
 
 
-FIX_REBUNDLE = "Run testnet-operator.py bundle again and send the new file."
+FIX_REBUNDLE = "Run tos-operator.py bundle again and send the new file."
 FIX_PREFLIGHT = (
     "Fix each FAIL (OPERATOR.md section 2), run the preflight again after the build with "
-    "/var/lib/tos-build kept and a new --out file, then run testnet-operator.py bundle with it."
+    "/var/lib/tos-build kept and a new --out file, then run tos-operator.py bundle with it."
 )
 FIX_CLOCK = (
     "Run setup-time.sh (with a nearby NTP server), wait until check-clock.py prints "
-    "`clock ok:`, save that line and run testnet-operator.py bundle with it."
+    "`clock ok:`, save that line and run tos-operator.py bundle with it."
 )
 FIX_BUILD = (
     "Do not edit any file. Check that you built the pinned tos commit with "
@@ -737,10 +737,10 @@ FIX_BUILD = (
 FIX_POOL = (
     "Use the pool owner address from your seat notification exactly (--pool-owner) and the "
     "operator wallet init-operator.sh --wallet-only printed on this host, then run "
-    "testnet-operator.py bundle again."
+    "tos-operator.py bundle again."
 )
 FIX_PRIVATE = (
-    "Do not send this file again and do not share it further. Run testnet-operator.py bundle "
+    "Do not send this file again and do not share it further. Run tos-operator.py bundle "
     "from the published tos-ops revision without editing anything; if it still refuses, tell "
     "your coordinator. If a key or seed may have left your host, tell your coordinator now."
 )
@@ -798,7 +798,7 @@ def reply_text(node: str, digest: str, problems: list[Problem], reply_by: str, f
     for p in problems:
         lines.append(f" - {p.text}")
         lines.append(f"   Fix: {p.fix}")
-    command = "testnet-operator.py bundle --final" if final else "testnet-operator.py bundle"
+    command = "tos-operator.py bundle --final" if final else "tos-operator.py bundle"
     suffix = "-final" if final else ""
     lines += [
         "",
@@ -810,7 +810,7 @@ def reply_text(node: str, digest: str, problems: list[Problem], reply_by: str, f
 
 
 def missing_reply(node: str, reply_by: str, final: bool) -> str:
-    what = "final bundle (testnet-operator.py bundle --final)" if final else "bundle"
+    what = "final bundle (tos-operator.py bundle --final)" if final else "bundle"
     return (
         f"Hello,\n\nwe have not received the {what} for {node} yet. Please send "
         f"bundle-{node}{'-final' if final else ''}.tar and its sha256 before {reply_by}, "
@@ -836,7 +836,7 @@ def check_preparation_bundle(
             Problem(
                 "node",
                 f"the bundle names node {meta.get('node')!r}, but it was filed for {node}",
-                "Run testnet-operator.py bundle with --name set to the node name in your seat "
+                "Run tos-operator.py bundle with --name set to the node name in your seat "
                 "notification.",
             )
         )
@@ -944,7 +944,7 @@ def check_preparation_bundle(
                     "record",
                     f"record.json names operator label {record['operator']!r}, not "
                     f"{seat['operator_label']!r} from your seat notification",
-                    "Run testnet-operator.py bundle with --operator-label set to the label in "
+                    "Run tos-operator.py bundle with --operator-label set to the label in "
                     "your seat notification.",
                 )
             )
@@ -1108,7 +1108,7 @@ def check_final_bundle(
         final = json.loads(files[FINAL])
     except (lib.TestnetError, ValueError) as exc:
         return problems + [Problem("final", str(exc), FIX_REBUNDLE)]
-    step9 = "Follow packet section 3.5, step 7, then run testnet-operator.py bundle --final again."
+    step9 = "Follow OPERATOR.md#update-the-operations-bundle, then run tos-operator.py bundle --final again."
     if final.get("ops_revision") != expect["final"]:
         problems.append(
             Problem(

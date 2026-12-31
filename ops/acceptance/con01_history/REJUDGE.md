@@ -14,7 +14,7 @@ PYTHONPATH="$PWD/production" python3 -m con01_history.rejudge \
 # To resume that exact frozen run, use the same command plus --resume.
 CON01_SIGNATURE_VERIFIER=/pinned/mldsa-verifier \
 CON01_SIGNATURE_VERIFIER_SHA256=EXACT_SHA256 \
-  python3 testnet/tests/con01_rejudge_controls.py --out /new/control-receipts
+  python3 ops/tests/con01_rejudge_controls.py --out /new/control-receipts
 PYTHONPATH="$PWD/production" python3 -m con01_history.qualify \
   --replay /new/frozen-replay --controls /new/control-receipts/REPORT.json \
   --out /new/QUALIFICATION.json

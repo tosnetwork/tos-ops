@@ -20,7 +20,7 @@ checked. An init block is an explicitly trusted key-block anchor, not a claim
 that the checker authenticated its earlier ancestry.
 
 Python uses only the standard library. Cell/RPC primitives already used by the
-existing testnet checker are reused from `testnet_lib`; no parallel codecs were
+existing testnet checker are reused from `tos_lib`; no parallel codecs were
 added. Full proof verification uses the existing consensus verification library
 through its C ABI, with HTTP callbacks to `getProofQuery`. It is not a new
 Python signature implementation. A verified library can be installed on a
@@ -73,7 +73,7 @@ recorded by an endpoint being checked is not an independent reference.
 Never fetch the checkout, verifier binary, manifest or trusted network anchor
 from a checked endpoint. The digest in the evidence identifies one local build,
 not a promise of bit-identical binaries across compilers, build paths or flags.
-See [the clean-build evidence](../../testnet/acceptance/evidence/README.md) for the measured digest and
+See [the clean-build evidence](../../ops/acceptance/evidence/README.md) for the measured digest and
 live rerun. Python packages or a running validator are not needed to build or
 load this C ABI.
 
@@ -145,10 +145,10 @@ point for that stronger check.
 ```sh
 TOS_ROOT="$TOS_ROOT" \
 PROOF_VERIFY_LIBRARY="$TOS_ROOT/build-network-check/lite-client/proof-verify/libtosproofverify.so" \
-  python3 -m pytest -q testnet/tests
+  python3 -m pytest -q ops/tests
 TOS_ROOT="$TOS_ROOT" \
 PROOF_VERIFY_LIBRARY="$TOS_ROOT/build-network-check/lite-client/proof-verify/libtosproofverify.so" \
-  python3 testnet/tests/mutants.py
+  python3 ops/tests/mutants.py
 ```
 
 The recorded proof tests need that library; without it they explicitly skip.

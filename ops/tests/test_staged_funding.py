@@ -1,6 +1,6 @@
 """Staged funding and the seat registry check (owner decision 68).
 
-Onboarding funds each pool with one stake; `testnet-elections.py second-unit`
+Onboarding funds each pool with one stake; `tos-elections.py second-unit`
 sends the second unit only once election 1's result is final, so no owner can
 field a second pool in election 1. `participants` lists the open election's
 participants and flags any pool that is not a registered seat. Both run against
@@ -15,7 +15,8 @@ from pathlib import Path
 import chainbuild
 import fakechain
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
+from ops_support import profile_fixture
 from test_elections import (  # noqa: F401 (boarding and pinned_tos are fixtures)
     NANO,
     boarding,
@@ -28,7 +29,6 @@ from test_operator_onboarding import (  # noqa: F401 (external is a fixture)
     external,
     operator,
 )
-from testnet_support import profile_fixture
 
 E = profile_fixture()["elections"]
 ELECTION_1 = 1_800_000_000

@@ -1,4 +1,4 @@
-"""Tests for testnet_lib. The fixtures in data/ are real public tool output.
+"""Tests for tos_lib. The fixtures in data/ are real public tool output.
 
 consensus-key-report.txt is `tos-pq-consensus-key generate` output and
 dht-node-loopback.json is `generate-random-id -m dht` output, both captured
@@ -16,8 +16,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-import testnet_lib as lib
-from testnet_support import DATA, one_key_list, serialize_boc
+import tos_lib as lib
+from ops_support import DATA, one_key_list, serialize_boc
 
 REPORT = (DATA / "consensus-key-report.txt").read_text()
 DHT_NODE = json.loads((DATA / "dht-node-loopback.json").read_text())
@@ -1106,8 +1106,8 @@ def test_engine_units_cap_rocksdb_caches_at_one_gib():
     root = Path(lib.HERE).parent.parent
     gib = 1 << 30
     units = [
-        root / "testnet" / "systemd" / "tos-testnet-validator.service",
-        root / "testnet" / "systemd" / "tos-testnet-fullnode.service",
+        root / "ops" / "systemd" / "tos-testnet-validator.service",
+        root / "ops" / "systemd" / "tos-testnet-fullnode.service",
         root / "production" / "systemd" / "tos-validator.service",
     ]
     for path in units:
@@ -1141,16 +1141,16 @@ def test_validators_serve_json_rpc_without_the_wallet_index():
 
     root = Path(lib.HERE).parent.parent
     validators = [
-        root / "testnet" / "systemd" / "tos-testnet-validator.service",
+        root / "ops" / "systemd" / "tos-testnet-validator.service",
         root / "production" / "systemd" / "tos-validator.service",
     ]
     for path in validators:
         unit = path.read_text()
         assert re.findall(r"--json-rpc-address 127\.0\.0\.1:8081\b", unit), path
         assert unit.count("--json-rpc-without-wallet-index") == 1, path
-    fullnode = (root / "testnet" / "systemd" / "tos-testnet-fullnode.service").read_text()
+    fullnode = (root / "ops" / "systemd" / "tos-testnet-fullnode.service").read_text()
     assert "--json-rpc-without-wallet-index" not in fullnode
-    rehearsal = (root / "testnet" / "scripts" / "rehearse-loopback.sh").read_text()
+    rehearsal = (root / "ops" / "scripts" / "rehearse-loopback.sh").read_text()
     assert "--json-rpc-without-wallet-index" in rehearsal
 
 

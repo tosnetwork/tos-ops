@@ -17,10 +17,10 @@ import tarfile
 from pathlib import Path
 
 import pytest
-import testnet_apply as ta
-import testnet_bundle as tb
-import testnet_lib as lib
-from testnet_support import SCRIPTS, profile_fixture
+import tos_apply as ta
+import tos_bundle as tb
+import tos_lib as lib
+from ops_support import SCRIPTS, profile_fixture
 
 
 def load(name, file):
@@ -30,9 +30,9 @@ def load(name, file):
     return module
 
 
-operator = load("testnet_operator_onefile", "testnet-operator.py")
-coordinator = load("testnet_coordinator_onefile", "testnet-coordinator.py")
-elections = load("testnet_elections_onefile", "testnet-elections.py")
+operator = load("testnet_operator_onefile", "tos-operator.py")
+coordinator = load("testnet_coordinator_onefile", "tos-coordinator.py")
+elections = load("testnet_elections_onefile", "tos-elections.py")
 
 REV = "d" * 40
 TOS_ROOT = Path(os.environ.get("TOS_ROOT", "/var/lib/tos-build/tos"))
@@ -83,7 +83,7 @@ def test_the_operator_docstring_lists_exactly_the_allowlist():
         list(tb.BUNDLE_FILES["preparation"]),
         list(ta.APPLY_FILES),
     ]
-    listed = operator.__doc__.split("Collected (testnet_apply.APPLY_FILES): ")[1].split("Never")[0]
+    listed = operator.__doc__.split("Collected (tos_apply.APPLY_FILES): ")[1].split("Never")[0]
     assert re.findall(r"[a-z]+\.json", listed) == list(ta.APPLY_FILES)
 
 
@@ -1034,7 +1034,7 @@ def final_inputs(**change):
         head="f" * 40,
         preparation="a" * 40,
         final="f" * 40,
-        changed=["testnet/network/profile.json", "testnet/OPERATOR.md"],
+        changed=["ops/network/profile.json", "ops/OPERATOR.md"],
         profile_sha256="1" * 64,
         installed_profile_sha256="1" * 64,
         checkout_profile_sha256="1" * 64,
@@ -1057,7 +1057,7 @@ def test_the_final_bundle_holds_the_revision_checks():
     "change, message",
     [
         ({"head": "e" * 40}, "not the final ceremony revision"),
-        ({"changed": ["testnet/network/profile.json", "testnet/scripts/x.py"]}, "besides"),
+        ({"changed": ["ops/network/profile.json", "ops/scripts/x.py"]}, "besides"),
         ({"installed_profile_sha256": "3" * 64}, "installed"),
         ({"global_config_sha256": "4" * 64}, "do not activate"),
     ],
@@ -1281,17 +1281,24 @@ def test_bundle_needs_an_existing_out_dir(tmp_path):
         operator.write_bundle(tmp_path / "missing", "bundle-x.tar", b"x")
 
 
-def fake_checkout(tmp_path) -> Path:
+def fake_checkout(tmp_path, layout="ops", script="tos-operator.py") -> Path:
     checkout = tmp_path / "tos-ops"
-    (checkout / "testnet" / "scripts").mkdir(parents=True)
-    (checkout / "testnet" / "scripts" / "testnet-operator.py").write_text("")
+    (checkout / layout / "scripts").mkdir(parents=True)
+    (checkout / layout / "scripts" / script).write_text("")
     (checkout / ".git").write_text("gitdir: elsewhere\n")  # a worktree's .git is a file
     return checkout
 
 
+def test_legacy_checkout_refuses_packages(tmp_path):
+    checkout = fake_checkout(tmp_path, "testnet", "testnet-operator.py")
+    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+        operator.write_bundle(checkout / "testnet", "bundle-x.tar", b"x")
+    assert not list(checkout.rglob("*.tar"))
+
+
 def test_packages_are_never_written_inside_the_tos_ops_checkout(tmp_path, monkeypatch):
     checkout = fake_checkout(tmp_path)
-    inside = checkout / "testnet" / "out"
+    inside = checkout / "ops" / "out"
     inside.mkdir()
     for where in (checkout, inside):
         with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):

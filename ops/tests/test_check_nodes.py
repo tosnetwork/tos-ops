@@ -4,10 +4,10 @@ import importlib.util
 import json
 
 import pytest
-import testnet_lib as lib
-from testnet_support import DATA, SCRIPTS, one_key_list, serialize_boc
+import tos_lib as lib
+from ops_support import DATA, SCRIPTS, one_key_list, serialize_boc
 
-spec = importlib.util.spec_from_file_location("check_testnet", SCRIPTS / "check-testnet.py")
+spec = importlib.util.spec_from_file_location("check_testnet", SCRIPTS / "check-nodes.py")
 check_testnet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_testnet)
 
@@ -150,7 +150,7 @@ def test_no_block_after_zero_state_is_refused(tmp_path):
 
 
 def records(n=4):
-    from test_testnet_lib import public_record
+    from test_tos_lib import public_record
 
     return [public_record(i + 1) for i in range(n)]
 

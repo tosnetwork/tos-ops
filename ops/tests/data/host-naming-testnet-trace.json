@@ -1,7 +1,7 @@
 {
  "validator": {
   "output": [
-   "exit 0\nudp buffers: net.core.rmem_max 212992 -> 33554432, wmem_max 212992 -> 33554432 (<TMP>/root/etc/sysctl.d/90-udp-buffer.conf); a running node keeps its old buffers until it restarts\nwrote <TMP>/root/etc/tos/pregenesis-global-config.json: for the first start only; replace it with the published global config\ntos-pq-consensus-key\nconsensus key (public; the seed stays in <TMP>/root/var/lib/tos/validator/keys):\ntos-pq-consensus-key\nnext: init-operator.sh --wallet-only, the coordinator's pool step, then testnet-operator.py record\n",
+   "exit 0\nudp buffers: net.core.rmem_max 212992 -> 33554432, wmem_max 212992 -> 33554432 (<TMP>/root/etc/sysctl.d/90-udp-buffer.conf); a running node keeps its old buffers until it restarts\nwrote <TMP>/root/etc/tos/pregenesis-global-config.json: for the first start only; replace it with the published global config\ntos-pq-consensus-key\nconsensus key (public; the seed stays in <TMP>/root/var/lib/tos/validator/keys):\ntos-pq-consensus-key\nnext: init-operator.sh --wallet-only, the coordinator's pool step, then tos-operator.py record\n",
    "exit 0\nclock ok: ntpd with 1 selected source, offset -0.412 ms (local minus NTP, limit 100 ms), NTPSynchronized=yes\ntos-pq-consensus-key\nconsole on TCP 30002: firewall it to loopback; client keys in <TMP>/root/var/lib/tos/validator/console-client\nvalidator resources: MemoryMax=2516582400 MemoryHigh=2306867200 Environment=TOS_ROCKSDB_BLOCK_CACHE_SIZE=268435456 Environment=TOS_CELLDB_CACHE_BYTES=268435456 \nudp buffers: net.core.rmem_max and wmem_max are already at least 33554432\n"
   ],
   "host_log": [
@@ -132,7 +132,7 @@
   "files": {
    "etc/needrestart/conf.d/50-tos-jobs.conf": "f7b1d5172fa08619d953bb68584022866411ee2a531d94fb23f2c24ebd0d1f3c",
    "etc/sysctl.d/90-udp-buffer.conf": "a0ccf19d9953de1a939a98cea200ab7654a23d46d751c79e0771da97c4ca4086",
-   "etc/systemd/system/tos-testnet-fullnode.service": "59ba83f1e408faaedf73176012dc7b384c31905515303cb5dabd8e22c8d36a66",
+   "etc/systemd/system/tos-testnet-fullnode.service": "4ccffde0af0ef6e22d999af63ba3e3a08f97988ea9897e01e2f32948f3f99076",
    "etc/systemd/system/tos-testnet-rpc.service": "aa8f047583024d9903c8a338fb2f6226b624bc02d586452e0a58f2cacc9f4c7a",
    "etc/systemd/system/tos-testnet-wallet-index.service": "c7a1c3b1e63c17faec967a51f1f5b8c79eba8a665f2c0b26801478dd1c5fec24",
    "etc/tos/BUILD-INFO": "73119eb11b6ffe844410671bb2a264d6ae984bb274134320702ca36788e90bcc",
@@ -156,7 +156,7 @@
  "fullnode-no-start": {
   "output": [
    "exit 0\nudp buffers: net.core.rmem_max 212992 -> 33554432, wmem_max 212992 -> 33554432 (<TMP>/root/etc/sysctl.d/90-udp-buffer.conf); a running node keeps its old buffers until it restarts\nwrote <TMP>/root/etc/tos/pregenesis-global-config.json: for the first start only; replace it with the published global config\n",
-   "exit 0\nconsole on TCP 30002: firewall it to loopback; client keys in <TMP>/root/var/lib/tos/fullnode/console-client\nlite server on TCP 30003; publish <TMP>/root/var/lib/tos/fullnode/console-client/liteserver.pub\nudp buffers: net.core.rmem_max and wmem_max are already at least 33554432\ntos-testnet-fullnode.service is installed and enabled but not started; <TMP>/root/var/lib/tos/fullnode has never run.\nnext: tosctl node sync bootstrap (doc/node-data-sync.md in the tos repository), which starts it\nthen: testnet-operator.py submission-priority --db <TMP>/root/var/lib/tos/fullnode (as tos)\n"
+   "exit 0\nconsole on TCP 30002: firewall it to loopback; client keys in <TMP>/root/var/lib/tos/fullnode/console-client\nlite server on TCP 30003; publish <TMP>/root/var/lib/tos/fullnode/console-client/liteserver.pub\nudp buffers: net.core.rmem_max and wmem_max are already at least 33554432\ntos-testnet-fullnode.service is installed and enabled but not started; <TMP>/root/var/lib/tos/fullnode has never run.\nnext: tosctl node sync bootstrap (doc/node-data-sync.md in the tos repository), which starts it\nthen: tos-operator.py submission-priority --db <TMP>/root/var/lib/tos/fullnode (as tos)\n"
   ],
   "host_log": [
    "systemctl is-active --quiet tos-testnet-validator",
@@ -196,7 +196,7 @@
   "files": {
    "etc/needrestart/conf.d/50-tos-jobs.conf": "f7b1d5172fa08619d953bb68584022866411ee2a531d94fb23f2c24ebd0d1f3c",
    "etc/sysctl.d/90-udp-buffer.conf": "a0ccf19d9953de1a939a98cea200ab7654a23d46d751c79e0771da97c4ca4086",
-   "etc/systemd/system/tos-testnet-fullnode.service": "59ba83f1e408faaedf73176012dc7b384c31905515303cb5dabd8e22c8d36a66",
+   "etc/systemd/system/tos-testnet-fullnode.service": "4ccffde0af0ef6e22d999af63ba3e3a08f97988ea9897e01e2f32948f3f99076",
    "etc/tos/BUILD-INFO": "73119eb11b6ffe844410671bb2a264d6ae984bb274134320702ca36788e90bcc",
    "etc/tos/global-config.json": "6ad44330671f0f4e86d2df58d6387c565407a7949bd073b0b21eab353bfe1d92",
    "etc/tos/pregenesis-global-config.json": "6a3610be6342e7af18d58f860a17072f7cb8a6dd7a75c03ded752cebb41f9611",

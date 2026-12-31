@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a DHT bootstrap host and print its signed public record.
 
-  testnet-dht.py prepare --db /var/lib/tos/dht --ip <public-ipv4> [--port 30300] --out dht-node.json
+  tos-dht.py prepare --db /var/lib/tos/dht --ip <public-ipv4> [--port 30300] --out dht-node.json
 
 dht-server cannot create its own identity before the network exists: it parses
 the global config first, and the global config's static DHT nodes are exactly
@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 BIN = Path(os.environ.get("TOS_BIN", "/usr/local/bin"))
 

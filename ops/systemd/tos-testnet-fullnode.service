@@ -9,7 +9,7 @@ User=tos
 Group=tos
 UMask=0077
 WorkingDirectory=/var/lib/tos/fullnode
-# The lite server port comes from config.json (testnet-operator.py configure).
+# The lite server port comes from config.json (tos-operator.py configure).
 # JSON-RPC listens on loopback; publish it only through an authenticating
 # reverse proxy, or switch to --json-rpc-readonly on a public address.
 # RocksDB caches capped at 1 GiB each (owner decision 2026-10-15; memo

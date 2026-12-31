@@ -11,14 +11,10 @@ import pytest
 pytest_plugins = ("anvil_settlement_observer",)
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "testnet/scripts"))
+sys.path.insert(0, str(ROOT / "ops/scripts"))
 SPEC = importlib.util.spec_from_file_location(
     "redemption",
-    Path(
-        os.environ.get(
-            "T19_REDEMPTION_SOURCE", ROOT / "testnet/scripts/prepare-token-redemption.py"
-        )
-    ),
+    Path(os.environ.get("T19_REDEMPTION_SOURCE", ROOT / "ops/scripts/prepare-token-redemption.py")),
 )
 redemption = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(redemption)

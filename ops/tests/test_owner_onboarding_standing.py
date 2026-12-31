@@ -17,8 +17,8 @@ from typing import NamedTuple
 import fakechain
 import pytest
 import test_owner_onboarding as boarding_tests
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import SEAT, seat  # noqa: F401 (seat is a fixture)
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,

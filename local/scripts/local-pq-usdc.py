@@ -20,7 +20,7 @@ The steps, in order (`run` does them all and stops at the first refusal):
   tvm-deploy    compile the token bridge for ConfigParam 79's chain, deploy the
                 oracle multisig and the bridge, and fix the bridge's life
   config79      build ConfigParam 79 naming the bridge, the multisig and the EVM
-                bridge, and adopt it through testnet-governance.py
+                bridge, and adopt it through tos-governance.py
   generation    vote the EVM generation naming the TOS bridge's life, and activate
                 it on the TOS bridge through the multisig
   lock          show a lock of a token without caps refused, vote the token's caps
@@ -29,7 +29,7 @@ The steps, in order (`run` does them all and stops at the first refusal):
                 the multisig; wait for the minted tokens in the buyer's wallet
   config84      build the ConfigParam 84 record with tosctl from the deployed
                 bridge's codes and adopt it, as a critical change, through
-                testnet-governance.py; verify it with tosctl
+                tos-governance.py; verify it with tosctl
   status        print every recorded fact and the live balances
 
 Run as root from the tos-ops root, with the tos checkout's environment:
@@ -58,9 +58,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TESTNET_SCRIPTS = HERE.parent.parent / "testnet" / "scripts"
+TESTNET_SCRIPTS = HERE.parent.parent / "ops" / "scripts"
 sys.path.insert(0, str(TESTNET_SCRIPTS))
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 DATA = Path("/data")
 NANO = 10**9
@@ -305,10 +305,10 @@ class Chain:
         """The transaction of `address`, newer than `since`, that took the external
         message `message_hash`: whether it took effect, and a summary of each
         message it sent (message_summary). Each transaction is decoded from its own
-        BOC (testnet_ops). The history is read one transaction at a time, newest
+        BOC (tos_ops). The history is read one transaction at a time, newest
         first, and stops at the match: older transactions may already be pruned.
         None when no such transaction is newer than `since`."""
-        import testnet_ops as ops
+        import tos_ops as ops
 
         last = self.account(address).get("last_transaction_id") or {}
         lt, tx_hash = str(last.get("lt", "0")), last.get("hash", "")
@@ -1029,7 +1029,7 @@ def wallets(chain: Chain, keys: Path) -> dict[str, Wallet]:
 
 
 def payer_files(args, state: State, tools: Tools, keys: Path) -> dict:
-    """The governance payer: a masterchain wallet v3, as testnet-governance.py signs."""
+    """The governance payer: a masterchain wallet v3, as tos-governance.py signs."""
     if not (keys / "payer.addr").exists():
         gid = keys / "gid.fif"
         gid.write_text(f"{lib.LOCAL_GLOBAL_ID} constant tos-global-id\n")
@@ -1347,7 +1347,7 @@ def step_config79_build(args, state: State, chain: Chain, tools: Tools) -> Path:
 def governance(args, *argv: str, check: bool = True) -> subprocess.CompletedProcess:
     cmd = [
         sys.executable,
-        str(TESTNET_SCRIPTS / "testnet-governance.py"),
+        str(TESTNET_SCRIPTS / "tos-governance.py"),
         "--local-network",
         str(args.data / "network.json"),
         *argv,
@@ -1357,7 +1357,7 @@ def governance(args, *argv: str, check: bool = True) -> subprocess.CompletedProc
     if out.returncode != 0:
         print(out.stderr, end="", file=sys.stderr)
     if check:
-        require(out.returncode == 0, f"testnet-governance.py {argv[0]} refused")
+        require(out.returncode == 0, f"tos-governance.py {argv[0]} refused")
     return out
 
 
@@ -1414,7 +1414,7 @@ def adopt(
     plan = json.loads(dry.stdout[: dry.stdout.rindex("}") + 1])
     proposal = plan["proposal"]
     # An interrupted run resumes the same registered proposal (same value and
-    # precondition, so the same hash): testnet-governance.py does not count it
+    # precondition, so the same hash): tos-governance.py does not count it
     # against itself, and the rounds it already won are kept.
     governance(args, "propose", *common, "--param", str(param), "--value-boc", str(value), *extra)
     prior = state.get(f"proposal_{param}") or {}
@@ -1877,7 +1877,7 @@ def step_mint(args, state: State, chain: Chain, tools: Tools, keys: Path) -> Non
 
 def governance_module():
     spec = importlib.util.spec_from_file_location(
-        "testnet_governance", TESTNET_SCRIPTS / "testnet-governance.py"
+        "testnet_governance", TESTNET_SCRIPTS / "tos-governance.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

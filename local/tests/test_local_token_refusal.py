@@ -424,7 +424,7 @@ def test_fresh_refusal_origin_builds_and_preflights_without_value_movement(
     monkeypatch.setattr(module.u, "governance_module", lambda: gov)
     cp11 = module.u.lib.parse_boc(
         (
-            Path(__file__).parents[2] / "testnet/tests/data/governance/cp11.boc"
+            Path(__file__).parents[2] / "ops/tests/data/governance/cp11.boc"
         ).read_bytes()
     )
     checks = []

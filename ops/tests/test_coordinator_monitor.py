@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 
 def load(name, file):
@@ -444,7 +444,7 @@ def test_live_dry_run_cannot_touch_the_reward_ledger(cfg, tmp_path, monkeypatch)
 def test_reported_head_is_correlated_on_both_nodes_not_inferred_from_onboarding(cfg):
     from types import SimpleNamespace
 
-    import testnet_lib as lib
+    import tos_lib as lib
 
     reader = m.Reader.__new__(m.Reader)
     reader.c, reader.lib = cfg, lib
@@ -491,7 +491,7 @@ def test_snapshot_distinguishes_absent_next_set_from_rpc_failure(cfg, monkeypatc
     import base64
     from types import SimpleNamespace
 
-    import testnet_lib as lib
+    import tos_lib as lib
 
     reader = m.Reader.__new__(m.Reader)
     reader.c, reader.lib = cfg, lib

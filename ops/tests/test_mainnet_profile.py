@@ -8,7 +8,7 @@ sys.path.insert(0, str(TESTNET / "scripts"))
 
 import preflight  # noqa: E402
 import pytest  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 PROFILE = TESTNET / "network" / "profile-mainnet.json"
 
@@ -41,7 +41,7 @@ def test_the_fee_wallet_cap_is_the_decided_one_and_follows_from_its_basis():
 
 
 def test_the_fee_wallet_cap_is_what_the_commands_read():
-    import testnet_ops as ops
+    import tos_ops as ops
 
     assert ops.fee_wallet_cap(PROFILE) == 70 * 10**9
 

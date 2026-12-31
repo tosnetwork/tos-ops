@@ -1,4 +1,4 @@
-"""Tests for testnet_ops: the journal, the gate, settlement, and the manual paths,
+"""Tests for tos_ops: the journal, the gate, settlement, and the manual paths,
 on the asynchronous fake chain (fakechain.py) and on real node answers and
 messages captured from the d7ef85b4c rehearsal (data/ops-*.json)."""
 
@@ -10,10 +10,10 @@ import time
 import chainbuild
 import fakechain
 import pytest
-import testnet_lib as lib
-import testnet_ops as ops
+import tos_lib as lib
+import tos_ops as ops
 from fakechain import NANO, build_external, internal_message
-from testnet_support import DATA, SCRIPTS
+from ops_support import DATA, SCRIPTS
 
 BOOT = "-1:" + "11" * 32
 DEST = "-1:" + "de" * 32
@@ -3649,7 +3649,7 @@ def test_the_operator_copy_is_written_only_after_the_signed_journal_line(world, 
 
 
 def test_owner_transfer_exports_through_run():
-    source = (SCRIPTS / "testnet-elections.py").read_text()
+    source = (SCRIPTS / "tos-elections.py").read_text()
     start = source.index("def owner_transfer(")
     body = source[start : source.index("\ndef ", start + 1)]
     sign = body[body.index("    def sign(") : body.index("    def export(")]

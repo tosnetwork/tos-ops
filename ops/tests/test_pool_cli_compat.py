@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 import validator_host as vh
 
 CLI = os.environ.get("TOSCTL_TEST_BIN")

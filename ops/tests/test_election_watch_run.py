@@ -517,7 +517,7 @@ def test_build_takes_sources_identity_pacing_and_relay_from_the_monitor(tmp_path
     monkeypatch.setattr(run, "_monitor", lambda: monitor)
     monkeypatch.setenv("TOS_ROOT", "before")
     calls = []
-    lib = __import__("testnet_lib")
+    lib = __import__("tos_lib")
     monkeypatch.setattr(
         lib, "rpc", lambda url, method, /, **params: calls.append((url, method, params)) or "R"
     )

@@ -5,7 +5,7 @@ Each mutant replaces one exact snippet, runs test_t1_load.py and test_read_load_
 Only pytest's exit 1 with a failed test counts as killed. The run fails when a pattern does not occur exactly
 once, when a mutated file does not compile, when the unmutated suite is not green, or when any mutant survives.
 
-    python testnet/tests/t1_load_mutants.py
+    python ops/tests/t1_load_mutants.py
 
 Not collected by pytest. Commit first: it rewrites the scripts in place and restores them from memory.
 """

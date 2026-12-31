@@ -1,12 +1,12 @@
 """The application package for the public testnet: one file per applicant.
 
-Written for you, the applicant: what `testnet-operator.py apply` asks, what it
+Written for you, the applicant: what `tos-operator.py apply` asks, what it
 detects, what goes into the file, what never does, and how both are enforced.
-The coordinator's side (`testnet-coordinator.py intake-apply`) reads the same
+The coordinator's side (`tos-coordinator.py intake-apply`) reads the same
 file list from this module.
 
   mkdir -p ~/tos-apply
-  sudo python3 ~/tos-ops/testnet/scripts/testnet-operator.py apply --out-dir ~/tos-apply
+  sudo python3 ~/tos-ops/ops/scripts/tos-operator.py apply --out-dir ~/tos-apply
 
   (--out-dir must exist and lie outside the tos-ops checkout: the package holds
   your answers, so the tool refuses a directory inside the checkout.)
@@ -112,8 +112,8 @@ import re
 import zoneinfo
 from typing import Any, Callable
 
-import testnet_bundle as tb
-import testnet_lib as lib
+import tos_bundle as tb
+import tos_lib as lib
 
 FORMAT = "tos-testnet.application.v1"
 KIND = "application"
@@ -315,7 +315,7 @@ def detect_host(facts: dict[str, str], rotational: str, machine_id: bytes, nat_a
         "cpu_model": facts.get("cpu_model", ""),
         # Usable memory from /proc/meminfo, not the provisioned amount (a 12 GB plan
         # reads about 11.9 here). The application path judges memory only by
-        # ram_visible_gib: testnet-coordinator.py application_rows overrides the
+        # ram_visible_gib: tos-coordinator.py application_rows overrides the
         # provisioned-RAM column it hands seat-selection.py.
         "ram_gb": round(mem_kib * 1024 / 1e9, 1),
         # Truncated, never rounded up: 10.96 GiB must not read 11.0 and pass the
@@ -471,7 +471,7 @@ FIRST_ELECTION = "2026-12-05 12:00 to 22:00 UTC"
 NOBODY_ASKS = "Nobody will ever ask you for a key, a seed, a password or a payment."
 ONE_SEAT_NOTICE = """One person or organization may hold only one seat under
 VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
-are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+are judged under those terms, and bundle intake (`tos-coordinator.py intake`)
 already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4."""
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -545,7 +545,7 @@ from it and your operator wallet. Items to confirm with the preflight:
 {confirm}{forwarding_notice(seat, node)}
 
 Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
-`testnet-operator.py bundle` (OPERATOR.md, "The one-file submission"). On
+`tos-operator.py bundle` (OPERATOR.md, "The one-file submission"). On
 {FINAL_ON}, send bundle-{node}-final.tar from `bundle --final`.
 
 Your coordinator is {coordinator}. Send everything to them privately by Discord
@@ -641,7 +641,7 @@ Your values (keep this message; the bundle needs them):
 {revisions}{forwarding_notice(entry, node, standby=True)}
 
 Then, after the build, send ONE file by {BUNDLE_BY}: bundle-{node}.tar from
-`testnet-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar
+`tos-operator.py bundle --standby`. On {FINAL_ON}, send bundle-{node}-final.tar
 from `bundle --final`.
 
 Your coordinator is {coordinator}. Send everything to them privately by Discord

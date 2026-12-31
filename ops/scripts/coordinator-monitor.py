@@ -259,9 +259,9 @@ def run(argv, timeout=120, **kwargs):
 class Reader:
     def __init__(self, c):
         self.c = c
-        self.lib = importlib.import_module("testnet_lib")
-        self.checker = tool("check-testnet.py")
-        self.elections = tool("testnet-elections.py")
+        self.lib = importlib.import_module("tos_lib")
+        self.checker = tool("check-nodes.py")
+        self.elections = tool("tos-elections.py")
         self.pacers = {
             u: tool("check-handover.py").Pacer(
                 0.6,

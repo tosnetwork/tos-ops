@@ -4,7 +4,7 @@
     tok01-signer.py --keys DIR --new                      (creates one sender key, prints its address)
 
 TOS_ROOT names the tos checkout; its test/tostester provides the wallet v1 code and cells.
-A new sender is funded (for example with testnet-elections.py fund) and then deployed by
+A new sender is funded (for example with tos-elections.py fund) and then deployed by
 its first message, which carries the StateInit.
 
 The request is {"sender", "message_boc", "send_mode"}. The sender's key is DIR/<hex>.key

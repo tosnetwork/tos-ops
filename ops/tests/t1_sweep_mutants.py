@@ -2,9 +2,9 @@
 """Mutation guards for t1-sweep.py: each mutant weakens one safety rule; test_t1_sweep.py and
 test_t1_sweep_emulator.py must go red.
 
-    T1_SWEEP_EMULATOR=/path/to/libemulator.so python testnet/tests/t1_sweep_mutants.py [--jobs N]
+    T1_SWEEP_EMULATOR=/path/to/libemulator.so python ops/tests/t1_sweep_mutants.py [--jobs N]
 
-Not collected by pytest. Each mutant runs in its own temporary copy of testnet/ (the working tree is never
+Not collected by pytest. Each mutant runs in its own temporary copy of ops/ (the working tree is never
 touched). Refuses to run without the emulator, so that every mutant faces the real-execution tests too.
 """
 
@@ -100,7 +100,7 @@ def suite(root: Path, fail_fast: bool) -> tuple[int, str]:
 def one(m):
     label, old, new = m
     with tempfile.TemporaryDirectory(prefix="t1-sweep-mutant-") as tmp:
-        root = Path(tmp) / "testnet"
+        root = Path(tmp) / "ops"
         shutil.copytree(W, root, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
         path = root / TARGET
         path.write_text(path.read_text().replace(old, new, 1))

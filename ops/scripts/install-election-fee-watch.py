@@ -37,7 +37,7 @@ def main():
         parser.error("render-dir required unless apply is explicit")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     subprocess.run(
-        ["git", "ls-files", "--error-unmatch", "testnet/acceptance/con01_history/election_fees.py"],
+        ["git", "ls-files", "--error-unmatch", "ops/acceptance/con01_history/election_fees.py"],
         cwd=ROOT,
         stdout=subprocess.DEVNULL,
         check=True,
@@ -49,9 +49,9 @@ def main():
             "--exit-code",
             revision,
             "--",
-            "testnet/acceptance/con01_history",
-            "testnet/systemd",
-            "testnet/scripts/install-election-fee-watch.py",
+            "ops/acceptance/con01_history",
+            "ops/systemd",
+            "ops/scripts/install-election-fee-watch.py",
         ],
         cwd=ROOT,
         check=True,
@@ -67,7 +67,7 @@ def main():
         GENESIS=str(args.genesis),
         STATUS=str(args.status),
     )
-    source = (ROOT / "testnet/systemd/tos-election-fee-watch.service.in").read_text()
+    source = (ROOT / "ops/systemd/tos-election-fee-watch.service.in").read_text()
     for name, value in values.items():
         source = source.replace("@" + name + "@", value)
     if re.search(r"@[A-Z_]+@", source):
@@ -75,7 +75,7 @@ def main():
     service = destination / "tos-election-fee-watch.service"
     timer = destination / "tos-election-fee-watch.timer"
     service.write_text(source)
-    timer.write_bytes((ROOT / "testnet/systemd/tos-election-fee-watch.timer").read_bytes())
+    timer.write_bytes((ROOT / "ops/systemd/tos-election-fee-watch.timer").read_bytes())
     subprocess.run(["systemd-analyze", "--user", "verify", str(service), str(timer)], check=True)
     if args.apply:
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)

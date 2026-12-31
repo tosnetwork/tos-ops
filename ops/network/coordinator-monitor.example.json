@@ -5,7 +5,7 @@
   "fift": "/<TOS_BUILD>/crypto/fift",
   "ceremony": "/<CEREMONY_DIR>",
   "genesis_config": "/<GENESIS_CONFIG>",
-  "profile": "/<MONITOR_CHECKOUT>/testnet/network/profile.json",
+  "profile": "/<MONITOR_CHECKOUT>/ops/network/profile.json",
   "state_dir": "/<MONITOR_STATE>",
   "ledger": "/<UPTIME_LEDGER>",
   "first_term": 1796515200,

@@ -24,7 +24,7 @@ one JSON line:
   * with --cpu-sample N, host CPU busy and iowait percentages over N seconds;
   * the clock's discipline: NTPSynchronized, ntpsec's ntpd, its selected
     sources and the system clock offset in ms, local clock minus NTP time
-    (positive = ahead; check-clock.py judges them; watch-testnet.py raises
+    (positive = ahead; check-clock.py judges them; watch-nodes.py raises
     clock anomalies from them).
 
 A value that could not be observed is null, never 0: zero means an observed
@@ -35,8 +35,8 @@ GC point never passes the last key block (an election result or a new term):
 `consensus/` grows about 10 MB a minute idle with four validators (about 31 MB
 a minute under a ~6.4M gas per block load) and shrinks after key blocks.
 Exits 1 when free space is below --min-free-gib, so the operator acts before
-the disk fills. The default, 20 GiB, is the stop level watch-testnet.py,
-load-guard.py and the operator guide use. The other fields are reported, not judged; watch-testnet.py
+the disk fills. The default, 20 GiB, is the stop level watch-nodes.py,
+load-guard.py and the operator guide use. The other fields are reported, not judged; watch-nodes.py
 judges them across samples.
 """
 
@@ -55,7 +55,7 @@ import urllib.request
 from pathlib import Path
 
 GIB = 1 << 30
-# The free-space stop level, the same as watch-testnet.py's and load-guard.py's
+# The free-space stop level, the same as watch-nodes.py's and load-guard.py's
 # (a test keeps them equal).
 MIN_FREE_GIB = 20.0
 

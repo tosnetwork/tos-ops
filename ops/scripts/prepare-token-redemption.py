@@ -8,7 +8,7 @@ import json
 import time
 
 import settlement_issuer as issuer
-import testnet_lib as lib
+import tos_lib as lib
 
 FINALITY_WARNING = "A recorded burn is final. Issuer restrictions and fees may differ from this finalized observation by submission or unlock; a failed unlock can leave the tokens unredeemable to this receiver."
 

@@ -9,8 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS, profile_fixture
+import tos_lib as lib
+from ops_support import SCRIPTS, profile_fixture
 
 spec = importlib.util.spec_from_file_location("preflight", SCRIPTS / "preflight.py")
 preflight = importlib.util.module_from_spec(spec)

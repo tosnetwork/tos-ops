@@ -11,7 +11,7 @@ import importlib.util
 import json
 
 import pytest
-from testnet_support import DATA, SCRIPTS
+from ops_support import DATA, SCRIPTS
 
 D = DATA / "validator-keys"
 spec = importlib.util.spec_from_file_location("check_validator_keys", SCRIPTS / "check-validator-keys.py")

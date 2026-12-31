@@ -48,7 +48,7 @@ def _default_profile_path() -> Path:
         naming = host_naming.load()
         prefix = host_naming.install_prefix()
     except host_naming.NamingError as exc:
-        raise SystemExit(f"testnet_lib: {exc}") from exc
+        raise SystemExit(f"tos_lib: {exc}") from exc
     if naming.profile is None:
         return HERE.parent / "network" / "profile.json"
     return Path(f"{prefix}{naming.profile}")
@@ -977,7 +977,7 @@ def election_plan(
             if required:
                 raise TestnetError(
                     "profile elections.external_validators is not set: the ceremony sets it, "
-                    "with the values `testnet-coordinator.py plan` derives, once external "
+                    "with the values `tos-coordinator.py plan` derives, once external "
                     "registration closes"
                 )
             return None
@@ -1014,7 +1014,7 @@ def election_plan(
             if given[key] != plan[key]:
                 raise TestnetError(
                     f"profile {section}.{key} {given[key]!r} is not {plan[key]}, what "
-                    f"{external} external validators need (testnet-coordinator.py plan)"
+                    f"{external} external validators need (tos-coordinator.py plan)"
                 )
     return plan
 
@@ -1047,7 +1047,7 @@ def standby_terms(profile: dict[str, Any], limits: dict, unit: int, factor) -> d
 
     A standby pool holds no principal until it is promoted: at onboarding its owner
     gets only the reserve and the deployment, so the pool cannot fund any stake and
-    its election task stays idle. Promotion (testnet-elections.py promote) funds it
+    its election task stays idle. Promotion (tos-elections.py promote) funds it
     with exactly a seat's amounts, after which it is a seat. max_standby keeps every
     election far below the Elector's participant_limit, and bounds the bootstrap
     wallet, which holds a seat's funding for every standby (any of them may be
@@ -1248,7 +1248,7 @@ def _plan_for(
         "pool_principal_tos": pool_tos,
         "owner_funding_tos": owner,
         "second_unit_tos": unit,
-        "second_unit_after": "election 1's result is final (testnet-elections.py second-unit)",
+        "second_unit_after": "election 1's result is final (tos-elections.py second-unit)",
         "operator_funding_tos": operator,
         "bootstrap_transfers": transfers,
         "bootstrap_transfer_fees_tos": fees,
@@ -1628,7 +1628,7 @@ def validator_adnl_id(config: dict[str, Any]) -> bytes:
 RECORD_FIELDS = ("operator", "validator_id", "adnl_id", "public_key", "key_id", "address")
 
 
-# The completed changes of a pool's validator role (testnet-elections.py
+# The completed changes of a pool's validator role (tos-elections.py
 # change-validator appends one line each, after the change is read on chain).
 VALIDATOR_CHANGES_FILE = "validator-changes.jsonl"
 _CHANGE_FIELDS = ("name", "pool", "previous", "validator")

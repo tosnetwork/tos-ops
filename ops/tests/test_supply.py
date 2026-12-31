@@ -1,4 +1,4 @@
-"""Tests for the supply and burn readers of testnet_lib: ConfigParam 5, the zero
+"""Tests for the supply and burn readers of tos_lib: ConfigParam 5, the zero
 state's accounts and the coordinator's epoch genesis check, a block's ValueFlow and
 account blocks, and the epoch-6 and production-timing schedules.
 
@@ -29,8 +29,8 @@ from pathlib import Path
 
 import chainbuild
 import pytest
-import testnet_lib as lib
-from testnet_support import DATA
+import tos_lib as lib
+from ops_support import DATA
 
 NANO = 10**9
 OLD_STATE = (DATA / "zerostate-v16-auth.boc").read_bytes()

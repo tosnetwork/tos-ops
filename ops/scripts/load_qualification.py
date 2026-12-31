@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-import testnet_lib as lib
+import tos_lib as lib
 from load_finality_window import AdmissionClosed
 
 BUCKETS = (0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 120, 300)

@@ -14,9 +14,9 @@ a mainnet host (host-naming.sh, host_naming.py). These tests keep four things:
 Everything runs on the unprivileged fake hosts of test_rpc_role.py and its
 neighbours: no root, no systemd, no live host.
 
-    python testnet/tests/test_host_naming.py TESTNET_TREE
+    python ops/tests/test_host_naming.py TESTNET_TREE
 
-prints the trace of the installer in TESTNET_TREE (a testnet/ directory), the
+prints the trace of the installer in TESTNET_TREE (a ops/ directory), the
 way GOLDEN was recorded from the revision this change started from.
 """
 
@@ -40,9 +40,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_naming  # noqa: E402
 import test_disable_elections  # noqa: E402
 import test_upgrade_node  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 from test_rpc_role import build_fake_host, documented_steps  # noqa: E402
-from test_testnet_lib import mainnet_profile  # noqa: E402
+from test_tos_lib import mainnet_profile  # noqa: E402
 
 REPO = SCRIPTS.parents[1]
 TESTNET_UNITS = SCRIPTS.parent / "systemd"
@@ -215,9 +215,9 @@ NAME_TOKENS = (
 # the names of two scripts and of the profile's directory in this repository
 # (the same on every network) and the name of the notes a limit was decided in.
 COMMENT_TOKENS = (
-    "testnet-operator.py",
-    "testnet-dht.py",
-    "testnet/network/profile.json",
+    "tos-operator.py",
+    "tos-dht.py",
+    "ops/network/profile.json",
     "public-testnet",
 )
 PAIRS = [
@@ -247,7 +247,7 @@ def assert_no_testnet_name(text: str, where: str) -> None:
 @pytest.mark.parametrize("source,rendered", PAIRS, ids=lambda p: p.name)
 def test_a_mainnet_file_is_the_test_network_file_with_only_the_names_rewritten(source, rendered):
     regenerate = (
-        f"python3 testnet/scripts/host_naming.py render {source.relative_to(REPO)} "
+        f"python3 ops/scripts/host_naming.py render {source.relative_to(REPO)} "
         f"> {rendered.relative_to(REPO)}"
     )
     ours, theirs = rendered.read_text(), source.read_text()
@@ -651,6 +651,38 @@ def test_prepare_writes_the_marker_and_installs_a_validator_under_the_mainnet_na
     assert "testnet-" not in "\n".join(x for x in log.splitlines() if x.startswith("systemctl "))
 
 
+@pytest.mark.parametrize("role", ["dht", "elections"])
+def test_mainnet_dht_and_elections_install_the_shipped_unit(tmp_path, role):
+    host = fake_host_with_values(tmp_path, mainnet=True)
+    write_marker(host.prefix, MAINNET_MARKER)
+    if role == "dht":
+        db = host.prefix / "var/lib/tos/dht"
+        db.mkdir(parents=True)
+        (db / "config.json").write_text("{}")
+        ok(host([f"{INSTALL} activate --role dht {ACTIVATE}"]))
+    else:
+        # Exercise the unit installation block without touching a wallet or service.
+        source = (SCRIPTS / "enable-elections.sh").read_text()
+        start = source.index('if [ "$TOS_NETWORK_KIND" = mainnet ]; then')
+        block = source[start : source.index("systemctl daemon-reload", start)]
+        block = block.replace("/etc/systemd/system/", "$TOS_INSTALL_PREFIX/etc/systemd/system/")
+        subprocess.run(
+            [
+                "bash",
+                "-euc",
+                '. "$1/scripts/host-naming.sh"; load_host_naming; TESTNET=$1; '
+                "UNIT=${TOS_UNIT_PREFIX}elections.service\n" + block,
+                "bash",
+                str(SCRIPTS.parent),
+            ],
+            env={**host.env, "TMPDIR": str(tmp_path)},
+            check=True,
+        )
+    unit = f"tos-{role}.service"
+    installed = host.prefix / "etc/systemd/system" / unit
+    assert installed.read_bytes() == (MAINNET_UNITS / unit).read_bytes()
+
+
 def test_a_mainnet_full_node_with_the_rpc_role_gets_its_three_units(tmp_path):
     host = fake_host_with_values(tmp_path, mainnet=True)
     ok(host([mainnet(step) for step in documented_steps()]))
@@ -1031,13 +1063,13 @@ def test_the_election_scripts_install_and_drive_the_hosts_unit():
         code = code.replace('"$TESTNET/firewall/tos-testnet.nft"', "")
         assert "tos-testnet" not in code and "tos_testnet" not in code, name
         assert "load_host_naming" in code, name
-    for name in ("validator_host.py", "testnet_lib.py", "testnet-operator.py"):
+    for name in ("validator_host.py", "tos_lib.py", "tos-operator.py"):
         code = "\n".join(
             line
             for line in (SCRIPTS / name).read_text().splitlines()
             if not line.lstrip().startswith("#")
         )
-        code = code.replace("sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle", "")
+        code = code.replace("sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle", "")
         assert "tos-testnet-" not in code and "/opt/tos-testnet" not in code, name
 
 
@@ -1145,7 +1177,7 @@ def test_the_host_steps_use_the_names_of_the_hosts_network():
 def test_the_tools_read_the_profile_the_marker_names(tmp_path):
     def default_profile(prefix: Path) -> subprocess.CompletedProcess:
         code = (
-            "import testnet_lib as lib; print(lib.PROFILE_PATH); "
+            "import tos_lib as lib; print(lib.PROFILE_PATH); "
             "print(lib.network_kind(lib.load_profile()))"
         )
         return subprocess.run(
@@ -1173,7 +1205,7 @@ def test_the_tools_read_the_profile_the_marker_names(tmp_path):
     write_marker(tmp_path, MAINNET_MARKER + "TOS_EXTRA=1\n")
     refused = default_profile(tmp_path)
     assert refused.returncode == 1 and refused.stdout == ""
-    assert refused.stderr.strip().startswith("testnet_lib: ")
+    assert refused.stderr.strip().startswith("tos_lib: ")
     assert "unknown key TOS_EXTRA" in refused.stderr and "Traceback" not in refused.stderr
 
 
@@ -1192,7 +1224,7 @@ def test_the_local_host_reads_its_own_marker(tmp_path, monkeypatch):
 
 
 def test_the_operator_tool_runs_the_scripts_of_the_hosts_tree():
-    operator = load("testnet_operator_naming", "testnet-operator.py")
+    operator = load("testnet_operator_naming", "tos-operator.py")
     address = "Ef8" + "A" * 45
     for naming, scripts in (
         (None, "/opt/tos-testnet/scripts"),
@@ -1201,13 +1233,13 @@ def test_the_operator_tool_runs_the_scripts_of_the_hosts_tree():
         host = RecordingHost(naming, {"init-operator.sh": f"op-node-1 {address}\n"})
         operator.operator_wallet_address(host, "node-1")
         assert host.commands == [f"{scripts}/init-operator.sh --name node-1 --wallet-only"]
-    source = (SCRIPTS / "testnet-operator.py").read_text()
+    source = (SCRIPTS / "tos-operator.py").read_text()
     assert source.count("vh.names(host).scripts") == 3
     assert "task = vh.names(host).elections_unit\n" in source
 
 
 def test_the_coordinator_reads_a_remote_hosts_marker_and_names_commands_by_kind(monkeypatch):
-    elections = load("testnet_elections_naming", "testnet-elections.py")
+    elections = load("testnet_elections_naming", "tos-elections.py")
     asked = []
 
     def run(argv, **kwargs):
@@ -1229,10 +1261,10 @@ def test_the_coordinator_reads_a_remote_hosts_marker_and_names_commands_by_kind(
         elections.vh.names(elections.Host("192.0.2.1", "key"))
     pool, owner = "-1:" + "ab" * 32, "0:" + "cd" * 32
     assert elections.operator_command("n", pool, owner).startswith(
-        "sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard"
+        "sudo python3 /opt/tos-testnet/scripts/tos-operator.py onboard"
     )
     assert elections.operator_command("n", pool, owner, kind="mainnet").startswith(
-        "sudo python3 /opt/tos/scripts/testnet-operator.py onboard"
+        "sudo python3 /opt/tos/scripts/tos-operator.py onboard"
     )
 
 

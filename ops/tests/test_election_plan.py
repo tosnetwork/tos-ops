@@ -1,7 +1,7 @@
 """Tests for the December 5 network configuration: a genesis set of the team's one
 validator, up to 20 external validators from the first election, every pool
 staking the same one unit, and the funding and liveness plan
-testnet_lib.election_plan derives from the number of external validators (E).
+tos_lib.election_plan derives from the number of external validators (E).
 
 The Elector arithmetic is checked against a direct reading of elector-code.fc
 (process_new_stake keeps 1 TOS of what arrives; try_elect caps each stake at
@@ -17,8 +17,8 @@ import os
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS, unplanned_profile
+import tos_lib as lib
+from ops_support import SCRIPTS, unplanned_profile
 
 NANO = 10**9
 PROFILE_PATH = SCRIPTS.parent / "network" / "profile.json"
@@ -521,7 +521,7 @@ def load_coordinator():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "coordinator_plan", SCRIPTS / "testnet-coordinator.py"
+        "coordinator_plan", SCRIPTS / "tos-coordinator.py"
     )
     coordinator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(coordinator)

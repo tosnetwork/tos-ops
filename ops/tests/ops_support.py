@@ -33,7 +33,7 @@ def unplanned_profile():
     """
     import copy
 
-    import testnet_lib as lib
+    import tos_lib as lib
 
     profile = copy.deepcopy(lib.load_profile())
     for section, key in CEREMONY_VALUES:
@@ -42,14 +42,14 @@ def unplanned_profile():
 
 
 def serialize_boc(root) -> bytes:
-    import testnet_lib as lib
+    import tos_lib as lib
 
     return lib.serialize_boc(root)
 
 
 def one_key_list(key: int):
     """A Hashmap 32 True holding only `key` (hml_long label), like a ConfigParam 9 without 48."""
-    import testnet_lib as lib
+    import tos_lib as lib
 
     bits = "10" + format(32, "06b") + format(key, "032b")
     data = int(bits, 2).to_bytes(5, "big")

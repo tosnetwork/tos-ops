@@ -1,7 +1,7 @@
 import importlib.util
 import json
 
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 spec = importlib.util.spec_from_file_location("check_host_disk", SCRIPTS / "check-host-disk.py")
 check_host_disk = importlib.util.module_from_spec(spec)
@@ -58,7 +58,7 @@ def test_the_stop_level_matches_the_watch_and_the_load_guard():
     guard = importlib.util.module_from_spec(guard_spec)
     guard_spec.loader.exec_module(guard)
     assert guard.RULES["floors"]["disk_free_bytes"] == check_host_disk.MIN_FREE_GIB * (1 << 30)
-    watch = (SCRIPTS / "watch-testnet.py").read_text()
+    watch = (SCRIPTS / "watch-nodes.py").read_text()
     assert '"--min-free-gib", type=float, default=20.0)' in watch
     assert check_host_disk.MIN_FREE_GIB == 20.0
 

@@ -14,10 +14,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = "local/scripts/local-pq-usdt.py"
 FIXTURE = "local/contracts/test-usdt/LocalUSDT.sol"
-GOVERNANCE = "testnet/scripts/testnet-governance.py"
-COLLECTOR = "testnet/scripts/collect-settlement-evm.py"
+GOVERNANCE = "ops/scripts/tos-governance.py"
+COLLECTOR = "ops/scripts/collect-settlement-evm.py"
 UNIT = "local/tests/test_local_pq_usdt.py"
-ANVIL = "testnet/tests/anvil_settlement_observer.py"
+ANVIL = "ops/tests/anvil_settlement_observer.py"
 ARCHIVE = "local/tests/test_retained_transactions_rpc.py"
 RETAINED = "local/tests/helpers/retained_transactions_rpc.py"
 CASES = [
@@ -417,7 +417,7 @@ def main():
             for folder in (
                 "local/scripts",
                 "local/tests/helpers",
-                "testnet/scripts",
+                "ops/scripts",
                 "local/contracts/test-usdt",
             ):
                 shutil.copytree(

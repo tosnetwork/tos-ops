@@ -2,14 +2,14 @@
 
 One implementation, two callers:
 
-- testnet-elections.py onboard --host runs them over SSH on a host the team
+- tos-elections.py onboard --host runs them over SSH on a host the team
   operates;
-- testnet-operator.py onboard runs them on the operator's own host, where only
+- tos-operator.py onboard runs them on the operator's own host, where only
   the operator logs in.
 
 A `host` here is anything with run(command, timeout) -> stdout and
 tosctl(arguments, timeout) -> output that raises lib.TestnetError on failure:
-the SSH Host in testnet-elections.py, or LocalHost below. Nothing here moves
+the SSH Host in tos-elections.py, or LocalHost below. Nothing here moves
 value or reads a key.
 """
 
@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import host_naming  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 # The operator tool's state on a validator host, owned by its own non-login user.
 TOSCTL_USER = "tos-ctl"
@@ -257,7 +257,7 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
     host keeps the address derived from the old host's wallet, so the check can
     never pass there: such a pool is registered by its address alone, which tosctl
     uses as given. The caller has then compared the pool's code, owner and
-    validator role on chain itself (testnet-operator.py onboard --moved)."""
+    validator role on chain itself (tos-operator.py onboard --moved)."""
 
     def config() -> dict:
         return json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))

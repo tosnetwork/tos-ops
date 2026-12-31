@@ -14,7 +14,7 @@ import json
 
 import pytest
 import test_genesis_consensus_policy as policy
-import testnet_lib as lib
+import tos_lib as lib
 
 TEMPLATE = policy.TEMPLATE
 PATCHED_LINE = "436907 2 *M 2 *M 32000 20 *M TM$0.1 TM$1.0 100 667 config.gas_prices!"

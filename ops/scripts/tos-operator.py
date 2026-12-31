@@ -3,7 +3,7 @@
 
 FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
 
-  sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \\
+  sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle \\
     --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \\
     --pool-owner <POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \\
     --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
@@ -31,7 +31,7 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
   --role validator --role archive (the archive disk floor); the bundle holds the
   same files, nothing more.
 
-  Exactly what is collected (testnet_bundle.BUNDLE_FILES; a test keeps this
+  Exactly what is collected (tos_bundle.BUNDLE_FILES; a test keeps this
   list equal to the code):
     manifest.json        node name, operator label, network, tos commit, and the
                          SHA-256 and size of each file below
@@ -73,7 +73,7 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
     pool -1:<64 hex> (owner -1:<64 hex>, operator wallet -1:<64 hex>)
     inspect it with: tar -tvf bundle-<NODE_NAME>.tar; tar -xOf bundle-<NODE_NAME>.tar record.json
     send bundle-<NODE_NAME>.tar and this sha256 privately to your coordinator
-  What the coordinator sees (testnet-coordinator.py intake) and may send back:
+  What the coordinator sees (tos-coordinator.py intake) and may send back:
     | node   | status   | problems                                      |
     | ext-02 | failed   | preflight: preflight sha256-backend is WARN ...  |
     Hello, your bundle for ext-02 (sha256 <...>) was checked and is not
@@ -83,11 +83,11 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
 
   Where it goes: send the tar and its sha256 privately to your coordinator (the
   person named in your seat notification) by Discord direct message. It holds
-  public information only. testnet_bundle.py has the full description.
+  public information only. tos_bundle.py has the full description.
 
 FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
 
-  sudo python3 ~/tos-ops/testnet/scripts/testnet-operator.py apply \\
+  sudo python3 ~/tos-ops/ops/scripts/tos-operator.py apply \\
     --out-dir ~/tos-apply [--answers FILE.json]
   (`apply` and `bundle` refuse an --out-dir, or a default current directory,
   inside the tos-ops checkout.)
@@ -100,7 +100,7 @@ FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
   scans for private material and any IPv4 address; writes apply-<discord handle>.tar
   (reproducible apart from live measurements such as free disk and the NTP
   offset) and prints its sha256.
-  Collected (testnet_apply.APPLY_FILES): manifest.json, answers.json (your
+  Collected (tos_apply.APPLY_FILES): manifest.json, answers.json (your
   answers), host.json (OS, architecture, vCPUs, CPU model, RAM and visible
   memory, disk type and free GiB, public IPv4 yes/forwarding/no/unknown but
   never the address, SHA-256 flags, a hashed host fingerprint),
@@ -114,19 +114,19 @@ FOR YOU, THE APPLICANT: `apply`, the application package (before the build)
     detected: Ubuntu 24.04 x86_64, 8 vCPUs, ... SHA-256 acceleration yes
     inspect it with: tar -tvf apply-<discord handle>.tar; tar -xOf apply-<discord handle>.tar host.json
   Send it privately to your coordinator by Discord direct message before
-  2026-12-01 23:59 UTC. testnet_apply.py has the full description; APPLY.md
+  2026-12-01 23:59 UTC. tos_apply.py has the full description; APPLY.md
   the short guide.
 
 Subcommands, in ceremony order:
 
   pregenesis-config OUT
       Write the placeholder global config the engine's first start needs
-      before the real one exists (see testnet_lib.pregenesis_config).
+      before the real one exists (see tos_lib.pregenesis_config).
 
   record --db DIR --seed FILE --validator-id ID --operator NAME --address IP:PORT
       Build the operator's public genesis record from the node database the
       first start created and the consensus seed beside it. ID is the staking
-      account, the pool `testnet-elections.py pool` derived for this
+      account, the pool `tos-elections.py pool` derived for this
       validator (64 hex digits or -1:<64 hex digits>); it is the validator id
       genesis records and the node is bound to. The output holds public
       values only and is what the operator sends to the coordinator.
@@ -167,9 +167,9 @@ Subcommands, in ceremony order:
       POOL and OWNER are masterchain addresses, -1:<64 hex>; give them with `=`
       (a separate token starting with "-" is otherwise taken for an option). A
       space-separated -1: address after an option is joined to it before
-      parsing (testnet_lib.cli_argv), so both forms work here.
+      parsing (tos_lib.cli_argv), so both forms work here.
       As root, on the operator's own validator host, after the coordinator
-      reports its steps done (testnet-elections.py onboard --no-host): every
+      reports its steps done (tos-elections.py onboard --no-host): every
       host-side step of election onboarding, each skipped when its result is
       already there, so a rerun changes nothing:
         1. init-operator.sh --name NAME (console key, node registration,
@@ -231,10 +231,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import preflight  # noqa: E402
-import testnet_apply as ta  # noqa: E402
-import testnet_bundle as tb  # noqa: E402
-import testnet_lib as lib  # noqa: E402
-import testnet_ops as ops  # noqa: E402
+import tos_apply as ta  # noqa: E402
+import tos_bundle as tb  # noqa: E402
+import tos_lib as lib  # noqa: E402
+import tos_ops as ops  # noqa: E402
 import validator_host as vh  # noqa: E402
 
 BIN = Path(os.environ.get("TOS_BIN", "/usr/local/bin"))
@@ -698,7 +698,7 @@ NODE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 # What the pool keeps for storage (MIN_TOS_FOR_STORAGE in single-nominator-code.fc).
 POOL_STORAGE_NANOTOS = NANO
 WAIT_ACTIVE_SECONDS = 120
-# The Elector (ConfigParam 1 of the testnet genesis; testnet-elections.py ELECTOR).
+# The Elector (ConfigParam 1 of the testnet genesis; tos-elections.py ELECTOR).
 ELECTOR = "-1:" + "3" * 64
 # The pinned single-nominator code (the coordinator derives and checks the pool from
 # the same file), in the tos checkout build-tosctl.sh built this host's tosctl from.
@@ -925,7 +925,7 @@ def check_standby_role(standby: bool, pool: str, reader, profile: dict) -> None:
     pool's funding. The coordinator funds each pool from the registry
     (standby-set.json): a seat pool holds a seat's stake before its first election, a
     standby pool holds nothing but its deployment credit until the coordinator
-    promotes it (testnet-elections.py promote). So --standby is refused on a funded
+    promotes it (tos-elections.py promote). So --standby is refused on a funded
     pool, and a seat's onboarding on an unfunded one."""
     cap = lib.standby_pool_cap_nanotos(profile)
     _state, balance = reader.account(pool)
@@ -1017,8 +1017,9 @@ def ops_checkout(path: Path) -> Path | None:
     """The tos-ops git checkout `path` lies in, if any (a directory with .git and this tool)."""
     for directory in [path, *path.parents]:
         if (directory / ".git").exists() and (
-            directory / "testnet" / "scripts" / "testnet-operator.py"
-        ).is_file():
+            (directory / "ops" / "scripts" / "tos-operator.py").is_file()
+            or (directory / "testnet" / "scripts" / "testnet-operator.py").is_file()
+        ):
             return directory
     return None
 
@@ -1137,7 +1138,7 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
     checkout = Path(args.ops_checkout)
     head = git(checkout, "rev-parse", "HEAD")
     changed = git(
-        # The whole repository: only testnet/network/profile.json and Markdown may change.
+        # The whole repository: only ops/network/profile.json and Markdown may change.
         checkout,
         "diff",
         "--name-only",
@@ -1156,7 +1157,7 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
         changed=changed,
         profile_sha256=args.profile_sha256.lower(),
         installed_profile_sha256=lib.sha256_file(args.profile),
-        checkout_profile_sha256=lib.sha256_file(checkout / "testnet" / "network" / "profile.json"),
+        checkout_profile_sha256=lib.sha256_file(checkout / "ops" / "network" / "profile.json"),
         global_config_sha256=lib.sha256_file(args.global_config),
         announced_global_config_sha256=args.global_config_sha256.lower(),
     )

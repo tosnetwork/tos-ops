@@ -8,9 +8,9 @@ import shlex
 import subprocess
 
 import pytest
-import testnet_owner as towner
+import tos_owner as towner
+from ops_support import SCRIPTS
 from test_elections import elections
-from testnet_support import SCRIPTS
 
 ops = elections.ops
 TESTNET = SCRIPTS.parent
@@ -270,10 +270,10 @@ def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
     sources = "".join(
         (SCRIPTS / name).read_text()
         for name in (
-            "testnet-elections.py",
-            "testnet_owner.py",
-            "testnet_ops.py",
-            "testnet-coordinator.py",
+            "tos-elections.py",
+            "tos_owner.py",
+            "tos_ops.py",
+            "tos-coordinator.py",
         )
     )
     assert words in sources, "the script no longer prints it: correct the manual"
@@ -282,12 +282,12 @@ def test_the_messages_the_manual_quotes_are_printed_by_the_script(words):
 def test_what_the_manual_says_of_the_network_and_the_tools_environment_is_the_scripts():
     text = flat(manual())
     # Where the network's two values are read before and after genesis.
-    source = (SCRIPTS / "testnet-elections.py").read_text()
+    source = (SCRIPTS / "tos-elections.py").read_text()
     for name in ("global_id.value", "genesis.auth_network_tag.value"):
         assert f"`{name}`" in text and name in source, name
     assert "`genesis.json`" in text and '"network_tag_hex"' in source
     # The environment a command gives the tool: no vault among it.
-    owner = (SCRIPTS / "testnet_owner.py").read_text()
+    owner = (SCRIPTS / "tos_owner.py").read_text()
     assert 'for k in ("PATH", "HOME", "LANG", "TMPDIR")' in owner and "VAULT_URL" not in owner
     assert "`PATH`, `HOME`, `LANG`, `TMPDIR` and `CONFIG_PATH`" in text
     # The only identity schema a registration accepts, and the algorithm that makes it.
@@ -320,7 +320,7 @@ def test_what_the_manual_says_of_the_identity_check_is_the_scripts():
     assert f"the report `{towner.IDENTITY_REPORT}` with the result `ok`" in text
     compared = ("derived_address", "stated_address", "schema", "wallet_version", "global_id")
     compared += ("namespace", "workchain", "pools", "initial_authority", "candidate")
-    source = (SCRIPTS / "testnet-elections.py").read_text()
+    source = (SCRIPTS / "tos-elections.py").read_text()
     for name in compared:
         assert name in towner.IDENTITY_REPORT_FIELDS and f"`{name}`" in text, name
         assert f'("{name}", ' in source or f'"{name}",\n' in source, name
@@ -336,7 +336,7 @@ def test_what_the_manual_says_of_the_identity_check_is_the_scripts():
     assert "is a `fund` of the bootstrap wallet to the seat's recorded owner" in text
     assert "passes one guard before its signature" in text
     assert "passes it again before `resubmit` sends it once more" in text
-    guard = (SCRIPTS / "testnet_ops.py").read_text()
+    guard = (SCRIPTS / "tos_ops.py").read_text()
     assert "def offline_owner_guard(" in guard and '("pool", "pool (it pays out' in guard
     assert "The guard runs no tool" in text
     assert "the line names the tool by its SHA-256" in text
@@ -358,7 +358,7 @@ def test_the_manual_ends_a_left_over_tool_by_force_only():
     assert kills == ["kill -KILL <PID>"], kills
     assert not re.search(r"kill\s+-(?!KILL\b)|SIGCONT|SIGTERM", text)
     # What the command itself sends when it dies is that plain signal: a second line only.
-    owner = (SCRIPTS / "testnet_owner.py").read_text()
+    owner = (SCRIPTS / "tos_owner.py").read_text()
     assert "libc.prctl(1, signal.SIGTERM, 0, 0, 0)" in owner
     assert "the tool need not end on it" in flat(text)
     # After the forced end: the lock is looked at, never touched, and nothing is assumed unsent.

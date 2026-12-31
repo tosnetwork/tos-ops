@@ -11,8 +11,9 @@ from types import SimpleNamespace
 
 import offline_owner
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 import validator_host as vh
+from ops_support import unplanned_profile
 from test_elections import (  # noqa: F401 (the fixtures)
     AUTH_TAG,
     REAL_ENSURE_POOL_OWNER,
@@ -35,7 +36,6 @@ from test_onefile_submission import (  # noqa: F401 (code is a fixture)
     ok_bundle,
     roster,
 )
-from testnet_support import unplanned_profile
 
 NANO = 10**9
 ops = elections.ops

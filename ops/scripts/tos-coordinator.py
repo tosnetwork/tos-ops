@@ -5,8 +5,8 @@ FOR APPLICANTS AND OPERATORS: what happens to the files you send
 
   Your application package (apply-<discord handle>.tar) and your bundles
   (bundle-<node>.tar, bundle-<node>-final.tar) are read here, in memory, never
-  unpacked to disk and never published as they are. testnet_apply.py and
-  testnet_bundle.py list every file and field they hold and everything they
+  unpacked to disk and never published as they are. tos_apply.py and
+  tos_bundle.py list every file and field they hold and everything they
   never hold; the same allowlists are enforced again here, and a package with
   any other file, a link, or anything that looks like private material is
   refused.
@@ -72,7 +72,7 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
   roster --seats RESULT.json --out ROSTER.json --ceremony DIR --tos-root DIR --fift PATH
          [--labels FILE] [--names FILE] [--vacate NODE]... [--promote APPLICANT]...
       Node names (ext-NN), operator labels and one pool owner per seat
-      (testnet-elections.py's offline owner wallet, made before any bundle so
+      (tos-elections.py's offline owner wallet, made before any bundle so
       the owner address goes into the seat notification). Rerun with --vacate
       and --promote: a vacated seat goes to standby #1 (it keeps its node and
       becomes a seat), and to an overflow applicant only once no standby is
@@ -112,7 +112,7 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
       and write status.md, status.json, replies/<node>.txt (ready to send) and,
       for Dec 3, accepted/<node>.json and intake.json (E and the accepted
       records). --register records the accepted pools in the ceremony through
-      `testnet-elections.py pool` (run it once, when the records close). A
+      `tos-elections.py pool` (run it once, when the records close). A
       release with no team reference is compared among its bundles; a lone
       bundle of such a release is `unverified` (not accepted, no reply: add a
       reference and rerun). BUILD-INFO's Ubuntu release must be the one the
@@ -123,12 +123,12 @@ COORDINATOR COMMANDS (December 1-4, decisions 69 and 70)
 Every output is public except main-wallet.pk, and nothing is ever overwritten:
 a ceremony that has to change an input starts again in a new directory.
 wallets.json (wallet label -> public key or address) is only ever extended:
-testnet-elections.py adds the operator and load-test wallets to it, and a
+tos-elections.py adds the operator and load-test wallets to it, and a
 later reset reads it through --previous-ceremony to refuse reused wallet keys.
 
   plan --external-validators E | --intake INTAKE.json [--write FILE]
       (--intake takes E from intake's accepted count.) Print what the profile's election parameters imply for E external
-      validators (testnet_lib.election_plan): the stake every pool places (one
+      validators (tos_lib.election_plan): the stake every pool places (one
       unit, the team's validator included), every pool's principal and
       funding, the bootstrap wallet (one team pool and E external pools), the
       genesis supply, the resulting weight split and how many validators may
@@ -144,7 +144,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
   manifest --ceremony DIR --tos-root DIR [--previous FILE ...]
            [--external RECORD ... | --intake INTAKE.json] RECORD [RECORD ...]
       (--intake gives intake's accepted records as the --external ones.)
-      Check the operator records (testnet-operator.py record): the positional
+      Check the operator records (tos-operator.py record): the positional
       ones are the genesis set, exactly genesis.validators of them in
       validator index order (the team's validator); each --external one is
       a registered external validator, exactly elections.external_validators
@@ -154,7 +154,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       packing when the set is four records, which is all that packer takes,
       and otherwise with the independent packing alone (genesis reads the
       set back from the zero state either way). DIR holds only what
-      `testnet-elections.py pool` wrote before it (pools.json, wallets.json,
+      `tos-elections.py pool` wrote before it (pools.json, wallets.json,
       the pool owners' public files and keys), and the records' validator ids
       must be exactly the staking pools recorded there. Writes
       genesis-set.json (the genesis set) and genesis-records.json (every
@@ -171,7 +171,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       pools `intake --register` recorded. Writes joined-records.json;
       genesis-records.json stays as it is. Refuses a record that shares an
       identity or a host with any registered validator. Signs and sends nothing;
-      `testnet-elections.py onboard --no-host` then funds each seat.
+      `tos-elections.py onboard --no-host` then funds each seat.
 
   genesis --ceremony DIR --tos-root DIR --tos-build DIR --epoch UNIX_SECONDS
           [--previous-ceremony DIR ...]
@@ -186,9 +186,9 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
       ConfigParam 21, when the profile names genesis.basechain_gas_credit),
       write the profile's ConfigParam 49 consensus suite
       policy if it names one, define the AUTH
-      network tag (testnet_lib.patch_template), replace the genesis set size,
+      network tag (tos_lib.patch_template), replace the genesis set size,
       ConfigParam 16 and 17 and the bootstrap balance with the profile's
-      (testnet_lib.patch_genesis_set; refused until the ceremony has set
+      (tos_lib.patch_genesis_set; refused until the ceremony has set
       elections.external_validators and the plan values), and run create-state with
       SOURCE_DATE_EPOCH. The tag comes from TOS_AUTH_NETWORK_TAG (64
       hexadecimal digits, as tos tooling takes it) and must equal the
@@ -229,7 +229,7 @@ later reset reads it through --previous-ceremony to refuse reused wallet keys.
 
   global-config --ceremony DIR DHT_NODE.json [DHT_NODE.json ...]
       Build global-config.json from the zero state and the signed DHT records
-      (testnet-dht.py prepare), and its SHA-256.
+      (tos-dht.py prepare), and its SHA-256.
 
 The epoch is the chain's genesis time: blocks cannot be produced before it,
 and the genesis validators are authorized for the profile's
@@ -258,9 +258,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import testnet_apply as ta  # noqa: E402
-import testnet_bundle as tb  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_apply as ta  # noqa: E402
+import tos_bundle as tb  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 OUTPUTS = (
     "zerostate.boc",
@@ -293,7 +293,7 @@ MAX_EPOCH_BEHIND = 3600
 # The genesis set size tos scripts/prepare-pq-genesis-manifest.py packs.
 TOS_PACKER_RECORDS = 4
 
-# What `testnet-elections.py pool` writes into the ceremony before the manifest, and
+# What `tos-elections.py pool` writes into the ceremony before the manifest, and
 # the directory where a person places the public files of an offline owner's wallet
 # before `pool --quantum-owner` records the seat.
 OWNER_WALLETS_DIR = "owner-wallets"
@@ -417,14 +417,14 @@ def staking_ceremony(path: Path) -> Path:
         )
     if extra:
         raise lib.TestnetError(
-            f"{path} holds {extra}; only the outputs of `testnet-elections.py pool` may "
+            f"{path} holds {extra}; only the outputs of `tos-elections.py pool` may "
             "precede the manifest, so use a new directory"
         )
     return lib.private_dir(path)
 
 
 def recorded_staking_accounts(ceremony: Path) -> set[str]:
-    """The validator ids (account hex) of the pools `testnet-elections.py pool` recorded."""
+    """The validator ids (account hex) of the pools `tos-elections.py pool` recorded."""
     path = Path(ceremony) / "pools.json"
     pools = json.loads(path.read_text()) if path.is_file() else {}
     return {
@@ -460,7 +460,7 @@ def checked_owner_wallets(
 
 def owner_address_established(ceremony: Path, seat: str) -> None:
     """Refuse a seat whose offline owner's address the owner's tool has not derived
-    from the identity file as it is now (testnet-elections.py records that when the
+    from the identity file as it is now (tos-elections.py records that when the
     seat is registered). The validator id of the seat's pool follows from that
     address, and the pool is paid after genesis: an address its keys do not give
     would leave a validator of the genesis set that nobody can ever fund or run.
@@ -469,15 +469,15 @@ def owner_address_established(ceremony: Path, seat: str) -> None:
     if reason is not None:
         raise lib.TestnetError(
             f"{seat}'s offline owner is not admitted: {reason}. Run the seat's "
-            "`testnet-elections.py pool --quantum-owner ... --owner-tosctl PATH` again: it "
+            "`tos-elections.py pool --quantum-owner ... --owner-tosctl PATH` again: it "
             "asks the owner's tool and records the answer"
         )
 
 
 def elections_module():
-    """testnet-elections.py beside this file, for the pool owner and pool steps it owns."""
+    """tos-elections.py beside this file, for the pool owner and pool steps it owns."""
     spec = importlib.util.spec_from_file_location(
-        "testnet_elections", Path(__file__).resolve().with_name("testnet-elections.py")
+        "testnet_elections", Path(__file__).resolve().with_name("tos-elections.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1303,7 +1303,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
 
 
 def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]) -> None:
-    """Record every accepted pool in the ceremony through `testnet-elections.py pool`."""
+    """Record every accepted pool in the ceremony through `tos-elections.py pool`."""
     for flag in ("ceremony", "fift"):
         if not getattr(args, flag):
             raise lib.TestnetError(f"--register needs --{flag}")
@@ -1406,7 +1406,7 @@ def cmd_manifest(args: argparse.Namespace) -> None:
         if record["validator_id"] not in staking:
             raise lib.TestnetError(
                 f"{record['operator']} names validator id {record['validator_id']}, which is "
-                "no staking pool `testnet-elections.py pool` recorded in this ceremony"
+                "no staking pool `tos-elections.py pool` recorded in this ceremony"
             )
     unnamed = staking - {r["validator_id"] for r in records}
     if unnamed:
@@ -1425,7 +1425,7 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     lib.write_new_json(ceremony / "operators.json", lib.manifest_input(genesis_set))
     lib.write_new_json(ceremony / "genesis-set.json", genesis_set)
     lib.write_new_json(ceremony / "genesis-records.json", records)
-    # The standby pools among the registered ones (testnet-elections.py funds and
+    # The standby pools among the registered ones (tos-elections.py funds and
     # onboards them with the standby amounts).
     lib.write_new_json(ceremony / "standby-set.json", standby_set)
     independent = lib.pack_manifest(genesis_set)
@@ -1463,7 +1463,7 @@ def cmd_join(args: argparse.Namespace) -> None:
     """Register the accepted external seats of an intake on a network that already runs.
 
     The genesis records stay as they are; joined-records.json holds the new ones, and
-    from then on `testnet-elections.py onboard --no-host` treats each like an external
+    from then on `tos-elections.py onboard --no-host` treats each like an external
     seat registered at genesis. Nothing is signed or sent here."""
     profile = lib.load_profile(args.profile)
     elections = elections_module()
@@ -1549,7 +1549,7 @@ def cmd_join(args: argparse.Namespace) -> None:
             f"{record['address']}"
         )
     print(f"{len(new)} new, {len(joined) + len(new)} joined after genesis: {path}")
-    print("Next: testnet-elections.py onboard --no-host --name NODE, for each of them")
+    print("Next: tos-elections.py onboard --no-host --name NODE, for each of them")
 
 
 def tos_revision(tos_root: Path) -> str:

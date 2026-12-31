@@ -4,8 +4,8 @@ and what the rest of the tooling makes of the journal records it leaves."""
 import json
 
 import pytest
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import NANO, OWNER, SEAT, seat  # noqa: F401 (seat is a fixture)
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,
@@ -566,7 +566,7 @@ def test_waiting_for_the_owner_ends_the_command_with_the_waiting_status(
     assert f"The owner carries {directory / 'request'}" in printed.out
     assert f"request {s.view(STEP).current.request_hash}" in printed.out
     assert printed.err == (
-        f"testnet-elections: waiting for the owner: {STEP} waits for the owner's signature\n"
+        f"tos-elections: waiting for the owner: {STEP} waits for the owner's signature\n"
     )
     s.sign(STEP)
     assert elections.main(argv(s, "second-unit", "--name", SEAT)) == 0

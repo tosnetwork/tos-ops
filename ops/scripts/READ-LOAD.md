@@ -25,7 +25,7 @@ intended service limits before a new long run.
 Run the synthetic tests from the repository root with its Python test environment:
 
 ```sh
-python -m pytest -q testnet/tests/test_read_load_capacity.py
+python -m pytest -q ops/tests/test_read_load_capacity.py
 ```
 
 They use actual loopback HTTP with synthetic responses, never the live observer

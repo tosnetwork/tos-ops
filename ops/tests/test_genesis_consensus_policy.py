@@ -15,8 +15,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
-from testnet_support import DATA, one_key_list
+import tos_lib as lib
+from ops_support import DATA, one_key_list
 
 TAG = lib.derive_auth_network_tag("tos-public-testnet", 2, 10)
 EPOCH = 1800000000
@@ -225,7 +225,7 @@ def test_a_profile_without_the_field_names_no_policy():
 
 # ---------------------------------------------------------------- read-back
 
-# A real version-16 zero state without ConfigParam 49 (see test_testnet_lib).
+# A real version-16 zero state without ConfigParam 49 (see test_tos_lib).
 ZERO_STATE = (DATA / "zerostate-v16-auth.boc").read_bytes()
 
 

@@ -146,7 +146,7 @@ from typing import Callable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 # "archive" is a standby host's extra role (with "validator"): its floor holds the
 # archive of the whole test (network/profile.json host_requirements.roles.archive).

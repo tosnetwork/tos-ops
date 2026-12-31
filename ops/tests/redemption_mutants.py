@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "testnet/scripts"
+SCRIPTS = ROOT / "ops/scripts"
 CASES = (
     (
         "finalized-tag",
@@ -187,7 +187,7 @@ def main():
                     "-m",
                     "pytest",
                     "-q",
-                    "testnet/tests/anvil_redemption.py",
+                    "ops/tests/anvil_redemption.py",
                     "-k",
                     test,
                     "--junitxml=" + str(report),

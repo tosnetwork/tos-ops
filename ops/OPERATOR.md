@@ -1,6 +1,6 @@
 # Testnet validator operator guide
 
-[Epoch 10 public testnet validator invitation, genesis 2026-12-21](ANNOUNCEMENT-20261221.md) · earlier round: [2026-12-05 invitation](ANNOUNCEMENT-20261205.md)
+[Epoch 10 public testnet validator invitation, genesis 2026-12-21](../testnet/ANNOUNCEMENT-20261221.md) · earlier round: [2026-12-05 invitation](../testnet/ANNOUNCEMENT-20261205.md)
 
 Use this guide to run your own validator in a coordinated public testnet
 ceremony. You need a dedicated host you administer, running Ubuntu 24.04 LTS or 26.04 LTS (the host build is verified on both; a later LTS release after confirming it with the coordinator), and a registered
@@ -29,9 +29,9 @@ returning, generates new keys for it. The words this guide uses without
 explaining them each time (seat, pool, unit, term, handover and others) are
 listed under [Terms](#terms). Three things to know before you read on:
 
-- **Not admitted yet?** This guide starts once you hold a seat. To get one,
-  follow [How to apply](APPLY.md) while a round's intake is open; the
-  [invitation](ANNOUNCEMENT-20261221.md) gives the conditions and dates. The
+- **Not admitted yet?** This guide starts once you hold a seat. Use the application
+  instructions published for your round. For Epoch 10, the
+  [invitation](../testnet/ANNOUNCEMENT-20261221.md) gave the conditions and dates. The
   dates in this guide are those of Epoch 10 (genesis December 21, 2026, end
   December 28, 2026), unless a sentence names an earlier round. A later round
   publishes its own invitation and seat list.
@@ -59,7 +59,7 @@ its end you [stop staking and wait for your last stake](#stop-staking-and-leave-
 before the host is retired.
 
 For Epoch 10 the seats are published in
-[`network/seats-20261221.json`](network/seats-20261221.json) with the setup
+[`../testnet/network/seats-20261221.json`](../testnet/network/seats-20261221.json) with the setup
 instructions, after applications close: find your entry by your operator label.
 It gives your node name and pool owner address; the setup instructions give the
 `tos` and `tos-ops` commits to build and the deadlines. There is no individual
@@ -67,7 +67,7 @@ seat notification and no confirmation to send: the published file is how you
 learn your seat. There are no standby seats (S = 0) and no waiting list; E, the
 number of external validators, is fixed from the bundles accepted on December
 20. (The December 5 round published
-[`network/seats-20261205.json`](network/seats-20261205.json), and its final
+[`../testnet/network/seats-20261205.json`](../testnet/network/seats-20261205.json), and its final
 intake accepted E = 19.)
 
 A missed election does not vacate your seat. The coordinator does not
@@ -78,8 +78,8 @@ reduction. A "seat without stake" alert prompts the coordinator to contact you.
 Voluntary withdrawal under reward terms section 8 is unchanged.
 
 One person or organization may hold only one seat under
-[Validator Reward Terms, "Eligibility"](VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
-are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+[Validator Reward Terms, "Eligibility"](../testnet/VALIDATOR-REWARD-TERMS.md#3-eligibility); seats found to share an operator
+are judged under those terms, and bundle intake (`tos-coordinator.py intake`)
 already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
 
 1. **Collect the packet.** *The packet* is the set of values the coordinator
@@ -95,10 +95,10 @@ already refuses a shared operator wallet, pool, ADNL id, consensus key or public
 
    | Value | Where it is |
    | --- | --- |
-   | Node name, operator label, pool owner address | Your entry in the [seat list](network/seats-20261221.json) |
+   | Node name, operator label, pool owner address | Your entry in the [seat list](../testnet/network/seats-20261221.json) |
    | The `tos` commit, the `tos-ops` preparation commit, the bundle deadlines | The setup instructions (the seat list's `revisions` and `deadlines` fields repeat them when it carries them) |
-   | Epoch number, launch time, the election and term times | [Packet §3.1 and §3.2](COORDINATION-PACKET-20261221.md#31-network-and-pinned-commits) |
-   | Hardware and build path | The [invitation](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) and [§2](#2-host-requirements-clock-and-preflight) |
+   | Epoch number, launch time, the election and term times | [Packet §3.1 and §3.2](../testnet/COORDINATION-PACKET-20261221.md#31-network-and-pinned-commits) |
+   | Hardware and build path | The [invitation](../testnet/ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) and [§2](#2-host-requirements-clock-and-preflight) |
    | Staking and fee funding | The coordinator funds both ([§6](#6-onboard-for-elections)); you buy and send nothing |
    | Genesis files and global config, the global config's SHA-256, the zero-state root and file hashes, the final `tos-ops` revision and its `profile.json` SHA-256 | On December 20 (12:00–18:00 UTC) from the coordinator, as [§5](#5-activate-and-verify-custody-and-synchronization) describes |
    | Your pool address and the command for election onboarding | From the coordinator by direct message after genesis ([§6](#6-onboard-for-elections)) |
@@ -109,7 +109,7 @@ already refuses a shared operator wallet, pool, ADNL id, consensus key or public
    coordinator and follow sections 1–7 in order. For an epoch already running,
    ask whether your pool is in its genesis records (`genesis-records.json`; an
    external validator is there but not in `genesis-set.json`). The supplied
-   `testnet-elections.py onboard` requires that entry. If you are a new
+   `tos-elections.py onboard` requires that entry. If you are a new
    participant in a running epoch, you can [run an observer](#a-new-full-node-from-a-published-snapshot)
    with the coordinator's full-node instructions while waiting for a genesis
    seat or a reviewed procedure for live admission.
@@ -198,17 +198,17 @@ rules](../AGENTS.md#hard-safety-rules).
   principal. Neither is used in December (S = 0, and `vacate` is not run).
 - **Observer**: a full node that follows the chain and does not validate.
 - **Operations bundle**, **your bundle**, **application package**: the
-  operations bundle is the copy of the tos-ops `testnet/` directory installed
+  operations bundle is the copy of the tos-ops `ops/` directory installed
   at `/opt/tos-testnet`; your bundle is the file `bundle-<NODE_NAME>.tar` you
   send before genesis (§4); the application package is the file
-  `testnet-operator.py apply` makes ([How to apply](APPLY.md)).
+  `tos-operator.py apply` makes ([How to apply](../testnet/APPLY.md)).
 - **Packet**: the set of values the coordinator fixes for a round (step 1
   above).
 - **Load window**, **load guard**: a load test the coordinator runs in an
   announced window, and its stop rule, which among other things stops the load
   when a validator's data path has less than 20 GiB free.
 - **A1–A5, R1–R8, X1–X6**: item numbers in the
-  [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md): requirements,
+  [reward acceptance rules](../testnet/REWARD-ACCEPTANCE-20261221.md): requirements,
   requested tests and exceptions.
 - **The gate**: a check in the coordinator's tools that refuses to move value
   from a wallet while its transaction history holds a transfer it cannot
@@ -224,10 +224,10 @@ for a full node or a standby host and can be skipped.
 
 | Node type | What it is | Commands | Public ports | Retention | Free disk |
 |---|---|---|---|---|---|
-| Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `testnet-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
-| Lite server | a full node serving a lite server on TCP 30003 on every address (`testnet-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
+| Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `tos-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
+| Lite server | a full node serving a lite server on TCP 30003 on every address (`tos-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
 | Archive node | a lite server node that holds the archive of the whole test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test estimate at N = 20) |
-| Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `testnet-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
+| Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `tos-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
 
 The console (TCP 30002) is never public on any node type. The public RPC role
 ([section 10](#10-run-the-public-rpc-role)) is a lite server node with the
@@ -269,11 +269,11 @@ Once the operations bundle is installed ([§2, step 1](#2-host-requirements-cloc
 verify commands against it, not an older guide:
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-operator.py --help
-python3 /opt/tos-testnet/scripts/check-testnet.py --help
+python3 /opt/tos-testnet/scripts/tos-operator.py --help
+python3 /opt/tos-testnet/scripts/check-nodes.py --help
 ```
 
-`testnet-elections.py` is the coordinator's script and needs the coordinator's
+`tos-elections.py` is the coordinator's script and needs the coordinator's
 Python environment; you never run it. The shell installers have no `--help` handler; their usage is in their opening
 comments. `onboard`, `activate` and retirement have no dry run. Obtain explicit
 human approval after read-only checks; `fund` and `withdraw` support
@@ -289,7 +289,7 @@ approval" is the go of whoever administers the host: on your host, yours
 **Operator prerequisites:** dedicated host, static public IPv4 or verified UDP
 forwarding/hairpin NAT, provider console access, root administration and enough
 NVMe endurance. For Epoch 10 the
-[invitation's](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) recruitment
+[invitation's](../testnet/ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps) recruitment
 requirement governs: **6 vCPUs, 12 GB RAM (at least 11 GiB OS-visible), 160 GiB
 free on an SSD/NVMe, a public IPv4 address and Ubuntu 24.04 or 26.04 LTS**. The
 validator preflight checks the same CPU count: **6 CPUs, 11 GiB MemTotal, 160
@@ -322,7 +322,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    git -C "$HOME/tos-ops" checkout --detach "$OPS_COMMIT"
    git -C "$HOME/tos-ops" rev-parse HEAD
    sudo install -d -m 0755 /opt/tos-testnet
-   sudo cp -a "$HOME/tos-ops/testnet/." /opt/tos-testnet/
+   sudo cp -a "$HOME/tos-ops/ops/." /opt/tos-testnet/
    sudo chown -R root:root /opt/tos-testnet
    ```
 
@@ -458,7 +458,7 @@ production capacity guarantee. See [profile](network/profile.json) and
      --role validator --public-ip <PUBLIC_IPV4> --listen-seconds 120 \
      --expect-from <SENDER_NAME>@<SENDER_IPV4> --out /tmp/preflight-udp-<NODE_NAME>.json
    # On the different machine, from a tos-ops checkout at the same commit, within those 120 s:
-   python3 testnet/scripts/preflight.py --send-probes --name <SENDER_NAME> \
+   python3 ops/scripts/preflight.py --send-probes --name <SENDER_NAME> \
      --to <PUBLIC_IPV4> --role validator
    ```
 
@@ -771,14 +771,14 @@ sudo install -d -m 0700 /root/tos-bundle
 sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name <NODE_NAME> \
   --role validator --public-ip <PUBLIC_IPV4> --out /root/tos-bundle/preflight.json
 python3 /opt/tos-testnet/scripts/check-clock.py | sudo tee /root/tos-bundle/clock.txt
-sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle \
+sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle \
   --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev "$TOS_COMMIT" \
   --pool-owner=<POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \
   --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
 ```
 
 `<NODE_NAME>`, `<OPERATOR_LABEL>` and `<POOL_OWNER_ADDRESS>` are your entry in
-[`network/seats-20261221.json`](network/seats-20261221.json). Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
+[`../testnet/network/seats-20261221.json`](../testnet/network/seats-20261221.json). Keep `--out-dir` outside the tos-ops checkout (`/root/tos-bundle`
 here): `bundle` refuses a directory inside it, and so does `bundle --final`.
 If your application said `forwarding`, replace the command's `--preflight` file
 with `/tmp/preflight-udp-<NODE_NAME>.json` from the post-build UDP listener step
@@ -841,8 +841,7 @@ a best-effort safety net over free text, not a proof; the fixed file list is
 the guarantee, and your own look inside the tar is the last check.
 
 **The final bundle (Epoch 10: by 2026-12-20 22:00 UTC):** after updating to the final ceremony revision
-([Update the operations bundle](#update-the-operations-bundle); the commands
-are in [packet §3.5, step 7](COORDINATION-PACKET-20261221.md#35-operator-steps-and-deadlines)),
+([Update the operations bundle](#update-the-operations-bundle)),
 run `bundle --final` and send `bundle-<NODE_NAME>-final.tar`. It checks the
 revision, the changed files, the installed `profile.json` SHA-256 and the
 global config SHA-256, and holds only a manifest, the wallet address and those
@@ -869,10 +868,10 @@ and onboarding), with these differences:
      --out /root/tos-bundle/preflight.json
    ```
 
-2. **Flags.** `testnet-operator.py bundle --standby` (it then requires the
+2. **Flags.** `tos-operator.py bundle --standby` (it then requires the
    archive preflight), `install-node.sh activate --role validator --standby
    ...` (it adds the lite server and the archive retention as the drop-in
-   `60-standby.conf`) and `testnet-operator.py onboard --standby` (it checks that
+   `60-standby.conf`) and `tos-operator.py onboard --standby` (it checks that
    your pool holds no principal, enables elections with `--standby` and adds the
    lite server's public key to the summary you send). `onboard` refuses, before
    it changes anything, a `--standby` on a funded pool and a seat's onboarding
@@ -886,10 +885,10 @@ and onboarding), with these differences:
    your election task runs set to a seat's stake (10,002 TOS) but stays idle:
    tosctl logs "not enough funds" every 40 s, which is expected. In each
    election the coordinator checks, two hours before it closes, which seats
-   have not staked (`testnet-elections.py participants`). Such a seat is
+   have not staked (`tos-elections.py participants`). Such a seat is
    vacated (its owner, the coordinator, takes its principal back) and the
    standby seats are promoted in order, standby #1 first
-   (`testnet-elections.py promote`): the coordinator funds the promoted pool
+   (`tos-elections.py promote`): the coordinator funds the promoted pool
    with a seat's stake, your idle task stakes it within a minute, and from then
    on you hold a seat in every respect (second unit, checks, reward criteria).
    If no standby is left, the seat stays empty. Nobody else can fund your pool:
@@ -907,8 +906,8 @@ and onboarding), with these differences:
    free.
 
 The coordinator measures an unpromoted standby seat through its public
-lite server, read-only (`testnet-coordinator.py standby-probe`), at the same
-sample times as the validators ([reward acceptance rules](REWARD-ACCEPTANCE-20261221.md),
+lite server, read-only (`tos-coordinator.py standby-probe`), at the same
+sample times as the validators ([reward acceptance rules](../testnet/REWARD-ACCEPTANCE-20261221.md),
 section 8). Nothing else about the bundle changes: it holds the same files.
 
 ### Manual fallback: separate submissions
@@ -924,7 +923,7 @@ names is yours.
 **Operator on host**, using that validator id:
 
 ```bash
-sudo -u tos python3 /opt/tos-testnet/scripts/testnet-operator.py record \
+sudo -u tos python3 /opt/tos-testnet/scripts/tos-operator.py record \
   --db /var/lib/tos/validator --seed /var/lib/tos/validator/keys/pq-consensus.seed \
   --validator-id=<VALIDATOR_ID> --operator <OPERATOR_LABEL> \
   --address <PUBLIC_IPV4>:30001 --out /tmp/record.json
@@ -953,8 +952,8 @@ announcement post of the official channel, from the coordinator's account,
 and in a direct message to you. They
 are the SHA-256 of `global-config.json`, the zero state's root hash and file
 hash, the final `tos-ops` revision and the SHA-256 of its
-`testnet/network/profile.json`
-([packet §3.3](COORDINATION-PACKET-20261221.md#33-global-config-and-checksum-delivery);
+`ops/network/profile.json`
+([packet §3.3](../testnet/COORDINATION-PACKET-20261221.md#33-global-config-and-checksum-delivery);
 the Epoch 10 schedule sets this for December 20, 12:00–18:00 UTC). Check that the two copies of
 each checksum agree with each other and with the file you downloaded. On any
 mismatch, stop and tell the coordinator; do not activate.
@@ -1074,9 +1073,9 @@ deployment.
 
 | # | Who | Runs | Waits for | The other side checks |
 |---|-----|------|-----------|-----------------------|
-| 1 | Coordinator | `testnet-elections.py onboard --no-host` ([§8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)): fee money to your operator wallet, the pool owner's funding and activation, the pool's deployment from the owner, the stake principal | each step's prerequisite on chain on two of its own nodes | — |
+| 1 | Coordinator | `tos-elections.py onboard --no-host` ([§8.1](CEREMONY.md#81-onboarding-a-genesis-validator-for-elections)): fee money to your operator wallet, the pool owner's funding and activation, the pool's deployment from the owner, the stake principal | each step's prerequisite on chain on two of its own nodes | — |
 | 2 | Coordinator | stops with exit status 3 and sends you your exact command, pool and owner | the pool deployed with its first stake | you check the pool on your own node (step 3) |
-| 3 | Operator | `testnet-operator.py onboard` on your host (below) | the pool active with the pinned code, its owner and validator roles as given, a stake in it, fee money in your wallet | — |
+| 3 | Operator | `tos-operator.py onboard` on your host (below) | the pool active with the pinned code, its owner and validator roles as given, a stake in it, fee money in your wallet | — |
 | 4 | Operator | sends the printed JSON summary | — | the coordinator reads the chain, not the summary |
 | 5 | Coordinator | the same `onboard --no-host` again | your operator wallet active with fee money, the pool unchanged | its own steps are done; your node's binding and election task stay **unverified** until the pool's stake appears in the Elector at the next election |
 
@@ -1095,7 +1094,7 @@ election 2.
 **Operator, on your host**, after the coordinator's hand-off (step 3):
 
 ```bash
-sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <NODE_NAME> \
+sudo python3 /opt/tos-testnet/scripts/tos-operator.py onboard --name <NODE_NAME> \
   --pool=<POOL_ADDRESS> --owner=<POOL_OWNER_ADDRESS> --out /tmp/onboard-<NODE_NAME>.json
 ```
 
@@ -1142,7 +1141,7 @@ A refusal names what is missing. A pool whose validator role is not your wallet
 means the pool was derived from another wallet: tell the coordinator; do not
 create another wallet. Send `/tmp/onboard-<NODE_NAME>.json` (public facts only)
 to the coordinator. You may do the same steps by hand instead, in the same order
-and with the same checks (`testnet-operator.py --help` lists them); the
+and with the same checks (`tos-operator.py --help` lists them); the
 coordinator's check in step 5 is the same either way.
 
 **Operator verifies** the host task:
@@ -1286,7 +1285,7 @@ Where each line comes from:
 | Stake acceptance | `PASS` with the elections journal line `stake found in elector` for that `election_id`, the logical time or hash of your pool's stake transaction, or the coordinator's confirmation. The stake for a term is sent in the election window the day before that term. |
 | Handover | `PASS` once your pool is in the set that took office at the start of the term. Cite the coordinator's handover confirmation or the key block it names. |
 | Previous stake recovery | The transaction in which an earlier stake returned to your pool, when one was due. In your first term write `NOT RUN: none due`. |
-| Read check | The result of the short read check in the [invitation's test plan](ANNOUNCEMENT-20261221.md#send-one-report-per-observed-cycle). |
+| Read check | The result of the short read check in the [invitation's test plan](../testnet/ANNOUNCEMENT-20261221.md#send-one-report-per-observed-cycle). |
 | Coordinated load window | Your host observations before and after a load window the coordinator announced. Otherwise `NOT RUN: no window this term`. |
 | Incident or unresolved item | One sentence on the same line; `none` if there was none. Details may follow in a list. |
 | Clock | The line `check-clock.py` printed and its UTC time. |
@@ -1335,7 +1334,7 @@ On Ubuntu 24.04, `needrestart` restarts the services that use an updated
 library right after the package update, also when `unattended-upgrades`
 installs a security update (by default daily between 06:00 and 07:00 host
 time). A restart of the node is maintenance the coordinator must know about
-first (§9, "Ask before a restart"; [reward terms](REWARD-ACCEPTANCE-20261221.md)
+first (§9, "Ask before a restart"; [reward terms](../testnet/REWARD-ACCEPTANCE-20261221.md)
 R7), and hosts on the same time zone update in the same hour. `install-node.sh
 prepare` and `binaries` therefore install
 `/etc/needrestart/conf.d/50-tos-jobs.conf`, which defers every `tos-` system
@@ -1485,7 +1484,7 @@ inputs. Choose a new output file in an existing directory that account can
 write to, or omit `--out` to print the record to standard output.
 
 ```bash
-python3 /path/to/tos-ops/testnet/scripts/testnet-operator.py rotation-record \
+python3 /path/to/tos-ops/ops/scripts/tos-operator.py rotation-record \
   --db /var/lib/tos/validator --seed KEYFILE --validator-id POOL_ID \
   --algorithm "$SUITE" --committee next \
   --anchor ANCHOR_JSON --request REQUEST_JSON --material MATERIAL_DIR \
@@ -1513,11 +1512,25 @@ restarts nothing. There are two cases, and they are handled differently.
    10, the final ceremony revision sent on December 20). Then you replace the
    installed bundle: in the checkout from §2 step 1, fetch, list the changed
    files between the old and the new revision, check out the new revision,
-   confirm the printed commit, and copy `testnet/` over `/opt/tos-testnet`
-   again. The exact commands and the three checks to make are in
-   [packet §3.5, step 7](COORDINATION-PACKET-20261221.md#35-operator-steps-and-deadlines).
+   confirm the printed commit, and copy `ops/` over `/opt/tos-testnet`
+   again. Use the preparation and final revisions sent by the coordinator.
+
+   ```bash
+   PREP_COMMIT='<PREPARATION_REVISION>'
+   FINAL_COMMIT='<FINAL_CEREMONY_REVISION>'
+   git -C "$HOME/tos-ops" fetch origin
+   git -C "$HOME/tos-ops" diff --name-only "$PREP_COMMIT" "$FINAL_COMMIT"
+   git -C "$HOME/tos-ops" checkout --detach "$FINAL_COMMIT"
+   git -C "$HOME/tos-ops" rev-parse HEAD
+   sudo cp -a "$HOME/tos-ops/ops/." /opt/tos-testnet/
+   sudo chown -R root:root /opt/tos-testnet
+   sha256sum /opt/tos-testnet/network/profile.json
+   ```
+
+   Verify that HEAD matches the final revision and the profile SHA-256
+   matches the value received over both channels. Do not rebuild or rerun prepare.
    For the final ceremony revision the changed files must be only
-   `testnet/network/profile.json` and Markdown, and `bundle --final` refuses
+   `ops/network/profile.json` and Markdown, and `bundle --final` refuses
    anything else.
 2. **A coordinator message asks you to run one newer script** (for example
    the `needrestart` step of [§7](#operating-system-updates) on a host whose
@@ -1579,7 +1592,7 @@ the bench result is not a capacity claim.
 `tos` once the node is up:
 
 ```sh
-runuser -u tos -- python3 /opt/tos-testnet/scripts/testnet-operator.py submission-priority \
+runuser -u tos -- python3 /opt/tos-testnet/scripts/tos-operator.py submission-priority \
   --db /var/lib/tos/fullnode
 ```
 
@@ -1781,7 +1794,7 @@ tos repository's `doc/signing-decision-log.md` forbids copying it between hosts.
    plus `stake_held_for`):
 
    ```bash
-   sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --moved --name <NODE_NAME> \
+   sudo python3 /opt/tos-testnet/scripts/tos-operator.py onboard --moved --name <NODE_NAME> \
      --pool=<POOL_ADDRESS> --owner=<POOL_OWNER_ADDRESS> --out /tmp/onboard-<NODE_NAME>.json
    ```
 
@@ -1906,7 +1919,7 @@ a later round starts again from the clock check of §2 with a new consensus
 key, a new operator wallet and that round's pinned commits. Whether to keep
 the VPS between rounds is your decision; the repository sets no rule. Final
 feedback is welcome, and it is not a condition of the reward
-([final rule](REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
+([final rule](../testnet/REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
 
 Report sanitized UTC times, revision, public identity, service state, operation
 IDs/transaction hashes, checks and refusals to the coordinator. No seed, token,
@@ -1970,7 +1983,7 @@ the full node's activation: `prepare` (like `binaries`) refuses while the full
 node, or any other node or rpc service on the host, is active. Both activations
 come after them, the full node's first.
 
-<!-- testnet/tests/test_rpc_role.py runs this block's install-node.sh lines, in
+<!-- ops/tests/test_rpc_role.py runs this block's install-node.sh lines, in
      this order, on a fake host; keep them runnable. -->
 ```bash
 TOS_COMMIT='<FULL_40_CHARACTER_COMMIT>'

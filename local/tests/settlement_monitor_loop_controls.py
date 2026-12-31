@@ -67,7 +67,7 @@ def main():
     for label, before, after, test, expected in CASES:
         with tempfile.TemporaryDirectory(prefix="monitor-loop-control-") as temp:
             root = Path(temp)
-            for item in ("local", "testnet", "conftest.py", "pyproject.toml"):
+            for item in ("local", "ops", "conftest.py", "pyproject.toml"):
                 source = ROOT / item
                 if source.is_dir():
                     shutil.copytree(

@@ -431,7 +431,7 @@ def main():
             root = Path(temp)
             for folder in (
                 "local/scripts",
-                "testnet/scripts",
+                "ops/scripts",
                 "local/contracts/test-usdt",
             ):
                 shutil.copytree(

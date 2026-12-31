@@ -55,15 +55,15 @@ import stat
 import sys
 import time
 
-import testnet_lib as lib
+import tos_lib as lib
 
-# The high-load wallet's query-id space (testnet-elections.py:1982, load_qualification.py:20).
+# The high-load wallet's query-id space (tos-elections.py:1982, load_qualification.py:20).
 QUERY_LIMIT = 1 << 23
 MAX_SMALL_BYTES = 1 << 24
 MAX_EVENTS_BYTES = 1 << 31
 MAX_SAMPLE = 64
 MAX_LINE_BYTES = 1 << 18
-JOURNAL_STATES = ("planned", "signed", "broadcast", "settled", "failed")  # testnet_ops.py:113
+JOURNAL_STATES = ("planned", "signed", "broadcast", "settled", "failed")  # tos_ops.py:113
 OPEN_STATES = ("planned", "signed", "broadcast")
 READ_ONLY_RPC = frozenset({"getAddressInformation", "runGetMethod", "getMasterchainInfo"})
 
@@ -96,7 +96,7 @@ EVENT_KINDS = frozenset(
         "native_stage_finalized",
     }
 )
-# What a journal line keeps after projection (testnet_ops.py:1686, 1744-1753, 1844).
+# What a journal line keeps after projection (tos_ops.py:1686, 1744-1753, 1844).
 JOURNAL_KEYS = frozenset(
     {
         "state",
@@ -118,14 +118,14 @@ RUN_NAME = re.compile(r"^qualification-[0-9]{1,20}$")
 SUMMARY_NAME = re.compile(r"^summary-[0-9]{8}T[0-9]{6}Z\.json$")
 RELAYER_ADDR = re.compile(r"^relayer-([0-9]{1,4})\.addr$")
 OUTBOX_NAME = re.compile(r"^ext-([0-9]{1,4})-([0-9]{1,10})-([0-9]{1,7})\.boc$")
-JOURNAL_NAME = re.compile(r"^([a-z0-9][a-z0-9._-]{0,80})\.jsonl$")  # testnet_ops.py:52, 838
+JOURNAL_NAME = re.compile(r"^([a-z0-9][a-z0-9._-]{0,80})\.jsonl$")  # tos_ops.py:52, 838
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 ADDRESS = re.compile(r"^-?[0-9]{1,3}:[0-9a-f]{64}$")
 RAW_ADDRESS = re.compile(r"^(-?[0-9]{1,3}):([0-9a-fA-F]{64})$")
 LABEL = re.compile(r"^load-[a-z]+(?:-[a-z]+)*(?:-[0-9]{1,4})?$")
 LOGICAL_ID = re.compile(r"^(?:state|run|prior\[[0-9]+\]|ops|public|proc):[a-z0-9_.\[\]-]{1,64}$")
 
-# Never opened (testnet-elections.py:2431, 2494, 2571, 2587, 2677, 673, 919;
+# Never opened (tos-elections.py:2431, 2494, 2571, 2587, 2677, 673, 919;
 # load_qualification.py:225; load_finality_collector.py:403).
 DENIED_PARTS = frozenset({"secret", "sent", "native-captures"})
 DENIED_NAMES = frozenset({"highload.key", "highload.pub", "gid.fif", "qualification.lock", ".lock"})
@@ -606,7 +606,7 @@ class Reader:
     def address(self, parent: int, name: str, input_id: str) -> str:
         buf = self.read(parent, name, input_id, 64)
         try:
-            if len(buf) != 36:  # testnet-elections.py:2140-2145
+            if len(buf) != 36:  # tos-elections.py:2140-2145
                 raise Refused(input_id, 0, "not_an_address_file")
             self.digests[input_id] = hashlib.sha256(buf).hexdigest()
             return f"{int.from_bytes(buf[32:], 'big', signed=True)}:{buf[:32].hex()}"
@@ -654,7 +654,7 @@ def lock_state(info: os.stat_result | None, held: set | None) -> str:
 
 
 def next_query_id(query_id: int) -> int:
-    """testnet-elections.py:2060-2068: +1, skip low ten bits 1023, wrap at 2^23."""
+    """tos-elections.py:2060-2068: +1, skip low ten bits 1023, wrap at 2^23."""
     query_id += 1
     if query_id & 1023 == 1023:
         query_id += 1
@@ -860,8 +860,8 @@ def collect_prior(reader: Reader, st: int, name: str, tag: str) -> list[int]:
 
 
 def collect_journals(reader: Reader, ceremony: str) -> dict:
-    """Every ceremony/operations/*.jsonl journal, merged like testnet_ops.py:858-865
-    after projection; baselines and hidden temporaries excluded (testnet_ops.py:877-884)."""
+    """Every ceremony/operations/*.jsonl journal, merged like tos_ops.py:858-865
+    after projection; baselines and hidden temporaries excluded (tos_ops.py:877-884)."""
     out: dict = {"journals": None}
     try:
         cr = reader.root(ceremony, "ops:ceremony-root")
@@ -886,7 +886,7 @@ def collect_journals(reader: Reader, ceremony: str) -> dict:
                     _refusal(reader, item)
                     record["unknown"] = True
                     continue
-                if item.get("state") not in JOURNAL_STATES:  # testnet_ops.py:853
+                if item.get("state") not in JOURNAL_STATES:  # tos_ops.py:853
                     reader.errors.append({"input": input_id, "offset": offset, "code": "state"})
                     record["unknown"] = True
                     continue
@@ -1473,7 +1473,7 @@ def read_masterchain_seqno(rpc, url: str) -> int:
 
 
 def read_seqno(rpc, url: str, address: str) -> int:
-    """testnet_ops.py:368-378, read-only methods only."""
+    """tos_ops.py:368-378, read-only methods only."""
 
     def call(method, /, **params):
         if method not in READ_ONLY_RPC:

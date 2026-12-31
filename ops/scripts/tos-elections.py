@@ -6,7 +6,7 @@ The registered validators are every record in the ceremony's
 genesis-records.json: the genesis set (genesis-set.json, the team's validator,
 in the zero state) and the external validators registered before genesis, who
 stand from the first election. Every pool stakes elections.stake_tos
-(testnet_lib.pool_amounts); a team pool is onboarded over SSH and only once the
+(tos_lib.pool_amounts); a team pool is onboarded over SSH and only once the
 ceremony has set elections.external_validators.
 
   fund    --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
@@ -172,7 +172,7 @@ ceremony has set elections.external_validators.
       pool, and no such message is resubmitted, unless a line counts for the
       identity file as it is then: until fund-owner-NAME is settled as the
       bootstrap wallet's payment to that owner, only one whose report shows a
-      wallet never used (testnet_ops.py, Operations.offline_owner_guard,
+      wallet never used (tos_ops.py, Operations.offline_owner_guard,
       first_payment). The manifest and the genesis refuse such
       an owner likewise. One owner wallet owns
       one seat, who signs for a
@@ -204,7 +204,7 @@ ceremony has set elections.external_validators.
       The second unit follows
       election 1 (second-unit, below).
 
-      Every step that moves value is an operation (testnet_ops.py; ids
+      Every step that moves value is an operation (tos_ops.py; ids
       fund-op-, fund-owner-, activate-owner-, deploy-pool-, principal-NAME)
       journaled in DIR/operations/.
       The operator wallet's messages are built on the host by `tosctl wallet
@@ -227,7 +227,7 @@ ceremony has set elections.external_validators.
       is not in the genesis set (the team pool is onboarded over SSH, on the
       team's own host; add --team-operator-run to take the team pool this way
       when no coordinator may log in to that host, and run
-      testnet-operator.py onboard there: refused for any other pool, and unless
+      tos-operator.py onboard there: refused for any other pool, and unless
       elections.max_factor equals elections.external_max_factor). The
       coordinator's steps, as the same
       journaled operations:
@@ -241,7 +241,7 @@ ceremony has set elections.external_validators.
       pool still has its code and roles and holds a stake, and the operator
       wallet is active with at least a stake order and its fee. Until the
       operator wallet is active it prints the operator's command
-      (testnet-operator.py onboard on their host) and exits 3; rerun it after
+      (tos-operator.py onboard on their host) and exits 3; rerun it after
       the operator reports done. The node's binding and the election task show
       on chain at the next election, as the pool's stake in the Elector.
 
@@ -385,7 +385,7 @@ ceremony has set elections.external_validators.
           [--block-boc FILE]
           | resubmit --id ID | baseline --wallet ADDR --reason TEXT
           (with --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL)
-      The person's side of an open operation (testnet_ops.py): reconcile
+      The person's side of an open operation (tos_ops.py): reconcile
       prints every record against the chain and every unexplained transfer;
       record verifies the evidence on both validators before it writes;
       resubmit sends the original message while it can still execute
@@ -547,9 +547,9 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import host_naming  # noqa: E402
-import testnet_lib as lib  # noqa: E402
-import testnet_ops as ops  # noqa: E402
-import testnet_owner as owner_orders  # noqa: E402
+import tos_lib as lib  # noqa: E402
+import tos_ops as ops  # noqa: E402
+import tos_owner as owner_orders  # noqa: E402
 import validator_host as vh  # noqa: E402
 from load_finality_window import AdmissionClosed  # noqa: E402
 from validator_host import check_custody, configure_pool, raw_from_friendly  # noqa: E402
@@ -1291,7 +1291,7 @@ def owner_wallet_paths(ceremony: Path, wallet: str) -> dict[str, Path]:
 
 
 # How this side reads one public file of an owner wallet, and the most it reads
-# (testnet_ops.py, where the guard of every payment reads the identity file too).
+# (tos_ops.py, where the guard of every payment reads the identity file too).
 OWNER_FILE_MAX_BYTES = ops.OWNER_FILE_MAX_BYTES
 owner_public_bytes = ops.owner_public_bytes
 
@@ -1628,7 +1628,7 @@ def owner_tool(args: argparse.Namespace, seat: SeatOwner) -> owner_orders.Tool:
 # One line for every identity file whose address the owner's tool derived for a
 # seat (ceremony/owner-identity-checks.jsonl). What a line must be to count, and
 # the guard that asks for it before any key held here pays the seat, are in
-# testnet_ops.py (owner_identity_unestablished, Operations.offline_owner_guard);
+# tos_ops.py (owner_identity_unestablished, Operations.offline_owner_guard);
 # what runs the tool and writes the line is here.
 OWNER_IDENTITY_CHECKS_FILE = ops.OWNER_IDENTITY_CHECKS_FILE
 OWNER_IDENTITY_CHECK_KEYS = ops.OWNER_IDENTITY_CHECK_KEYS
@@ -1657,7 +1657,7 @@ def owner_address_is_derived(
     an offline owner before this passed for the file as it is now.
 
     Required: this side's own reading of the public files (check_owner_wallet); the
-    tool's report (testnet_owner.read_identity_check); the derived and the stated
+    tool's report (tos_owner.read_identity_check); the derived and the stated
     address both the recorded owner; the identity format and its wallet version;
     the network's global id and AUTH namespace (ceremony_network); workchain 0;
     exactly one pool, the seat's, with the recorded operator and the recorded pool
@@ -2139,7 +2139,7 @@ def owner_idle(args: argparse.Namespace) -> int:
     print(json.dumps({"seat": seat.name, "owner": seat.address, "open": found}, indent=2))
     if found:
         print(
-            f"testnet-elections: {seat.address} is not idle: {len(found)} unfinished "
+            f"tos-elections: {seat.address} is not idle: {len(found)} unfinished "
             f"operation(s) ({', '.join(row['id'] for row in found)}). Run each one's own "
             "command again until it is finished; a request the tool wrote is recorded by "
             "that, and may still be signed or run until it is proven expired. Do not change "
@@ -4175,7 +4175,7 @@ def offline_fund_recipient(
 def transfer_reading(args: argparse.Namespace, operations: ops.Operations, plan: dict):
     """This side's reading of a confirmed transfer of an offline owner. The amounts
     of its result line, and for a transfer by identity its settlement by credit, are
-    already those of the plan (testnet_owner.amounts_mismatch). `settles` adds that
+    already those of the plan (tos_owner.amounts_mismatch). `settles` adds that
     something of what was ordered, and not more, was credited: less than the whole
     still settles, because the money is out, and is reported as a shortfall.
     `observe` records for the journal what both validators report of the
@@ -4324,7 +4324,7 @@ def offline_owner_fund(
     credited = owner_orders.credited_nanotos(line)
     if credited is not None and credited < value and not record.get("by"):
         print(
-            f"testnet-elections: warning: {record['id']}: {destination} was credited {credited} "
+            f"tos-elections: warning: {record['id']}: {destination} was credited {credited} "
             f"nanotos of the {value} sent; the transfer is settled and nothing is sent again",
             file=sys.stderr,
         )
@@ -4523,7 +4523,7 @@ def sweep_standing(
         if late and step_state(name, "principal2") != "settled":
             if not test_ended:
                 raise lib.TestnetError(
-                    f"promoted standby {name} has no second unit yet: run `testnet-elections.py "
+                    f"promoted standby {name} has no second unit yet: run `tos-elections.py "
                     f"second-unit --name {name}` once its first election's result is final, "
                     "then sweep (or sweep --test-ended after the test)"
                 )
@@ -4983,7 +4983,7 @@ def _validator_ids(ceremony: Path, name: str) -> set[str]:
 
 def joined_validator_ids(ceremony: Path) -> set[str]:
     """The seats registered after genesis (joined-records.json, written by
-    testnet-coordinator.py join); empty when none joined."""
+    tos-coordinator.py join); empty when none joined."""
     if not (Path(ceremony) / lib.JOINED_RECORDS_FILE).exists():
         return set()
     return _validator_ids(ceremony, lib.JOINED_RECORDS_FILE)
@@ -5384,7 +5384,7 @@ def genesis_staking_account(ceremony: Path, pool: str) -> str:
     if account not in registered:
         raise lib.TestnetError(
             f"the pool {pool} is not a validator id in the genesis records, nor of a seat that "
-            "joined after genesis (testnet-coordinator.py join)"
+            "joined after genesis (tos-coordinator.py join)"
         )
     if account in genesis_set:
         return "team"
@@ -6426,7 +6426,7 @@ def operator_command(
 ) -> str:
     scripts = host_naming.for_kind(kind).scripts
     return (
-        f"sudo python3 {scripts}/testnet-operator.py onboard --name {name} "
+        f"sudo python3 {scripts}/tos-operator.py onboard --name {name} "
         f"--pool={pool} --owner={owner}" + (" --standby" if standby else "")
     )
 
@@ -6481,7 +6481,7 @@ def owner_deploys_pool(
                 "it was never signed: finish it with `onboard --host --ssh-key` on the team "
                 "host it was started for"
                 if state == "planned"
-                else "run `testnet-elections.py reconcile`, then `record --id "
+                else "run `tos-elections.py reconcile`, then `record --id "
                 f"{earlier['id']} --settled --hint TX` or `--failed FORM`, or `resubmit --id "
                 f"{earlier['id']}`"
             )
@@ -6565,7 +6565,7 @@ def owner_deploys_pool(
 
 def team_operator_run_factors(profile: dict) -> None:
     """The team pool is onboarded without access to its host only while its own
-    stake factor equals an external pool's: the host runs testnet-operator.py
+    stake factor equals an external pool's: the host runs tos-operator.py
     onboard, which stakes with an external pool's factor."""
     own = lib.tosctl_max_factor(profile)
     external = lib.tosctl_max_factor(profile, "external_max_factor")
@@ -6608,7 +6608,7 @@ def onboard_external(
     if team and not team_operator_run:
         raise lib.TestnetError(
             f"{name}'s pool {pool} is in the genesis set: the team pool runs on a team host "
-            "and is onboarded with --host and --ssh-key, not by testnet-operator.py onboard "
+            "and is onboarded with --host and --ssh-key, not by tos-operator.py onboard "
             "(--team-operator-run, when no coordinator may log in to that host)"
         )
     if team_operator_run and not team:
@@ -6790,7 +6790,7 @@ def second_unit(
     if role == "standby":
         raise lib.TestnetError(
             f"{name} is an unpromoted standby pool: it holds no principal and gets no second "
-            "unit; promote it first (testnet-elections.py promote), then it is a seat"
+            "unit; promote it first (tos-elections.py promote), then it is a seat"
         )
     if pool.split(":")[1].lower() in vacated_validator_ids(Path(args.ceremony)):
         raise lib.TestnetError(f"{name} was vacated: its principal is withdrawn, not topped up")
@@ -7618,7 +7618,7 @@ STANDBY_READY_PROBE_SECONDS = 8 * 3600
 
 def latest_synced_probe(path: Path, name: str) -> int | None:
     """The newest standby-probe time (epoch seconds) at which NAME's lite server was
-    synced, from testnet-coordinator.py standby-probe's JSON lines."""
+    synced, from tos-coordinator.py standby-probe's JSON lines."""
     newest = None
     for line in Path(path).read_text().splitlines():
         if not line.strip():
@@ -7645,7 +7645,7 @@ def standby_ready(
     election task bound to the pool. The last is on the host: for a team host
     onboarded over SSH the coordinator enabled it itself (deploy-pool-NAME is the
     host's deployment); otherwise the operator's onboarding summary (--summary FILE,
-    testnet-operator.py onboard --standby --out) must name this standby, its pool and
+    tos-operator.py onboard --standby --out) must name this standby, its pool and
     operator wallet, and an active election unit. A standby that is not ready is
     passed over with skip-standby."""
     journal = operations.journal
@@ -10011,10 +10011,10 @@ def main(argv: list[str] | None = None) -> int:
     p_promote.add_argument("--name", required=True, help="standby #1's node name")
     p_promote.add_argument("--vacated", required=True, help="the vacated seat's node name")
     p_promote.add_argument(
-        "--summary", help="the standby's onboarding summary (testnet-operator.py onboard --out)"
+        "--summary", help="the standby's onboarding summary (tos-operator.py onboard --out)"
     )
     p_promote.add_argument(
-        "--probes", help="testnet-coordinator.py standby-probe's samples (JSON lines)"
+        "--probes", help="tos-coordinator.py standby-probe's samples (JSON lines)"
     )
     p_promote.add_argument(
         "--cancel",
@@ -10070,7 +10070,7 @@ def main(argv: list[str] | None = None) -> int:
         "--team-operator-run",
         action="store_true",
         help="with --no-host: take the team pool (in the genesis set) too, for a team host no "
-        "coordinator may log in to; testnet-operator.py onboard is run on that host",
+        "coordinator may log in to; tos-operator.py onboard is run on that host",
     )
     p_onboard.add_argument("--previous-ceremony", action="append", default=[])
     owner_tool_arguments(p_onboard)
@@ -10296,17 +10296,17 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 onboard(args, operations, global_id, profile)
     except WaitingForOperator as exc:
-        print(f"testnet-elections: waiting for the operator: {exc}", file=sys.stderr)
+        print(f"tos-elections: waiting for the operator: {exc}", file=sys.stderr)
         return WAITING_EXIT
     except owner_orders.OwnerWaiting as exc:
         # What the owner has to do was printed where the request was handed over.
-        print(f"testnet-elections: waiting for the owner: {exc}", file=sys.stderr)
+        print(f"tos-elections: waiting for the owner: {exc}", file=sys.stderr)
         return WAITING_EXIT
     except WaitingForSeats as exc:
-        print(f"testnet-elections: the principal waits: {exc}", file=sys.stderr)
+        print(f"tos-elections: the principal waits: {exc}", file=sys.stderr)
         return WAITING_EXIT
     except (lib.TestnetError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"testnet-elections: {exc}", file=sys.stderr)
+        print(f"tos-elections: {exc}", file=sys.stderr)
         return 1
     return 0
 
@@ -10366,7 +10366,7 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
     if args.command == "record" and getattr(args, "abandoned", False):
         if offline_owner_record(Path(operations.ceremony), journal.record(args.id)) is not None:
             print(
-                f"testnet-elections: {args.id} is an offline owner's order: one that is planned "
+                f"tos-elections: {args.id} is an offline owner's order: one that is planned "
                 "and whose every request is proven expired is given up with `owner-abandon "
                 f"--id {args.id} --decided-by NAME --reason TEXT`",
                 file=sys.stderr,

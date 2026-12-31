@@ -63,7 +63,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 REQUEST_SCHEMA = "tos-owner-request-v1"
 SIGNED_SCHEMA = "tos-owner-signed-v1"
@@ -470,7 +470,7 @@ ALGORITHMS = {1: "ML-DSA-44", 2: "ML-DSA-87", 3: "ML-DSA-65"}
 
 def pinned_pool_address(tos_root: str, owner: str, operator: str) -> str:
     """The pool address the operations scripts derive from the pinned pool code."""
-    script = Path(__file__).resolve().parents[1] / "scripts" / "testnet-elections.py"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "tos-elections.py"
     spec = importlib.util.spec_from_file_location("testnet_elections_for_the_stand_in", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

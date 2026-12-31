@@ -11,7 +11,7 @@ no root, no systemd, no live host.
 import json
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 from test_rpc_role import fake_host, host  # noqa: F401  (pytest fixtures)
 
 UNIT = "tos-testnet-validator.service"

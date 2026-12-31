@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import testnet_lib as wire
+import tos_lib as wire
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "production"))
@@ -279,7 +279,7 @@ def test_real_forged_signature_and_broken_link_refused(mutation):
 
 
 def test_shared_cli_has_no_parallel_agreement_implementation():
-    source = (ROOT / "testnet/scripts/check-testnet.py").read_text()
+    source = (ROOT / "ops/scripts/check-nodes.py").read_text()
     assert "shared.check_agreement" in source
     assert "getMasterchainInfo" not in source[source.index("def check(") :]
     entry = (ROOT / "production/scripts/check-network.py").read_text()
@@ -874,8 +874,8 @@ def test_transport_failure_retries_the_next_source_with_a_valid_proof(failure):
 
 def test_documented_mutation_command_runs_all_labels():
     commands = (ROOT / "production/scripts/README.md").read_text().splitlines()
-    invocation = [line.strip() for line in commands if "python3 testnet/tests/mutants.py" in line]
-    assert invocation == ["python3 testnet/tests/mutants.py"]
+    invocation = [line.strip() for line in commands if "python3 ops/tests/mutants.py" in line]
+    assert invocation == ["python3 ops/tests/mutants.py"]
 
 
 @pytest.mark.parametrize("status", [-1, 1, 17])

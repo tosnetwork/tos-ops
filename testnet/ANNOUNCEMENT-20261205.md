@@ -1,3 +1,5 @@
+> Historical archive. Use commands and paths at the revisions specified in this document.
+
 # TOS Public Testnet Validator Invitation · December 5, 2026
 
 We invite external operators to run a validator in the next TOS public testnet. You register before genesis and join the validator set from the first election: it is open from 12 to 22 hours after launch, and the elected set takes office 24 hours after launch. You can apply even if you are new to TOS and have no wallet or tokens. You will need a Linux VPS you administer, time to prepare it before launch, and to be available for the first election. This is a new network with its own genesis; it does not continue any earlier TOS testnet.
@@ -16,7 +18,7 @@ We invite external operators to run a validator in the next TOS public testnet. 
 
 **Testing duration: 14 days (December 5–19, 2026).** Genesis is scheduled for December 5 00:00 UTC, term 1 for December 6 00:00 UTC, and the end for December 19 00:00 UTC; verify the final packet before activation. The dates above are Japan Standard Time (JST, UTC+9); election times and your reports use UTC.
 
-**This document is the authoritative version.** Read this invitation, the [operator guide](OPERATOR.md) and the [reward terms](VALIDATOR-REWARD-TERMS.md) on the `main` branch of `tosnetwork/tos-ops`. Copies on any other branch, in chats or in older posts may be out of date. During December 1–4 the coordinator gives you the exact `tos` and `tos-ops` commits to build and run. Those pinned commits are what you install, even if `main` moves on afterwards.
+**This document is the authoritative version.** Read this invitation, the [operator guide](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md) and the [reward terms](VALIDATOR-REWARD-TERMS.md) on the `main` branch of `tosnetwork/tos-ops`. Copies on any other branch, in chats or in older posts may be out of date. During December 1–4 the coordinator gives you the exact `tos` and `tos-ops` commits to build and run. Those pinned commits are what you install, even if `main` moves on afterwards.
 
 ### What changed since the first version
 
@@ -85,7 +87,7 @@ You can start with a zero-balance wallet. The coordinator allocates testnet TOS 
      --role validator --public-ip <YOUR_VPS_PUBLIC_IPV4> --out /tmp/preflight-<YOUR_NODE_NAME>.json
    ```
 
-   Fix every FAIL and rerun with a new `--out` file. The UDP line stays a warning until a probe from outside proves your ports are reachable; forwarding applicants must prove this themselves from another machine with a public IPv4, using the same tos-ops preparation commit, and include the listener's complete post-build report in the December 3 bundle. The coordinator does not send these probes. [Host preparation, preflight and the UDP probe test](OPERATOR.md#2-host-requirements-clock-and-preflight)
+   Fix every FAIL and rerun with a new `--out` file. The UDP line stays a warning until a probe from outside proves your ports are reachable; forwarding applicants must prove this themselves from another machine with a public IPv4, using the same tos-ops preparation commit, and include the listener's complete post-build report in the December 3 bundle. The coordinator does not send these probes. [Host preparation, preflight and the UDP probe test](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight)
 
 4. **Keep your clock on NTP for the whole test.** Validators join from many time zones, and consensus reads each machine's clock, so every validator must keep its clock disciplined by NTP (ntpsec, which the setup installs and configures) with a selected time source, at all times and not only during setup, within 100 ms of NTP time. All testnet times are **UTC**, whatever your local time zone; your VPS may keep any time zone setting. Check it every day and after every reboot, and set the 10-minute alarm from the operator guide:
 
@@ -93,7 +95,7 @@ You can start with a zero-balance wallet. The coordinator allocates testnet TOS 
    python3 /opt/tos-testnet/scripts/check-clock.py
    ```
 
-   Expected: one line starting `clock ok:` and exit status 0. A `clock NOT OK:` line means your validator's votes lag (a clock behind) or its blocks are held back by the others (a clock ahead): fix it and tell the coordinator. The first activation of the node and the start of the election service refuse a clock that fails this check; restarts and reboots are not gated, so keep checking daily. [Clock](OPERATOR.md#2-host-requirements-clock-and-preflight)
+   Expected: one line starting `clock ok:` and exit status 0. A `clock NOT OK:` line means your validator's votes lag (a clock behind) or its blocks are held back by the others (a clock ahead): fix it and tell the coordinator. The first activation of the node and the start of the election service refuse a clock that fails this check; restarts and reboots are not gated, so keep checking daily. [Clock](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight)
 
 ## Create your first operator wallet
 
@@ -106,7 +108,7 @@ sudo /opt/tos-testnet/scripts/init-operator.sh --name "$NODE_NAME" --wallet-only
 
 Wait for the command to finish. The final line prints `op-<YOUR_NODE_NAME> <WALLET_ADDRESS>`. The wallet key stays in the operator vault on your VPS. Keep the vault, `/etc/tos/tosctl.env`, wallet keys and consensus seed private.
 
-**Then send one file.** `testnet-operator.py bundle` derives your staking pool (your **validator ID**) on your VPS from your public wallet address and your pool owner address from the [seat list](network/seats-20261205.json), creates your public validator record, and packs it with the post-build preflight report, the clock line and the build checksums into `bundle-<YOUR_NODE_NAME>.tar`. Inspect it with `tar -tvf` and send it with its sha256 to your coordinator by **December 3, 12:00 UTC**. It holds no mnemonic, seed, private key, vault credential or password, and the tool refuses to package anything that looks like one. The commands, and exactly what the file holds: [the one-file submission](OPERATOR.md#the-one-file-submission). On December 4, after the final ceremony revision arrives, send the final bundle (`bundle --final`).
+**Then send one file.** `testnet-operator.py bundle` derives your staking pool (your **validator ID**) on your VPS from your public wallet address and your pool owner address from the [seat list](network/seats-20261205.json), creates your public validator record, and packs it with the post-build preflight report, the clock line and the build checksums into `bundle-<YOUR_NODE_NAME>.tar`. Inspect it with `tar -tvf` and send it with its sha256 to your coordinator by **December 3, 12:00 UTC**. It holds no mnemonic, seed, private key, vault credential or password, and the tool refuses to package anything that looks like one. The commands, and exactly what the file holds: [the one-file submission](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#the-one-file-submission). On December 4, after the final ceremony revision arrives, send the final bundle (`bundle --final`).
 
 If the coordinator asks you to use the manual fallback instead, the coordinator derives the pool from your public wallet address and sends you the pool address; confirm that it used your wallet address, then create your public validator record on the same VPS. Replace the three placeholders before running the commands.
 
@@ -121,11 +123,11 @@ sudo -u tos python3 /opt/tos-testnet/scripts/testnet-operator.py record \
   --address "$PUBLIC_IPV4:30001" --out /tmp/record.json
 ```
 
-Send **`/tmp/record.json`** to the coordinator and confirm receipt and validation before genesis. If you need to view the public record first, run `sudo -u tos cat /tmp/record.json`. If a command fails, send the error and stop at that step until the coordinator helps you resolve it. It contains your public identity and network address. Run this consensus identity on only one host. [Wallet, staking pool and validator record instructions](OPERATOR.md#4-staking-account-and-public-record)
+Send **`/tmp/record.json`** to the coordinator and confirm receipt and validation before genesis. If you need to view the public record first, run `sudo -u tos cat /tmp/record.json`. If a command fails, send the error and stop at that step until the coordinator helps you resolve it. It contains your public identity and network address. Run this consensus identity on only one host. [Wallet, staking pool and validator record instructions](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#4-staking-account-and-public-record)
 
 ## Activate and join the first election
 
-1. **Verify the genesis packet.** The coordinator supplies the global config, public genesis files, expected zero-state identity and a SHA-256 checksum for the config over a separate authenticated channel. Verify the checksum and activate the validator during the agreed window. [Activation commands](OPERATOR.md#5-activate-and-verify-custody-and-synchronization)
+1. **Verify the genesis packet.** The coordinator supplies the global config, public genesis files, expected zero-state identity and a SHA-256 checksum for the config over a separate authenticated channel. Verify the checksum and activate the validator during the agreed window. [Activation commands](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#5-activate-and-verify-custody-and-synchronization)
 2. **Confirm synchronization.** Check that the node service is active, the custody log names your pool, and your local chain head advances after launch. Ask the coordinator to compare your node against a reference node for network identity and agreement on a recent block.
 3. **Onboard for elections.** The coordinator funds your operator wallet, deploys and funds your pool from the pool owner, and then sends you the pool and owner addresses. You then run the onboarding on your own VPS. It checks the pool on chain, configures `tosctl` for it, confirms that your node's custody names the pool, and starts the election service. It is safe to rerun.
 
@@ -134,7 +136,7 @@ Send **`/tmp/record.json`** to the coordinator and confirm receipt and validatio
      --pool=<POOL_ADDRESS> --owner=<POOL_OWNER_ADDRESS> --out /tmp/onboard-<YOUR_NODE_NAME>.json
    ```
 
-   Send `/tmp/onboard-<YOUR_NODE_NAME>.json` to the coordinator, who checks the result on chain. The election service submits the pool's stake during the window. [Election onboarding and wallet balance check](OPERATOR.md#6-onboard-for-elections)
+   Send `/tmp/onboard-<YOUR_NODE_NAME>.json` to the coordinator, who checks the result on chain. The election service submits the pool's stake during the window. [Election onboarding and wallet balance check](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#6-onboard-for-elections)
 4. **Confirm your term.** Ask the coordinator to verify that the Elector accepted your pool's stake for the first election and that your pool appears in the active validator set once the new term starts.
 
 Each elected set serves **24 hours**. The first election opens **12 hours after genesis**, accepts stakes for **10 hours** (until 22 hours after genesis), and hands over to the elected set **24 hours after genesis** if the election succeeds. After that, an election opens every 24 hours, 12 hours before each handover, and closes 2 hours before it, so the window is longer than a night anywhere and every time zone has waking hours inside it; a 14-day test has about 13 terms. A stake is returned 6 hours after its term ends. All times are UTC. Plan your availability using the final times confirmed by the coordinator.
@@ -159,10 +161,10 @@ Two things can stop the network. If too much weight is offline at once, blocks s
 - At each election, confirm stake acceptance and active-set membership. Check stake recovery when it is due. Report an expired term even if blocks are still advancing.
 - If chain progress stalls, an election fails, fees run low or disk usage grows unexpectedly, report the UTC time, node name, public pool address, last chain head and relevant sanitized log lines. If the outcome of a transaction is unclear, ask the coordinator to reconcile the original attempt before retrying.
 - Tell the coordinator before scheduled maintenance or leaving so they can check your active duties and outstanding stakes.
-- Upgrades are announced in the official channel with the new pinned commit, the deadline and whether the upgrade is mandatory. Upgrade one validator at a time as the coordinator schedules it, following the [upgrade steps](OPERATOR.md#8-upgrade-rollback-and-key-rotation).
+- Upgrades are announced in the official channel with the new pinned commit, the deadline and whether the upgrade is mandatory. Upgrade one validator at a time as the coordinator schedules it, following the [upgrade steps](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#8-upgrade-rollback-and-key-rotation).
 - For an urgent problem (your node is down, a stake looks wrong, a key may be exposed), post in the official channel and contact your coordinator directly. If you suspect a key is exposed, stop the validator first.
 
-[Daily checks, log commands and fee monitoring](OPERATOR.md#7-daily-checks-and-fee-top-ups)
+[Daily checks, log commands and fee monitoring](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#7-daily-checks-and-fee-top-ups)
 
 If you contact the team after genesis, ask about running an observer node. The current automated onboarding tool requires the pool to be listed in the genesis records. The team will communicate a separate process for admitting new validators to a running network once that process has been verified.
 
@@ -191,12 +193,12 @@ refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4.
 
 1. **Hardware first.** An applicant qualifies only if the hardware their application package detected meets the recruitment requirement above: 6 vCPUs or more, 12 GB RAM or more (at least 11 GiB OS-visible), an SSD/NVMe with at least 160 GiB free, a public IPv4 address (or approved UDP forwarding), and hardware SHA-256 acceleration. The local preflight confirms the host during December 1–4, including the SHA-256 acceleration: it fails a validator host whose CPU flags lack it and, once the node is built, checks that the built node selects the hardware backend. An applicant whose host does not pass it loses the seat.
 2. **Then application order.** Qualified applicants are ranked by the time their application package reached the coordinator, earliest first (the coordinator's receipt time, not your machine's clock). If you sent more than one package, for example to correct a detail, your latest one before the deadline is judged, and its time is the one ranked. The first 20 receive seats.
-3. **Then standby seats.** The next qualified applicants, in the same order and up to 40, get a **standby seat** (owner ruling 2026-12-01) if their application package reports at least 320 GiB free. A standby host runs the same validator node with a public lite server (TCP 30003) and the archive of the whole test, so it needs at least **320 GiB free after the build** instead of 160. Its pool holds no stake until a validator seat does not stake in an election: the coordinator then vacates that seat and promotes the standby seats in order, funding the promoted pool with a seat's stake, and it validates with the same weight as everyone else. **A validator seat with no stake in an election, without an exception the coordinator recorded for it (for example a team-caused failure), goes to standby seat #1 permanently**; its operator is paid pro rata for the verified days before that ([Validator Reward Terms](VALIDATOR-REWARD-TERMS.md), "Losing a seat"). A standby seat qualifies for the same reward ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8). See [OPERATOR.md, "Standby seats"](OPERATOR.md#standby-seats).
+3. **Then standby seats.** The next qualified applicants, in the same order and up to 40, get a **standby seat** (owner ruling 2026-12-01) if their application package reports at least 320 GiB free. A standby host runs the same validator node with a public lite server (TCP 30003) and the archive of the whole test, so it needs at least **320 GiB free after the build** instead of 160. Its pool holds no stake until a validator seat does not stake in an election: the coordinator then vacates that seat and promotes the standby seats in order, funding the promoted pool with a seat's stake, and it validates with the same weight as everyone else. **A validator seat with no stake in an election, without an exception the coordinator recorded for it (for example a team-caused failure), goes to standby seat #1 permanently**; its operator is paid pro rata for the verified days before that ([Validator Reward Terms](VALIDATOR-REWARD-TERMS.md), "Losing a seat"). A standby seat qualifies for the same reward ([reward acceptance rules](REWARD-ACCEPTANCE-20261205.md), section 8). See [OPERATOR.md, "Standby seats"](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#standby-seats).
 4. **Then the waiting list.** Every other qualified applicant (beyond the 40 standby seats, or with 160 to 319 GiB free) goes on a waiting list in the same order. If a seated operator withdraws, fails the local preflight, or is not ready, until December 3, 12:00 UTC, the seat goes to the standby seats in order (standby seat 1 first), and the standby seat it frees goes to the first applicant on the waiting list with at least 320 GiB free. A vacated standby seat is refilled the same way. Only when no standby seat is left does a vacated validator seat go to the first applicant on the waiting list. The coordinator tells each applicant whether they have a seat, a standby seat or a waiting-list position before December 5.
 
 **Outcome (owner decision 2026-12-02).** 20 operators applied and all 20 have a validator seat, so there are no standby seats and no waiting list. The seats are published in the [seat list](network/seats-20261205.json) instead of individual notifications, and there is nothing to confirm. A seat counts only once its bundle is accepted by intake; a host whose UDP ingress the coordinator asked it to prove must include that proof, as forwarding applicants do.
 
-With no standby seats, a validator seat with no stake in a December election is not vacated: the pool keeps its principal and stakes again in the next election, and missed samples count under the normal availability rule ([OPERATOR.md](OPERATOR.md#start-here)). The general standby and promotion mechanisms remain documented in [OPERATOR.md](OPERATOR.md#standby-seats) and [CEREMONY.md](CEREMONY.md), but are not allocated or operated for this campaign.
+With no standby seats, a validator seat with no stake in a December election is not vacated: the pool keeps its principal and stakes again in the next election, and missed samples count under the normal availability rule ([OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#start-here)). The general standby and promotion mechanisms remain documented in [OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#standby-seats) and [CEREMONY.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/CEREMONY.md), but are not allocated or operated for this campaign.
 
 One operator holds at most one seat or standby seat. Waiting-list applicants who are not seated before genesis take no part in this test's milestone or reward.
 
@@ -227,7 +229,7 @@ df -h /var/lib/tos
 sudo journalctl -u tos-testnet-elections --since '-30 minutes' --no-pager
 ```
 
-Use the wallet balance command in the election guide. If a service is inactive or you cannot verify an election step, record the result and contact the coordinator with the UTC time and election ID. During initial synchronization, an advancing head still needs to be checked against the reference node. [Operator wallet balance command](OPERATOR.md#6-onboard-for-elections)
+Use the wallet balance command in the election guide. If a service is inactive or you cannot verify an election step, record the result and contact the coordinator with the UTC time and election ID. During initial synchronization, an advancing head still needs to be checked against the reference node. [Operator wallet balance command](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#6-onboard-for-elections)
 
 ### Run a short read performance check
 
@@ -306,14 +308,14 @@ Incident or unresolved item:
 After the coordinator announces the end of the test on December 19:
 
 1. Send your last cycle report and any unresolved items.
-2. Keep the node running and signing until the coordinator confirms that your validator has no current or pending duties and that your pool's held stakes have been recovered. Stop new staking only when the coordinator tells you to, as the [leaving procedure](OPERATOR.md#9-incidents-leaving-and-retirement) describes; until then, keep the election service running. Stopping a validator whose key is still in a set can halt the network.
-3. Then retire the host as the coordinator instructs, with the retirement script described in [leaving and retirement](OPERATOR.md#9-incidents-leaving-and-retirement). It archives the evidence first and then removes the node and operator state; do not delete the database, keys or vault by hand.
+2. Keep the node running and signing until the coordinator confirms that your validator has no current or pending duties and that your pool's held stakes have been recovered. Stop new staking only when the coordinator tells you to, as the [leaving procedure](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#9-incidents-leaving-and-retirement) describes; until then, keep the election service running. Stopping a validator whose key is still in a set can halt the network.
+3. Then retire the host as the coordinator instructs, with the retirement script described in [leaving and retirement](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#9-incidents-leaving-and-retirement). It archives the evidence first and then removes the node and operator state; do not delete the database, keys or vault by hand.
 4. Keep the evidence archive for 7 days in case the coordinator asks for it, then delete it. Testnet keys must never be reused on mainnet.
 
 ## Frequently asked questions
 
 **Is this the final version of the guide, and which commits do I run?**
-- The authoritative documents are this invitation, the [operator guide](OPERATOR.md) and the [reward terms](VALIDATOR-REWARD-TERMS.md), on the `main` branch of `tosnetwork/tos-ops`.
+- The authoritative documents are this invitation, the [operator guide](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md) and the [reward terms](VALIDATOR-REWARD-TERMS.md), on the `main` branch of `tosnetwork/tos-ops`.
 - During December 1–4 the coordinator sends every participant the same packet, with:
   - the full 40-character `tos` and `tos-ops` commits to build;
   - the global config and its SHA-256 checksum;

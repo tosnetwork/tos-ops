@@ -9,8 +9,8 @@ import re
 
 import fakechain
 import pytest
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import NAMESPACE, ORDER_FEE, SEAT, seat  # noqa: F401 (seat is a fixture)
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,
@@ -242,7 +242,7 @@ def test_a_host_of_its_operator_gets_the_pool_and_the_principal_from_the_owner(s
         no_host(s)
     assert s.states()[DEPLOY] == "settled" and s.sent() == [DEPLOY]
     s.sign(PRINCIPAL)
-    with pytest.raises(elections.WaitingForOperator, match="testnet-operator.py onboard"):
+    with pytest.raises(elections.WaitingForOperator, match="tos-operator.py onboard"):
         no_host(s)
     assert s.sent() == [DEPLOY, PRINCIPAL]
     assert s.actions() == [

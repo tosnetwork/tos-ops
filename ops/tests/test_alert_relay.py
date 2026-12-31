@@ -9,8 +9,8 @@ import urllib.error
 import urllib.parse
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS
+import tos_lib as lib
+from ops_support import SCRIPTS
 
 spec = importlib.util.spec_from_file_location("alert_relay", SCRIPTS / "alert-relay.py")
 relay = importlib.util.module_from_spec(spec)

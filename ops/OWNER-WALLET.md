@@ -2,7 +2,7 @@
 
 This manual is for two readers:
 
-- the **operator of the coordinator**, who runs `testnet-elections.py` on the
+- the **operator of the coordinator**, who runs `tos-elections.py` on the
   coordinator, and
 - the **owner**, who holds the offline signing machine and the wallet's 24 words.
 
@@ -37,9 +37,9 @@ repeat that text; it says where the coordinator's commands meet it.
 
 ### What a seat with an offline owner can do
 
-`testnet-elections.py` refuses every owner operation of such a seat that is not
+`tos-elections.py` refuses every owner operation of such a seat that is not
 in its table of enabled operations. This table says which sections of the manual
-describe commands that run today. `testnet/tests/test_owner_manual.py` compares
+describe commands that run today. `ops/tests/test_owner_manual.py` compares
 it with the script, so it cannot stay behind.
 
 <!-- enabled-operations: keep in step with OFFLINE_OWNER_OPERATIONS -->
@@ -174,7 +174,7 @@ exit status 3; run it again.
 ### Shell variables used below
 
 ```bash
-S=/opt/tos-testnet/scripts/testnet-elections.py
+S=/opt/tos-testnet/scripts/tos-elections.py
 C=(--ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift"
    --rpc <RPC_URL> --confirm-rpc <CONFIRM_RPC_URL>)   # two team nodes, as in CEREMONY.md §8.1
 # The owner wallet's tool on the coordinator, built with the wallet commands,
@@ -266,7 +266,7 @@ Before typing the operation id, the owner compares the signing screen with these
             deadline  2027-01-15 08:30:00 UTC
         request hash  <64 hex digits>
 After `deadline` the screen also says how many seconds are left. The screen has more lines without a counterpart here, including the network, the state the request was prepared on and the pool's operator; the manual lists all screen-only lines.
-testnet-elections: waiting for the owner: principal-node-1 waits for the owner's signature
+tos-elections: waiting for the owner: principal-node-1 waits for the owner's signature
 ```
 
 - **The first line** names the operation, the generation, the request hash and
@@ -747,7 +747,7 @@ It prints, and writes to `pools.json`:
 line of every later signing screen, where the signing machine shows the address
 it computed itself from its own identity file.
 
-`testnet-coordinator.py manifest` admits `owner-wallets/<WALLET>/` with exactly
+`tos-coordinator.py manifest` admits `owner-wallets/<WALLET>/` with exactly
 these two files and records their SHA-256 in `owner-wallets.json`; `genesis`
 refuses when they changed since. Both steps also refuse a seat whose owner
 address is not established for the identity file as it is (below). The files
@@ -911,7 +911,7 @@ python3 "$S" onboard "${C[@]}" --name node-1 --no-host --team-operator-run "${O[
 ```
 
 The command the coordinator prints for the host's operator (`sudo python3
-.../testnet-operator.py onboard --name NAME --pool=POOL --owner=OWNER`) names no
+.../tos-operator.py onboard --name NAME --pool=POOL --owner=OWNER`) names no
 source directory: the coordinator does not know the host's. On a host whose tos
 checkout is not at `/var/lib/tos-build/tos` the operator adds `--tos-root DIR`;
 without it the command stops with `cannot read the pinned pool code ...: pass
@@ -1150,7 +1150,7 @@ Elector hold its principal; nothing to return` and ends with exit status 0.
 **Three rules hold a return back.** They are checked when the request is
 prepared and again before the signed order is sent, the second time with the
 smaller margin. Each ends the command with exit status 3 and a line that starts
-with `testnet-elections: the principal waits:`; nothing is prepared or sent,
+with `tos-elections: the principal waits:`; nothing is prepared or sent,
 and the command is run again later.
 
 - At least three seats, the team's included, must be able to stand in the next

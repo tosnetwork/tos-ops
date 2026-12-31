@@ -17,7 +17,7 @@ The network (the December 5, 2026 round and Epoch 10, genesis December 21, 2026,
   = 20, the protocol capacity rather than the campaign allocation): operators who register a
   record and a pool before genesis (Epoch 10 applications closed on December 19, 00:00 UTC)
   exactly like O1, but are not in the zero state. They are onboarded after genesis by
-  `testnet-elections.py onboard --no-host` and `testnet-operator.py onboard`
+  `tos-elections.py onboard --no-host` and `tos-operator.py onboard`
   ([Onboarding an operator-run host](#81-onboarding-a-genesis-validator-for-elections)) and stand
   from the first election (opens at T + 12 h, closes at T + 22 h).
 
@@ -56,7 +56,7 @@ E is known only when registration closes, so the profile ships with
 onboarding refuse until they are set. Once the bundles close (Epoch 10: December 20, 12:00 UTC) the coordinator runs
 
 ```bash
-python3 $S/testnet-coordinator.py plan --external-validators <E>
+python3 $S/tos-coordinator.py plan --external-validators <E>
 ```
 
 and copies the three values it prints under `set_in_profile` into
@@ -75,7 +75,7 @@ The 160 GiB default also covers N = 20 (14 signatures per certificate). Never se
 arithmetic gives, and publish the final floor in the coordination packet. The
 invitation tells participants that the packet's floor is the binding one.
 
-The plan is `testnet_lib.election_plan`: it simulates the Elector's choice
+The plan is `tos_lib.election_plan`: it simulates the Elector's choice
 (`elector-code.fc` `try_elect`) and refuses unless an election of the team pool
 alone concludes and elects it (E = 0 included), all 1 + E pools are elected
 with no stake cut by a max factor, and E is at most 20. It reports
@@ -130,7 +130,7 @@ equal stakes the Elector takes the earliest submissions, so seats, not stake,
 are what a group can gather. Onboarding therefore funds each pool with **one**
 stake (`pool_tos`, 10,008 TOS: a unit and the pool's headroom); the second unit
 (`second_unit_tos`, 10,002), which every pool needs from election 2 on, is sent
-only after election 1's result is final (`testnet-elections.py second-unit`,
+only after election 1's result is final (`tos-elections.py second-unit`,
 section 8.1). With both units up front, 7 colluding owners could each field a
 second pool in election 1 and hold 14 seats, enough to finalize at N = 20.
 **The test assumes fewer than 7 external owners collude; with staged funding,
@@ -152,7 +152,7 @@ O: prepare host -> O: operator wallet -> C: pool -> O: record --\
 D: prepare DHT  -> D: dht-node -----------------------------------+-> C: manifest -> genesis -> global-config -> publish
                                                                                                                  |
 O, D: activate (verify SHA-256, start before the epoch)  <-------------------------------------------------------/
-C: check-testnet.py across independent nodes
+C: check-nodes.py across independent nodes
 ```
 
 Each validator is named by its staking account: a single-nominator pool whose
@@ -167,20 +167,20 @@ standing testnet fee authority and other live-operation approval boundaries in
 Commands here are templates, not permission to execute. The reference tos build
 is `36126bf18bffe93ff892749833298bb172984bf2` for Epoch 10 (it was `dbbe385b5d8db79ad3556521f1ff17571505c22b` for December 5); use the pinned commit of the round.
 
-Paths below assume `testnet/` is installed at `/opt/tos-testnet` (root-owned,
+Paths below assume `ops/` is installed at `/opt/tos-testnet` (root-owned,
 world-readable) and release binaries in `/usr/local/bin`.
 
 ## 0. Before anything (coordinator)
 
 - **Coordinator steps run on the coordinator's machine, in the tos Python
-  environment.** `testnet-coordinator.py` (`roster`, `reference`, `intake`,
-  `intake-apply`, `plan`, `manifest`, `genesis`) and `testnet-elections.py`
+  environment.** `tos-coordinator.py` (`roster`, `reference`, `intake`,
+  `intake-apply`, `plan`, `manifest`, `genesis`) and `tos-elections.py`
   import `pytosiq_core` and need fift from a tos build: run them with the tos
   checkout's virtual environment, for example
-  `"$TOS_ROOT/.venv/bin/python" testnet/scripts/testnet-coordinator.py ...`
+  `"$TOS_ROOT/.venv/bin/python" ops/scripts/tos-coordinator.py ...`
   with `TOS_ROOT` set. On a plain Ubuntu host, such as an operator's validator,
   they stop with `ModuleNotFoundError`; operators never run them. Operator
-  commands (`testnet-operator.py apply` and `bundle`, `preflight.py`,
+  commands (`tos-operator.py apply` and `bundle`, `preflight.py`,
   `check-clock.py`) need only the system `python3`.
 - **The team validator (O1) uses a dedicated host with about 412 GiB free**
   and needs no disk waiver. It is the whole genesis set until the first election,
@@ -201,19 +201,19 @@ world-readable) and release binaries in `/usr/local/bin`.
 - Confirm every registered operator's identity out of band, the team's and
   each external one's. The ceremony checks that each record is self-consistent;
   it cannot prove who sent it.
-- **Coordinator Python environment.** `testnet-elections.py` imports
+- **Coordinator Python environment.** `tos-elections.py` imports
   `pytosiq_core` (through `load_finality_window` and `load_finality`) for every
-  subcommand, `pool` included, so run it, and `check-testnet.py`, with the tos
+  subcommand, `pool` included, so run it, and `check-nodes.py`, with the tos
   checkout's own virtualenv: `"$TOS_ROOT/.venv/bin/python"`, where `$TOS_ROOT`
   is the tos checkout at the ceremony commit and its `.venv` has the tos test
   package installed editable (`"$TOS_ROOT/.venv/bin/pip" install -e
   "$TOS_ROOT/test/tostester"`, which provides `pytosiq_core`). A system
   `python3` fails with `ModuleNotFoundError: pytosiq_core`. Operator hosts need
-  none of this: `testnet-operator.py` and the host scripts use the standard
+  none of this: `tos-operator.py` and the host scripts use the standard
   library only.
-- **The whole tos-ops checkout, not `testnet/` alone.** `check-testnet.py` and
-  `testnet-elections.py` load `production/network_check.py` from the directory
-  beside `testnet/` (`<tos-ops>/production`). Run them from a full tos-ops
+- **The whole tos-ops checkout, not `ops/` alone.** `check-nodes.py` and
+  `tos-elections.py` load `production/network_check.py` from the directory
+  beside `ops/` (`<tos-ops>/production`). Run them from a full tos-ops
   checkout at the ceremony commit, or install `production/` next to
   `/opt/tos-testnet` as `/opt/production`.
 
@@ -223,7 +223,7 @@ The operator-run onboarding and the first elections of the earlier two-team
 configuration were rehearsed on 2026-11-24 with tos-ops 5268121 and tosctl 6be232ff8, at E = 2 on
 four isolated hosts of one machine with a shortened election schedule: genesis
 with the earlier two-team-validator genesis, `onboard --no-host` and
-`testnet-operator.py onboard` for both external pools, team pools staking
+`tos-operator.py onboard` for both external pools, team pools staking
 15,002 TOS with max factor 10.0 and external pools 10,002 TOS with 3.0, two
 elections electing all four pools, and stake recovery. Every item passed. The
 measured team share was 59.99826 %, which the Elector simulation reproduces
@@ -280,7 +280,7 @@ interval; a disciplined VPS clock stays within a few milliseconds.
   selected source, offset ... ms (limit 100 ms), NTPSynchronized=yes`, exit 0
   ([OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) gives the
   operators a cron alarm that runs it every 10 minutes).
-- **Monitoring, team hosts:** `watch-testnet.py` reads the clock in every
+- **Monitoring, team hosts:** `watch-nodes.py` reads the clock in every
   round (`check-host-disk.py` reports `clock_synced`, `clock_daemon`,
   `clock_sources`, `clock_offset_ms`) and raises `<host>:clock_unsynced`
   (NTPSynchronized not yes, no ntpd, or no selected source, for
@@ -319,8 +319,8 @@ entries. Those entries are self-attested: the coordinator compares them with its
 own recorded decision and rejects a report carrying any other waiver or reason.
 `passed` means no FAIL among the checks that were not waived. For the December
 2026 public testnet the post-build report arrives inside the operator's bundle,
-and `testnet-coordinator.py intake --waivers <FILE>` makes these checks and the
-waiver comparison automatically (packet section 5, step 0).
+and `tos-coordinator.py intake --waivers <FILE>` makes these checks and the
+waiver comparison automatically.
 
 The UDP mesh cannot be run without logging in to both ends, so for an external
 host ingress is proven by a listener and a sender instead: the operator
@@ -416,17 +416,17 @@ file or log as an intermediate backup.
 **External operators of the public testnet** (owner decisions 69
 and 70, since the December 5 round) take a shorter path with the same derivation: the coordinator creates
 every seat's pool owner before any operator wallet exists
-(`testnet-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
+(`tos-coordinator.py intake-apply --ceremony`, or `roster`; it runs this
 step's `ensure_pool_owner`), and the published seat list carries the public owner
-address (for Epoch 10: `network/seats-20261221.json`; for December 5, 2026:
-[`network/seats-20261205.json`](network/seats-20261205.json), owner decision
-2026-12-02). The operator derives the pool on the host (`testnet-operator.py
+address (for Epoch 10: `../testnet/network/seats-20261221.json`; for December 5, 2026:
+[`../testnet/network/seats-20261205.json`](../testnet/network/seats-20261205.json), owner decision
+2026-12-02). The operator derives the pool on the host (`tos-operator.py
 bundle`, from the profile's `elections.pool_code_hash`, the owner and the
 operator wallet) and sends it inside one bundle with `record.json`; the
 coordinator's `intake` checks the derivation and `intake --register` records
 each accepted pool through this step's `pool` code, which derives it again and
-refuses a mismatch. The coordination packet (section 5, step 0) has the intake
-and reply loop. The steps below remain the path for the team's validator and
+refuses a mismatch. Run `intake` after each arrival and send each failing operator
+the reply it produces. The steps below remain the path for the team's validator and
 the manual fallback.
 
 **A team pool whose owner signs on an offline machine** is recorded with `pool
@@ -450,7 +450,7 @@ derivation, and `intake --register` records it. The manifest registers standby
 records in `genesis-records.json` beside the seats' and lists them in
 `standby-set.json` (`manifest --intake`, or `--standby RECORD` by hand); the
 zero-state set stays the team's. `standby-set.json` is always written (an
-empty list without standby seats), and every `testnet-elections.py` command
+empty list without standby seats), and every `tos-elections.py` command
 that tells a seat from a standby refuses a ceremony without it.
 
 - **A standby pool holds no principal until promotion** (coordinator decision
@@ -533,7 +533,7 @@ that tells a seat from a standby refuses a ceremony without it.
   If no standby is left, the seat stays empty. The team pool is never vacated.
   The vacated operator is paid pro rata (VALIDATOR-REWARD-TERMS, "Losing a
   seat").
-- **Role and flag must agree.** `testnet-operator.py onboard` refuses
+- **Role and flag must agree.** `tos-operator.py onboard` refuses
   `--standby` on a funded pool and a seat's onboarding on an unfunded one,
   before it changes anything; the coordinator's own `onboard` (team host) and
   the command `onboard --no-host` prints take the flag from
@@ -581,7 +581,7 @@ The coordinator then derives that validator's pool, once per validator, in the
 directory that becomes the ceremony directory:
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-elections.py pool --name <node-name> \
+python3 /opt/tos-testnet/scripts/tos-elections.py pool --name <node-name> \
   --operator=<ADDRESS> --ceremony ./ceremony --tos-root "$TOS_ROOT" \
   --fift "$TOS_ROOT/build/crypto/fift" \
   --previous-ceremony ../epoch-1/ceremony   # after a reset: once per earlier epoch
@@ -601,13 +601,13 @@ and no node is asked. Return the validator id to the operator.
 ## 3. Operator: the public record
 
 External operators of the public testnet do not run this
-separately: `testnet-operator.py bundle` builds the same record with the
+separately: `tos-operator.py bundle` builds the same record with the
 locally derived pool and packs it into their one bundle
 ([OPERATOR.md](OPERATOR.md#the-one-file-submission)). The command below is the
 team validator's path and the manual fallback.
 
 ```bash
-sudo -u tos python3 /opt/tos-testnet/scripts/testnet-operator.py record \
+sudo -u tos python3 /opt/tos-testnet/scripts/tos-operator.py record \
   --db /var/lib/tos/validator --seed /var/lib/tos/validator/keys/pq-consensus.seed \
   --validator-id=<VALIDATOR_ID> --operator <short-name> \
   --address <PUBLIC_IPV4>:30001 --out /tmp/record.json
@@ -647,13 +647,13 @@ exactly `genesis-set.json` (a known limit; see [Known limits](#known-limits)).
 
 ```bash
 S=/opt/tos-testnet/scripts
-python3 $S/testnet-coordinator.py manifest --ceremony ./ceremony --tos-root "$TOS_ROOT" \
+python3 $S/tos-coordinator.py manifest --ceremony ./ceremony --tos-root "$TOS_ROOT" \
   record-o1.json \
   --external record-x1.json --external record-x2.json   # one per external validator
 export TOS_AUTH_NETWORK_TAG="$(python3 -c 'import json; print(json.load(open("/opt/tos-testnet/network/profile.json"))["genesis"]["auth_network_tag"]["value"])')"
-python3 $S/testnet-coordinator.py genesis --ceremony ./ceremony --tos-root "$TOS_ROOT" \
+python3 $S/tos-coordinator.py genesis --ceremony ./ceremony --tos-root "$TOS_ROOT" \
   --tos-build "$TOS_ROOT/build" --epoch <EPOCH>
-python3 $S/testnet-coordinator.py global-config --ceremony ./ceremony dht-1.json dht-2.json
+python3 $S/tos-coordinator.py global-config --ceremony ./ceremony dht-1.json dht-2.json
 ```
 
 After a reset, add the earlier epochs to both steps, once per earlier epoch
@@ -668,7 +668,7 @@ AUTH network tag (tos `doc/auth-policy-v1.md`; tos assigns none). The tag is
 `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=<N>`, a
 new one every epoch, because every epoch shares global id 2 and Quantum wallet
 keys and signatures bind the tag. Before the next reset, set `campaign_epoch`,
-`rule` and `value` to the next epoch's (`testnet_lib.derive_auth_network_tag`).
+`rule` and `value` to the next epoch's (`tos_lib.derive_auth_network_tag`).
 `plan` refuses a profile whose `value` is not the hash of its `rule`
 (`genesis.auth_network_tag is not SHA-256 of '...'`), as the registration of a
 pool with an offline owner does: a wallet made for such a tag has to be made
@@ -684,7 +684,7 @@ profile's `genesis.tos_revision` when the profile names one (`genesis.json`
 records both as `tos_revision` and `tos_revision_profile`), and a template
 whose mainnet lines changed. Besides the mainnet pins and the schedule it replaces the genesis set
 size (the manifest loader's length check and loop), ConfigParam 16, ConfigParam
-17 and the bootstrap balance (`testnet_lib.patch_genesis_set`), and it reads
+17 and the bootstrap balance (`tos_lib.patch_genesis_set`), and it reads
 ConfigParam 16 and 17 and the validator set back from the zero state: the
 profile's limits, and exactly the genesis set in order, all main validators of
 equal weight (`genesis.json` `genesis_set`, with the plan as `election_plan`). It generates the zero state twice and compares the outputs. Then it
@@ -743,7 +743,7 @@ accepting and that does not fit in 20,000 (tos
 `doc/wallet-quantum-self-pay.md`). `genesis` reads ConfigParam 20 and 21 back
 from the zero state, refuses unless the masterchain credit is the template's
 10,000 and the basechain credit the profile's, and records both in
-`genesis.json` as `gas_credits`; `check-testnet.py` refuses a live credit
+`genesis.json` as `gas_credits`; `check-nodes.py` refuses a live credit
 below the recorded one. ConfigParam 20 and 21 are not critical parameters.
 Between
 the two runs it derives the bootstrap wallet's public key from the new
@@ -852,7 +852,7 @@ packet was dropped outside the VM.
 ## 7. Coordinator: the chain is live
 
 ```bash
-TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" /opt/tos-testnet/scripts/check-testnet.py \
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" /opt/tos-testnet/scripts/check-nodes.py \
   --genesis ceremony/genesis.json --genesis-set ceremony/genesis-set.json \
   --rpc http://127.0.0.1:18081 --rpc http://127.0.0.1:28081    # SSH tunnels to two nodes
 ```
@@ -876,7 +876,7 @@ revision. These units run only on the coordinator as its ordinary user. They
 never run a system unit, sign, fund, stake, promote, vacate or change a host.
 
 `coordinator-monitor.py` wraps the existing `signer-tally.py` collector and tally,
-`testnet-elections.py participants`, the two-node agreement checker and
+`tos-elections.py participants`, the two-node agreement checker and
 `alert-relay.py notify`. It does not create an alternative verifier or reward rule.
 
 | Check | Schedule and result |
@@ -929,16 +929,16 @@ MONITOR_CONFIG=<PRIVATE_MONITOR_CONFIG_JSON>
 TOS_PYTHON=<PINNED_TOOL_PYTHON>
 # Read-only check: unattended user services require Linger=yes already.
 loginctl show-user "$USER" --property=Linger
-python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+python3 "$MONITOR_CHECKOUT/ops/scripts/install-coordinator-monitor.py" \
   --config "$MONITOR_CONFIG"
-"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/coordinator-monitor.py" \
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/ops/scripts/coordinator-monitor.py" \
   --config "$MONITOR_CONFIG" dry-run
 # Once genesis is live, before the first election opens:
-python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+python3 "$MONITOR_CHECKOUT/ops/scripts/install-coordinator-monitor.py" \
   --config "$MONITOR_CONFIG" --start
 # Full 600-block diagnostic collection and verification, separate diagnostic
 # ledger, and an explicit test message through the relay.
-"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/coordinator-monitor.py" \
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/ops/scripts/coordinator-monitor.py" \
   --config "$MONITOR_CONFIG" dry-run --live --notify-test
 systemctl --user list-timers 'tos-coordinator-*'
 systemctl --user is-active tos-coordinator-tunnel-1 tos-coordinator-tunnel-2
@@ -1074,9 +1074,9 @@ participant list read by hand, before setting `send` to true.
 WATCH_CONFIG=<PRIVATE_ELECTION_WATCH_JSON>
 # Changes the monitor's unit (adds the poll before its own checks) and adds the
 # watcher's timer: it needs --replace, and the coordinator's approval.
-python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+python3 "$MONITOR_CHECKOUT/ops/scripts/install-coordinator-monitor.py" \
   --config "$MONITOR_CONFIG" --election-watch "$WATCH_CONFIG" --replace --start
-"$TOS_PYTHON" "$MONITOR_CHECKOUT/testnet/scripts/election_watch_run.py" \
+"$TOS_PYTHON" "$MONITOR_CHECKOUT/ops/scripts/election_watch_run.py" \
   --config "$MONITOR_CONFIG" --watch "$WATCH_CONFIG" status
 systemctl --user list-timers 'tos-coordinator-*'
 journalctl --user -u tos-coordinator-election-watch -u tos-coordinator-monitor --since today
@@ -1113,7 +1113,7 @@ still delivers waiting messages. Keep the watch's directory.
 
 ```bash
 systemctl --user disable --now tos-coordinator-election-watch.timer
-python3 "$MONITOR_CHECKOUT/testnet/scripts/install-coordinator-monitor.py" \
+python3 "$MONITOR_CHECKOUT/ops/scripts/install-coordinator-monitor.py" \
   --config "$MONITOR_CONFIG" --replace
 systemctl --user daemon-reload
 # The loaded unit must show one ExecStart line, the monitor's own.
@@ -1173,7 +1173,7 @@ list every participant of the open election against the registered seats
 (`genesis-records.json`: the team pool and every seated external pool):
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-elections.py participants "${C[@]}"
+python3 /opt/tos-testnet/scripts/tos-elections.py participants "${C[@]}"
 ```
 
 (`C` is the common argument list of section 8.1.) It reads the Elector on both
@@ -1206,13 +1206,13 @@ ends. The [coordinator user timers](#coordinator-automation-user-timers) now che
 both team endpoints and alert at close +15 minutes; they do not choose a recovery
 or change the election.
 
-A halt shows first as head age. `watch-testnet.py` (`--max-head-age`, default
+A halt shows first as head age. `watch-nodes.py` (`--max-head-age`, default
 120 s) reports `ANOMALY <host>:head_age=...` and, with `--stuck-samples`, a head
-seqno that stops moving, and the alert relay forwards it; `check-testnet.py`
+seqno that stops moving, and the alert relay forwards it; `check-nodes.py`
 across independent nodes refuses with the lag of each node. An election that
 does not conclude keeps blocks going but makes no key block: the next set's
 `utime_since` does not arrive and the database grows. The recovery plan is the
-announcement's [stall section](ANNOUNCEMENT-20261221.md#if-elections-or-block-production-stall):
+announcement's [stall section](../testnet/ANNOUNCEMENT-20261221.md#if-elections-or-block-production-stall):
 operators keep their nodes and election services running and report free disk,
 and the coordinator announces whether the network continues, restarts from a new
 genesis or ends: within 12 hours of a halt, or of an election close with no
@@ -1244,7 +1244,7 @@ the one in the next election. Onboarding funds the first; the second unit is
 sent after election 1's result is final and before election 2 opens (T + 22 h
 to T + 36 h; `second-unit`, section 8.1). The stake placed for a term starting at S returns at S + 30 h,
 before the election after next opens at S + 36 h, so two are enough;
-`testnet_lib.validator_schedule` refuses any schedule where
+`tos_lib.validator_schedule` refuses any schedule where
 `stake_held_for + elections_start_before` exceeds `elected_for`. A rehearsal of
 the bootstrap flow at production timing uses
 `network/profile-production-timing.json` (the canonical template's schedule;
@@ -1309,7 +1309,7 @@ bytes, 14 at N = 20 against 3 at N = 4. **In the first 48 h of the test, with
 the elected set, measure each team host's growth by part**: `consensus/`,
 `archive/` and the states (`celldb/`) separately, `du -s` of each under
 `/var/lib/tos/validator` every hour across at least one key block and one
-archive cut, beside `watch-testnet.py`'s `free_gib` and `consensus_mb`, and ask
+archive cut, beside `watch-nodes.py`'s `free_gib` and `consensus_mb`, and ask
 the operators for `df -h /var/lib/tos` at the same UTC times. If any part grows
 faster than its rate above, raise the floor and tell the operators before free
 space falls under 20 GiB anywhere.
@@ -1341,7 +1341,7 @@ and runs nothing on the host. The operator runs the host-side steps
 | 1c | | `deploy-pool-<name>` (kind `owner-deploy-pool`): `pool_deploy_tos` with the pool's StateInit, from the owner | the owner active on both validators, and keeping the principal, both fees and a withdrawal message |
 | 1d | | `principal-<name>`: `pool_tos` from the owner | the pool active with the pinned code and the two roles |
 | 2 | Coordinator | exits with status 3 and prints the operator's command; sends it, the pool and the owner through the agreed channel | the pool holds a stake above its reserve |
-| 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/testnet-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, a stake in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
+| 3 | Operator | `sudo python3 /opt/tos-testnet/scripts/tos-operator.py onboard --name <name> --pool <pool> --owner <owner>` on their host | on their own node: the pool active with the pinned code, its owner `--owner` and its validator role their wallet, a stake in it, fee money in the wallet; then the custody line names the pool (host log), and the election unit is active at the end |
 | 4 | Operator | sends the printed JSON summary | (informational: the coordinator decides from the chain) |
 | 5 | Coordinator | `onboard --no-host` again: all operations settled, nothing is sent | the pool's code, roles and stake unchanged, and the operator wallet active holding at least a stake order (`stake_order_nanotos`) and its fee. It reports the host's binding and election task as UNVERIFIED: they are verified only when the pool's stake appears in the Elector |
 | 6 | Coordinator | after election 1's result is final, before election 2 opens (T + 22 h to T + 36 h): `second-unit --name <name>`, for every onboarded seat pool, team and external. **Time-critical**: a seat pool without its second unit cannot stake in election 2 and its validator misses term 2 (exception X2; `participants` does not list it as a vacancy) | refused until both validators show election 1 finished (or recorded); `fund-second-<name>` (the second unit from the bootstrap wallet to the owner), then `principal2-<name>` (the owner to the verified pool) |
@@ -1359,7 +1359,7 @@ trip to the owner's own machine:
 **The second unit, `second-unit`.** Staged funding (owner decision 68):
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-elections.py second-unit --name node-1 "${C[@]}"
+python3 /opt/tos-testnet/scripts/tos-elections.py second-unit --name node-1 "${C[@]}"
 ```
 
 Run it for every onboarded seat pool once election 1 closes with a result,
@@ -1397,7 +1397,7 @@ the comparison and takes the whole principal out of the pool to its owner. The
 way on is to restore the profile's amounts to those the steps were paid with.
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
+python3 /opt/tos-testnet/scripts/tos-elections.py onboard \
   --name node-1 --no-host --ceremony ./ceremony \
   --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift" \
   --rpc http://127.0.0.1:18081/jsonRPC --confirm-rpc http://127.0.0.1:28081/jsonRPC \
@@ -1440,13 +1440,13 @@ machine, once per such validator whose pool step 2 recorded:
 When the coordinator's machine may not log in to the team's validator host, use
 `onboard --no-host --team-operator-run` for the team pool instead: the coordinator
 does its own steps as for an external pool, and whoever administers that host runs
-the printed `testnet-operator.py onboard` command on it. The option is refused for
+the printed `tos-operator.py onboard` command on it. The option is refused for
 a pool outside the genesis set, without `--no-host`, before the ceremony's plan is
 set, and unless `elections.max_factor` equals `elections.external_max_factor` (the
 host-side step sets the election task to an external pool's factor). Otherwise:
 
 ```bash
-python3 /opt/tos-testnet/scripts/testnet-elections.py onboard \
+python3 /opt/tos-testnet/scripts/tos-elections.py onboard \
   --name node-1 --host <HOST> --ssh-key <KEY> --ceremony ./ceremony \
   --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift" \
   --rpc http://127.0.0.1:18081/jsonRPC --confirm-rpc http://127.0.0.1:28081/jsonRPC \
@@ -1491,7 +1491,7 @@ configured`), and `tosctl config generate` no longer writes one. So
 configuration used to carry and epoch 5 ran with: vault key
 `master-wallet-secret`, V3R2, subwallet 42, workchain 0 (`tosctl config
 master-wallet set --secret-name master-wallet-secret --version V3R2`; the
-record is `MASTER_WALLET` in `testnet-operator.py`). The service creates that
+record is `MASTER_WALLET` in `tos-operator.py`). The service creates that
 key in the host's vault on its first start, as it did on epoch 5; no step here
 creates or reads it, and the testnet sends it no value. A rerun keeps it; a
 different master wallet already configured is refused, never replaced.
@@ -1499,7 +1499,7 @@ different master wallet already configured is refused, never replaced.
 The amounts are `elections` in the profile. `ceremony/secret/main-wallet.pk`
 and the pool owners' keys never leave the coordinator.
 
-**Every step that moves value is an operation** (`testnet_ops.py`):
+**Every step that moves value is an operation** (`tos_ops.py`):
 
 - `fund-op-<name>`
 - `fund-owner-<name>`
@@ -1556,7 +1556,7 @@ finished by running its own command again:
 [OWNER-WALLET.md §7](OWNER-WALLET.md#7-when-things-go-wrong)):
 
 ```bash
-S=/opt/tos-testnet/scripts/testnet-elections.py
+S=/opt/tos-testnet/scripts/tos-elections.py
 C=(--ceremony ./ceremony --tos-root "$TOS_ROOT" --fift "$TOS_ROOT/build/crypto/fift"
    --rpc http://127.0.0.1:18081/jsonRPC --confirm-rpc http://127.0.0.1:28081/jsonRPC)
 python3 "$S" reconcile "${C[@]}"                       # read only: every record against the chain
@@ -1693,20 +1693,20 @@ parameters can never change. The command works in five steps:
    what was paid; a person may request a new operation. `--all` accepts the variable
    payment. A settled result is appended to `ceremony/withdrawals.jsonl`.
 
-`check-testnet.py` refuses a version-16 `genesis.json` without `auth_policy`.
+`check-nodes.py` refuses a version-16 `genesis.json` without `auth_policy`.
 Do not use an older checker to bypass it: use the matching approved ceremony
 artifacts or ask the coordinator to resolve the identity mismatch.
 
 The election task runs as the non-login system user `tos-ctl`, never root.
 Every `tosctl` call on the host, from these scripts and from
-`testnet-elections.py` over SSH, runs as `tos-ctl` too (`runuser -u tos-ctl`,
+`tos-elections.py` over SSH, runs as `tos-ctl` too (`runuser -u tos-ctl`,
 with root only reading `/etc/tos/tosctl.env`, root-owned 0600): tosctl refuses
 a vault, lock or key file its caller does not own, so one
 root-owned file there stops the task. A host onboarded while the task ran as
 root moves over once with `migrate-nonroot-services.sh --role validator`
-(testnet/README.md), outside an open election.
+(ops/README.md), outside an open election.
 
-`testnet-elections.py fund --id ID --label LABEL` sends from the bootstrap wallet
+`tos-elections.py fund --id ID --label LABEL` sends from the bootstrap wallet
 on its own as operation ID. **Its `--dry-run` still signs and saves a private BOC
 under `sent/`, but does not journal or broadcast**; obtain signing permission
 first. After the [sweep](#sweeping-the-bootstrap-wallet) `fund` refuses before it
@@ -1747,8 +1747,8 @@ to pay a joined pool directly, and `participants` lists such a seat under
    directory only:
 
    ```bash
-   python3 $S/testnet-coordinator.py --profile PROFILE intake <bundles> --register ...
-   python3 $S/testnet-coordinator.py --profile PROFILE join --ceremony DIR \
+   python3 $S/tos-coordinator.py --profile PROFILE intake <bundles> --register ...
+   python3 $S/tos-coordinator.py --profile PROFILE join --ceremony DIR \
      --intake OUT/intake.json
    ```
 
@@ -1762,7 +1762,7 @@ to pay a joined pool directly, and `participants` lists such a seat under
    principals go out. Do all of them in this one gap (at 65,536 s terms about
    11 hours, until the next election opens), then hand each operator the printed command.
 5. Before the next election opens, every operator of the group must have reported
-   the `testnet-operator.py onboard` summary. If so few did that the set would have
+   the `tos-operator.py onboard` summary. If so few did that the set would have
    2 validators, take the principals back first: `withdraw --name NODE --id ID --new
    --all`. When the group is ready again, send them back in one gap between
    elections, naming the others of the group each time:
@@ -1773,7 +1773,7 @@ to pay a joined pool directly, and `participants` lists such a seat under
    has closed, before the next one opens. The first unit stays frozen past the next
    election: a seat without its second cannot stand in it, and if only one external
    has it the next set has 2 validators.
-7. From then on check the elected set with `check-testnet.py --elected-set
+7. From then on check the elected set with `check-nodes.py --elected-set
    genesis-records.json --elected-set joined-records.json`.
 
 #### Topping up an operator wallet
@@ -1945,7 +1945,7 @@ Treat it as an incident.
 
 ### 8.2 Changing a configuration parameter by a validator vote
 
-`testnet-governance.py` changes a ConfigParam on the live chain through the Config
+`tos-governance.py` changes a ConfigParam on the live chain through the Config
 contract (`-1:55…55`). The steps, and why each is shaped as it is:
 
 1. **Value.** Write the new parameter cell to a BOC file and reproduce its hash
@@ -1977,7 +1977,7 @@ contract (`-1:55…55`). The steps, and why each is shaped as it is:
 6. **Adopted.** `adopted` exits 0 only when both validators serve the new cell.
 
 ```bash
-G=/opt/tos-testnet/scripts/testnet-governance.py
+G=/opt/tos-testnet/scripts/tos-governance.py
 P=(--ceremony "$CEREMONY" --tos-root "$TOS_ROOT" --fift "$FIFT" --rpc "$RPC1" --confirm-rpc "$RPC2"
    --payer-key PAYER.pk --payer-addr PAYER.addr --payer-subwallet PAYER_SUBWALLET)
 python3 "$G" propose "${P[@]}" --param 15 --value-boc new-cp15.boc --dry-run
@@ -2070,7 +2070,7 @@ records its evidence under `/data/usdc/evidence/`; the keys under
 | 1 | `evm-deploy`: the test token (`TestFeeToken`, 6 decimals, fee 0) and `Bridge.sol` with the three stand-in oracles; `voteForSwitchLock(true, 1)` | `allowLock() = true` |
 | 2 | `fund`, with elections stopped in a quiet interval and started again | deployer 120, submitter 20, buyer 30 and the governance payer (a wallet v3) 150 TOS, each deployed |
 | 3 | `tvm-deploy`: the token bridge compiled with the ConfigParam 79 parameters; `new-multisig.fif` (2 of 3, the bridge as its only allowed destination) and `new-bridge.fif` (chain 1, the EVM bridge); a plain top-up fixes the bridge's life | the bridge account's code hash equals the compiled `token-bridge` hash, and its minter and wallet codes equal the compiled ones; the multisig allows only the bridge and holds no pending query |
-| 4 | `config79`: `build-config79.fif` (mint fee 5 TOS, above `get_mint_fee_floor`), then `testnet-governance.py propose`, `sign --local-network` and `vote` in each round | `adopted` prints `ConfigParam 79 = f0f4ed98…a7dd on all 5 nodes` (validators 1, 2, 3, 4 and 7) after 2 won rounds |
+| 4 | `config79`: `build-config79.fif` (mint fee 5 TOS, above `get_mint_fee_floor`), then `tos-governance.py propose`, `sign --local-network` and `vote` in each round | `adopted` prints `ConfigParam 79 = f0f4ed98…a7dd on all 5 nodes` (validators 1, 2, 3, 4 and 7) after 2 won rounds |
 | 5 | `generation`: `voteForNewGeneration(1, bridge, life, 1)` on the EVM side, then `activate_generation` (vote op 8) through the multisig | the TOS bridge's `get_bridge_state` shows generation 1, start 0, active |
 | 6 | `lock`: a lock of the token before any cap; `voteForLockCap(token, 100000e6, 10000e6, 20000e6, 50000e6, 1)`; a lock above the per-lock cap; a 25 tUSDC lock to the buyer | the uncapped lock reverts with `lock: token has no lock cap`, mined with status 0 and no lock number taken; so does a second, never-capped probe token after the first is capped; the over-cap lock reverts with `lock: over the per-lock cap`; lock `n = 0` is open in generation 1 |
 | 7 | `mint`: `pay_swap(1, 0)` with exactly the mint fee from the buyer, then the v5 swap vote (op 0: generation, n, chain 1, EVM bridge, recipient, amount, token data) through the multisig | the buyer's token wallet holds `25000000` (25 tUSDC); the minter's supply is 25000000; the swap is consumed and folded under the watermark (`swap_watermark = 1`) |
@@ -2150,10 +2150,10 @@ pass them too.
 
 Wallet keys are checked the same way. Keep every epoch's ceremony directory
 (its `wallets.json`, `genesis.json` and `secret/`), and pass each one with
-`--previous-ceremony` to `testnet-coordinator.py genesis` (the bootstrap
+`--previous-ceremony` to `tos-coordinator.py genesis` (the bootstrap
 wallet: always at -1:111...1, so only its key differs between epochs),
-`testnet-elections.py pool` and `onboard` (operator wallets and pool owners)
-and `testnet-elections.py load` (the high-volume wallet and its relayers; start every epoch with a new
+`tos-elections.py pool` and `onboard` (operator wallets and pool owners)
+and `tos-elections.py load` (the high-volume wallet and its relayers; start every epoch with a new
 `--state` directory). Each refuses a wallet key or address the earlier epoch
 recorded. A ceremony from before `wallets.json` existed gives its bootstrap
 key through `secret/main-wallet.pk`, whose public key fift derives in place; a
@@ -2225,7 +2225,7 @@ If a coordinator funding run stopped with a `planned` record and no signed
 message, use the supported recovery path rather than editing the journal:
 
 ```bash
-python3 $S/testnet-elections.py record --ceremony ./ceremony \
+python3 $S/tos-elections.py record --ceremony ./ceremony \
   --rpc <VALIDATOR_1_RPC> --confirm-rpc <VALIDATOR_2_RPC> \
   --id <OPERATION_ID> --abandoned --dry-run
 # Review the two-node evidence, then repeat without --dry-run.
@@ -2312,7 +2312,7 @@ To migrate an existing terminal bootstrap operation, use the same common
 network arguments as `record`, first with no write:
 
 ```sh
-python3 testnet/scripts/testnet-elections.py record \
+python3 ops/scripts/tos-elections.py record \
   --ceremony "$CEREMONY" --tos-root "$TOS_ROOT" --fift "$FIFT" \
   --rpc "$RPC" --confirm-rpc "$CONFIRM_RPC" \
   --id "$TERMINAL_OPERATION" --checkpoint --dry-run
@@ -2336,7 +2336,7 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
 - **The tos genesis manifest packer takes four records.** tos
   `scripts/prepare-pq-genesis-manifest.py` refuses any other count. The
   coordinator runs it and compares its bytes only for a four-record genesis
-  set; the one-record December 5 genesis is packed by `testnet_lib.pack_manifest`
+  set; the one-record December 5 genesis is packed by `tos_lib.pack_manifest`
   alone, and the cross-check is the zero state's validator set, which `genesis`
   reads back and compares with `genesis-set.json`.
 - **External node heads are not independently public for ordinary seats.**
@@ -2352,6 +2352,6 @@ spending remains blocked. `reconcile` checks the same prefix without writing.
   run passes `"term_lengths": [86400]` in its configuration.
 - **`scripts/check-validator-keys.py` is the epoch-6 gate.** It pins epoch 6's
   zero state and checks for four signers; it does not apply to the one-validator
-  December genesis set and has not been generalized. Use `check-testnet.py
+  December genesis set and has not been generalized. Use `check-nodes.py
   --genesis-set ceremony/genesis-set.json` and, after the first election,
   `--elected-set`.

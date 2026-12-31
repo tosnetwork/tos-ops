@@ -6,7 +6,7 @@ test_t1_observe.py and restores the file. Every mutant must make a test fail: on
 test counts as killed. The run fails when a pattern does not occur exactly once, when a mutated file does not
 compile, when the unmutated suite is not green, or when any mutant survives.
 
-    python testnet/tests/t1_observe_mutants.py
+    python ops/tests/t1_observe_mutants.py
 
 Not collected by pytest. Commit first: it rewrites the scripts in place and restores them from memory.
 """

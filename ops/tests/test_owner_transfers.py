@@ -12,8 +12,8 @@ from pathlib import Path
 import fake_owner_tosctl as stand_in
 import fakechain
 import pytest
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import NAMESPACE, ORDER_FEE, OWNER, SEAT, Seat
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,
@@ -114,7 +114,7 @@ import hashlib, json, sys
 from pathlib import Path
 sys.path[:0] = [{tests!r}, {scripts!r}]
 import fakechain
-import testnet_ops as ops
+import tos_ops as ops
 with open({log!r}, "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 workchain, subwallet, name = int(sys.argv[-3]), int(sys.argv[-2]), sys.argv[-1]

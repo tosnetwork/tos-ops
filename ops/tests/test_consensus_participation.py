@@ -20,7 +20,7 @@ import json
 import sys
 
 import pytest
-from testnet_support import DATA, SCRIPTS
+from ops_support import DATA, SCRIPTS
 
 SCRIPT = SCRIPTS / "consensus-participation.py"
 spec = importlib.util.spec_from_file_location("consensus_participation", SCRIPT)

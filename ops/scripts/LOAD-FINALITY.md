@@ -39,7 +39,7 @@ head is test data, not a trusted consensus anchor. The full native proof is
 retained with the acceptance artifacts. Run:
 
 ```sh
-python -m pytest -q testnet/tests/test_load_finality.py
+python -m pytest -q ops/tests/test_load_finality.py
 ```
 
 Before a 72-hour acceptance run this building block still needs the live native

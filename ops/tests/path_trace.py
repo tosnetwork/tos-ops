@@ -6,7 +6,7 @@ links, removes and locks files (the functions of `os`, `io.open`/`open` and
 kind of access. Existence and type tests (`stat`) are not recorded: they open
 nothing. A program started by the code is another process and is not seen.
 
-It also notes every path handed to `testnet_lib.check_entry`, the one place
+It also notes every path handed to `tos_lib.check_entry`, the one place
 through which a writer, or whoever answers for a writer, validates what stands
 at a path before it is written.
 """
@@ -21,7 +21,7 @@ import stat
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 
 READ, LIST = "read", "list"
 WRITE, LOCK, CREATE_DIR, ONTO, REMOVE = "write", "lock", "create-dir", "onto", "remove"

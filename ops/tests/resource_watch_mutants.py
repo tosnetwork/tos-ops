@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Missing-row and alert mutants for the two resource monitors; every one must go red.
 
-Each mutant is applied to a fresh copy of testnet/ in a temporary directory, so
+Each mutant is applied to a fresh copy of ops/ in a temporary directory, so
 the checkout is never modified. Only pytest's exit 1 with a failed test counts
 as RED; a pattern that does not occur exactly once, a mutant that does not
 parse, a green baseline failure, a survivor or an invalid run fails the whole run.
 
-    unshare -rn python testnet/tests/resource_watch_mutants.py [LABEL ...]
+    unshare -rn python ops/tests/resource_watch_mutants.py [LABEL ...]
 
 Not collected by pytest.
 """
@@ -21,10 +21,10 @@ from pathlib import Path
 
 W = Path(__file__).resolve().parents[1]
 EXTRA = "scripts/watch_extra_resources.py"
-PRIMARY = "scripts/watch-testnet.py"
+PRIMARY = "scripts/watch-nodes.py"
 TESTS = {
     EXTRA: ["tests/test_watch_extra_resources.py"],
-    PRIMARY: ["tests/test_watch_testnet.py", "tests/test_watch_testnet_missing.py"],
+    PRIMARY: ["tests/test_watch_nodes.py", "tests/test_watch_nodes_missing.py"],
 }
 FAILED = re.compile(r"\b[1-9]\d* failed\b")
 ERRORS = re.compile(r"\b[1-9]\d* errors?\b")

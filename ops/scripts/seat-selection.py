@@ -34,7 +34,7 @@ is not independent (the team's own members and contractors, or a node the team
 controls) is not eligible and does not count for the recruitment gate. An
 application at or after --deadline is not eligible. The default is owner
 decision 70's application package deadline: the last minute is 2026-12-01 23:59
-UTC, so the default is 2026-12-02T00:00:00Z (testnet-coordinator.py
+UTC, so the default is 2026-12-02T00:00:00Z (tos-coordinator.py
 intake-apply passes this same constant). The first registration closed earlier
 (2026-11-30 23:59 JST, 15:00:00 UTC); pass that with --deadline only to judge
 that registration again.
@@ -96,7 +96,7 @@ TEAM_VALIDATORS = 1
 MAX_SEATS = 20
 RECRUITMENT_GATE = 5
 # Owner decision 70: application packages until 2026-12-01 23:59 UTC. The one
-# deadline constant; testnet-coordinator.py intake-apply reads it from here.
+# deadline constant; tos-coordinator.py intake-apply reads it from here.
 DEFAULT_DEADLINE = "2026-12-02T00:00:00Z"
 MIN_VCPU = 6
 MIN_RAM_GB = 12

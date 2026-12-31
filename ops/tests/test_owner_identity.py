@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 import test_owner_seats as seats
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import NAMESPACE, OWNER, SEAT, seat, stand_in  # noqa: F401 (seat is a fixture)
 from test_elections import (  # noqa: F401 (the fixtures)
     boarding,
@@ -1177,37 +1177,37 @@ REVIEWED = {
     ("service-public-cases.py", "Runner.sa_return", "[send]"): (1, SERVICE_CASES),
     ("service-public-cases.py", "Runner.sa_withdraw", "[send]"): (1, SERVICE_CASES),
     ("t1-sweep.py", "sweep_one", "sign()"): (1, LOAD_SWEEP),
-    ("testnet-elections.py", "Chain.send_boc", "sendBoc"): (1, LOAD),
-    ("testnet-elections.py", "Host.tosctl", "tosctl_command()"): (1, HOST_CLI),
-    ("testnet-elections.py", "LoadDriver.build", "fift()"): (2, LOAD),
-    ("testnet-elections.py", "LoadDriver.deploy", "send_boc()"): (1, LOAD),
-    ("testnet-elections.py", "LoadDriver.ensure_keys", "new-pq-highload-wallet.fif"): (1, LOAD),
-    ("testnet-elections.py", "LoadDriver.ensure_keys", "new-wallet-v3.fif"): (1, LOAD),
-    ("testnet-elections.py", "LoadDriver.send", "send_boc()"): (1, LOAD),
-    ("testnet-elections.py", "derive_fee_wallet", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
-    ("testnet-elections.py", "ensure_pool_owner", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
-    ("testnet-elections.py", "fee_wallet_top_up.sign", "sign_wallet_v3()"): (1, HANDED),
-    ("testnet-elections.py", "fund", "sign()"): (1, GUARDED),
-    ("testnet-elections.py", "fund.sign", "sign_wallet_v3()"): (1, HANDED),
-    ("testnet-elections.py", "host_build", "tosctl()"): (1, HOST_SIGNED),
-    ("testnet-elections.py", "host_build", "wallet send"): (1, HOST_SIGNED),
-    ("testnet-elections.py", "onboard", "tosctl()"): (1, HOST_ACTIVATION),
-    ("testnet-elections.py", "onboard", "wallet activate"): (1, HOST_ACTIVATION),
-    ("testnet-elections.py", "owner_transfer.sign", "sign_wallet_v3()"): (1, HANDED),
-    ("testnet-elections.py", "sign_wallet_v3", "wallet-v3.fif"): (1, PRIMITIVE),
-    ("testnet-elections.py", "sweep.sign", "sign_wallet_v3()"): (1, HANDED),
-    ("testnet-governance.py", "payer_signer.sign", "sign_wallet_v3()"): (1, HANDED),
-    ("testnet-operator.py", "onboard_host", "tosctl()"): (1, HOST_ACTIVATION),
-    ("testnet-operator.py", "onboard_host", "wallet activate"): (1, HOST_ACTIVATION),
-    ("testnet_lib.py", "<module>", "sendBoc"): (1, WORD),
-    ("testnet_lib.py", "wallet_public_key", "runner()"): (1, READS),
-    ("testnet_ops.py", "Operations.resubmit", "sendBoc"): (1, GUARDED),
-    ("testnet_ops.py", "Operations.run", "sendBoc"): (1, GUARDED),
-    ("testnet_ops.py", "Operations.run", "sign()"): (1, GUARDED),
-    ("testnet_owner.py", "<module>", "[send]"): (1, WORD),
-    ("testnet_owner.py", "Tool.call", "runner()"): (1, OWNER_TOOL),
-    ("testnet_owner.py", "Tool.check_identity", "runner()"): (1, OWNER_TOOL),
-    ("testnet_owner.py", "Tool.submit", "[submit]"): (1, OWNER_TOOL),
+    ("tos-elections.py", "Chain.send_boc", "sendBoc"): (1, LOAD),
+    ("tos-elections.py", "Host.tosctl", "tosctl_command()"): (1, HOST_CLI),
+    ("tos-elections.py", "LoadDriver.build", "fift()"): (2, LOAD),
+    ("tos-elections.py", "LoadDriver.deploy", "send_boc()"): (1, LOAD),
+    ("tos-elections.py", "LoadDriver.ensure_keys", "new-pq-highload-wallet.fif"): (1, LOAD),
+    ("tos-elections.py", "LoadDriver.ensure_keys", "new-wallet-v3.fif"): (1, LOAD),
+    ("tos-elections.py", "LoadDriver.send", "send_boc()"): (1, LOAD),
+    ("tos-elections.py", "derive_fee_wallet", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
+    ("tos-elections.py", "ensure_pool_owner", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
+    ("tos-elections.py", "fee_wallet_top_up.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("tos-elections.py", "fund", "sign()"): (1, GUARDED),
+    ("tos-elections.py", "fund.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("tos-elections.py", "host_build", "tosctl()"): (1, HOST_SIGNED),
+    ("tos-elections.py", "host_build", "wallet send"): (1, HOST_SIGNED),
+    ("tos-elections.py", "onboard", "tosctl()"): (1, HOST_ACTIVATION),
+    ("tos-elections.py", "onboard", "wallet activate"): (1, HOST_ACTIVATION),
+    ("tos-elections.py", "owner_transfer.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("tos-elections.py", "sign_wallet_v3", "wallet-v3.fif"): (1, PRIMITIVE),
+    ("tos-elections.py", "sweep.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("tos-governance.py", "payer_signer.sign", "sign_wallet_v3()"): (1, HANDED),
+    ("tos-operator.py", "onboard_host", "tosctl()"): (1, HOST_ACTIVATION),
+    ("tos-operator.py", "onboard_host", "wallet activate"): (1, HOST_ACTIVATION),
+    ("tos_lib.py", "<module>", "sendBoc"): (1, WORD),
+    ("tos_lib.py", "wallet_public_key", "runner()"): (1, READS),
+    ("tos_ops.py", "Operations.resubmit", "sendBoc"): (1, GUARDED),
+    ("tos_ops.py", "Operations.run", "sendBoc"): (1, GUARDED),
+    ("tos_ops.py", "Operations.run", "sign()"): (1, GUARDED),
+    ("tos_owner.py", "<module>", "[send]"): (1, WORD),
+    ("tos_owner.py", "Tool.call", "runner()"): (1, OWNER_TOOL),
+    ("tos_owner.py", "Tool.check_identity", "runner()"): (1, OWNER_TOOL),
+    ("tos_owner.py", "Tool.submit", "[submit]"): (1, OWNER_TOOL),
     ("tok01-signer.py", "signed_body", "sign()"): (1, TOKEN_SIGNER),
     ("tok01-signer.py", "submit", "sendBoc"): (1, TOKEN_SIGNER),
     ("validator_host.py", "LocalHost.tosctl", "tosctl_command()"): (1, HOST_CLI),
@@ -1238,12 +1238,12 @@ def test_every_place_that_signs_or_sends_was_looked_at():
     # The guarded sites, and that the guard comes first in each.
     guarded = sorted(site for site, (_, why) in REVIEWED.items() if why is GUARDED)
     assert guarded == [
-        ("testnet-elections.py", "fund", "sign()"),
-        ("testnet_ops.py", "Operations.resubmit", "sendBoc"),
-        ("testnet_ops.py", "Operations.run", "sendBoc"),
-        ("testnet_ops.py", "Operations.run", "sign()"),
+        ("tos-elections.py", "fund", "sign()"),
+        ("tos_ops.py", "Operations.resubmit", "sendBoc"),
+        ("tos_ops.py", "Operations.run", "sendBoc"),
+        ("tos_ops.py", "Operations.run", "sign()"),
     ]
-    source = (SCRIPTS / "testnet_ops.py").read_text()
+    source = (SCRIPTS / "tos_ops.py").read_text()
     resubmission = source[source.index("    def resubmit(") : source.index("    def reconcile(")]
     assert resubmission.index("self.offline_owner_guard(") < resubmission.index('"sendBoc"')
     planning = source[source.index("    def begin(") : source.index("    def run(")]
@@ -1257,7 +1257,7 @@ def test_every_place_that_signs_or_sends_was_looked_at():
     )
     assert running.index(begun) < running.index(asked) < running.index("boc = sign(seqno)")
     assert running.index("boc = sign(seqno)") < running.index('"sendBoc"')
-    dry_run = (SCRIPTS / "testnet-elections.py").read_text()
+    dry_run = (SCRIPTS / "tos-elections.py").read_text()
     dry_run = dry_run[dry_run.index("    if args.dry_run:\n        # A dry run signs too") :]
     assert dry_run.index("operations.offline_owner_guard(planned)") < dry_run.index(
         "boc = sign(seqno)"
@@ -1286,14 +1286,14 @@ def test_a_new_place_that_signs_or_sends_fails_the_review(tmp_path):
         "('new_tool.py', 'pay', 'sign_wallet_v3()'): 1 found, 0 reviewed",
     ]
     (scripts / "new_tool.py").unlink()
-    elections_source = scripts / "testnet-elections.py"
+    elections_source = scripts / "tos-elections.py"
     text = elections_source.read_text()
     known = "    key = bootstrap_may_pay(ceremony, to)\n"
     assert text.count(known) == 1
     direct = "    sign_wallet_v3(args, global_id, None, b'', to, 0, 0, '1')\n"
     elections_source.write_text(text.replace(known, direct + known))
     assert unreviewed(scripts) == [
-        "('testnet-elections.py', 'fund', 'sign_wallet_v3()'): 1 found, 0 reviewed"
+        "('tos-elections.py', 'fund', 'sign_wallet_v3()'): 1 found, 0 reviewed"
     ]
     elections_source.write_text(text)
     (scripts / "pay.sh").write_text('#!/bin/sh\ntosctl wallet send --from op --to "$1"\n')
@@ -1466,7 +1466,7 @@ def test_the_workflow_builds_the_pinned_tool_and_requires_its_test_to_run():
         "tos-ops/.github/owner-tool-revision",
         "--release --locked -p tosctl --features pq-wallet",
         "TOS_OWNER_TOSCTL: ${{ github.workspace }}/owner-target/release/tosctl",
-        "tos-ops/testnet/tests/data/owner-identity/wallet-identity.json",
+        "tos-ops/ops/tests/data/owner-identity/wallet-identity.json",
         f"test_owner_identity.py::{REAL_TOOL_TEST}",
         'require-tests-ran.py "$RUNNER_TEMP/owner-tool.xml" 1',
     ):

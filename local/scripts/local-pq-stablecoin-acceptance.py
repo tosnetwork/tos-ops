@@ -51,7 +51,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / "testnet" / "scripts"))
+sys.path.insert(0, str(HERE.parent.parent / "ops" / "scripts"))
 
 
 def _load(name, path):
@@ -102,7 +102,7 @@ LOG_BURN = 0xC0470CCF
 OP_BURN = 0x595F07BC
 WALLET_V3_TTL = 600
 OBSERVE_ATTEMPTS = 10
-# The checker's emergency codes (testnet/scripts/check-settlement.py): each latches
+# The checker's emergency codes (ops/scripts/check-settlement.py): each latches
 # an incident and names its asset alone in provider_pause_assets.
 EMERGENCIES = {
     "bridge_frozen",
@@ -1046,7 +1046,7 @@ def issuer_binding(state, asset, monitor_binding: Path) -> dict:
 def redemption_module():
     return _load(
         "prepare_token_redemption",
-        HERE.parent.parent / "testnet/scripts/prepare-token-redemption.py",
+        HERE.parent.parent / "ops/scripts/prepare-token-redemption.py",
     )
 
 

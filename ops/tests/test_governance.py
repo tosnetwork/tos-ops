@@ -1,4 +1,4 @@
-"""testnet-governance.py against the epoch-5 ConfigParam 15 vote (2026-10-25).
+"""tos-governance.py against the epoch-5 ConfigParam 15 vote (2026-10-25).
 
 The data under data/governance/ is the live chain's: ConfigParams 10, 11 and 15 before
 the change, the proposed value, the registration body that was sent, one validator's
@@ -12,12 +12,12 @@ import json
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
-import testnet_ops as ops
+import tos_lib as lib
+import tos_ops as ops
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 DATA = Path(__file__).resolve().parent / "data" / "governance"
-spec = importlib.util.spec_from_file_location("governance", SCRIPTS / "testnet-governance.py")
+spec = importlib.util.spec_from_file_location("governance", SCRIPTS / "tos-governance.py")
 gov = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gov)
 

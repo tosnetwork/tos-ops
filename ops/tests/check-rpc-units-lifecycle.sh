@@ -2,7 +2,7 @@
 # Local check of the rpc role's unit lifecycle with a real systemd, not a model.
 # Not run by pytest or CI; run it by hand on a workstation with a user manager:
 #
-#   bash testnet/tests/check-rpc-units-lifecycle.sh
+#   bash ops/tests/check-rpc-units-lifecycle.sh
 #
 # It copies tos-testnet-fullnode, tos-testnet-wallet-index and tos-testnet-rpc
 # into the user manager's runtime unit directory as tosrpctest-*.service, with

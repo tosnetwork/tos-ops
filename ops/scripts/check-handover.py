@@ -89,7 +89,7 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "production"))
 import network_check as shared  # noqa: E402

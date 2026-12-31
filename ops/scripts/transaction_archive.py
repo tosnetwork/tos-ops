@@ -15,7 +15,7 @@ import re
 import time
 from pathlib import Path
 
-import testnet_ops as ops
+import tos_ops as ops
 
 MAX_TRANSACTIONS = 256
 MAX_ANCESTORS = 1024

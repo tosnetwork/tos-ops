@@ -9,7 +9,7 @@
 # flow at production ConfigParam 15 timing; genesis, pool and the node copies all
 # read it. A profile whose elections.external_validators is still null is
 # planned for no external validators into WORKDIR/profile.json first
-# (testnet-coordinator.py plan --write); the rehearsal runs the genesis set only.
+# (tos-coordinator.py plan --write); the rehearsal runs the genesis set only.
 #
 # With REHEARSAL_HOLD_SECONDS=N the network stays up for N seconds after the
 # check passes, for fault experiments: each validator's exact command is in
@@ -30,7 +30,7 @@
 #               back) with the profile's AUTH network tag in
 #               TOS_AUTH_NETWORK_TAG, global config
 #   operators   zero state placed, bind-node, console added, engine started
-#   checker     check-testnet.py: one zero state, one full block id at the
+#   checker     check-nodes.py: one zero state, one full block id at the
 #               common head, the testnet global id, ConfigParam 34 = the
 #               genesis set's identities, live ConfigParam 48 = the genesis tag,
 #               mandatory and critical
@@ -106,8 +106,8 @@ json.dump(p, open(out, "w"), indent=2)
 EOF
 }
 
-OP="$HERE/testnet-operator.py"
-CO="$HERE/testnet-coordinator.py"
+OP="$HERE/tos-operator.py"
+CO="$HERE/tos-coordinator.py"
 if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["elections"]["external_validators"] is None else 1)' "$PROFILE"; then
   python3 "$CO" --profile "$PROFILE" plan --external-validators 0 \
     --write "$WORK/profile.json" >"$WORK/plan.json"
@@ -117,7 +117,7 @@ NODES=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["genesis
 python3 "$OP" pregenesis-config "$WORK/pregenesis.json"
 
 log "operators: first start, consensus key; coordinator: pool; operators: record"
-EL="$HERE/testnet-elections.py"
+EL="$HERE/tos-elections.py"
 for i in $(seq 1 "$NODES"); do
   db="$WORK/node$i"
   node_profile "$i"
@@ -140,7 +140,7 @@ done
 
 log "DHT bootstrap nodes"
 for d in 1 2; do
-  python3 "$HERE/testnet-dht.py" prepare --db "$WORK/dht$d" --ip 127.0.0.1 --port "$(port $((8 + d)) 0)" \
+  python3 "$HERE/tos-dht.py" prepare --db "$WORK/dht$d" --ip 127.0.0.1 --port "$(port $((8 + d)) 0)" \
     --out "$WORK/dht-node-$d.json"
 done
 
@@ -211,7 +211,7 @@ CHECK_PY="${REHEARSAL_PYTHON:-$TOS_ROOT/.venv/bin/python}"
 deadline=$(($(date +%s) + RUN_SECONDS))
 result=1
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  if TOS_ROOT="$TOS_ROOT" "$CHECK_PY" "$HERE/check-testnet.py" "${args[@]}" >"$WORK/check.json" 2>&1 \
+  if TOS_ROOT="$TOS_ROOT" "$CHECK_PY" "$HERE/check-nodes.py" "${args[@]}" >"$WORK/check.json" 2>&1 \
     && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["height"] >= 20 else 1)' "$WORK/check.json"; then
     result=0
     break

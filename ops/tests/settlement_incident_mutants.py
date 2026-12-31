@@ -13,8 +13,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "testnet/scripts/resolve-settlement-incident.py"
-TEST = "testnet/tests/test_resolve_settlement_incident.py"
+SOURCE = ROOT / "ops/scripts/resolve-settlement-incident.py"
+TEST = "ops/tests/test_resolve_settlement_incident.py"
 REFUSAL = TEST + "::test_each_refusal_changes_nothing[{}]"
 # Refusal guards, label: (guard text, replacement); the label is also the id of
 # that refusal's own test, which must fail with one of REFUSED.

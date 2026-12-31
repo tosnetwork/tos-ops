@@ -24,7 +24,7 @@ def keep_the_environment(monkeypatch):
     monkeypatch.setenv("TOS_ROOT", os.environ.get("TOS_ROOT", ""))
 
 
-EXAMPLE = ROOT / "testnet/network/election-watch.example.json"
+EXAMPLE = ROOT / "ops/network/election-watch.example.json"
 
 
 def watch_file(tmp_path, **changes):
@@ -58,10 +58,10 @@ def test_without_the_watch_the_units_are_what_they_were(cfg, tmp_path):
     ]
     service = units["tos-coordinator-monitor.service"]
     assert service.count("ExecStart=") == 1 and "@" not in service.replace("failed@%n", "")
-    template = (ROOT / "testnet/systemd/user/tos-coordinator-monitor.service.in").read_text()
+    template = (ROOT / "ops/systemd/user/tos-coordinator-monitor.service.in").read_text()
     python, script, config = (
         install.quote(cfg["python"]),
-        install.quote(ROOT / "testnet/scripts/coordinator-monitor.py"),
+        install.quote(ROOT / "ops/scripts/coordinator-monitor.py"),
         install.quote(tmp_path / "config.json"),
     )
     # Byte for byte the unit an installation without the watch already has.
@@ -78,7 +78,7 @@ def test_with_the_watch_the_poll_runs_first_and_cannot_stop_the_monitor(cfg, tmp
         for line in units["tos-coordinator-monitor.service"].splitlines()
         if "ExecStart" in line
     ]
-    runner = install.quote(ROOT / "testnet/scripts/election_watch_run.py")
+    runner = install.quote(ROOT / "ops/scripts/election_watch_run.py")
     config, w = install.quote(tmp_path / "config.json"), install.quote(tmp_path / "watch.json")
     python = install.quote(cfg["python"])
     assert lines[0] == f"ExecStart=-{python} {runner} --config {config} --watch {w} poll"

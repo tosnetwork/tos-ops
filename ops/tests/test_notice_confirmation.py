@@ -4,12 +4,12 @@ import hashlib
 import json
 
 import pytest
-import testnet_apply as apply
-from testnet_support import SCRIPTS
+import tos_apply as apply
+from ops_support import SCRIPTS
 
 POLICY = """One person or organization may hold only one seat under
 VALIDATOR-REWARD-TERMS.md ("Eligibility"); seats found to share an operator
-are judged under those terms, and bundle intake (`testnet-coordinator.py intake`)
+are judged under those terms, and bundle intake (`tos-coordinator.py intake`)
 already refuses a shared operator wallet, pool, ADNL id, consensus key or public IPv4."""
 ACK = "I confirm seat {node} and that I operate no other seat in this test"
 
@@ -21,13 +21,13 @@ ACK = "I confirm seat {node} and that I operate no other seat in this test"
             "seat",
             "ext-01",
             "I confirm seat ext-01",
-            "6d89f7abfbe05cba3dd911fe1aefaf8caf3408a2daea0550214530032d12ca07",
+            "5d861fc812b3fc7510acaa1721e20b662c681ea64905e85719c754417c06d7a8",
         ),
         (
             "standby",
             "sb-03",
             "I confirm standby sb-03",
-            "87256455d56ce2968c3857894847c71e250769ebd2716ee6e085a3f6571ff924",
+            "f01df25b44f6bf1663b93f2bf877bcbc84a848b56505782942c6eb63231570de",
         ),
     ],
 )
@@ -78,5 +78,5 @@ def test_waiting_and_ineligible_notices_stay_byte_identical(kind, entry, digest)
 # 2026-12-02); the coordinator packet keeps the notice text for later campaigns.
 @pytest.mark.parametrize("name", ["COORDINATION-PACKET-20261205.md", "COORDINATION-PACKET-20261221.md"])
 def test_notice_templates_quote_the_same_confirmation(name):
-    text = (SCRIPTS.parent / name).read_text()
+    text = (SCRIPTS.parents[1] / "testnet" / name).read_text()
     assert ACK.format(node="<node>") in " ".join(text.split())

@@ -17,8 +17,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS
+import tos_lib as lib
+from ops_support import SCRIPTS
 
 SYSTEMD = SCRIPTS.parent / "systemd"
 INSTALL = SCRIPTS / "install-node.sh"
@@ -46,7 +46,7 @@ def load(name: str, path: Path):
 
 
 fetch_release = load("fetch_release_rpc", SCRIPTS / "fetch-release.py")
-operator = load("testnet_operator_rpc", SCRIPTS / "testnet-operator.py")
+operator = load("testnet_operator_rpc", SCRIPTS / "tos-operator.py")
 
 
 # ---------------------------------------------------------------- role -> binaries
@@ -146,7 +146,7 @@ def host(tmp_path):
     path, and the real one changes the clock setup. Every write the script
     could make (clock setup, account, install, a systemctl change) is logged to
     changes.log and fails."""
-    bundle = tmp_path / "testnet"
+    bundle = tmp_path / "ops"
     shutil.copytree(SCRIPTS.parent, bundle, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (bundle / "scripts" / "setup-time.sh").write_text(FAKE_CHANGE)
     fakebin = tmp_path / "fakebin"
@@ -680,8 +680,8 @@ def build_fake_host(tmp_path, source: Path = SCRIPTS.parent):
 
     systemctl keeps unit states in files, install drops the owner change,
     the release's engine and key tool are fakes that write what the real ones
-    write. Every other step (the scripts, check-release, testnet-operator.py
-    configure and rpc-config) runs for real. `source` is the testnet/ tree the
+    write. Every other step (the scripts, check-release, tos-operator.py
+    configure and rpc-config) runs for real. `source` is the ops/ tree the
     bundle is copied from."""
     prefix = tmp_path / "root"
     for path in ("usr/local/bin", "etc/systemd/system"):

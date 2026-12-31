@@ -2,7 +2,7 @@
 
 **Design and templates, not an accepted mainnet deployment procedure.** The
 executable multi-host procedure in this repository is testnet-only:
-[OPERATOR.md](../testnet/OPERATOR.md), [CEREMONY.md](../testnet/CEREMONY.md).
+[OPERATOR.md](../ops/OPERATOR.md), [CEREMONY.md](../ops/CEREMONY.md).
 Read [AGENTS.md](../AGENTS.md) before any operation. Do not apply the testnet
 profile, identities, amounts, AUTH tag or short TTLs to production.
 
@@ -24,7 +24,7 @@ its `doc/validator-operator-guide.md` are in the separate `TOS_ROOT` checkout.
 | Retention / hardware | Short TTLs on one host | Measured capacity and recovery plan, [hardware proposal](Hardware-and-Hosting.md) |
 | Monitoring | Local health stack | Separate failure domains; deployment blockers must be satisfied |
 
-Nothing in `local/` is a production installer. `testnet/` is likewise a distinct
+Nothing in `local/` is a production installer. `ops/` is likewise a distinct
 network, not production defaults under another name.
 
 ## 2. Node roles
@@ -111,7 +111,7 @@ binding and a new account, not an in-place edit.
 Every host `tosctl` command runs as `tos-ctl`, including configuration writes.
 Systemd reads the root-only environment before dropping privileges. It is not
 safe to create root-owned vault/lock/config files inside the service state.
-Testnet's [operator guide](../testnet/OPERATOR.md#6-onboard-for-elections) shows the
+Testnet's [operator guide](../ops/OPERATOR.md#6-onboard-for-elections) shows the
 safe invocation wrapper. Production installation must preserve these boundaries.
 `/usr/local/bin/tosctl` itself comes from the release, not from a Rust
 toolchain on the host: see [section 10.2](#102-tosctl).
@@ -223,7 +223,7 @@ cleanup observations do not certify production capacity or every restart path.
 The files under [systemd/](systemd/) are the units a mainnet host gets from
 `install-node.sh` (see [README.md](README.md#preparing-a-mainnet-host)). They are
 not maintained by hand: each is the test network's unit file under
-[`testnet/systemd`](../testnet/systemd/) with only the names rewritten, and a test
+[`ops/systemd`](../ops/systemd/) with only the names rewritten, and a test
 fails when one differs from that. The validator unit follows (tests check it
 stays identical):
 
@@ -350,12 +350,12 @@ The coordinator must allow enough time for independent builds, record checking,
 authenticated publication and activation. Future-time validation can leave the
 chain at height zero before the announced epoch. The release template's exact
 rules, approved schedule and full artifacts take precedence over a copied date.
-See [testnet ceremony](../testnet/CEREMONY.md) for its separate reusable procedure.
+See [testnet ceremony](../ops/CEREMONY.md) for its separate reusable procedure.
 
 ## 9. Validator lifecycle
 
 The pinned tos checkout's `doc/validator-operator-guide.md` is the native interface
-reference. Public-testnet value movement uses the stricter [journaled ceremony](../testnet/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections):
+reference. Public-testnet value movement uses the stricter [journaled ceremony](../ops/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections):
 coordinator-built/validated StateInit, separate offline principal owner, exact
 message/transaction evidence on two validators, shared journal lock, original
 message resubmission only and explicit retry after terminal failure.
@@ -382,13 +382,13 @@ journaled rotation driver; consult the exact native guide and obtain review.
 To leave: disable future staking in an approved window, continue current/pending
 duties, wait for held stakes and receipts, recover funds, then withdraw as the
 owner. Ended-epoch testnet retirement is destructive, not a production departure
-command. See [operator incidents/leaving](../testnet/OPERATOR.md#9-incidents-leaving-and-retirement).
+command. See [operator incidents/leaving](../ops/OPERATOR.md#9-incidents-leaving-and-retirement).
 
 ## 10. Releases, upgrades and restarts
 
 Production validator hosts run Ubuntu 24.04 LTS on x86-64 or arm64. Install
 the binaries for the approved tag from the tos repository's GitHub release
-with [fetch-release.py](../testnet/scripts/fetch-release.py). The December 5
+with [fetch-release.py](../ops/scripts/fetch-release.py). The December 5
 public testnet uses its own host requirements and build procedure.
 
 The release binaries are dynamically linked and require glibc 2.39 or newer.
@@ -488,7 +488,7 @@ This requires the release to include `tos-rpc-linux-<arch>` and
 `tos-wallet-index-linux-<arch>`, as members of `tos-node-linux-<arch>.zip` with
 `sha256` and `needed` lines in its build record; the fetch refuses a release
 without them. The unit templates and the operating procedure are the testnet's
-([OPERATOR.md section 10](../testnet/OPERATOR.md#10-run-the-public-rpc-role)),
+([OPERATOR.md section 10](../ops/OPERATOR.md#10-run-the-public-rpc-role)),
 an implementation reference, not a production approval.
 
 ```bash
@@ -504,7 +504,7 @@ sudo systemctl start tos-testnet-fullnode
 ```
 
 On a new host, install from that directory with the order in
-[OPERATOR.md section 10](../testnet/OPERATOR.md#10-run-the-public-rpc-role):
+[OPERATOR.md section 10](../ops/OPERATOR.md#10-run-the-public-rpc-role):
 both `prepare` steps, then both `activate` steps, the full node's first.
 
 ### 10.2 tosctl
@@ -535,7 +535,7 @@ commit). On Ubuntu 24.04, `libssl3t64` provides the `libssl.so.3` and
 if either is missing. The validator's CPU and backend checks do not apply to
 this role.
 
-[install-tosctl.sh](../testnet/scripts/install-tosctl.sh) downloads and builds
+[install-tosctl.sh](../ops/scripts/install-tosctl.sh) downloads and builds
 nothing. It runs `check-release.sh` on the directory for `--rev`, requires the
 release tag and provenance digest `fetch-release.py` recorded, stages a
 root-owned copy (0755) beside `/usr/local/bin/tosctl`, and requires that copy
@@ -552,7 +552,7 @@ node build artifact with `sha256` and `needed` lines in its build record.
 Release v2026.11 does not: `--role tosctl` refuses it as a missing asset, and
 its node roles are unaffected. Until an approved release publishes tosctl,
 production builds it on the host from the node's commit with
-[build-tosctl.sh](../testnet/scripts/build-tosctl.sh), which installs the tos
+[build-tosctl.sh](../ops/scripts/build-tosctl.sh), which installs the tos
 repository's pinned Rust toolchain and writes the same two leading record
 fields. The testnet keeps that host build.
 
@@ -562,7 +562,7 @@ Verify revision, binary digests and authenticated release origin. Fetch before
 stopping, upgrade one validator at a time and prove sync/custody before the next.
 Stop the old process with systemctl; do not delete a held lock or kill it. An
 incompatible DB/protocol downgrade is not fixed by reinstalling old executables.
-There is no automatic rollback tool here. Testnet's [maintenance procedure](../testnet/OPERATOR.md#8-upgrade-rollback-and-key-rotation)
+There is no automatic rollback tool here. Testnet's [maintenance procedure](../ops/OPERATOR.md#8-upgrade-rollback-and-key-rotation)
 is an implementation reference, not authorization to use it on mainnet.
 
 Protocol/configuration votes require separate reviewed commands and consensus
@@ -576,7 +576,7 @@ Production health-stack placement and its admission blockers live in the tos
 checkout under `tools/node-health-monitor`. This repository has local-stack
 automation and testnet host watching/Telegram alerting, not an accepted production
 monitor deployment. The read-only [network checker](scripts/README.md) verifies
-held-anchor proofs and Elector results over HTTP. Its [build and evidence notes](../testnet/acceptance/evidence/README.md)
+held-anchor proofs and Elector results over HTTP. Its [build and evidence notes](../ops/acceptance/evidence/README.md)
 state its trust inputs and historical-proof availability limit; it is not a
 production monitor deployment.
 

@@ -15,7 +15,7 @@
 # wallet's address on the last line as `op-NAME <address>`.
 #
 # The operator wallet exists before genesis because the validator's staking
-# account, the pool the coordinator derives from it (testnet-elections.py
+# account, the pool the coordinator derives from it (tos-elections.py
 # pool), is the validator id genesis records. Creating the wallet needs no
 # node: its address is a function of its key.
 #
@@ -93,15 +93,15 @@ as_ctl tosctl config chain-rpc set --url "http://127.0.0.1:$(profile ports json_
 # The election task (tosctl service) refuses to start without a master wallet,
 # and `tosctl config generate` no longer writes one. Configure the record the
 # generated configuration used to carry (vault key master-wallet-secret, V3R2,
-# subwallet 42, workchain 0; testnet-operator.py MASTER_WALLET): the service
+# subwallet 42, workchain 0; tos-operator.py MASTER_WALLET): the service
 # creates that key in the vault on its first start. A different master wallet
 # already configured is never replaced (it may hold funds).
-master_action=$(python3 "$HERE/testnet-operator.py" master-wallet --config "$CONFIG_PATH") \
+master_action=$(python3 "$HERE/tos-operator.py" master-wallet --config "$CONFIG_PATH") \
   || die "the master wallet in $CONFIG_PATH is not the expected one; not replacing it"
 if [ "$master_action" = set ]; then
   as_ctl tosctl config master-wallet set --secret-name master-wallet-secret --version V3R2 >/dev/null
 fi
-python3 "$HERE/testnet-operator.py" master-wallet --config "$CONFIG_PATH" --require >/dev/null \
+python3 "$HERE/tos-operator.py" master-wallet --config "$CONFIG_PATH" --require >/dev/null \
   || die "the master wallet is not configured as expected in $CONFIG_PATH"
 
 if [ "$WALLET_ONLY" = 0 ] && ! as_ctl tosctl key ls 2>/dev/null | grep -q 'console-client'; then

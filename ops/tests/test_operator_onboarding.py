@@ -1,8 +1,8 @@
 """Onboarding a validator whose host only its operator touches.
 
-The coordinator runs `testnet-elections.py onboard --no-host` (its own journaled
+The coordinator runs `tos-elections.py onboard --no-host` (its own journaled
 value steps, then the operator's outcome read on chain); the operator runs
-`testnet-operator.py onboard` on their own host. Both run here against the
+`tos-operator.py onboard` on their own host. Both run here against the
 asynchronous fake chain (fakechain.py) and the fake validator host of
 test_elections.py.
 """
@@ -17,7 +17,8 @@ import sys
 
 import fakechain
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
+from ops_support import SCRIPTS, profile_fixture, unplanned_profile
 from test_elections import (  # noqa: F401 (boarding and pinned_tos are fixtures)
     ALL_STEPS,
     HOST_WALLET,
@@ -29,9 +30,8 @@ from test_elections import (  # noqa: F401 (boarding and pinned_tos are fixtures
     pinned_tos,
     settled_ids,
 )
-from testnet_support import SCRIPTS, profile_fixture, unplanned_profile
 
-spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "testnet-operator.py")
+spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "tos-operator.py")
 operator_tool = importlib.util.module_from_spec(spec)
 sys.modules["testnet_operator"] = operator_tool
 spec.loader.exec_module(operator_tool)
@@ -175,8 +175,7 @@ def test_one_hand_off_onboards_an_operator_run_host(external):
     assert b["host"].commands == []
     # The hand-off names the operator's exact command.
     assert (
-        f"testnet-operator.py onboard --name node-1 --pool={b['pool']} --owner={b['owner']}"
-        in message
+        f"tos-operator.py onboard --name node-1 --pool={b['pool']} --owner={b['owner']}" in message
     )
 
     result = operator(b)
@@ -661,7 +660,7 @@ def test_a_failed_team_host_deployment_is_succeeded_by_the_owner(external):
     [
         ((), "never signed: finish it with `onboard --host --ssh-key`"),
         (("signed",), "`resubmit --id deploy-pool-node-1`"),
-        (("signed", "broadcast"), "`testnet-elections.py reconcile`"),
+        (("signed", "broadcast"), "`tos-elections.py reconcile`"),
     ],
 )
 def test_an_unfinished_team_host_deployment_still_refuses(external, states, message):
@@ -779,7 +778,7 @@ def test_a_team_pool_is_onboarded_without_its_host_only_when_asked(external):
     with pytest.raises(elections.WaitingForOperator) as info:
         elections.onboard_external(team_operator_run_args(b), b["ops"], 2, profile)
     # The coordinator's steps ran with a seat's amounts and the operator's command is named.
-    assert "testnet-operator.py onboard --name node-1" in str(info.value)
+    assert "tos-operator.py onboard --name node-1" in str(info.value)
     funded = b["ops"].journal.record("fund-owner-node-1")
     assert (
         funded["value"]

@@ -5,9 +5,9 @@ import hashlib
 import json
 
 import pytest
-import testnet_apply as ta
-import testnet_bundle as tb
-import testnet_lib as lib
+import tos_apply as ta
+import tos_bundle as tb
+import tos_lib as lib
 from test_onefile_submission import (
     ANSWERS,
     COMMITS,

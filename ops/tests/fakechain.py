@@ -3,13 +3,13 @@
 Messages are queued when sent and executed only when the test lets time pass
 (`tick`), externals first, internal messages one hop per tick, so a message can
 be accepted and still in flight. Every message and transaction is a real cell
-(the TL-B layouts of crypto/block/block.tlb that testnet_ops decodes): a
+(the TL-B layouts of crypto/block/block.tlb that tos_ops decodes): a
 transaction's id is its root cell's hash, its in and out messages are message
 cells whose hashes the summaries carry, its description has the credit, compute
 and aborted fields. Answers have the node's JSON shapes (getAddressInformation,
 runGetMethod, getTransactionsStd with summaries and previous_transaction_id).
 The external messages it executes are real-shaped wallet v3 messages
-(build_external), decoded with testnet_ops.decode_external, so the same bytes go
+(build_external), decoded with tos_ops.decode_external, so the same bytes go
 through the coordinator's checks and the chain.
 
 Send mode 128 carries the whole remaining balance and 32 then deletes the
@@ -28,8 +28,8 @@ import hashlib
 import os
 from pathlib import Path
 
-import testnet_lib as lib
-import testnet_ops as ops
+import tos_lib as lib
+import tos_ops as ops
 
 NANO = 10**9
 WALLET_CODE = lib.cell_from_bits("1" * 40)  # stands for wallet v3 code
@@ -151,7 +151,7 @@ def transaction_cell(
     previous_lt=0,
     statuses="0000",
 ):
-    """A transaction of the block.tlb layout with the fields testnet_ops decodes."""
+    """A transaction of the block.tlb layout with the fields tos_ops decodes."""
     bits = "0111" + format(int(account.split(":")[1], 16), "0256b") + format(lt, "064b")
     bits += (
         format(int(previous_hash, 16), "0256b")

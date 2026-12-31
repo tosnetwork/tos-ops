@@ -18,7 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(
-    os.environ.get("TOS_SETTLEMENT_COLLECTOR", ROOT / "testnet/scripts/collect-settlement-evm.py")
+    os.environ.get("TOS_SETTLEMENT_COLLECTOR", ROOT / "ops/scripts/collect-settlement-evm.py")
 )
 SPEC = importlib.util.spec_from_file_location("evm_observer", SOURCE)
 observer = importlib.util.module_from_spec(SPEC)
@@ -47,18 +47,16 @@ def source_net(tmp_path_factory):
         },
         "StandardIssuerFixture.sol": {
             "content": (
-                ROOT / "testnet/tests/fixtures/settlement-source/StandardIssuerFixture.sol"
+                ROOT / "ops/tests/fixtures/settlement-source/StandardIssuerFixture.sol"
             ).read_text()
         },
         "BridgeFixture.sol": {
-            "content": (
-                ROOT / "testnet/tests/fixtures/settlement-source/BridgeFixture.sol"
-            ).read_text()
+            "content": (ROOT / "ops/tests/fixtures/settlement-source/BridgeFixture.sol").read_text()
         },
     }
     sources["StandardObserverFixture.sol"] = {
         "content": (
-            ROOT / "testnet/tests/fixtures/settlement-source/StandardObserverFixture.sol"
+            ROOT / "ops/tests/fixtures/settlement-source/StandardObserverFixture.sol"
         ).read_text()
     }
     program = 'const fs=require("fs");const solc=require(process.argv[1]);process.stdout.write(solc.compile(fs.readFileSync(0,"utf8")));'

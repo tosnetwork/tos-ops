@@ -11,11 +11,11 @@ import time
 from types import SimpleNamespace
 
 import pytest
-import testnet_lib as lib
-import testnet_ops as ops
-from testnet_support import SCRIPTS
+import tos_lib as lib
+import tos_ops as ops
+from ops_support import SCRIPTS
 
-spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "testnet-elections.py")
+spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "tos-elections.py")
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)
 

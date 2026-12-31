@@ -7,9 +7,9 @@ import time
 from types import SimpleNamespace
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 from load_qualification import Qualification, check_genesis
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 
 def audit(tmp_path, **kw):
@@ -353,7 +353,7 @@ def test_process_lock_and_observed_fee_boundary(tmp_path):
 
 def driver():
     spec = importlib.util.spec_from_file_location(
-        "qualified_elections", SCRIPTS / "testnet-elections.py"
+        "qualified_elections", SCRIPTS / "tos-elections.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -707,7 +707,7 @@ def test_oversized_carrier_refused_before_archiving(tmp_path):
 @pytest.mark.parametrize("bad", ["window", "stopped", "pending", "failed"])
 def test_qualified_incomplete_run_returns_failure_and_closes(monkeypatch, bad):
     spec = importlib.util.spec_from_file_location(
-        "qualification_exit", SCRIPTS / "testnet-elections.py"
+        "qualification_exit", SCRIPTS / "tos-elections.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -949,7 +949,7 @@ def test_actual_send_result_loop_does_not_count_canceled_preparations(tmp_path, 
 
     from load_finality_window import AdmissionClosed
 
-    source = (SCRIPTS / "testnet-elections.py").read_text()
+    source = (SCRIPTS / "tos-elections.py").read_text()
     tree = ast.parse(source)
     loop = next(
         n

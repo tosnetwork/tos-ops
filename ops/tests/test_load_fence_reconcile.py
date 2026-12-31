@@ -18,11 +18,11 @@ from types import SimpleNamespace
 
 import load_fence_reconcile as lfr
 import pytest
-import testnet_lib as lib
-import testnet_ops as ops
+import tos_lib as lib
+import tos_ops as ops
 from load_finality_window import AdmissionClosed
 from load_qualification import Qualification, atomic_json
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 CANARY = "CANARYc4n4ryZQXJ"
 IDENTITY = {"global_id": 2, "genesis_root": "aa" * 32, "genesis_file": "bb" * 32}
@@ -33,9 +33,7 @@ PRE_RUN_TX = "77" * 32
 
 
 def _te():
-    spec = importlib.util.spec_from_file_location(
-        "te_for_reconcile", SCRIPTS / "testnet-elections.py"
-    )
+    spec = importlib.util.spec_from_file_location("te_for_reconcile", SCRIPTS / "tos-elections.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -329,7 +327,7 @@ def build(tmp_path, **opts):
     fx = Fixture(tmp_path)
     fx.state.mkdir(mode=0o700)
     fx.ceremony.mkdir(mode=0o700)
-    with fx.journal.lock():  # the producer's own lock file (testnet_ops.py:912-927)
+    with fx.journal.lock():  # the producer's own lock file (tos_ops.py:912-927)
         pass
     pre = fx.journal_op("fund-op-runway", OWNER, OPERATOR, 60 * 10**9, {})
     assert pre is not None
@@ -511,7 +509,7 @@ def test_closed_run_reconciles_and_is_launch_eligible(tmp_path):
     assert [r["matches_outbox"] for r in chain["relayers"]] == [True, True]
     assert doc["populations"]["funding"]["total_nanotos"] == 329_255_545_444
     ids = doc["populations"]["query_ids"]
-    # 1000..1050 offered, 1023 does not exist (testnet-elections.py:2060-2068).
+    # 1000..1050 offered, 1023 does not exist (tos-elections.py:2060-2068).
     assert (ids["min"], ids["max"], ids["gaps_structural_1023"], ids["gaps_other"]) == (
         1000,
         1050,

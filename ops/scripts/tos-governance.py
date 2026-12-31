@@ -10,7 +10,7 @@
       lists is registered as critical (the contract refuses it otherwise); the
       storage price follows ConfigParam 11 and is paid from the payer, a wallet v3 in
       the masterchain (only masterchain senders reach the Config contract). The
-      transfer is an ordinary journaled operation (testnet_ops): one intent, one
+      transfer is an ordinary journaled operation (tos_ops): one intent, one
       broadcast, settled on both validators; it then counts only if the Config
       contract lists the proposal.
 
@@ -89,12 +89,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import testnet_lib as lib  # noqa: E402
-import testnet_ops as ops  # noqa: E402
+import tos_lib as lib  # noqa: E402
+import tos_ops as ops  # noqa: E402
 import transaction_archive as archive  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
-    "testnet_elections_for_governance", HERE / "testnet-elections.py"
+    "testnet_elections_for_governance", HERE / "tos-elections.py"
 )
 elections = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(elections)
@@ -1331,7 +1331,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.fn(args)
     except (lib.TestnetError, ops.OperationRefused) as error:
-        print(f"testnet-governance: {error}", file=sys.stderr)
+        print(f"tos-governance: {error}", file=sys.stderr)
         return 1
 
 

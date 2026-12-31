@@ -115,21 +115,21 @@ def main():
         with tempfile.TemporaryDirectory(prefix="con01-control-") as temp:
             root = Path(temp)
             shutil.copytree(
-                ROOT / "testnet/acceptance/con01_history",
-                root / "testnet/acceptance/con01_history",
+                ROOT / "ops/acceptance/con01_history",
+                root / "ops/acceptance/con01_history",
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-            target = root / "testnet/acceptance/con01_history" / filename
+            target = root / "ops/acceptance/con01_history" / filename
             text = target.read_text()
             if text.count(before) != 1:
                 raise RuntimeError(f"mutation does not identify exactly one guard: {name}")
             target.write_text(text.replace(before, after))
-            tests = root / "testnet/tests"
+            tests = root / "ops/tests"
             tests.mkdir(parents=True)
             shutil.copyfile(
-                ROOT / "testnet/tests/test_con01_history.py", tests / "test_con01_history.py"
+                ROOT / "ops/tests/test_con01_history.py", tests / "test_con01_history.py"
             )
-            shutil.copytree(ROOT / "testnet/tests/data/con01-history", tests / "data/con01-history")
+            shutil.copytree(ROOT / "ops/tests/data/con01-history", tests / "data/con01-history")
             result = subprocess.run(
                 [
                     sys.executable,

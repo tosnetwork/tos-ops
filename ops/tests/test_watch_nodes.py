@@ -3,10 +3,10 @@ import importlib.util
 import json
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS
+import tos_lib as lib
+from ops_support import SCRIPTS
 
-spec = importlib.util.spec_from_file_location("watch_testnet", SCRIPTS / "watch-testnet.py")
+spec = importlib.util.spec_from_file_location("watch_testnet", SCRIPTS / "watch-nodes.py")
 watch_testnet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watch_testnet)
 

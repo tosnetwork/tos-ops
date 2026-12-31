@@ -7,11 +7,11 @@ import sys
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 from chainbuild import bits, hashmap, pq_key_root
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
-spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "testnet-operator.py")
+spec = importlib.util.spec_from_file_location("testnet_operator", SCRIPTS / "tos-operator.py")
 operator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(operator)
 
@@ -350,7 +350,7 @@ def run_master_wallet(path, *extra):
     return subprocess.run(
         [
             sys.executable,
-            str(SCRIPTS / "testnet-operator.py"),
+            str(SCRIPTS / "tos-operator.py"),
             "master-wallet",
             "--config",
             str(path),
@@ -409,7 +409,7 @@ def test_init_operator_configures_and_checks_the_master_wallet():
     """init-operator.sh asks the helper, sets exactly MASTER_WALLET with tosctl,
     then requires it, before the operator wallet; it never passes --force."""
     script = (SCRIPTS / "init-operator.sh").read_text()
-    ask = script.index('testnet-operator.py" master-wallet --config "$CONFIG_PATH")')
+    ask = script.index('tos-operator.py" master-wallet --config "$CONFIG_PATH")')
     setter = script.index(
         "as_ctl tosctl config master-wallet set --secret-name master-wallet-secret --version V3R2"
     )

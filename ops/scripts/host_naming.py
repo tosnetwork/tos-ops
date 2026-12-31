@@ -21,7 +21,7 @@ It is data, never executed. host-naming.sh is the same reader for the shell
 scripts; a test keeps the two in agreement.
 
 There is one set of unit templates and one firewall example, the test
-network's under testnet/systemd and testnet/firewall. A mainnet host's units
+network's under ops/systemd and ops/firewall. A mainnet host's units
 are those files with only the names rewritten (render): the unit prefix, the
 install root, the description wording and the firewall table. render refuses a
 file in which a test network name would survive outside a comment.
@@ -259,9 +259,9 @@ RENDER_TOKENS = (
 # scripts and of the profile's directory in this repository, which are the
 # same on every network, and a reference to the notes a limit was decided in.
 RENDER_COMMENT_TOKENS = (
-    "testnet-operator.py",
-    "testnet-dht.py",
-    "testnet/network/profile.json",
+    "tos-operator.py",
+    "tos-dht.py",
+    "ops/network/profile.json",
     "public-testnet",
 )
 # Exactly one of these names what the file is; a file without it is not a

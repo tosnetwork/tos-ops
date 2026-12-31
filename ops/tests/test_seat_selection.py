@@ -6,7 +6,7 @@ import io
 import json
 
 import pytest
-from testnet_support import DATA, SCRIPTS
+from ops_support import DATA, SCRIPTS
 
 spec = importlib.util.spec_from_file_location("seat_selection", SCRIPTS / "seat-selection.py")
 seat = importlib.util.module_from_spec(spec)

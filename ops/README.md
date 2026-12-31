@@ -3,7 +3,7 @@
 [Settlement monitoring and funded refusal recovery](settlement-monitor.md)
 describes the per-actor and per-asset USDC/USDT alarms and incident runbook.
 
-[Epoch 10 validator invitation, genesis 2026-12-21](ANNOUNCEMENT-20261221.md) · [How to apply](APPLY.md) · [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) · [coordination packet](COORDINATION-PACKET-20261221.md) · earlier round: [2026-12-05 invitation](ANNOUNCEMENT-20261205.md) · · [Validator Reward Terms and Eligibility Policy](VALIDATOR-REWARD-TERMS.md) (draft)
+[Epoch 10 validator invitation, genesis 2026-12-21](../testnet/ANNOUNCEMENT-20261221.md) · [How to apply](../testnet/APPLY.md) · [reward acceptance rules](../testnet/REWARD-ACCEPTANCE-20261221.md) · [coordination packet](../testnet/COORDINATION-PACKET-20261221.md) · earlier round: [2026-12-05 invitation](../testnet/ANNOUNCEMENT-20261205.md) · · [Validator Reward Terms and Eligibility Policy](../testnet/VALIDATOR-REWARD-TERMS.md) (draft)
 
 Settings, scripts and units for the TOS public testnet: a multi-host network
 run by independent operators, between the single-host local network
@@ -40,7 +40,7 @@ no `local-pq-*` drivers, no development pool key.
 ## Layout
 
 ```
-testnet/
+ops/
 ├── README.md                     this file
 ├── CEREMONY.md                   coordinator ceremony and journaled operations
 ├── OPERATOR.md                   independent validator tasks, safety and incident handling
@@ -48,14 +48,14 @@ testnet/
 ├── network/profile.json          global id, ports, retention, paths, host floors: the one source scripts read
 ├── network/inventory.example.json  host inventory format for preflight.py (real one stays outside)
 ├── scripts/
-│   ├── testnet_lib.py            shared checks and encodings (standard library only)
-│   ├── testnet-operator.py       pregenesis-config | record | configure | onboard (the operator's host-side onboarding)
+│   ├── tos_lib.py            shared checks and encodings (standard library only)
+│   ├── tos-operator.py       pregenesis-config | record | configure | onboard (the operator's host-side onboarding)
 │   ├── validator_host.py         the host-side onboarding steps shared by onboard over SSH and the operator's own run
-│   ├── testnet-dht.py            prepare a DHT bootstrap identity and its signed record
-│   ├── testnet-coordinator.py    manifest | genesis | global-config
+│   ├── tos-dht.py            prepare a DHT bootstrap identity and its signed record
+│   ├── tos-coordinator.py    manifest | genesis | global-config
 │   ├── install-node.sh           prepare | activate one node (root)
 │   ├── host-naming.sh            the unit names, install tree and firewall table of the network a host runs (host_naming.py for Python)
-│   ├── check-testnet.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
+│   ├── check-nodes.py          independent nodes agree on one live chain; ConfigParam 34 after a rotation
 │   ├── check-handover.py         collect | verify: every block around a set handover is finalized by its chain-selected set
 │   ├── signer-tally.py           schedule | collect | tally | summary: per-validator signers of each uptime sample, and uptime
 │   ├── consensus-participation.py  collect | produced: blocks created per validator from chain data; leader-skip | certificates: indicative, from one log
@@ -63,7 +63,7 @@ testnet/
 │   ├── host-alert.py             reports host, node, block-production and election problems of one host to a Discord channel (from cron)
 │   ├── check-clock.py            the clock is NTP-disciplined (ntpsec, a selected source, system offset within 100 ms); daily and from cron
 │   ├── check-host-disk.py        one host's disk, consensus/, unit, memory, head, CPU and clock; refuses below a floor
-│   ├── watch-testnet.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
+│   ├── watch-nodes.py          coordinator: sample every validator on a schedule, keep a TSV, report anomalies
 │   ├── watch_extra_resources.py  coordinator: pinned PID/boot/OOM/reserve guard on node-1..4 (resource_extra_probe.py)
 │   ├── alert-relay.py            coordinator | peer: watch anomalies and heartbeats to Telegram; silence | unsilence
 │   ├── build-node-binaries.sh    compile the role's binaries on the host itself
@@ -76,7 +76,7 @@ testnet/
 │   ├── enable-elections.sh       election policy and the election task on a validator host (root)
 │   ├── disable-elections.sh      stop new stakes at the end of a round; the task keeps running (root)
 │   ├── upgrade-node.sh           upgrade a validator host in its slot: build, then swap (root)
-│   ├── testnet-elections.py      pool: before genesis, the offline owner and the staking pool (the validator id);
+│   ├── tos-elections.py      pool: before genesis, the offline owner and the staking pool (the validator id);
 │   │                             fund | onboard: bring a genesis validator into elections
 │   │                             (--no-host: an operator-run host, checked on chain only);
 │   │                             withdraw: principal back to the offline pool owner;
@@ -84,8 +84,8 @@ testnet/
 │   │                             sweep: the bootstrap wallet's final transfer to the blackhole;
 │   │                             reconcile | record | resubmit | baseline | retry: manual operation recovery;
 │   │                             load: load test through a post-quantum high-volume wallet, owner-funded (coordinator)
-│   ├── testnet-governance.py     propose | sign | vote | status | adopted: change a ConfigParam by a validator vote (coordinator)
-│   ├── testnet_ops.py            value-moving operations: journal, two-node gate, settlement by hashes
+│   ├── tos-governance.py     propose | sign | vote | status | adopted: change a ConfigParam by a validator vote (coordinator)
+│   ├── tos_ops.py            value-moving operations: journal, two-node gate, settlement by hashes
 │   ├── retire-host.sh            archive a host's evidence, then retire it from an ended epoch (root)
 │   ├── migrate-nonroot-services.sh  once per host: move the election task / alert peer off root (root)
 │   └── rehearse-loopback.sh      the whole ceremony on one host, unprivileged
@@ -104,7 +104,7 @@ testnet/
 
 The scripts need only Python 3.10+ and the release binaries on a node host.
 The coordinator also needs a tos checkout and build (`TOS_ROOT`, `--tos-build`,
-and its `fift` for the pool owners). If operators cannot access this private repository, hand them `testnet/` as a bundle (it holds no secrets) or
+and its `fift` for the pool owners). If operators cannot access this private repository, hand them `ops/` as a bundle (it holds no secrets) or
 publish it with the operator documentation. On a host, place it in a
 root-owned, world-readable directory such as `/opt/tos-testnet`; the service
 account runs some of the scripts.
@@ -125,7 +125,7 @@ sudo bash -c 'set -a; . /etc/tos/tosctl.env; set +a; cd /var/lib/tos-ctl; runuse
 
 A host set up while these ran as root moves over once with
 `migrate-nonroot-services.sh --role validator` (or `--role dht`), after the
-updated `testnet/` is installed: it stops the unit only for the ownership
+updated `ops/` is installed: it stops the unit only for the ownership
 change, a vault check and the restart, verifies the new unit runs as the new
 user, and on any failure puts back the old unit and every owner and mode and
 starts it again. It cannot see the chain: run the validator role outside an
@@ -187,11 +187,11 @@ scripts refuse or flag it rather than choose silently.
 | Decision | Where it is used | Current value |
 | --- | --- | --- |
 | D03 global id | `network/profile.json` `global_id` | 2, `CONFIRMED` 2026-10-12 (mainnet 1). The scripts refuse 1 and 3, and `genesis` refuses any global id not marked `CONFIRMED` |
-| D03 genesis epoch | `testnet-coordinator.py genesis --epoch` | chosen at the ceremony; refused if older than one hour or more than 14 days ahead |
+| D03 genesis epoch | `tos-coordinator.py genesis --epoch` | chosen at the ceremony; refused if older than one hour or more than 14 days ahead |
 | D03 validator schedule | `network/profile.json` `genesis.initial_set_valid_for_seconds` and `genesis.election_params`; `genesis` replaces the two template lines and records them in `genesis.json` | Since the December 5 round, Epoch 10 included (2026-11-25, owner requirement: at least 24 h between election cycles): initial set 86,400 s, ConfigParam 15 = 86,400 / 43,200 / 7,200 / 21,600 (first election T + 12 h to T + 22 h, a new set every 24 h, 13 terms in the 14 days of the December 5 round and 6 terms in the 7 days of Epoch 10; key blocks at most 22 h apart, so `state_ttl` still bounds GC, CEREMONY.md section 8). Epochs 5 to 8 ran 2 h terms (7,200 / 3,600 / 900 / 3,600). The longest key-block gap is max(`elected_for` - `elections_end_before`, `elections_end_before`); 48 h terms closing 24 h before the term (172,800 / 122,400 / 86,400 / 43,200) need no extra disk and are an owner-selectable alternative, at the cost of a set fixed 24 h ahead, about 72-82 h of exposure to a failed validator and about 7 terms. `genesis` reads ConfigParam 15 back from the state. `network/profile-production-timing.json` keeps the canonical schedule for a production-timing rehearsal. The canonical 131,072 s / 65,536 s schedule left the first epoch without GC for 34 h |
 | Genesis set and external validators | `network/profile.json` `genesis.validators`, `elections.external_validators`, `elections.max_external_validators`; `manifest` writes `genesis-set.json` and `genesis-records.json` | Since the December 5 round (owner decision 65, 2026-11-30): the genesis set is the team's 1 validator, with ordinary weight; accepted external validators register a record and a pool before genesis and stand from the first election. S = 0, no standby seats or waiting list. The published seat list replaces individual confirmations. E (`external_validators`) is set once the bundles close (Epoch 10: December 20, 12:00 UTC; `intake.json`; the December 5 round closed with E = 19); until then it is `null` and `manifest`, `genesis` and team onboarding refuse (CEREMONY.md, "Stake, weight and funding") |
 | Election limits (ConfigParam 16 and 17) and weights | `network/profile.json` `genesis.validator_num`, `genesis.stake_limits`, `elections.stake_tos`, `elections.max_factor`; `genesis` replaces the template lines and reads them back | Preparation ConfigParam 16 capacity = 21 / 21 / 1 (not the final elected population), ConfigParam 17 = 10,000 / 10,003 / 10,000 / 1 (the template's 40,000 minimum total would stall a team-only election; a max stake of one credited unit gives every pool exactly one equal seat, so pooled stakes cannot be elected alone). Every pool, the team's included, stakes 10,002 with tosctl's default max factor 3.0; ConfigParam 17's max factor 1 counts every equal stake in full, so every elected validator weighs the same and the external validators finalize without the team from E = 2. For N = 1 + E, ceil(2N/3) must be online (N = 20: 14 online, 7 offline halt). In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. See CEREMONY.md, "Liveness" |
-| Genesis supply and burning (ConfigParam 5) | `network/profile.json` `elections.bootstrap_wallet_tos`, `genesis.total_supply_tos`; derived and checked by `testnet_lib.election_plan` (`testnet-coordinator.py plan`), written into the template by `genesis` | the funding of 1 + E pools plus a 13 TOS margin per pool and the transfer fees (20,041 TOS for E = 0; 400,801 TOS for E = 19, S = 0, the December 5 round's figures; Epoch 10's follow from its E), total 1,000 TOS more; ConfigParam 5 = blackhole `-1:ff…ff`, fees burned 0/1, critical. `genesis` refuses any other state; the bootstrap wallet is swept to the blackhole once the team pool and every funded external pool stood in two elected sets; never-onboarded externals' allocations are burned, and a funded external that never stood is excluded by name (`sweep --exclude NAME --reason TEXT`, CEREMONY.md, "Sweeping the bootstrap wallet") |
+| Genesis supply and burning (ConfigParam 5) | `network/profile.json` `elections.bootstrap_wallet_tos`, `genesis.total_supply_tos`; derived and checked by `tos_lib.election_plan` (`tos-coordinator.py plan`), written into the template by `genesis` | the funding of 1 + E pools plus a 13 TOS margin per pool and the transfer fees (20,041 TOS for E = 0; 400,801 TOS for E = 19, S = 0, the December 5 round's figures; Epoch 10's follow from its E), total 1,000 TOS more; ConfigParam 5 = blackhole `-1:ff…ff`, fees burned 0/1, critical. `genesis` refuses any other state; the bootstrap wallet is swept to the blackhole once the team pool and every funded external pool stood in two elected sets; never-onboarded externals' allocations are burned, and a funded external that never stood is excluded by name (`sweep --exclude NAME --reason TEXT`, CEREMONY.md, "Sweeping the bootstrap wallet") |
 | Validator retention | `network/profile.json` `retention`, `systemd/tos-testnet-validator.service` | `state_ttl` 86,400 s, `archive_ttl` 86,400 s, as upstream TON's validator settings (mytonctrl validator mode, upstream docker); full node `archive_ttl` 2,592,000 s, as mytonctrl's liteserver mode. A test keeps the units and the profile equal |
 | D05 privacy | the template deploys no pool; `network/profile.json` `features.shielded_pool` and `shielded_pool_record` | epochs 7 and 8: `disabled`, no record. Epoch 6 carried `restricted-epoch-6-test` (memo STATUS 13.250, 13.267–13.269): one bounded PRI-01..03 test from three fresh test wallets, 150 TOS budget, with a record bound to the epoch-6 AUTH tag and zero state (its last copy is in git history before this change). A restricted status needs such a record; it is metadata that deploys and protects nothing, and `load_profile` refuses a record bound to another global id, epoch or AUTH tag, or an address that is not the StateInit hash. The pool is not part of Gate C or D, so a later test needs a new record bound to its epoch and a new approval. Version 16 without `quantum-admission-candidate` |
 | AUTH network tag (ConfigParam 48) | `network/profile.json` `genesis.auth_network_tag`, given to `genesis` as `TOS_AUTH_NETWORK_TAG` | epoch 8 (2026-11-22; the owner may replace the rule): SHA-256 of `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=8` = `b7d72ce5…2011`, a new tag every epoch. Version 16 makes ConfigParam 48 mandatory and critical; tos assigns no tag (CEREMONY.md section 5) |
@@ -219,7 +219,7 @@ one of them is a different genesis and needs its own review.
 
 The canonical `gen-zerostate.fif` pins mainnet: `1 setglobalid` and a
 `SOURCE_DATE_EPOCH` check for 1789434000 (its initial set is 21,600 s since
-tos #206, 131,072 s before). `testnet-coordinator.py genesis` copies the template
+tos #206, 131,072 s before). `tos-coordinator.py genesis` copies the template
 into the ceremony directory and replaces exactly those three lines, plus the
 five named constants that set the validator schedule (`orig_vset_valid_for`,
 `validators_elected_for`, `elections_start_before`, `elections_end_before`,
@@ -258,7 +258,7 @@ All validators, from the coordinator (the hosts need nothing installed; the
 probe is piped over SSH):
 
 ```bash
-testnet/scripts/watch-testnet.py --inventory hosts.json --out epoch/series.tsv \
+ops/scripts/watch-nodes.py --inventory hosts.json --out epoch/series.tsv \
     --interval 60 --duration 1800
 ```
 
@@ -289,7 +289,7 @@ The extra columns apply to both modes: rotate the output file (including an
 alert relay's configured series path) before upgrading an existing watcher.
 
 ```bash
-testnet/scripts/watch-testnet.py --inventory hosts.json --out epoch/load-resources.tsv \
+ops/scripts/watch-nodes.py --inventory hosts.json --out epoch/load-resources.tsv \
     --interval 30 --cpu-sample 3 --duration 600 --require-load-metrics \
     --max-metrics-age 120 --max-mempool-age 30 --max-mempool-messages 10000
 ```
@@ -303,7 +303,7 @@ binary identity, offered/accepted load rates, or complete sampling continuity
 across process restarts. Retain those separately in the execution manifest and
 evaluate all timestamps and gaps before claiming a 72-hour load result.
 
-A host or probe that cannot be read never ends either watch. watch-testnet.py
+A host or probe that cannot be read never ends either watch. watch-nodes.py
 writes a row with `reachable` False and a fixed `missing_reason` code (the
 trailing column; a series written before it is refused, so start a new file),
 and with `--require-load-metrics` still latches the anomaly at once. After
@@ -327,11 +327,11 @@ while another is missing; BASELINE.json maps host to baseline as before but
 grows as hosts join, and MONITOR-COMPLETE.json and `--summarize` list
 `hosts_without_baseline`. An answer that cannot be decoded or read as an
 observation is missing data (`probe_output_invalid`) in both watches.
-A sample (extra watch) or metrics snapshot (watch-testnet.py) dated up to
+A sample (extra watch) or metrics snapshot (watch-nodes.py) dated up to
 `MAX_FUTURE_SKEW_SECONDS` (2.0 s) after the coordinator's clock counts as age 0
-and records its offset as `future_skew_ms`; watch-testnet.py writes it as a new
+and records its offset as `future_skew_ms`; watch-nodes.py writes it as a new
 trailing TSV column, so start a new series. Beyond 2.0 s the extra watch
-refuses with "Host observation dated in the future" and watch-testnet.py keeps
+refuses with "Host observation dated in the future" and watch-nodes.py keeps
 the negative age (reported as unobserved under `--require-load-metrics`).
 
 After each rotation, confirm the elected set with the registered records
@@ -339,7 +339,7 @@ After each rotation, confirm the elected set with the registered records
 expect in the set):
 
 ```bash
-TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" testnet/scripts/check-testnet.py \
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" ops/scripts/check-nodes.py \
     --genesis genesis.json --rpc URL --rpc URL --elected-set genesis-records.json
 ```
 
@@ -359,10 +359,10 @@ incoming set's `utime_since` (`--boundary`, or its alias `--term-start`), with
 one JSON-RPC URL per validator, from the coordinator:
 
 ```bash
-testnet/scripts/check-handover.py collect --boundary UNIXTIME \
+ops/scripts/check-handover.py collect --boundary UNIXTIME \
     --rpc URL1 --rpc URL2 --rpc URL3 --rpc URL4 \
     --genesis-config global.config.json --span 100 --out epoch/handover-DATE
-TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" testnet/scripts/check-handover.py verify \
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" ops/scripts/check-handover.py verify \
     --genesis-config global.config.json --out epoch/handover-DATE
 ```
 
@@ -416,8 +416,8 @@ one operator sent several complete applications (for example to correct a
 detail), the rows are linked with `duplicate_of` and the **latest complete
 application before the deadline** is judged, ranked by its own time; the
 operator's other rows are not eligible. The script's docstring lists the
-columns; [COORDINATION-PACKET-20261221.md](COORDINATION-PACKET-20261221.md)
-section 1 is the procedure ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md) for the application-package intake).
+columns. The [December 21](../testnet/COORDINATION-PACKET-20261221.md) and
+[December 5](../testnet/COORDINATION-PACKET-20261205.md) packets record past intake procedures.
 
 ### Tallying signers per validator (uptime samples)
 
@@ -433,13 +433,13 @@ reuses `check-handover.py`'s request path, read-only allow-list, spacing,
 journal and certificate verification.
 
 ```bash
-testnet/scripts/signer-tally.py schedule --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
+ops/scripts/signer-tally.py schedule --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
     --handover UTIME_SINCE_TERM_2 ...
-testnet/scripts/signer-tally.py collect --from ... --to ... [--handover ...] \
+ops/scripts/signer-tally.py collect --from ... --to ... [--handover ...] \
     --rpc URL1 --rpc URL2 --genesis-config global.config.json --root epoch/samples
-TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" testnet/scripts/signer-tally.py tally \
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" ops/scripts/signer-tally.py tally \
     --root epoch/samples --ledger epoch/signer-tally.jsonl --genesis-config global.config.json
-testnet/scripts/signer-tally.py summary --ledger epoch/signer-tally.jsonl \
+ops/scripts/signer-tally.py summary --ledger epoch/signer-tally.jsonl \
     --from ... --to ... [--handover ...] --roster roster.json --excuses excuses.json
 ```
 
@@ -496,7 +496,7 @@ sample that is not collected in time can never be judged. Therefore:
 
    ```bash
    SLOT=$(( $(date -u +%s) / 14400 * 14400 ))   # the 4-hour slot that just began
-   testnet/scripts/signer-tally.py collect --start "$SLOT" \
+   ops/scripts/signer-tally.py collect --start "$SLOT" \
        --rpc URL1 --rpc URL2 --genesis-config global.config.json \
        --root epoch/signer-tally/samples --lock-dir epoch/rpc-locks
    ```
@@ -506,7 +506,7 @@ sample that is not collected in time can never be judged. Therefore:
    waits for the start time:
 
    ```bash
-   testnet/scripts/signer-tally.py collect --start UTIME_SINCE --kind handover \
+   ops/scripts/signer-tally.py collect --start UTIME_SINCE --kind handover \
        --rpc URL1 --rpc URL2 --genesis-config global.config.json \
        --root epoch/signer-tally/samples --lock-dir epoch/rpc-locks
    ```
@@ -552,10 +552,10 @@ Environment=OPS=%h/tos-ops TN=%h/tos-testnet
 ExecStart=/bin/sh -c 'set -e; \
   slot=$$(( $$(date -u +%%s) / 14400 * 14400 )); \
   id=scheduled-$$(date -u -d "@$$slot" +%%Y%%m%%dT%%H%%M%%SZ); \
-  "$OPS/testnet/scripts/signer-tally.py" collect --start "$$slot" --max-wait 3600 \
+  "$OPS/ops/scripts/signer-tally.py" collect --start "$$slot" --max-wait 3600 \
     --rpc URL1 --rpc URL2 --genesis-config "$TN/global.config.json" \
     --root "$TN/signer-tally/samples" --lock-dir "$TN/rpc-locks"; \
-  exec "$TOS_ROOT/.venv/bin/python" "$OPS/testnet/scripts/signer-tally.py" tally \
+  exec "$TOS_ROOT/.venv/bin/python" "$OPS/ops/scripts/signer-tally.py" tally \
     --sample "$TN/signer-tally/samples/$$id" --ledger "$TN/signer-tally/ledger.jsonl" \
     --genesis-config "$TN/global.config.json"'
 
@@ -594,11 +594,11 @@ curl -s -X POST -H 'Content-Type: application/json' \
   | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["config"]["bytes"])' > c34.b64
 
 # Read the blocks of a window into a store file (read-only; safe to interrupt and repeat):
-testnet/scripts/consensus-participation.py collect --rpc http://127.0.0.1:8081/jsonRPC \
+ops/scripts/consensus-participation.py collect --rpc http://127.0.0.1:8081/jsonRPC \
   --store blocks.jsonl --slots --since "2026-12-08 10:00" --until "2026-12-08 13:00"
 
 # Report, offline:
-testnet/scripts/consensus-participation.py produced --config34 c34.b64 --store blocks.jsonl \
+ops/scripts/consensus-participation.py produced --config34 c34.b64 --store blocks.jsonl \
   --since "2026-12-08 10:00" --until "2026-12-08 13:00"
 ```
 
@@ -763,7 +763,7 @@ its first line.
 cd /var/log/tos/validator && grep -h -e "certificate for" -e "We are validator" \
   -e "OurLeaderWindowStarted" node.log.thread*.log* | gzip -c > /tmp/consensus-lines.txt.gz
 
-testnet/scripts/consensus-participation.py leader-skip --config34 c34.b64 \
+ops/scripts/consensus-participation.py leader-skip --config34 c34.b64 \
   --since "2026-12-08 03:00" --until "2026-12-08 08:50" consensus-lines.txt.gz
 ```
 
@@ -840,7 +840,7 @@ The peer is a heartbeat watchdog, not an independent chain observer.
 Telegram bot. Two roles, on two hosts, each watching the other's heartbeat:
 
 - `coordinator` (on the coordinator, `systemd/tos-testnet-alert-coordinator.service`
-  as a user unit) runs `watch-testnet.py` with no duration and restarts it if
+  as a user unit) runs `watch-nodes.py` with no duration and restarts it if
   it exits. It sends a message when an anomaly key (`node-1:head_age`,
   `node-3:unit`: host and kind, without the value) first appears, with the
   full `ANOMALY` line; one reminder per key every 30 minutes while it
@@ -884,7 +884,7 @@ Planned work: silence each host whose alerts it would trigger before you
 start, for example on the coordinator and, over SSH, on the DHT host:
 
 ```bash
-testnet/scripts/alert-relay.py silence --state-dir ~/.local/state/tos-alert \
+ops/scripts/alert-relay.py silence --state-dir ~/.local/state/tos-alert \
     --until +90 --reason "restart node-2 for the new build"
 ssh root@DHT-HOST python3 /opt/tos-testnet/scripts/alert-relay.py silence \
     --until 2027-01-15T10:00 --reason "coordinator reboot"
@@ -893,7 +893,7 @@ ssh root@DHT-HOST python3 /opt/tos-testnet/scripts/alert-relay.py silence \
 For a planned outage of only one node, keep other failures visible:
 
 ```bash
-testnet/scripts/alert-relay.py silence --state-dir ~/.local/state/tos-alert \
+ops/scripts/alert-relay.py silence --state-dir ~/.local/state/tos-alert \
     --host node-4 --until +90 --reason "planned node-4 outage"
 ```
 
@@ -931,13 +931,13 @@ is not deployed.
 `scripts/rehearse-loopback.sh` runs every script above on one host with one
 operator per genesis validator (`genesis.validators`, two) and two DHT nodes,
 then starts those validators and requires
-`check-testnet.py` to see one zero state, one full block id at height 20 or
+`check-nodes.py` to see one zero state, one full block id at height 20 or
 more, the testnet global id and ConfigParam 34 equal to the genesis set's
 identities. A profile whose `external_validators` is still `null` is planned for
 none first (`plan --external-validators 0 --write`):
 
 ```bash
-TOS_ROOT=$TOS_ROOT TOS_BUILD=$TOS_ROOT/build testnet/scripts/rehearse-loopback.sh /path/to/new/workdir
+TOS_ROOT=$TOS_ROOT TOS_BUILD=$TOS_ROOT/build ops/scripts/rehearse-loopback.sh /path/to/new/workdir
 ```
 
 Install the [hash-locked test dependencies](../README.md#test-environment) into
@@ -947,7 +947,7 @@ With `TOS_ROOT` set it also checks the patch against the real template, and with
 naming release binaries they exercise the console set-up:
 
 ```bash
-TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" -m pytest -q testnet/tests
+TOS_ROOT=$TOS_ROOT "$TOS_ROOT/.venv/bin/python" -m pytest -q ops/tests
 ```
 
 Each guard was broken once on purpose and the tests failed every time:
@@ -955,11 +955,11 @@ identity uniqueness, template line count, key id match, block agreement,
 global id, staleness, the config lock, the confirmed-global-id gate, key
 reuse across resets (validator identities and wallet keys), and the validator
 schedule checks. The handover checker's checks are mutants `CH1`-`CH29` in
-`tests/mutants.py` (`python testnet/tests/mutants.py CH1 CH2 ...`).
+`tests/mutants.py` (`python ops/tests/mutants.py CH1 CH2 ...`).
 
 After a reset, every coordinator step that creates or onboards a wallet takes
-`--previous-ceremony DIR` once per earlier epoch (`testnet-coordinator.py
-genesis`, `testnet-elections.py pool`, `onboard` and `load`), beside `manifest
+`--previous-ceremony DIR` once per earlier epoch (`tos-coordinator.py
+genesis`, `tos-elections.py pool`, `onboard` and `load`), beside `manifest
 --previous`; see CEREMONY.md section 9.
 
 ## Deployment limits
@@ -983,7 +983,7 @@ genesis`, `testnet-elections.py pool`, `onboard` and `load`), beside `manifest
 
 A node's JSON-RPC server admits 600 requests per 10 s from one source address and
 answers the rest with `RATE_LIMITED` (-32005). On the coordinator host every client
-reaches a node through one SSH tunnel, so `testnet-elections.py load`, the minute
+reaches a node through one SSH tunnel, so `tos-elections.py load`, the minute
 monitor and the signer sampler share that one allowance. The load command therefore:
 
 - sends every JSON-RPC call it makes to an endpoint, funding reads and sends and
@@ -1034,7 +1034,7 @@ monitor and the signer sampler share that one allowance. The load command theref
 - reads a relayer's seqno first 2 s after its send, then at most 4 times per
   second across all relayers in flight, whatever `--relayers` is.
 
-In a fake-chain run (8 relayers, `testnet/tests/test_load_rpc_budget.py`) the
+In a fake-chain run (8 relayers, `ops/tests/test_load_rpc_budget.py`) the
 offering costs about 6.3 requests/s at 1.25 batches/s and 7.6 requests/s at 5
 batches/s, sends included, plus 1.6 requests/s of refill balance reads; the
 previous code made 12.7 and 16.2 requests/s in the same run. Qualified runs keep
@@ -1042,7 +1042,7 @@ their per-query checks on both RPC sources.
 
 ### Qualified load evidence
 
-`testnet-elections.py load --qualify-load` adds bounded, durable evidence to the
+`tos-elections.py load --qualify-load` adds bounded, durable evidence to the
 existing load driver. Supply distinct `--rpc` and `--confirm-rpc`, the approved
 `--expected-genesis-root` and `--expected-genesis-file` (64 lowercase hex digits
 each), a positive `--funding-ceiling` and a positive `--fee-stop`, in TOS. All
@@ -1151,7 +1151,7 @@ relax the p95/p99, proof-age, query-age or funding guards.
 
 ### Replay public proof captures while a load run is active
 
-`testnet/scripts/load_stream_replay.py` verifies retained public captures as the
+`ops/scripts/load_stream_replay.py` verifies retained public captures as the
 producer appends its event journal. Like the closed-run reader, it currently
 accepts qualified highload `skip` runs. It uses the same native full-anchor verifier,
 transaction-history decoder, signed-request digest matching and observation-clock
@@ -1190,7 +1190,7 @@ and cannot publish successful closed coverage.
 
 ### Fixed-window load reports
 
-`testnet/scripts/load_window_audit.py` derives per-window offered rate and native
+`ops/scripts/load_window_audit.py` derives per-window offered rate and native
 completion latency from a closed run already covered by the streaming native
 replayer. Supply `--run`, `--summary`, `--replay-result`, an independently pinned
 `--replay-result-sha256`, a separate new `--output` directory and
@@ -1222,7 +1222,7 @@ hours, including when the newest sample remains PENDING. Future sample slots are
 not assessed. The public page refuses publications older than six hours.
 
 ```bash
-python3 testnet/scripts/signer-tally.py publish \
+python3 ops/scripts/signer-tally.py publish \
   --ledger <ledger.jsonl> --roster <tally-roster.json> \
   --ceremony <ceremony-directory> --genesis-config <global.config.json> \
   --from 2026-12-22T00:00:00Z --to 2026-12-28T00:00:00Z \
@@ -1236,7 +1236,7 @@ to 100; default 85, the December 5 round's figure) and writes it to the file's
 `threshold_percent`. Give it the campaign's threshold: 80 for Epoch 10, the same
 value as `summary --threshold-percent 80`. The projection is
 information only: since 2026-12-24 no reward depends on uptime
-([final rule](REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
+([final rule](../testnet/REWARD-ACCEPTANCE-20261221.md#final-rule-2026-12-24)).
 
 Repeat `--handover <term-start-unix-time>` for every term in the range. Use the
 actual end time approved by the coordinator. The roster uses the same
@@ -1285,11 +1285,11 @@ description and icon fields remain null: no opted-in public profiles are
 collected today. Real operator/application names are still never serialized.
 
 ```bash
-python3 testnet/scripts/signer-tally.py view \
+python3 ops/scripts/signer-tally.py view \
   --file <validators-uptime.v1.json> --sort uptime --role all
-python3 testnet/scripts/signer-tally.py view \
+python3 ops/scripts/signer-tally.py view \
   --file <validators-uptime.v1.json> --sort credits --chain-file <chain-statistics.json>
-python3 testnet/scripts/signer-tally.py view \
+python3 ops/scripts/signer-tally.py view \
   --file <validators-uptime.v1.json> --json
 ```
 
@@ -1311,3 +1311,11 @@ addresses with the native resolver, and tracks exact Elector unfreeze credit
 transitions for realized rewards. Client release identity is not broadcast;
 protocol version/capabilities are reported separately. Geo enrichment requires
 operator-installed offline Lite databases.
+
+## Historical evidence
+
+Evidence records paths and hashes at the recorded revision. Use that revision
+to repeat a historical review. The former `testnet/` operations tree is now
+`ops/`. The dated documents, application and reward terms, and seat lists
+remain under `testnet/`. For current checks run `ops/scripts/check-nodes.py`
+from a full checkout with the adjacent `production/` directory.

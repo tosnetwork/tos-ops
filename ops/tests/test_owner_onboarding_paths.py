@@ -7,7 +7,7 @@ refuses, the answer is "not now" where the command refuses."""
 import path_trace
 import pytest
 import test_owner_onboarding_standing as st
-import testnet_lib as lib
+import tos_lib as lib
 from offline_owner import seat  # noqa: F401 (a fixture)
 from test_owner_onboarding_standing import (  # noqa: F401 (the fixtures)
     an_earlier_epoch,

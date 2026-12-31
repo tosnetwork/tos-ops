@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Install only coordinator USER units. Never changes node services or root units.
 
-  python3 testnet/scripts/install-coordinator-monitor.py --config FILE [--start]
-  python3 testnet/scripts/install-coordinator-monitor.py --config FILE \
+  python3 ops/scripts/install-coordinator-monitor.py --config FILE [--start]
+  python3 ops/scripts/install-coordinator-monitor.py --config FILE \
       --election-watch WATCH.json [--replace] [--start]
 
 Without --start, writes/verifies templates but does not call systemctl. Configure

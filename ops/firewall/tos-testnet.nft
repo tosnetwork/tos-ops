@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
 # Inbound policy for a public testnet host. Load with `nft -f`, after
 # adjusting the role block and the SSH source range for your host.
-# Ports follow testnet/network/profile.json:
+# Ports follow ops/network/profile.json:
 #   30001/udp  ADNL (validator, full node)
 #   31001/udp  QUIC = ADNL port + 1000 (validator, full node)
 #   30300/udp  DHT bootstrap node

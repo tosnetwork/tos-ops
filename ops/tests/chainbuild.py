@@ -13,7 +13,7 @@ import base64
 import hashlib
 import os
 
-import testnet_lib as lib
+import tos_lib as lib
 from fakechain import coins_bits
 
 

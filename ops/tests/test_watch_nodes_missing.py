@@ -1,4 +1,4 @@
-"""watch-testnet.py --require-load-metrics: a probe failure is a missing row, never the end."""
+"""watch-nodes.py --require-load-metrics: a probe failure is a missing row, never the end."""
 
 import functools
 import importlib.util
@@ -7,10 +7,10 @@ import signal
 import subprocess
 
 import pytest
-from test_watch_testnet import inventory, load_report, make_args
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
+from test_watch_nodes import inventory, load_report, make_args
 
-spec = importlib.util.spec_from_file_location("watch_testnet", SCRIPTS / "watch-testnet.py")
+spec = importlib.util.spec_from_file_location("watch_testnet", SCRIPTS / "watch-nodes.py")
 watch_testnet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watch_testnet)
 

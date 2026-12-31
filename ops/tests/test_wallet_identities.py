@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS, profile_fixture, unplanned_profile
+import tos_lib as lib
+from ops_support import SCRIPTS, profile_fixture, unplanned_profile
 
 
 def load_script(name: str, module: str):
@@ -29,8 +29,8 @@ def load_script(name: str, module: str):
     return loaded
 
 
-elections = load_script("testnet-elections.py", "testnet_elections_wallets")
-coordinator = load_script("testnet-coordinator.py", "testnet_coordinator_wallets")
+elections = load_script("tos-elections.py", "testnet_elections_wallets")
+coordinator = load_script("tos-coordinator.py", "testnet_coordinator_wallets")
 REAL_TOS_REVISION = coordinator.tos_revision
 REAL_BOOTSTRAP_CHECK = lib.zero_state_bootstrap
 REAL_LIMITS = lib.genesis_limits

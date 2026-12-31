@@ -1,5 +1,5 @@
 """Tests for the bootstrap wallet's sweep and the owner-funded paths of
-testnet-elections.py (sweep, top-up, record --block-boc, load --funding-owner), on
+tos-elections.py (sweep, top-up, record --block-boc, load --funding-owner), on
 the fake chain with ConfigParam 5, the validator sets and the Elector's data in their
 real layouts (chainbuild.py)."""
 
@@ -12,12 +12,12 @@ from pathlib import Path
 import chainbuild
 import fakechain
 import pytest
-import testnet_lib as lib
+import tos_lib as lib
 from fakechain import NANO
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 spec = importlib.util.spec_from_file_location(
-    "testnet_elections_sweep", SCRIPTS / "testnet-elections.py"
+    "testnet_elections_sweep", SCRIPTS / "tos-elections.py"
 )
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)

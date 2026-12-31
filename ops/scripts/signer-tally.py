@@ -135,7 +135,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 
 def _load_check_handover():

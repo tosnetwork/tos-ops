@@ -11,7 +11,7 @@ are identical, when a mutated file does not compile (Python by ast, shell by
 not green, when any mutant survives, or when a mutant's run is invalid (pytest
 exits 2-5, a collection error, or a timeout).
 
-    TOS_ROOT=<tos checkout> python testnet/tests/mutants.py [LABEL ...]
+    TOS_ROOT=<tos checkout> python ops/tests/mutants.py [LABEL ...]
 
 LABEL is the first word of a mutant's label (O4, N14b, ...); none runs them all.
 Not collected by pytest.
@@ -27,26 +27,26 @@ from pathlib import Path
 W = Path(__file__).resolve().parents[1]
 FAILED = re.compile(r"\b[1-9]\d* failed\b")
 ERRORS = re.compile(r"\b[1-9]\d* errors?\b")
-OPS = W / "scripts/testnet_ops.py"
-EL = W / "scripts/testnet-elections.py"
+OPS = W / "scripts/tos_ops.py"
+EL = W / "scripts/tos-elections.py"
 IDENTITY_TESTS = W / "tests/test_owner_identity.py"
-CO = W / "scripts/testnet-coordinator.py"
-OW = W / "scripts/testnet_owner.py"
+CO = W / "scripts/tos-coordinator.py"
+OW = W / "scripts/tos_owner.py"
 HO = W / "scripts/check-handover.py"
-LIB = W / "scripts/testnet_lib.py"
+LIB = W / "scripts/tos_lib.py"
 FETCH = W / "scripts/fetch-release.py"
 INSTALL = W / "scripts/install-node.sh"
 NAMING_SH = W / "scripts/host-naming.sh"
 NAMING_PY = W / "scripts/host_naming.py"
 INSTALL_TOSCTL = W / "scripts/install-tosctl.sh"
 BUILD = W / "scripts/build-node-binaries.sh"
-OPERATOR = W / "scripts/testnet-operator.py"
+OPERATOR = W / "scripts/tos-operator.py"
 VHOST = W / "scripts/validator_host.py"
 PREFLIGHT = W / "scripts/preflight.py"
 INDEX_UNIT = W / "systemd/tos-testnet-wallet-index.service"
 RPC_UNIT = W / "systemd/tos-testnet-rpc.service"
 COLLECTOR = W / "scripts/load_finality_collector.py"
-CHECK = W / "scripts/check-testnet.py"
+CHECK = W / "scripts/check-nodes.py"
 
 M = [
     # The bootstrap wallet's sweep, its burn and the epoch genesis check.
@@ -1507,7 +1507,7 @@ M += [
     ),
     (
         "C4 the watch raises no clock anomaly",
-        W / "scripts/watch-testnet.py",
+        W / "scripts/watch-nodes.py",
         "            found.extend(self.clock(name, current))\n",
         "",
     ),
@@ -1641,7 +1641,7 @@ M += [
     ),
     (
         "C9 clock_unsynced is not debounced",
-        W / "scripts/watch-testnet.py",
+        W / "scripts/watch-nodes.py",
         '                found.remove(f"{name}:clock_unsynced")\n',
         "                pass\n",
     ),
@@ -2712,7 +2712,7 @@ M += [
         "InaccessiblePaths=-/var/lib/tos -/var/lib/tos-wallet-index -/var/lib/tos-ctl\n",
         "ReadWritePaths=/var/lib/tos/fullnode\n",
     ),
-    # tosctl's master wallet (init-operator.sh, testnet-operator.py master-wallet).
+    # tosctl's master wallet (init-operator.sh, tos-operator.py master-wallet).
     (
         "MW1 a different master wallet is kept",
         OPERATOR,
@@ -3607,7 +3607,7 @@ M += [
     ),
 ]
 
-BUNDLE = W / "scripts/testnet_bundle.py"
+BUNDLE = W / "scripts/tos_bundle.py"
 
 # A seat with an offline owner: every refusal, the rules of its record, and the
 # entries that keep such an owner to the team's own pool.
@@ -4720,8 +4720,8 @@ M += [
     (
         "OO82 owner-idle exits 0 with a request open",
         EL,
-        '    if found:\n        print(\n            f"testnet-elections: {seat.address} is not idle',
-        '    if False:\n        print(\n            f"testnet-elections: {seat.address} is not idle',
+        '    if found:\n        print(\n            f"tos-elections: {seat.address} is not idle',
+        '    if False:\n        print(\n            f"tos-elections: {seat.address} is not idle',
     ),
     (
         "OO83 an operation is available to an offline owner",
@@ -4883,8 +4883,8 @@ M += [
     (
         "OD13 waiting for the owner ends the command as failed",
         EL,
-        '        print(f"testnet-elections: waiting for the owner: {exc}", file=sys.stderr)\n        return WAITING_EXIT\n',
-        '        print(f"testnet-elections: waiting for the owner: {exc}", file=sys.stderr)\n        return 1\n',
+        '        print(f"tos-elections: waiting for the owner: {exc}", file=sys.stderr)\n        return WAITING_EXIT\n',
+        '        print(f"tos-elections: waiting for the owner: {exc}", file=sys.stderr)\n        return 1\n',
     ),
     (
         "OD14 a seat whose key is held here takes the owner's tool options",

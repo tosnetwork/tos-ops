@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Guard-removal mutants for load_fence_reconcile.py; every one must turn the suite red.
 
-Each mutant is applied to a fresh copy of testnet/ in a temporary directory, so
+Each mutant is applied to a fresh copy of ops/ in a temporary directory, so
 the checkout is never modified. Only pytest's exit 1 with a failed test counts
 as RED; a pattern that does not occur exactly once, a mutant that does not
 parse, a green baseline failure, a survivor or an invalid run fails the whole run.
 
-    unshare -rn python testnet/tests/load_fence_reconcile_mutants.py [LABEL ...]
+    unshare -rn python ops/tests/load_fence_reconcile_mutants.py [LABEL ...]
 
 Not collected by pytest.
 """
@@ -351,7 +351,7 @@ M = [
     ),
     (
         "X22 journal state check dropped",
-        '                if item.get("state") not in JOURNAL_STATES:  # testnet_ops.py:853\n',
+        '                if item.get("state") not in JOURNAL_STATES:  # tos_ops.py:853\n',
         "                if False:\n",
     ),
 ]

@@ -3,7 +3,7 @@
 
 The runner drives the pinned `tosctl` against the public testnet from a private directory
 on the coordinator and records exact public receipts. It never signs the funding (pool-owner)
-wallet: funding stays in `testnet-elections.py owner-fund`, and this tool only plans the
+wallet: funding stays in `tos-elections.py owner-fund`, and this tool only plans the
 amounts, verifies the credits and keeps the cumulative total under a hard ceiling.
 
 Guarantees the tests pin:
@@ -1724,7 +1724,7 @@ class Runner:
             "plan": plan,
             "total_nanotos": total,
             "stop_ceiling_nanotos": self.ceiling,
-            "tool": "testnet-elections.py owner-fund --name node-4 --new --dry-run first",
+            "tool": "tos-elections.py owner-fund --name node-4 --new --dry-run first",
         }
         self.plan_path.write_text(json.dumps(out, indent=2) + "\n")
         return out
@@ -5152,7 +5152,7 @@ class Runner:
             "total_nanotos": total,
             "case_abort_nanotos": SA_CASE_ABORT_NANOTOS,
             "case_cap_nanotos": SA_CASE_CAP_NANOTOS,
-            "tool": "testnet-elections.py owner-fund --name node-4 --new --dry-run first",
+            "tool": "tos-elections.py owner-fund --name node-4 --new --dry-run first",
         }
         self.sa_evidence_write("service-actor-funding-plan.json", out)
         return out

@@ -38,7 +38,7 @@
 #
 # --standby (activate --role validator): a standby host (network/profile.json
 # elections.standby_note). It also serves a public lite server on 30003/tcp
-# (testnet-operator.py configure --liteserver) and keeps the archive for the
+# (tos-operator.py configure --liteserver) and keeps the archive for the
 # whole test: the drop-in tos-testnet-validator.service.d/60-standby.conf runs
 # the unit's own command with --archive-ttl set to the profile's
 # retention.standby archive_ttl (2592000 s).
@@ -95,7 +95,7 @@
 #   closed) and a lite server on a full node, installs the
 #   unit and starts it. On a full node it then gives the lite server's own
 #   submissions check priority 1 over externals relayed from the network
-#   (testnet-operator.py submission-priority).
+#   (tos-operator.py submission-priority).
 #   --no-start (full node only) does all of that, enables the unit and does not
 #   start it: the database stays a node that has never run, which is what
 #   `tosctl node sync bootstrap` installs verified chain data into. Bootstrap
@@ -349,8 +349,8 @@ install_release() {
 
 tos_can_read_bundle() {
   # The service account runs these scripts; a checkout under a private home is unreadable to it.
-  runuser -u tos -- test -r "$HERE/testnet_lib.py" \
-    || die "the tos account cannot read $HERE; copy testnet/ to a root-owned, world-readable path such as $TOS_INSTALL_ROOT"
+  runuser -u tos -- test -r "$HERE/tos_lib.py" \
+    || die "the tos account cannot read $HERE; copy ops/ to a root-owned, world-readable path such as $TOS_INSTALL_ROOT"
 }
 
 # The checks of prepare and binaries, before either writes anything (no clock
@@ -478,7 +478,7 @@ prepare() {
 
   if [ "$ROLE" = dht ]; then
     local port; port=$(profile ports dht_udp)
-    as_tos python3 "$HERE/testnet-dht.py" prepare --db "$DB" --ip "$PUBLIC_IP" --port "$port" \
+    as_tos python3 "$HERE/tos-dht.py" prepare --db "$DB" --ip "$PUBLIC_IP" --port "$port" \
       --out "$DB/dht-node.json"
     echo "send $DB/dht-node.json to the coordinator"
     return
@@ -486,7 +486,7 @@ prepare() {
 
   [ -x "$BIN/validator-engine" ] || die "$BIN/validator-engine is missing; pass --release DIR"
   local pregenesis="$ETC/pregenesis-global-config.json"
-  [ -e "$pregenesis" ] || python3 "$HERE/testnet-operator.py" pregenesis-config "$pregenesis"
+  [ -e "$pregenesis" ] || python3 "$HERE/tos-operator.py" pregenesis-config "$pregenesis"
   local port; port=$(profile ports adnl_udp)
   # The first start writes config.json and the transport keys, logs
   # "check it manually before continue", and exits 0.
@@ -499,7 +499,7 @@ prepare() {
     as_tos sh -c "umask 077; '$BIN/tos-pq-consensus-key' generate '$DB/keys/pq-consensus.seed'"
     echo "consensus key (public; the seed stays in $DB/keys):"
     as_tos "$BIN/tos-pq-consensus-key" show "$DB/keys/pq-consensus.seed"
-    echo "next: init-operator.sh --wallet-only, the coordinator's pool step, then testnet-operator.py record"
+    echo "next: init-operator.sh --wallet-only, the coordinator's pool step, then tos-operator.py record"
   fi
 }
 
@@ -565,7 +565,7 @@ activate_rpc() {
 
   port=$(profile ports liteserver_tcp)
   tmp=$(mktemp -u "$ETC/.rpc-liteservers.XXXXXX")
-  python3 "$HERE/testnet-operator.py" rpc-config --global-config "$ETC/global-config.json" \
+  python3 "$HERE/tos-operator.py" rpc-config --global-config "$ETC/global-config.json" \
     --liteserver-pub "$SOURCE_DB/console-client/liteserver.pub" --port "$port" --out "$tmp"
   if [ -e "$ETC/rpc-liteservers.json" ] && ! cmp -s "$tmp" "$ETC/rpc-liteservers.json"; then
     rm -f "$tmp"
@@ -597,7 +597,7 @@ check_resources() {
   fi
   RES_TMP=$(mktemp -d)
   trap 'rm -rf "$RES_TMP"' EXIT
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import testnet_lib as l
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import tos_lib as l
 try:
     l.write_validator_resources(*sys.argv[2:])
 except l.TestnetError as exc:
@@ -677,7 +677,7 @@ activate() {
   fi
   [ -n "$GLOBAL_CONFIG" ] && [ -n "$SHA256" ] || die "--global-config and --sha256 are required"
   [ "$(sha256sum "$GLOBAL_CONFIG" | cut -d' ' -f1)" = "$SHA256" ] || die "global config SHA-256 mismatch"
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import json, testnet_lib as l; c=json.load(open(sys.argv[2])); sys.exit("refused: placeholder config" if l.is_pregenesis(c) else 0)' \
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import json, tos_lib as l; c=json.load(open(sys.argv[2])); sys.exit("refused: placeholder config" if l.is_pregenesis(c) else 0)' \
     "$HERE" "$GLOBAL_CONFIG"
   if systemctl is-active --quiet "$UNIT"; then die "$UNIT is running; stop it first"; fi
   if [ -e "$ETC/global-config.json" ] && ! cmp -s "$GLOBAL_CONFIG" "$ETC/global-config.json"; then
@@ -696,7 +696,7 @@ activate() {
     fi
     if ! has_console; then
       install -d -m 0700 -o tos -g tos "$DB/console-client"
-      as_tos python3 "$HERE/testnet-operator.py" configure --db "$DB" --role "$ROLE" \
+      as_tos python3 "$HERE/tos-operator.py" configure --db "$DB" --role "$ROLE" \
         --client-dir "$DB/console-client" ${STANDBY:+--liteserver}
     fi
   fi
@@ -709,15 +709,15 @@ activate() {
     if systemctl is-active --quiet "$UNIT"; then die "$UNIT started although --no-start was given"; fi
     echo "$UNIT is installed and enabled but not started; $DB has never run."
     echo "next: tosctl node sync bootstrap (doc/node-data-sync.md in the tos repository), which starts it"
-    echo "then: testnet-operator.py submission-priority --db $DB (as tos)"
+    echo "then: tos-operator.py submission-priority --db $DB (as tos)"
     return
   fi
   systemctl enable --now "$UNIT"
   systemctl --no-pager --lines=5 status "$UNIT" || true
   if [ "$ROLE" = fullnode ]; then
     # A full node serves clients: check their submissions ahead of relayed externals.
-    as_tos python3 "$HERE/testnet-operator.py" submission-priority --db "$DB" \
-      || die "the node runs, but its submission priority is not set; rerun testnet-operator.py submission-priority"
+    as_tos python3 "$HERE/tos-operator.py" submission-priority --db "$DB" \
+      || die "the node runs, but its submission priority is not set; rerun tos-operator.py submission-priority"
   fi
 }
 

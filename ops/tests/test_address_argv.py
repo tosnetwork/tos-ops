@@ -3,7 +3,7 @@
 argparse reads a separate token that starts with "-" and is not a negative number
 as an option, so `--pool -1:<hex>` fails with "expected one argument". Printed and
 documented commands use `--pool=-1:<hex>`, and the scripts join a space-separated
--1: address to its option before parsing (testnet_lib.cli_argv). These tests run
+-1: address to its option before parsing (tos_lib.cli_argv). These tests run
 the real parsers on the exact command strings.
 """
 
@@ -13,8 +13,8 @@ import re
 import shlex
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS
+import tos_lib as lib
+from ops_support import SCRIPTS
 
 POOL = "-1:" + "5c" * 32
 OWNER = "-1:" + "0e" * 32
@@ -29,8 +29,8 @@ def load(name, module):
     return loaded
 
 
-operator_tool = load("testnet-operator.py", "testnet_operator_argv")
-elections = load("testnet-elections.py", "testnet_elections_argv")
+operator_tool = load("tos-operator.py", "testnet_operator_argv")
+elections = load("tos-elections.py", "testnet_elections_argv")
 
 
 class Parsed(Exception):
@@ -63,7 +63,7 @@ def script_argv(command: str, script: str) -> list[str]:
 def test_the_printed_operator_command_parses_on_the_host(monkeypatch):
     command = elections.operator_command("node-3", POOL, OWNER)
     assert f"--pool={POOL}" in command and f"--owner={OWNER}" in command
-    args = parse(operator_tool, script_argv(command, "testnet-operator.py"), monkeypatch)
+    args = parse(operator_tool, script_argv(command, "tos-operator.py"), monkeypatch)
     assert (args.command, args.name, args.pool, args.owner) == ("onboard", "node-3", POOL, OWNER)
 
 
@@ -71,7 +71,7 @@ def test_the_printed_command_parses_without_the_join_too(monkeypatch):
     # The `=` form is what makes it work; the join is only a second line of defense.
     monkeypatch.setattr(operator_tool.lib, "cli_argv", lambda argv: list(argv))
     command = elections.operator_command("node-3", POOL, OWNER)
-    args = parse(operator_tool, script_argv(command, "testnet-operator.py"), monkeypatch)
+    args = parse(operator_tool, script_argv(command, "tos-operator.py"), monkeypatch)
     assert (args.pool, args.owner) == (POOL, OWNER)
 
 
@@ -81,7 +81,7 @@ def test_the_printed_command_parses_without_the_join_too(monkeypatch):
 DRIVER = """
 import argparse, importlib.util, json, sys
 sys.path.insert(0, sys.argv[1])
-spec = importlib.util.spec_from_file_location("op", sys.argv[1] + "/testnet-operator.py")
+spec = importlib.util.spec_from_file_location("op", sys.argv[1] + "/tos-operator.py")
 op = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(op)
 if sys.argv[2] == "nojoin":
@@ -127,7 +127,7 @@ def test_the_printed_command_parses_with_the_system_python(python):
     if python is None:
         pytest.skip("no system python3")
     command = elections.operator_command("node-3", POOL, OWNER)
-    argv = script_argv(command, "testnet-operator.py")
+    argv = script_argv(command, "tos-operator.py")
     first = host_parse(python, argv)
     if isinstance(first, str) and "Traceback" in first:
         pytest.skip(f"{python} cannot import the scripts: {first[-200:]}")
@@ -184,11 +184,12 @@ def test_the_join_touches_only_option_address_pairs(argv, joined):
 
 def documented(path: str, script: str, subcommand: str) -> list[str]:
     """Every fenced command in a document that runs `script subcommand`."""
-    text = (DOCS / path).read_text()
+    root = DOCS.parent / "testnet" if path.startswith("ANNOUNCEMENT-") else DOCS
+    text = (root / path).read_text()
     found = []
     for block in re.findall(r"```bash\n(.*?)```", text, re.S):
-        # CEREMONY.md runs testnet-elections.py as "$S".
-        joined = re.sub(r"\\\n\s*", " ", block).replace('"$S"', "testnet-elections.py")
+        # CEREMONY.md runs tos-elections.py as "$S".
+        joined = re.sub(r"\\\n\s*", " ", block).replace('"$S"', "tos-elections.py")
         for line in joined.splitlines():
             if f"{script} {subcommand} " in line:
                 found.append(line)
@@ -221,13 +222,12 @@ def fill(command: str) -> str:
     ["OPERATOR.md", "CEREMONY.md", "ANNOUNCEMENT-20261205.md", "ANNOUNCEMENT-20261221.md"],
 )
 def test_documented_record_and_onboard_commands_parse(path, monkeypatch):
-    lines = documented(path, "testnet-operator.py", "record") + documented(
-        path, "testnet-operator.py", "onboard"
-    )
+    script = "testnet-operator.py" if path.startswith("ANNOUNCEMENT-") else "tos-operator.py"
+    lines = documented(path, script, "record") + documented(path, script, "onboard")
     assert lines, f"{path} documents no record or onboard command"
     for line in lines:
         assert "--validator-id=" in line or "--pool=" in line, line
-        args = parse(operator_tool, script_argv(fill(line), "testnet-operator.py"), monkeypatch)
+        args = parse(operator_tool, script_argv(fill(line), script), monkeypatch)
         if args.command == "record":
             assert args.validator_id == POOL
         else:
@@ -239,7 +239,7 @@ def test_documented_record_and_onboard_commands_parse(path, monkeypatch):
             .replace("--pool=", "--pool ")
             .replace("--owner=", "--owner ")
         )
-        again = parse(operator_tool, script_argv(spaced, "testnet-operator.py"), monkeypatch)
+        again = parse(operator_tool, script_argv(spaced, script), monkeypatch)
         assert vars(again) == vars(args)
 
 
@@ -254,13 +254,11 @@ def test_documented_record_and_onboard_commands_parse(path, monkeypatch):
 )
 def test_documented_coordinator_commands_parse(subcommand, option, expected, monkeypatch):
     lines = [
-        line
-        for line in documented("CEREMONY.md", "testnet-elections.py", subcommand)
-        if option in line
+        line for line in documented("CEREMONY.md", "tos-elections.py", subcommand) if option in line
     ]
     assert lines, f"CEREMONY.md documents no `{subcommand} {option}` command"
     for line in lines:
-        argv = script_argv(fill(line), "testnet-elections.py")
+        argv = script_argv(fill(line), "tos-elections.py")
         args = parse(elections, argv, monkeypatch)
         assert args.command == subcommand
         assert getattr(args, option.strip("-=").replace("-", "_")) == expected

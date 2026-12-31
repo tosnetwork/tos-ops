@@ -24,7 +24,7 @@ Every result carries `public_activation_approved: false`.
 
 ```sh
 PYTHONPATH=production /usr/bin/python3 -B -m br1_window \
-  --anchor testnet/tests/data/con01-history/genesis.json \
+  --anchor ops/tests/data/con01-history/genesis.json \
   --verifier /absolute/pinned/mldsa_verify --verifier-sha256 APPROVED_SHA256 \
   --rpc node1=http://127.0.0.1:48081/jsonRPC \
   --rpc node3=http://127.0.0.1:48083/jsonRPC \
@@ -49,8 +49,8 @@ synthetic and is not a signature claim. The retained config fixture contains onl
 public consensus parameters/proofs, not transaction or custody data. Reproduce:
 
 ```sh
-/usr/bin/python3 -m unittest discover -s testnet/tests -p test_br1_window.py -v
-/usr/bin/python3 testnet/tests/br1_window_controls.py --out /absolute/new-controls
+/usr/bin/python3 -m unittest discover -s ops/tests -p test_br1_window.py -v
+/usr/bin/python3 ops/tests/br1_window_controls.py --out /absolute/new-controls
 ```
 
 Live read-only probes before the09:25:46UTC handover correctly refused for the

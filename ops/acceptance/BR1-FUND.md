@@ -81,8 +81,8 @@ availability is deliberately subordinate to preventing a second payment.
 ## Verification and limits
 
 ```sh
-"$WALLET_PYTHON" -B -m unittest discover -s testnet/tests -p test_br1_fund.py -v
-"$WALLET_PYTHON" -B testnet/tests/br1_fund_controls.py --out "$NEW_CONTROLS"
+"$WALLET_PYTHON" -B -m unittest discover -s ops/tests -p test_br1_fund.py -v
+"$WALLET_PYTHON" -B ops/tests/br1_fund_controls.py --out "$NEW_CONTROLS"
 ```
 
 The original48 tests include real V3 cell serialization/Ed25519 public-key matching and mock

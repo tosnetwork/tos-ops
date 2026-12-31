@@ -8,7 +8,7 @@ import time
 from unittest.mock import Mock
 
 import pytest
-from testnet_support import SCRIPTS
+from ops_support import SCRIPTS
 
 SCRIPT = SCRIPTS / "quic-probe.py"
 spec = importlib.util.spec_from_file_location("quic_probe", SCRIPT)

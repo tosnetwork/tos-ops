@@ -337,7 +337,7 @@ def main():
 # - OSError: file, socket, timeout and connection failures;
 # - ValueError: malformed JSON and other refused parses of external data;
 # - a node's RPC refusal (rate limit, RPC error), which arrives as a
-#   testnet_lib.TestnetError subclass (RpcError, or testnet_ops.Unknown wrapping it);
+#   tos_lib.TestnetError subclass (RpcError, or tos_ops.Unknown wrapping it);
 # - the driver's and collector's own refusals, HTTP protocol errors and the
 #   checker's timeout.
 # Programming errors (TypeError, KeyError, RecursionError, ...) are not caught:

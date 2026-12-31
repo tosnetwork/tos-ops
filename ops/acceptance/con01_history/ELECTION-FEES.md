@@ -18,7 +18,7 @@ and live prices can consume additional fees. Consumers must reject a report
 past `valid_until_utc` (10minutes). Check service failures as well as the report.
 
 After independent review, render the committed coordinator user units with
-`python3 testnet/scripts/install-election-fee-watch.py --rpc URL_A --rpc URL_B
+`python3 ops/scripts/install-election-fee-watch.py --rpc URL_A --rpc URL_B
 --wallets ABS_MANIFEST --genesis ABS_GENESIS --status ABS_STATUS --render-dir
 NEW_DIRECTORY`. Paths must be absolute without whitespace/metacharacters.
 Review the rendered units and `systemd-analyze --user verify` result, then use
@@ -41,7 +41,7 @@ or consensus implementation is changed. Checklist: OB-1 (existed / not applied:
 previous monitoring observed chain heads but did not warn on election fee runway).
 
 Validation:17 regressions GREEN and17 matching disposable guard removals RED;
-`testnet/tests/election_fee_controls.py` plus `election-fee-controls.json` reproduce
+`ops/tests/election_fee_controls.py` plus `election-fee-controls.json` reproduce
 those controls. Exact bounded failure excerpts and receipt hashes are retained
 in ELECTION-FEE-EVIDENCE.md. A real two-source read on Epoch-6 found all four fee
 wallets at about8.11TOS. This is an observation, not authorization to top up.

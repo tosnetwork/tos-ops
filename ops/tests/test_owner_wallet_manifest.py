@@ -8,7 +8,7 @@ import os
 import pytest
 import test_owner_seats as seats
 import test_wallet_identities as twi
-import testnet_lib as lib
+import tos_lib as lib
 
 coordinator = twi.coordinator
 SEAT = seats.SEAT

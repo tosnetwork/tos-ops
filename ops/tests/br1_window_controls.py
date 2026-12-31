@@ -141,18 +141,18 @@ def main():
         private = Path(folder)
         (private / "production").mkdir()
         shutil.copytree(
-            root / "testnet/acceptance/con01_history",
-            private / "testnet/acceptance/con01_history",
+            root / "ops/acceptance/con01_history",
+            private / "ops/acceptance/con01_history",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        target = private / "testnet/acceptance/br1_window.py"
-        shutil.copyfile(root / "testnet/acceptance/br1_window.py", target)
-        tests = private / "testnet/tests"
+        target = private / "ops/acceptance/br1_window.py"
+        shutil.copyfile(root / "ops/acceptance/br1_window.py", target)
+        tests = private / "ops/tests"
         tests.mkdir(parents=True)
-        shutil.copyfile(root / "testnet/tests/test_br1_window.py", tests / "test_br1_window.py")
-        shutil.copytree(root / "testnet/tests/data/br1-window", tests / "data/br1-window")
+        shutil.copyfile(root / "ops/tests/test_br1_window.py", tests / "test_br1_window.py")
+        shutil.copytree(root / "ops/tests/data/br1-window", tests / "data/br1-window")
         shutil.copyfile(
-            root / "testnet/tests/test_br1_window_refresh.py", tests / "test_br1_window_refresh.py"
+            root / "ops/tests/test_br1_window_refresh.py", tests / "test_br1_window_refresh.py"
         )
         original = target.read_text()
 
@@ -202,13 +202,13 @@ def main():
             target.write_text(original)
         run("restored")
     paths = [
-        root / "testnet/acceptance/br1_window.py",
-        root / "testnet/tests/test_br1_window.py",
-        root / "testnet/tests/test_br1_window_refresh.py",
+        root / "ops/acceptance/br1_window.py",
+        root / "ops/tests/test_br1_window.py",
+        root / "ops/tests/test_br1_window_refresh.py",
         Path(__file__),
     ]
-    paths += list((root / "testnet/acceptance/con01_history").glob("*.py"))
-    paths += list((root / "testnet/tests/data/br1-window").glob("*"))
+    paths += list((root / "ops/acceptance/con01_history").glob("*.py"))
+    paths += list((root / "ops/tests/data/br1-window").glob("*"))
     files = {
         str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in paths

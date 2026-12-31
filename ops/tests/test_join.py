@@ -5,8 +5,8 @@ import json
 
 import chainbuild
 import pytest
-import testnet_bundle as tb
-import testnet_lib as lib
+import tos_bundle as tb
+import tos_lib as lib
 from test_elections import NANO, boarding, elections, pinned_tos  # noqa: F401 (fixtures)
 from test_onefile_submission import coordinator as cli
 from test_onefile_submission import record_for

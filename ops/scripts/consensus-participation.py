@@ -247,7 +247,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parents[1] / "production"))
 import network_check as shared  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 VERSION = "tos-testnet.consensus-participation.v1"
 MASTERCHAIN, BASECHAIN = -1, 0

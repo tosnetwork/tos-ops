@@ -3,10 +3,10 @@
 import json
 import re
 
-import testnet_apply as apply
-from testnet_support import SCRIPTS
+import tos_apply as apply
+from ops_support import SCRIPTS
 
-TESTNET = SCRIPTS.parent
+TESTNET = SCRIPTS.parents[1] / "testnet"
 SEAT_LIST = TESTNET / "network" / "seats-20261205.json"
 ADDRESS = re.compile(r"-1:[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -57,9 +57,13 @@ def test_each_seat_has_a_distinct_label_and_pool_owner():
         assert len(values) == len(set(values)), f"duplicate {field}"
 
 
+def document(name):
+    return (SCRIPTS.parent if name == "OPERATOR.md" else TESTNET) / name
+
+
 def test_operator_documents_link_the_seat_list():
     for name in ("APPLY.md", "OPERATOR.md", "ANNOUNCEMENT-20261205.md"):
-        assert "network/seats-20261205.json" in (TESTNET / name).read_text(), name
+        assert "network/seats-20261205.json" in document(name).read_text(), name
 
 
 EPOCH10_SEAT_LIST = "network/seats-20261221.json"
@@ -69,17 +73,17 @@ def test_epoch10_documents_name_the_epoch10_seat_list():
     # The Epoch 10 list is published with the setup instructions, after
     # applications close; the documents of that round name its file.
     for name in ("OPERATOR.md", "ANNOUNCEMENT-20261221.md", "COORDINATION-PACKET-20261221.md"):
-        assert EPOCH10_SEAT_LIST in (TESTNET / name).read_text(), name
+        assert EPOCH10_SEAT_LIST in document(name).read_text(), name
 
 
 def test_epoch10_documents_do_not_send_operators_to_the_earlier_round():
     # A document written for Epoch 10 links the earlier round's files only as
     # that round's record, never as the list, packet or rules to follow.
     for name in ("ANNOUNCEMENT-20261221.md", "REWARD-ACCEPTANCE-20261221.md"):
-        text = (TESTNET / name).read_text()
+        text = document(name).read_text()
         assert "seats-20261205.json" not in text, name
         assert "COORDINATION-PACKET-20261205.md" not in text, name
-    operator = (TESTNET / "OPERATOR.md").read_text()
+    operator = document("OPERATOR.md").read_text()
     for stale in ("COORDINATION-PACKET-20261205.md", "REWARD-ACCEPTANCE-20261205.md"):
         assert stale not in operator, stale
 

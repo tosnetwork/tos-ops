@@ -5,12 +5,10 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS
+import tos_lib as lib
+from ops_support import SCRIPTS
 
-spec = importlib.util.spec_from_file_location(
-    "native_poll_elections", SCRIPTS / "testnet-elections.py"
-)
+spec = importlib.util.spec_from_file_location("native_poll_elections", SCRIPTS / "tos-elections.py")
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)
 

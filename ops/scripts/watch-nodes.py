@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sample every validator host on a schedule, keep the series, and report anomalies.
 
-  watch-testnet.py --inventory hosts.json --out series.tsv
+  watch-nodes.py --inventory hosts.json --out series.tsv
                    [--interval 60] [--hosts node-1,node-4] [--cpu-sample 0]
                    [--duration SECONDS | --once] [--summary-every 900]
                    [--max-head-age 120] [--stuck-samples 3] [--net-failure-burst 5]
@@ -86,7 +86,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import preflight  # noqa: E402
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 PROBE = Path(__file__).resolve().parent / "check-host-disk.py"
 

@@ -52,8 +52,8 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-import testnet_lib as lib
-import testnet_ops as ops
+import tos_lib as lib
+import tos_ops as ops
 
 REQUESTS_DIR = "owner-requests"
 SEEN_DIR = "owner-seen"

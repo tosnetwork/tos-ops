@@ -251,7 +251,7 @@ holdings reconcile); it is not a way to resume an asset that is still affected.
 2. Run, with operator-selected paths:
 
    ```sh
-   python3 testnet/scripts/resolve-settlement-incident.py \
+   python3 ops/scripts/resolve-settlement-incident.py \
      --state-dir monitor-state --policy policy.json --incident usdt:token_paused \
      --reason "issuer unpaused at source block N; reviewed by REVIEWER" \
      --record incident-evidence/usdt-token-paused.json
@@ -302,11 +302,11 @@ holdings reconcile); it is not a way to resume an asset that is still affected.
 Run with the repository Python environment:
 
 ```
-python3 -m pytest -q testnet/tests/test_check_settlement.py testnet/tests/test_resolve_settlement_incident.py
-python3 testnet/tests/settlement_monitor_mutants.py
-python3 testnet/tests/settlement_incident_mutants.py --log-dir INCIDENT_CONTROL_LOGS
-uv run ruff check testnet/scripts/check-settlement.py testnet/scripts/resolve-settlement-incident.py testnet/tests/test_check_settlement.py testnet/tests/test_resolve_settlement_incident.py testnet/tests/settlement_monitor_mutants.py testnet/tests/settlement_incident_mutants.py
-uv run ruff format --check testnet/scripts/check-settlement.py testnet/scripts/resolve-settlement-incident.py testnet/tests/test_check_settlement.py testnet/tests/test_resolve_settlement_incident.py testnet/tests/settlement_monitor_mutants.py testnet/tests/settlement_incident_mutants.py
+python3 -m pytest -q ops/tests/test_check_settlement.py ops/tests/test_resolve_settlement_incident.py
+python3 ops/tests/settlement_monitor_mutants.py
+python3 ops/tests/settlement_incident_mutants.py --log-dir INCIDENT_CONTROL_LOGS
+uv run ruff check ops/scripts/check-settlement.py ops/scripts/resolve-settlement-incident.py ops/tests/test_check_settlement.py ops/tests/test_resolve_settlement_incident.py ops/tests/settlement_monitor_mutants.py ops/tests/settlement_incident_mutants.py
+uv run ruff format --check ops/scripts/check-settlement.py ops/scripts/resolve-settlement-incident.py ops/tests/test_check_settlement.py ops/tests/test_resolve_settlement_incident.py ops/tests/settlement_monitor_mutants.py ops/tests/settlement_incident_mutants.py
 ```
 
 The threshold tests exercise each alarm below and at/above its boundary for
@@ -337,7 +337,7 @@ this adapter does not invent them or turn JSON into a proof. Configure it throug
 Do not run overlapping collectors and checkers against the same files.
 
 ```sh
-python3 testnet/scripts/collect-settlement-evm.py \
+python3 ops/scripts/collect-settlement-evm.py \
   --rpc http://127.0.0.1:18545 --binding source-binding.json \
   --tos-snapshot tos-observation.json --previous monitor-state/previous.json \
   --out observation.json --report monitor-state/report.json
@@ -447,9 +447,9 @@ Solidity compiler module available:
 ```sh
 export TOS_EVM_SOLC_MODULE="$TOS_ROOT/crosschain/token-bridge/evm/node_modules/solc"
 "$TOS_ROOT/.venv/bin/python" -m pytest -q \
-  testnet/tests/test_settlement_evm.py testnet/tests/test_settlement_evm_topic_case.py \
-  testnet/tests/anvil_settlement_observer.py
-"$TOS_ROOT/.venv/bin/python" testnet/tests/settlement_evm_mutants.py \
+  ops/tests/test_settlement_evm.py ops/tests/test_settlement_evm_topic_case.py \
+  ops/tests/anvil_settlement_observer.py
+"$TOS_ROOT/.venv/bin/python" ops/tests/settlement_evm_mutants.py \
   --log-dir /path/to/evidence/source-mutants
 ```
 
@@ -504,7 +504,7 @@ the original interval is accounted for.
    explicitly as needed. Paths below are operator-selected, not model inputs:
 
    ```sh
-   python3 testnet/scripts/reconcile-settlement-gap.py \
+   python3 ops/scripts/reconcile-settlement-gap.py \
      --rpc https://RPC_ENDPOINT --binding source-binding.json \
      --state-dir monitor-state --gap-dir source-gap-evidence --blocks 32
    ```
@@ -550,10 +550,10 @@ a silent baseline reset or a skipped block. Keep each invocation within the
 Additional verification:
 
 ```sh
-python3 -m pytest -q testnet/tests/test_settlement_evm_scale.py
-python3 testnet/tests/settlement_evm_mutants.py --log-dir SOURCE_CONTROL_LOGS
-python3 testnet/tests/settlement_gap_mutants.py --log-dir GAP_CONTROL_LOGS
-python3 testnet/tests/settlement_monitor_mutants.py
+python3 -m pytest -q ops/tests/test_settlement_evm_scale.py
+python3 ops/tests/settlement_evm_mutants.py --log-dir SOURCE_CONTROL_LOGS
+python3 ops/tests/settlement_gap_mutants.py --log-dir GAP_CONTROL_LOGS
+python3 ops/tests/settlement_monitor_mutants.py
 ```
 
 The protocol/filter semantics follow [EIP-234](https://eips.ethereum.org/EIPS/eip-234).

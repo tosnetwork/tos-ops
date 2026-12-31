@@ -1,4 +1,4 @@
-"""Tests for testnet-elections.py.
+"""Tests for tos-elections.py.
 
 The pool deploy result follows tosctl's DeployPoolResult, which it prints with
 serde_json::to_string_pretty after its progress lines.
@@ -14,10 +14,10 @@ from pathlib import Path
 
 import fakechain
 import pytest
-import testnet_lib as lib
-from testnet_support import SCRIPTS, unplanned_profile
+import tos_lib as lib
+from ops_support import SCRIPTS, unplanned_profile
 
-spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "testnet-elections.py")
+spec = importlib.util.spec_from_file_location("testnet_elections", SCRIPTS / "tos-elections.py")
 elections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(elections)
 # The AUTH tag of the network the test ceremonies are for: the one the profile every
@@ -724,7 +724,7 @@ def test_elections_unit_runs_as_tos_ctl_with_matching_hardening():
 
 def test_no_testnet_or_production_unit_runs_as_root():
     repo = SCRIPTS.parent.parent
-    units = sorted((repo / "testnet" / "systemd").glob("*.service"))
+    units = sorted((repo / "ops" / "systemd").glob("*.service"))
     units += sorted((repo / "production" / "systemd").glob("*.service"))
     assert len(units) >= 8
     for unit in units:
@@ -738,7 +738,7 @@ def test_production_elections_unit_keeps_the_testnet_sandbox():
     repo = SCRIPTS.parent.parent
     service = {}
     for path in (
-        repo / "testnet" / "systemd" / "tos-testnet-elections.service",
+        repo / "ops" / "systemd" / "tos-testnet-elections.service",
         repo / "production" / "systemd" / "tos-elections.service",
     ):
         section = path.read_text().split("[Service]\n", 1)[1].split("\n[", 1)[0]
@@ -773,6 +773,7 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
     checked = [
         SCRIPTS / name
         for name in (
+            "install-node.sh",
             "init-operator.sh",
             "enable-elections.sh",
             "disable-elections.sh",

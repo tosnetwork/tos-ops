@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that independent nodes agree on one live public testnet.
 
-  check-testnet.py --genesis genesis.json --rpc URL --rpc URL [--rpc URL ...]
+  check-nodes.py --genesis genesis.json --rpc URL --rpc URL [--rpc URL ...]
                    [--max-age 120]
                    [--genesis-set genesis-set.json | --elected-set RECORDS.json]
 
@@ -62,7 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import testnet_lib as lib  # noqa: E402
+import tos_lib as lib  # noqa: E402
 
 SHARD = str(lib.MASTERCHAIN_SHARD)
 

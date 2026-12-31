@@ -1,8 +1,8 @@
 """Value-moving operations of the coordinator: journal, gate, settlement, manual paths.
 
 A new module because onboard, withdraw, fund, load and the manual commands
-(reconcile, record, resubmit, baseline) of testnet-elections.py all share it, and
-its rules are tested on their own. Standard library only, like testnet_lib.
+(reconcile, record, resubmit, baseline) of tos-elections.py all share it, and
+its rules are tested on their own. Standard library only, like tos_lib.
 
 The rules (memo: epoch-4-fixplan-2.md, revision 4, agreed with the reviewer):
 
@@ -45,7 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import testnet_lib as lib
+import tos_lib as lib
 
 NANO = 10**9
 OPERATIONS_DIR = "operations"
@@ -98,14 +98,14 @@ def certificate_digest(value: dict) -> str:
     ).hexdigest()
 
 
-# config-propose and config-vote (testnet-governance.py) send to the Config contract,
+# config-propose and config-vote (tos-governance.py) send to the Config contract,
 # change-validator to a pool; they settle only when a getter shows the effect (the
 # caller's expect check). owner-deploy-pool is the pool deployment of an
 # operator-run host, sent with the pool's StateInit from the offline owner; like
 # the host's deploy-pool it settles only when the pool reads deployed with its
 # pinned code and roles. recover-stake is a vacated seat's owner, holding the
 # pool's validator role, asking the Elector for its unfrozen stake
-# (testnet-elections.py vacate); it settles when the pool takes the message.
+# (tos-elections.py vacate); it settles when the pool takes the message.
 COORDINATOR_KINDS = (
     "fund",
     "owner-fund",
@@ -122,7 +122,7 @@ COORDINATOR_KINDS = (
 HOST_KINDS = ("deploy-pool",)
 KINDS = COORDINATOR_KINDS + HOST_KINDS
 STATES = ("planned", "signed", "broadcast", "settled", "failed")
-# Two more that only the record of an offline owner's order has (testnet_owner.py):
+# Two more that only the record of an offline owner's order has (tos_owner.py):
 # a request was written for the owner to sign, and a person closed the operation
 # as not executed. No path of a key held here acts on either.
 OFFLINE_STATES = ("prepared", "closed-manual")

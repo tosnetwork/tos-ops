@@ -14,8 +14,8 @@ from pathlib import Path
 import fakechain
 import path_trace
 import pytest
-import testnet_lib as lib
-import testnet_owner as towner
+import tos_lib as lib
+import tos_owner as towner
 from offline_owner import ORDER_FEE, OWNER, SEAT, Seat
 from test_elections import (  # noqa: F401 (the fixtures)
     boarded,
@@ -2148,7 +2148,7 @@ def test_the_commands_end_waiting_for_the_owner_and_then_done(seat, monkeypatch,
     printed = capsys.readouterr()
     assert f"The owner carries {s.generation('w-1') / 'request'}" in printed.out
     assert printed.err == (
-        "testnet-elections: waiting for the owner: w-1 waits for the owner's signature\n"
+        "tos-elections: waiting for the owner: w-1 waits for the owner's signature\n"
     )
     # The same command line again is refused; without --new it goes on.
     assert elections.main(argv(s, *withdraw, "--new")) == 1

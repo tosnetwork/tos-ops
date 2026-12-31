@@ -1,6 +1,6 @@
 # Issuer precheck and unsigned redemption
 
-`testnet/scripts/prepare-token-redemption.py` builds the bridge token wallet's
+`ops/scripts/prepare-token-redemption.py` builds the bridge token wallet's
 burn body only after a fresh issuer check. It never signs, reserves a wallet
 sequence number or broadcasts. There was no bridge-redemption CLI in tosctl or
 ai when this path was added. The generic JS token wallet's `sendBurn` is not a
@@ -24,7 +24,7 @@ the wallet's master and the pinned route to that exact issuer token. This tool
 does not prove a TOS wallet's route, submit a burn or promise an unlock.
 
 ```
-python3 testnet/scripts/prepare-token-redemption.py \
+python3 ops/scripts/prepare-token-redemption.py \
   --rpc https://RPC_ENDPOINT --binding issuer-binding.json \
   --receiver 0xRECEIVER --amount ATOMIC_AMOUNT --query-id QUERY_ID
 ```
@@ -49,7 +49,7 @@ chosen receiver. A preview is not a durable authorization or a promise of
 execution. Re-run the precheck immediately before any later manual signing;
 never reuse an old prepared body merely because it exists.
 
-The explicit isolated fixture lane is `testnet/tests/anvil_redemption.py`.
+The explicit isolated fixture lane is `ops/tests/anvil_redemption.py`.
 It starts its own loopback node, requires its dependencies, exercises both
 issuer ABIs, and compares fee previews with a real received-balance delta.
 No live TOS value is moved.
@@ -61,9 +61,9 @@ not a supported combined lane and can produce fixture setup errors. With the
 compiler-module environment set as above, run from this checkout:
 
 ```sh
-python3 -m pytest -q testnet/tests/anvil_settlement_observer.py
-python3 -m pytest -q testnet/tests/anvil_redemption.py
-T19_AI_ISSUER_PROBE=/path/to/issuer-probe python3 -m pytest -q testnet/tests/anvil_t19_ai.py
+python3 -m pytest -q ops/tests/anvil_settlement_observer.py
+python3 -m pytest -q ops/tests/anvil_redemption.py
+T19_AI_ISSUER_PROBE=/path/to/issuer-probe python3 -m pytest -q ops/tests/anvil_t19_ai.py
 ```
 
 Build the read-only Go probe from the companion ai checkout using

@@ -1,3 +1,5 @@
+> Historical archive. Use commands and paths at the revisions specified in this document.
+
 # Validator Reward Terms and Eligibility Policy
 
 **Public testnet validator campaigns: December 5–19, 2026, and Epoch 10, December 21–28, 2026.**

@@ -15,9 +15,9 @@ from pathlib import Path
 
 import fake_owner_tosctl as stand_in
 import pytest
-import testnet_lib as lib
-import testnet_ops as ops
-import testnet_owner as towner
+import tos_lib as lib
+import tos_ops as ops
+import tos_owner as towner
 from test_elections import AUTH_TAG, elections
 
 NANO = 10**9
@@ -1453,8 +1453,8 @@ def test_the_tool_is_run_only_under_the_journal_lock(world, tmp_path):
 PARENT = """
 import json, sys
 sys.path.insert(0, {scripts!r})
-import testnet_ops as ops
-import testnet_owner as towner
+import tos_ops as ops
+import tos_owner as towner
 orders = towner.OwnerOrders({ceremony!r}, notify=lambda text: None)
 tool = towner.Tool({executable!r}, {identity!r}, {config!r}, die_with_parent={die!r})
 try:

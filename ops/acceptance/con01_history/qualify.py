@@ -111,7 +111,7 @@ def main():
     expected_files = {
         str(path.relative_to(root)) for path in Path(__file__).parent.glob("*.py")
     }
-    tests = root / "testnet/tests"
+    tests = root / "ops/tests"
     expected_files.update(
         str(path.relative_to(root)) for path in tests.glob("test_con01*.py")
     )
@@ -120,7 +120,7 @@ def main():
         for path in (tests / "data/con01-history").glob("*")
         if path.is_file()
     )
-    expected_files.add("testnet/tests/con01_rejudge_controls.py")
+    expected_files.add("ops/tests/con01_rejudge_controls.py")
     require(
         set(control["files"]) == expected_files,
         "complete control revision inventory required",

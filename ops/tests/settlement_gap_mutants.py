@@ -12,8 +12,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
-SOURCE = ROOT / "testnet/scripts/reconcile-settlement-gap.py"
-TEST = "testnet/tests/test_settlement_evm_scale.py"
+SOURCE = ROOT / "ops/scripts/reconcile-settlement-gap.py"
+TEST = "ops/tests/test_settlement_evm_scale.py"
 CASES = (
     (
         "network",

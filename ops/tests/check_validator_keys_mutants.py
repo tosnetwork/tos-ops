@@ -6,7 +6,7 @@ test_check_validator_keys.py and restores the file. Every mutant must make a tes
 with a failed test counts as killed. The run fails when a pattern does not occur exactly once, when a mutated
 file does not compile, when the unmutated suite is not green, or when any mutant survives.
 
-    python testnet/tests/check_validator_keys_mutants.py
+    python ops/tests/check_validator_keys_mutants.py
 
 Not collected by pytest.
 """

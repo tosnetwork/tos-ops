@@ -344,7 +344,7 @@ def build(monitor_config: Path, watch_path: Path) -> Setup:
         for u in urls
     }
 
-    lib = importlib.import_module("testnet_lib")
+    lib = importlib.import_module("tos_lib")
 
     def rpc(url: str, method: str, /, **params: Any) -> Any:
         # The same call and the same spacing as the monitor's own requests to

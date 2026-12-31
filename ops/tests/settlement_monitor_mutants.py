@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "testnet/scripts/check-settlement.py"
-TEST = ROOT / "testnet/tests/test_check_settlement.py"
+SOURCE = ROOT / "ops/scripts/check-settlement.py"
+TEST = ROOT / "ops/tests/test_check_settlement.py"
 MUTANTS = {
     "upgrade_emergency": ('    "token_upgrade",', ""),
     "deprecated_emergency": ('    "token_deprecated",', ""),

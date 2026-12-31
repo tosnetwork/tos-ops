@@ -16,14 +16,14 @@ Requires Linux, `/proc`, memfd/sealing support, Python3, and OpenSSL3.5 or newer
 
 ```sh
 cc -std=c11 -O2 -Wall -Wextra -Werror \
-  -I "$OPENSSL_PREFIX/include" testnet/acceptance/con01_history/mldsa_verify.c \
+  -I "$OPENSSL_PREFIX/include" ops/acceptance/con01_history/mldsa_verify.c \
   "$OPENSSL_PREFIX/lib/libcrypto.a" -ldl -pthread -o "$AUDIT_HELPER"
 chmod 500 "$AUDIT_HELPER"
 sha256sum "$AUDIT_HELPER"
 export CON01_SIGNATURE_VERIFIER="$AUDIT_HELPER"
 export CON01_SIGNATURE_VERIFIER_SHA256=REPLACE_WITH_EXACT_DIGEST
-/usr/bin/python3 -m unittest discover -s testnet/tests -p test_con01_history.py -v
-/usr/bin/python3 testnet/tests/con01_history_controls.py --out "$NEW_CONTROL_DIRECTORY"
+/usr/bin/python3 -m unittest discover -s ops/tests -p test_con01_history.py -v
+/usr/bin/python3 ops/tests/con01_history_controls.py --out "$NEW_CONTROL_DIRECTORY"
 ```
 
 The backend must be a regular, singly linked ELF owned by root or the executing user, with no group/other writes. Its exact digest is checked, then a sealed executable snapshot prevents path replacement between verification calls. No signing API is present. Shared system libraries remain part of the trusted host environment.
@@ -33,9 +33,9 @@ Verify the public historical fixture:
 ```sh
 PYTHONPATH=production /usr/bin/python3 -m con01_history.audit \
   --verifier "$AUDIT_HELPER" --verifier-sha256 "$CON01_SIGNATURE_VERIFIER_SHA256" \
-  verify --anchor testnet/tests/data/con01-history/anchor.json \
-  --target testnet/tests/data/con01-history/target.json \
-  --proof testnet/tests/data/con01-history/expired-current-set.tl \
+  verify --anchor ops/tests/data/con01-history/anchor.json \
+  --target ops/tests/data/con01-history/target.json \
+  --proof ops/tests/data/con01-history/expired-current-set.tl \
   --out "$NEW_REPORT_FILE"
 ```
 
@@ -47,4 +47,4 @@ Each proof/RPC response is capped at2MiB, each chain at64 packets/64MiB/512 link
 
 See [EVIDENCE.md](EVIDENCE.md) for the original14 test-body guard-removal failures and fixture digests. The current runner also removes executable sealing, for15 controls; its new compatibility test must fail in the test body. A full live run verified39 links from genesis to block690220, using3 archival packets and matching three-source suffixes. The separately pinned native C++ verifier accepted that exact full chain and the original block264347 certificate. Timing incidents remain explicit in the independent report. This is cryptographic repair evidence, not a 24-hour operational acceptance claim.
 
-Checklist: CS-4 (existed / not applied: the external observer imposed an expiry condition absent from native current-set selection). Sibling review found the same condition in the original offline/live observer and current-term operational wrapper; original qualification artifacts remain frozen, while this revision provides a distinct historical audit. The existing `testnet/scripts/check-handover.py:49` already distinguishes extended terms, but trusts RPC headers/configuration rather than a genesis-authenticated proof chain; it is retained for that distinct scope. Current-term qualification still requires a timely election. Delayed elections also exposed operator-fee exhaustion and stale key-registration expiry; those operational defects require their own checks and remediation.
+Checklist: CS-4 (existed / not applied: the external observer imposed an expiry condition absent from native current-set selection). Sibling review found the same condition in the original offline/live observer and current-term operational wrapper; original qualification artifacts remain frozen, while this revision provides a distinct historical audit. The existing `ops/scripts/check-handover.py:49` already distinguishes extended terms, but trusts RPC headers/configuration rather than a genesis-authenticated proof chain; it is retained for that distinct scope. Current-term qualification still requires a timely election. Delayed elections also exposed operator-fee exhaustion and stale key-registration expiry; those operational defects require their own checks and remediation.
