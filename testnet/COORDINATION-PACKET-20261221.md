@@ -1,8 +1,10 @@
+> Historical archive. Use commands and paths at the revisions specified in this document.
+
 # Coordination packet · Epoch 10, December 21, 2026 public testnet
 
 The coordinator's template for the packet of the Epoch 10 round, which the [invitation](ANNOUNCEMENT-20261221.md) describes, and for the published seat list. Copy it outside the repository, fill in every `<...>` field, and send the same packet to every seated operator. It is derived from the packet of the December 5 round ([COORDINATION-PACKET-20261205.md](COORDINATION-PACKET-20261205.md)), which stays as that round's record; the application package and the standby mechanism it describes are not used in Epoch 10.
 
-All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator guide](OPERATOR.md), the [reward terms](VALIDATOR-REWARD-TERMS.md) and the [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) on `main` stay authoritative; the packet adds the values that were open until applications closed.
+All times are UTC, with JST (UTC+9) in brackets. The invitation, the [operator guide](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md), the [reward terms](VALIDATOR-REWARD-TERMS.md) and the [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) on `main` stay authoritative; the packet adds the values that were open until applications closed.
 
 ## 1. Seat selection (coordinator, December 19)
 
@@ -34,7 +36,7 @@ Epoch 10 takes applications by Discord direct message until **2026-12-19 00:00 U
 
    **Node names.** An operator who took part in the December 5 round keeps the node name of that round; a new operator gets the next free name from `ext-21`. A name whose operator did not apply stays unused. Only the name is kept: keys, wallets, vault, pool and node database are all new (section 4). `names.json` maps every seated applicant's worksheet name to its node name, and `labels.json` maps it to the operator label the applicant gave (a returning operator's label of the December 5 round unless they asked for another); both are JSON objects, written by hand from the application record and kept with the worksheet, outside the repository. The command refuses a missing, unknown, malformed or repeated node name.
 
-   `roster.json` holds, per seat, the node name `ext-NN`, the applicant's operator label, the `public_ipv4` answer and the pool owner address. Intake uses the roster's `public_ipv4` answer: a forwarding seat must submit exactly one PASS for each of `udp:30001` and `udp:31001`. The operator runs the listener and sends probes from another machine with a public IPv4, at the same preparation commit ([OPERATOR.md, the UDP step](OPERATOR.md#2-host-requirements-clock-and-preflight)); the coordinator does not probe for them. Never fill the answer from a submitted bundle.
+   `roster.json` holds, per seat, the node name `ext-NN`, the applicant's operator label, the `public_ipv4` answer and the pool owner address. Intake uses the roster's `public_ipv4` answer: a forwarding seat must submit exactly one PASS for each of `udp:30001` and `udp:31001`. The operator runs the listener and sends probes from another machine with a public IPv4, at the same preparation commit ([OPERATOR.md, the UDP step](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight)); the coordinator does not probe for them. Never fill the answer from a submitted bundle.
 4. Write the public seat list from the roster and commit it:
 
    ```bash
@@ -56,7 +58,7 @@ Epoch 10 has S = 0 and no overflow or waiting list. The general mechanism for a 
 
 ## 2. Disk floor for the actual set size
 
-The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) also covers a full set: both N = 20 and the capacity N = 21 require 14 signatures. The packet's floor is set from the registered set, N = 1 + E, the team's one validator and E external ones ([CEREMONY.md](CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
+The 160 GiB floor in `network/profile.json` (`host_requirements`, retention note) also covers a full set: both N = 20 and the capacity N = 21 require 14 signatures. The packet's floor is set from the registered set, N = 1 + E, the team's one validator and E external ones ([CEREMONY.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/CEREMONY.md), "Stake, weight and funding"). Never set it below what this arithmetic gives.
 
 Each finality certificate and each masterchain block proof carries k = ceil(2N/3) ML-DSA-44 signatures of 2,420 bytes. The two signature-dependent rates are scaled linearly in k between the measured 4-validator values (k = 3) and the full-set estimate (k = 14):
 
@@ -121,7 +123,7 @@ at N = 20, 14 online are needed and 7 offline halt the chain. In the 2026-12-03 
 rehearsal, an 18-minute halt within one term resumed automatically 234 seconds
 after the offline validators returned, with no manual step. A halt spanning an
 election window or term end remains exception X5: a coordinator decision within
-12 hours whether to restart from a new genesis ([CEREMONY.md](CEREMONY.md#liveness-what-keeps-blocks-final)).
+12 hours whether to restart from a new genesis ([CEREMONY.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/CEREMONY.md#liveness-what-keeps-blocks-final)).
 
 T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the profile's 24 h schedule (ConfigParam 15: 86400 / 43200 / 7200 / 21600, initial set 86400 s):
 
@@ -138,7 +140,7 @@ T is the genesis time (`--epoch` of `testnet-coordinator.py genesis`). With the 
 | Term 6 takes office | T + 6 × 24 h | 2026-12-27 00:00 (09:00 JST) |
 | End of the test (7 days) | T + 7 × 24 h | 2026-12-28 00:00 (09:00 JST) |
 
-Every later election k (for term k, starting at S = T + 24 h × k) opens at S − 12 h, closes at S − 2 h, and its stake is recoverable at S + 30 h. At the end of the test the election service would keep staking, and each new stake renews the validator's duties. So the coordinator tells each operator when to stop new staking, following the leaving procedure in [OPERATOR.md §9](OPERATOR.md#9-incidents-leaving-and-retirement). The validator keeps signing through its current and pending duties until the coordinator confirms that none remain and the held stakes are recovered ([reward acceptance rules](REWARD-ACCEPTANCE-20261221.md), R8).
+Every later election k (for term k, starting at S = T + 24 h × k) opens at S − 12 h, closes at S − 2 h, and its stake is recoverable at S + 30 h. At the end of the test the election service would keep staking, and each new stake renews the validator's duties. So the coordinator tells each operator when to stop new staking, following the leaving procedure in [OPERATOR.md §9](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#9-incidents-leaving-and-retirement). The validator keeps signing through its current and pending duties until the coordinator confirms that none remain and the held stakes are recovered ([reward acceptance rules](REWARD-ACCEPTANCE-20261221.md), R8).
 
 Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoon and evening in Europe and Africa, the daytime in the Americas and the evening and early morning in Asia, and the handover at 09:00 JST falls in the coordinator's working day.
 
@@ -148,14 +150,14 @@ Why 00:00 UTC: the first election window (12:00–22:00 UTC) covers the afternoo
 2. The coordinator sends, **over a second channel** separate from the one carrying the files, the SHA-256 of `global-config.json`, the zero state's root and file hashes, the final ceremony revision and the SHA-256 of its `testnet/network/profile.json`:
    - in the official channel's announcement post, from the coordinator's account; **and**
    - in a direct message to each operator from their coordinator.
-3. The operator checks that the two copies match each other and the downloaded file (`sha256sum global-config.json`), updates to the final ceremony revision (section 3.5, step 7), then activates with `install-node.sh activate --sha256 <PUBLISHED_SHA256>` ([OPERATOR.md](OPERATOR.md), section 5). The installer refuses any other digest. A mismatch means stop and tell the coordinator; do not activate.
+3. The operator checks that the two copies match each other and the downloaded file (`sha256sum global-config.json`), updates to the final ceremony revision (section 3.5, step 7), then activates with `install-node.sh activate --sha256 <PUBLISHED_SHA256>` ([OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md), section 5). The installer refuses any other digest. A mismatch means stop and tell the coordinator; do not activate.
 
 ### 3.4 Day-by-day schedule, December 19–21
 
 | Day (UTC) | Coordinator | Operator |
 | --- | --- | --- |
 | Dec 19 (Sat) | 00:00: applications close. Seat selection and roster (section 1.1); publish the seat list and send the setup instructions with sections 3.1 and 3.2. Start the reference builds on both team hosts (section 5, step 5). From about 12:35: per-host approvals to clear hosts of the previous round | Use the published seat list. A returning operator clears the previous round's host only after the approval for that host. Prepare the VPS (OS, disk, firewalls), install the preparation revision, build, prepare, create the operator wallet; forwarding applicants prove UDP ingress from another public-IPv4 machine |
-| Dec 20 (Sun) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; at 12:00: final `intake --register`, confirm E, run `plan --intake`, and add the reviewed profile commit on the final branch from the preparation revision (section 5); `manifest --intake`, genesis and global config; between 12:00 and 18:00 (21:00 to 12-21 03:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | By 06:00 (15:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 12:00 (21:00 JST). After the genesis files arrive: verify the checksums; update to the final ceremony revision (section 3.5, step 7); by 22:00 (12-21 07:00 JST) send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
+| Dec 20 (Sun) | From the first bundle on, run `intake` (section 5, step 0) after each arrival and send each failing operator its ready-made reply; at 12:00: final `intake --register`, confirm E, run `plan --intake`, and add the reviewed profile commit on the final branch from the preparation revision (section 5); `manifest --intake`, genesis and global config; between 12:00 and 18:00 (21:00 to 12-21 03:00 JST): publish the genesis files and send the checksums and the final ceremony revision (section 3.3); `intake --final` as the final bundles arrive | By 06:00 (15:00 JST): send **one file**, `bundle-<node>.tar` (`testnet-operator.py bundle`, [OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#the-one-file-submission)). If the coordinator replies, fix and resend by 12:00 (21:00 JST). After the genesis files arrive: verify the checksums; update to the final ceremony revision (section 3.5, step 7); by 22:00 (12-21 07:00 JST) send `bundle-<node>-final.tar` (`bundle --final`); prepare activation |
 | Dec 21 (Mon) | T = 00:00: genesis; fund operator wallets and seat pools with one stake each; no standby allocations; check each operator's onboarding on chain; 2 h before each election closes, `participants` (section 5 step 6): record absent seats and exceptions, contact the operator, and preserve the pool principal; a missed election does not vacate a seat and `vacate` is not run in this round; once election 1's result is final, the second units (`second-unit`, every seat pool, by T + 36 h: time-critical, a seat pool without it misses election 2) | Activate by T + 6 h; confirm synchronization; run `testnet-operator.py onboard` when the pool and owner addresses arrive; send the onboarding summary by T + 20 h |
 
 No individual seat-confirmation deadline applies: the seat list is published.
@@ -171,21 +173,21 @@ Before December 21 you submit **one bundle** (Dec 20, 06:00), then the final bun
 | # | Step | Guide | Deadline |
 | --- | --- | --- | --- |
 | 1 | Find your node name, operator label and public pool owner address on the published seat list; no individual confirmation reply | Section 4 | Before the bundle |
-| 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps), [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight) | Before the bundle |
+| 2 | Ubuntu 24.04/26.04 LTS, disk at the packet floor, inbound UDP 30001 and 31001 open in the provider and host firewalls, TCP 30002 closed | [Invitation](ANNOUNCEMENT-20261221.md#register-and-prepare-your-vps), [OPERATOR.md §2](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight) | Before the bundle |
 | 3 | Install the tos-ops bundle at the preparation revision; NTP (`check-clock.py` prints `clock ok:`) | OPERATOR.md §2 | Before the bundle |
-| 4 | Build the pinned `tos` commit and `tosctl`, `install-node.sh prepare`, operator wallet (`init-operator.sh --wallet-only`); keep `/var/lib/tos-build` until the coordinator accepts the bundle | [OPERATOR.md §3–§4](OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Before the bundle |
-| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in the published seat list, builds `record.json` and packs the checksums); submit `bundle-<node>.tar` by pull request, its sha256 in the description | [OPERATOR.md](OPERATOR.md#the-one-file-submission) | Dec 20 06:00 |
+| 4 | Build the pinned `tos` commit and `tosctl`, `install-node.sh prepare`, operator wallet (`init-operator.sh --wallet-only`); keep `/var/lib/tos-build` until the coordinator accepts the bundle | [OPERATOR.md §3–§4](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#3-build-the-pinned-binaries-and-prepare) | Before the bundle |
+| 5 | **Send one file**: run the post-build preflight and the clock check, then `testnet-operator.py bundle` (it derives your pool from the pool owner address in the published seat list, builds `record.json` and packs the checksums); submit `bundle-<node>.tar` by pull request, its sha256 in the description | [OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#the-one-file-submission) | Dec 20 06:00 |
 | 6 | Verify the global config checksum from both channels | Section 3.3 | Before activation |
 | 7 | Update the bundle to the final ceremony revision and verify it (below). Do not rebuild. Send `bundle-<node>-final.tar` (`bundle --final`), which repeats these checks | Section 3, below | Dec 20 22:00; at the latest before activation (T + 6 h) |
-| 8 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
-| 9 | Run `testnet-operator.py onboard`; send the summary | [OPERATOR.md §6](OPERATOR.md#6-onboard-for-elections) | T + 20 h |
+| 8 | Activate; confirm the custody line names your pool and the head advances | [OPERATOR.md §5](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#5-activate-and-verify-custody-and-synchronization) | T + 6 h |
+| 9 | Run `testnet-operator.py onboard`; send the summary | [OPERATOR.md §6](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#6-onboard-for-elections) | T + 20 h |
 | 10 | Confirm stake acceptance and, at T + 24 h, active-set membership; send the first cycle report | [Test plan](ANNOUNCEMENT-20261221.md#test-plan-for-each-election-cycle) | Within 24 h of the end of term 1 |
 
 **What the bundle holds, in plain words.** The first bundle holds: a manifest (your node name and label, the network, the tos commit and each file's SHA-256); your post-build preflight report (pass or fail per check, CPU flags, memory, free disk in GiB, your public IPv4); the clock line; the release `SHA256SUMS`, `BUILD-INFO` and `TOSCTL-BUILD-INFO`; your operator wallet's **public** address; your pool and the public inputs it was derived from; and `record.json` (your public consensus key, ADNL id and public IPv4:port). The final bundle holds the manifest, the wallet address and the revision and checksum checks. **Never collected:** no mnemonic or seed phrase, no private key, no consensus seed, no vault file or credential, no password, no shell history, no environment variables, no other file, and no real name, e-mail address or ID document. The tool packs only these files and refuses to package anything that looks like private material (a best-effort check over free text, not a proof), and you can inspect it first with `tar -tvf bundle-<node>.tar`.
 
-**Manual fallback.** If `bundle` cannot run on a host, the coordinator may accept the old separate submissions: the post-build preflight report, the clock line, `SHA256SUMS`, `BUILD-INFO`, `TOSCTL-BUILD-INFO`, the operator wallet address and `record.json` made with `testnet-operator.py record` ([OPERATOR.md §4](OPERATOR.md#4-staking-account-and-public-record)), and runs `testnet-elections.py pool` for that operator itself.
+**Manual fallback.** If `bundle` cannot run on a host, the coordinator may accept the old separate submissions: the post-build preflight report, the clock line, `SHA256SUMS`, `BUILD-INFO`, `TOSCTL-BUILD-INFO`, the operator wallet address and `record.json` made with `testnet-operator.py record` ([OPERATOR.md §4](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#4-staking-account-and-public-record)), and runs `testnet-elections.py pool` for that operator itself.
 
-**Step 7: update to the final ceremony revision.** In the checkout from [OPERATOR.md §2](OPERATOR.md#2-host-requirements-clock-and-preflight), step 1, run the following. Both values come from the coordinator's messages: the preparation revision from the setup instructions, the final one from the December 20 message.
+**Step 7: update to the final ceremony revision.** In the checkout from [OPERATOR.md §2](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight), step 1, run the following. Both values come from the coordinator's messages: the preparation revision from the setup instructions, the final one from the December 20 message.
 
 ```bash
 PREP_COMMIT='<PREPARATION_REVISION>'
@@ -218,7 +220,7 @@ sudo python3 /opt/tos-testnet/scripts/testnet-operator.py bundle --final \
   --out-dir /root/tos-bundle
 ```
 
-`--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](OPERATOR.md#the-one-file-submission)). Submit `bundle-<NODE_NAME>-final.tar` by pull request, its sha256 in the description. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
+`--out-dir` must lie outside the tos-ops checkout (the tool refuses one inside it; `/root/tos-bundle` is the directory from [OPERATOR.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#the-one-file-submission)). Submit `bundle-<NODE_NAME>-final.tar` by pull request, its sha256 in the description. Never send a mnemonic, consensus seed, wallet key, vault credential or password.
 
 ## 4. Published seats and applicant replies
 
@@ -280,7 +282,7 @@ reply with exactly this line, using the node name from their notice:
 
 ## 5. After the seats are fixed (coordinator)
 
-These follow [CEREMONY.md](CEREMONY.md), "Stake, weight and funding" and section 5.
+These follow [CEREMONY.md](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/CEREMONY.md), "Stake, weight and funding" and section 5.
 
 0. **Bundle intake and replies (Dec 20).** Bundles arrive as pull requests in [testnet-reports](https://github.com/tosnetwork/testnet-reports#epoch-10-registration-bundles). Before taking a file, confirm the pull request's author is the account recorded for the seat in that repository's `epoch10/seats.json` (its check refuses any other) and that the pull request changes only `epoch10/<node>/`. Fetch the file at the pull request's head commit, compare its sha256 with the description, and file it as `bundle-<node>.tar` in one directory, under the seat that sent it. Post each reply as a comment on the pull request and merge it once the bundle is accepted; the head commit's time is the submission time. After each arrival, run the intake into a new output directory:
 

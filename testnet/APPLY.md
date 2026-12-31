@@ -1,3 +1,5 @@
+> Historical archive. Use commands and paths at the revisions specified in this document.
+
 # How to apply · TOS public testnet, Epoch 10
 
 A short, Discord-ready guide for the round that starts on December 21, 2026.
@@ -55,7 +57,7 @@ official Discord; the direct message goes to that account.
 - **6 vCPUs, 12 GB RAM (at least 11 GiB visible to the OS), 160 GiB free on an
   NVMe disk** after the build; 250 GB is recommended. The disk must be NVMe.
 - A static public IPv4 address, or UDP forwarding by the provider that you can
-  prove ([OPERATOR.md, section 2](OPERATOR.md#2-host-requirements-clock-and-preflight)).
+  prove ([OPERATOR.md, section 2](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#2-host-requirements-clock-and-preflight)).
 - Ubuntu 24.04 LTS or 26.04 LTS on x86-64. The preflight in the operator guide
   checks the CPU's SHA-256 extensions together with the figures above.
 
@@ -70,10 +72,10 @@ shared operator wallet, pool, ADNL id, consensus key or public IPv4.
   after genesis. The first elected set takes office 24 hours after genesis.
 - Keep the validator online for the week. Each term lasts 24 hours.
 - Send one short report per term
-  ([OPERATOR.md, "Per-term report"](OPERATOR.md#per-term-report)).
+  ([OPERATOR.md, "Per-term report"](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#per-term-report)).
 
-To see the work before you apply, read ["Start here"](OPERATOR.md#start-here)
-and ["Terms"](OPERATOR.md#terms) in the [operator guide](OPERATOR.md). The
+To see the work before you apply, read ["Start here"](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#start-here)
+and ["Terms"](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#terms) in the [operator guide](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md). The
 full conditions are in the [invitation](ANNOUNCEMENT-20261221.md), the
 [reward acceptance rules](REWARD-ACCEPTANCE-20261221.md) and the
 [Validator Reward Terms](VALIDATOR-REWARD-TERMS.md).
@@ -85,11 +87,11 @@ list file, `network/seats-20261221.json`. Find your entry in the seat list by yo
 operator label; it gives your node name and public pool owner address. Then
 follow the operator guide at the named `tos-ops` commit, in order: host
 requirements and preflight, the build, the operator wallet, and
-[the one-file submission](OPERATOR.md#the-one-file-submission).
+[the one-file submission](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#the-one-file-submission).
 
 If you ran a validator in the previous round on the same host, clear that host
 only after the coordinator's approval for it
-([OPERATOR.md, "After the last term: retire the host"](OPERATOR.md#after-the-last-term-retire-the-host)).
+([OPERATOR.md, "After the last term: retire the host"](https://github.com/tosnetwork/tos-ops/blob/281668daec8d8ebc6db2e42e092fa421107977bc/testnet/OPERATOR.md#after-the-last-term-retire-the-host)).
 Nothing from an earlier round may be reused: the coordinator's checks before
 genesis refuse any id or wallet an earlier round recorded.
 

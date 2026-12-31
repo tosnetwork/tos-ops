@@ -22,8 +22,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "testnet/scripts"))
-import testnet_ops as ops
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ops/scripts"))
+import tos_ops as ops
 
 MAX_BODY = 2 << 20
 MAX_REPLY = 16 << 20

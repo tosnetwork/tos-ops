@@ -125,7 +125,7 @@ jobs:
         env:
           TOS_ROOT: ${{ github.workspace }}/tos
         run: |
-          "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider testnet/tests local/tests
+          "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider ops/tests local/tests
 
   owner-tool:
     # The owner wallet's command-line tool, built from the node repository at the
@@ -219,11 +219,11 @@ jobs:
           # tool computes the pool's address with.
           TOS_ROOT: ${{ github.workspace }}/tos-owner
           TOS_OWNER_TOSCTL: ${{ github.workspace }}/owner-target/release/tosctl
-          TOS_OWNER_IDENTITY_SAMPLE: ${{ github.workspace }}/tos-ops/testnet/tests/data/owner-identity/wallet-identity.json
+          TOS_OWNER_IDENTITY_SAMPLE: ${{ github.workspace }}/tos-ops/ops/tests/data/owner-identity/wallet-identity.json
         run: |
           set -euo pipefail
           "$TOS_ROOT/.venv/bin/python" -m pytest -q -p no:cacheprovider -rs \
             --junitxml="$RUNNER_TEMP/owner-tool.xml" \
-            "testnet/tests/test_owner_identity.py::test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity"
+            "ops/tests/test_owner_identity.py::test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity"
           # A skipped test ends pytest with status 0: count what ran.
           python3 .github/scripts/require-tests-ran.py "$RUNNER_TEMP/owner-tool.xml" 1

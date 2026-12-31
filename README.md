@@ -13,13 +13,13 @@ node code, binaries or Python modules locate a separate **tos** checkout through
 belong outside the repository.
 
 **Agent entry point:** [AGENTS.md](AGENTS.md). **Validator operators:**
-[Join and monitor a public testnet validator](testnet/OPERATOR.md#start-here).
+[Join and monitor a public testnet validator](ops/OPERATOR.md#start-here).
 
-**Start here:** [network bring-up](testnet/CEREMONY.md) ·
-[onboarding](testnet/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections) ·
-[fee top-ups](testnet/CEREMONY.md#topping-up-an-operator-wallet) ·
-[reset](testnet/CEREMONY.md#9-resetting-the-testnet) ·
-[alerts](testnet/README.md#alerts).
+**Start here:** [network bring-up](ops/CEREMONY.md) ·
+[onboarding](ops/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections) ·
+[fee top-ups](ops/CEREMONY.md#topping-up-an-operator-wallet) ·
+[reset](ops/CEREMONY.md#9-resetting-the-testnet) ·
+[alerts](ops/README.md#alerts).
 
 ## Test environment
 
@@ -36,7 +36,7 @@ verification):
 
 ```bash
 uv pip install --python "$TOS_ROOT/.venv/bin/python" --require-hashes -r requirements-test.txt
-TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q testnet/tests local/tests
+TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q ops/tests local/tests
 ```
 
 Regenerate the lock deliberately after changing `requirements-test.in`:
@@ -89,46 +89,46 @@ checkout and its Python environment/test bindings prepared:
 TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q local/tests
 ```
 
-### `testnet/` — public testnet operations
+### `ops/` — public testnet operations
 
-Multi-host tooling with a public [network profile](testnet/network/profile.json),
-[example inventory](testnet/network/inventory.example.json) and per-role services.
+Multi-host tooling with a public [network profile](ops/network/profile.json),
+[example inventory](ops/network/inventory.example.json) and per-role services.
 Real inventories and ceremony directories stay outside the tree.
 
 | Entry | Purpose |
 | --- | --- |
-| [OPERATOR.md](testnet/OPERATOR.md) | Operator tasks, custody, maintenance and incident response. |
-| [CEREMONY.md](testnet/CEREMONY.md) | Authoritative bring-up, onboarding, value-operation and reset procedures. |
-| [README.md](testnet/README.md) | Roles, monitoring, alert setup and verification guidance. |
-| [preflight.py](testnet/scripts/preflight.py) / [setup-time.sh](testnet/scripts/setup-time.sh) | Check host resources, UDP reachability and time synchronization: over SSH for team hosts, `--local` by an operator on their own host. |
-| [quic-probe.py](testnet/scripts/quic-probe.py) | From an operator's host, send tokenless QUIC Initials to other validators' UDP 31001 and report replies, loss and round trip, paced under the node's per-address admission limit; `--source-port 31001` before the node starts. Tests whether new QUIC connections can start, which the UDP ingress probes do not; a target that fails is probed again from a new source port per packet, to see whether the loss follows the one flow (`LIMITED`) or new flows are lost too (`FAIL`). |
-| [build-node-binaries.sh](testnet/scripts/build-node-binaries.sh) / [build-tosctl.sh](testnet/scripts/build-tosctl.sh) | Build pinned node/operator binaries on their destination hosts. |
-| [fetch-release.py](testnet/scripts/fetch-release.py) | Production binary path: fetch a role's binaries from a tos GitHub release, verify them against `SHA256SUMS` and `release-provenance.json`, and write a release directory `install-node.sh` accepts. Its `tosctl` role does the same for tosctl alone, from a release that publishes it. |
-| [install-tosctl.sh](testnet/scripts/install-tosctl.sh) | Production tosctl path: install tosctl from the directory `fetch-release.py --role tosctl` wrote, re-verified against the pinned commit, without a Rust toolchain on the host. |
-| [remove-old-builds.sh](testnet/scripts/remove-old-builds.sh) | After an upgrade: remove other revisions' build trees and releases and `/opt/tos-testnet.old`, keeping the running revision and every log. |
-| [tok01-signer.py](testnet/scripts/tok01-signer.py) | Signer adapter for tos `scripts/tok01-lifecycle.py --sender-command`: wallet v1 senders, keys 0600, returns only after the sender's seqno moved. |
-| [install-node.sh](testnet/scripts/install-node.sh) | Prepare, install binaries and activate validator, full-node, rpc (wallet index and public RPC beside a full node) or DHT roles. |
-| [host-naming.sh](testnet/scripts/host-naming.sh) / [host_naming.py](testnet/scripts/host_naming.py) | The one place the host scripts take unit names, the install tree and the firewall table from: the test network's, or the mainnet names on a host whose marker `/etc/tos/network.env` says so (`install-node.sh prepare --network mainnet`, [production/README.md](production/README.md#preparing-a-mainnet-host)). |
-| [testnet-operator.py](testnet/scripts/testnet-operator.py) / [testnet-dht.py](testnet/scripts/testnet-dht.py) | Produce operator and signed DHT public records; `onboard` runs an operator's host-side election onboarding on their own host ([validator_host.py](testnet/scripts/validator_host.py) holds the steps). |
-| [testnet-coordinator.py](testnet/scripts/testnet-coordinator.py) | Validate records and generate the manifest, genesis and global config. |
-| [testnet-governance.py](testnet/scripts/testnet-governance.py) | Change a ConfigParam by a validator vote: `propose`, `sign` (node consoles), `vote`, `status`, `adopted`; each send a journaled operation. |
-| [testnet-elections.py](testnet/scripts/testnet-elections.py) / [testnet_ops.py](testnet/scripts/testnet_ops.py) | `pool` (staking pool before genesis), `fund`, `onboard` (`--no-host` for an operator-run host: chain checks only, no SSH), `withdraw`, and manual `reconcile`, `record`, `resubmit`, `baseline`, `retry`; durable journals and two-validator settlement. |
-| [check-testnet.py](testnet/scripts/check-testnet.py) | Compare independent nodes' network identity, fresh full block IDs and selected configuration. |
-| [check-handover.py](testnet/scripts/check-handover.py) | `collect` (read-only, paced, journaled) and offline `verify` of a validator-set handover: every block's certificate against its header-selected set; extended terms reported. Uses `dilithium-py` to verify ML-DSA-44, ML-DSA-65 and ML-DSA-87. |
-| [consensus-participation.py](testnet/scripts/consensus-participation.py) | Blocks created per validator, from chain data. `collect` reads block headers and masterchain block creators from a node's JSON-RPC into a resumable store file (read-only); `produced` counts each validator's masterchain blocks against the median validator, counting only blocks whose header carries the given set's `validator_list_hash_short`, and with `collect --slots` gives the share of each validator's leader slots the final chain passed over. The JSON-RPC serves no creator for basechain blocks, so there is no per-validator basechain figure. `leader-skip` and `certificates` read one validator's log and are **indicative only**; `members` lists a set. |
-| [watch-testnet.py](testnet/scripts/watch-testnet.py) / [check-host-disk.py](testnet/scripts/check-host-disk.py) | Retain host/node samples and report anomalies. |
-| [alert-relay.py](testnet/scripts/alert-relay.py) | Telegram alerts, acknowledgements, silence windows and coordinator/peer heartbeats. |
-| [enable-elections.sh](testnet/scripts/enable-elections.sh) / [disable-elections.sh](testnet/scripts/disable-elections.sh) | On a validator host: set the election policy and start the election task; at the end of a round, stop new stakes, restart the task so it applies that and check its log, without stopping either service. |
-| [upgrade-node.sh](testnet/scripts/upgrade-node.sh) | On a validator host: build an announced tos commit while the node runs, then stop, install, start and check it in the scheduled slot. |
-| [retire-host.sh](testnet/scripts/retire-host.sh) | Archive evidence, then retire a host bound to the explicitly confirmed old zero state. |
-| [systemd/](testnet/systemd/) / [firewall/](testnet/firewall/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
-| [rehearse-loopback.sh](testnet/scripts/rehearse-loopback.sh) | Rehearse genesis and node activation on an isolated loopback network. |
+| [OPERATOR.md](ops/OPERATOR.md) | Operator tasks, custody, maintenance and incident response. |
+| [CEREMONY.md](ops/CEREMONY.md) | Authoritative bring-up, onboarding, value-operation and reset procedures. |
+| [README.md](ops/README.md) | Roles, monitoring, alert setup and verification guidance. |
+| [preflight.py](ops/scripts/preflight.py) / [setup-time.sh](ops/scripts/setup-time.sh) | Check host resources, UDP reachability and time synchronization: over SSH for team hosts, `--local` by an operator on their own host. |
+| [quic-probe.py](ops/scripts/quic-probe.py) | From an operator's host, send tokenless QUIC Initials to other validators' UDP 31001 and report replies, loss and round trip, paced under the node's per-address admission limit; `--source-port 31001` before the node starts. Tests whether new QUIC connections can start, which the UDP ingress probes do not; a target that fails is probed again from a new source port per packet, to see whether the loss follows the one flow (`LIMITED`) or new flows are lost too (`FAIL`). |
+| [build-node-binaries.sh](ops/scripts/build-node-binaries.sh) / [build-tosctl.sh](ops/scripts/build-tosctl.sh) | Build pinned node/operator binaries on their destination hosts. |
+| [fetch-release.py](ops/scripts/fetch-release.py) | Production binary path: fetch a role's binaries from a tos GitHub release, verify them against `SHA256SUMS` and `release-provenance.json`, and write a release directory `install-node.sh` accepts. Its `tosctl` role does the same for tosctl alone, from a release that publishes it. |
+| [install-tosctl.sh](ops/scripts/install-tosctl.sh) | Production tosctl path: install tosctl from the directory `fetch-release.py --role tosctl` wrote, re-verified against the pinned commit, without a Rust toolchain on the host. |
+| [remove-old-builds.sh](ops/scripts/remove-old-builds.sh) | After an upgrade: remove other revisions' build trees and releases and `/opt/tos-testnet.old`, keeping the running revision and every log. |
+| [tok01-signer.py](ops/scripts/tok01-signer.py) | Signer adapter for tos `scripts/tok01-lifecycle.py --sender-command`: wallet v1 senders, keys 0600, returns only after the sender's seqno moved. |
+| [install-node.sh](ops/scripts/install-node.sh) | Prepare, install binaries and activate validator, full-node, rpc (wallet index and public RPC beside a full node) or DHT roles. |
+| [host-naming.sh](ops/scripts/host-naming.sh) / [host_naming.py](ops/scripts/host_naming.py) | The one place the host scripts take unit names, the install tree and the firewall table from: the test network's, or the mainnet names on a host whose marker `/etc/tos/network.env` says so (`install-node.sh prepare --network mainnet`, [production/README.md](production/README.md#preparing-a-mainnet-host)). |
+| [tos-operator.py](ops/scripts/tos-operator.py) / [tos-dht.py](ops/scripts/tos-dht.py) | Produce operator and signed DHT public records; `onboard` runs an operator's host-side election onboarding on their own host ([validator_host.py](ops/scripts/validator_host.py) holds the steps). |
+| [tos-coordinator.py](ops/scripts/tos-coordinator.py) | Validate records and generate the manifest, genesis and global config. |
+| [tos-governance.py](ops/scripts/tos-governance.py) | Change a ConfigParam by a validator vote: `propose`, `sign` (node consoles), `vote`, `status`, `adopted`; each send a journaled operation. |
+| [tos-elections.py](ops/scripts/tos-elections.py) / [tos_ops.py](ops/scripts/tos_ops.py) | `pool` (staking pool before genesis), `fund`, `onboard` (`--no-host` for an operator-run host: chain checks only, no SSH), `withdraw`, and manual `reconcile`, `record`, `resubmit`, `baseline`, `retry`; durable journals and two-validator settlement. |
+| [check-nodes.py](ops/scripts/check-nodes.py) | Compare independent nodes' network identity, fresh full block IDs and selected configuration. |
+| [check-handover.py](ops/scripts/check-handover.py) | `collect` (read-only, paced, journaled) and offline `verify` of a validator-set handover: every block's certificate against its header-selected set; extended terms reported. Uses `dilithium-py` to verify ML-DSA-44, ML-DSA-65 and ML-DSA-87. |
+| [consensus-participation.py](ops/scripts/consensus-participation.py) | Blocks created per validator, from chain data. `collect` reads block headers and masterchain block creators from a node's JSON-RPC into a resumable store file (read-only); `produced` counts each validator's masterchain blocks against the median validator, counting only blocks whose header carries the given set's `validator_list_hash_short`, and with `collect --slots` gives the share of each validator's leader slots the final chain passed over. The JSON-RPC serves no creator for basechain blocks, so there is no per-validator basechain figure. `leader-skip` and `certificates` read one validator's log and are **indicative only**; `members` lists a set. |
+| [watch-nodes.py](ops/scripts/watch-nodes.py) / [check-host-disk.py](ops/scripts/check-host-disk.py) | Retain host/node samples and report anomalies. |
+| [alert-relay.py](ops/scripts/alert-relay.py) | Telegram alerts, acknowledgements, silence windows and coordinator/peer heartbeats. |
+| [enable-elections.sh](ops/scripts/enable-elections.sh) / [disable-elections.sh](ops/scripts/disable-elections.sh) | On a validator host: set the election policy and start the election task; at the end of a round, stop new stakes, restart the task so it applies that and check its log, without stopping either service. |
+| [upgrade-node.sh](ops/scripts/upgrade-node.sh) | On a validator host: build an announced tos commit while the node runs, then stop, install, start and check it in the scheduled slot. |
+| [retire-host.sh](ops/scripts/retire-host.sh) | Archive evidence, then retire a host bound to the explicitly confirmed old zero state. |
+| [systemd/](ops/systemd/) / [firewall/](ops/firewall/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
+| [rehearse-loopback.sh](ops/scripts/rehearse-loopback.sh) | Rehearse genesis and node activation on an isolated loopback network. |
 
-Tests: [testnet/tests/](testnet/tests/); operation mutation controls are in
-[mutants.py](testnet/tests/mutants.py). From the repository root:
+Tests: [ops/tests/](ops/tests/); operation mutation controls are in
+[mutants.py](ops/tests/mutants.py). From the repository root:
 
 ```bash
-TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q testnet/tests
+TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q ops/tests
 ```
 
 Optional tool tests skip, and say why, unless their tool is present. Supply
@@ -141,7 +141,7 @@ The two CON-01 certificate suites verify real ML-DSA signatures and refuse to
 skip. The normal test session builds their verifier as described above. To use an
 already built, independently pinned helper instead, set both
 `CON01_SIGNATURE_VERIFIER` and `CON01_SIGNATURE_VERIFIER_SHA256`; an incomplete or
-wrong pin is refused. See [the audit build instructions](testnet/acceptance/con01_history/README.md#build-and-reproduce)
+wrong pin is refused. See [the audit build instructions](ops/acceptance/con01_history/README.md#build-and-reproduce)
 for standalone use outside pytest.
 
 ### `production/` — designs and templates
@@ -152,8 +152,8 @@ retention, joining, validator lifecycle and monitoring; its
 records the procedure's limits. This directory is **not an accepted production
 deployment**.
 Only production operator tooling, shaped like upstream TON's, belongs there; test
-harnesses, experiments and acceptance evidence live in `testnet/` (BR1 and CON-01
-under [testnet/acceptance](testnet/acceptance/)).
+harnesses, experiments and acceptance evidence live in `ops/` (BR1 and CON-01
+under [ops/acceptance](ops/acceptance/)).
 
 - [README.md](production/README.md): scope and prerequisites for using the templates.
 - [Hardware-and-Hosting.md](production/Hardware-and-Hosting.md): proposed capacity and hosting-diversity requirements.
@@ -162,8 +162,8 @@ under [testnet/acceptance](testnet/acceptance/)).
 The read-only [network checker](production/scripts/README.md) verifies explicit
 network identity, held-anchor PQ finality and Elector results over HTTP. Follow
 its [pinned verifier build](production/scripts/README.md#build-the-verifier) and
-review the [evidence and availability limits](testnet/acceptance/evidence/README.md).
-Its fixture and mutation tests are in `testnet/tests`; there is no production
+review the [evidence and availability limits](ops/acceptance/evidence/README.md).
+Its fixture and mutation tests are in `ops/tests`; there is no production
 deployment acceptance suite here.
 
 Root files: [AGENTS.md](AGENTS.md) (`CLAUDE.md` links to it) and
@@ -173,29 +173,29 @@ Root files: [AGENTS.md](AGENTS.md) (`CLAUDE.md` links to it) and
 
 ### Bring up a network
 
-1. Follow [CEREMONY.md steps 0–4](testnet/CEREMONY.md#0-before-anything-coordinator): pin the tos revision, preflight hosts, prepare validators/DHT, derive each validator's staking pool from its operator wallet and exchange public records.
-2. Follow [steps 5–7](testnet/CEREMONY.md#5-coordinator-manifest-genesis-global-config): generate and publish genesis/config, activate, then compare nodes.
+1. Follow [CEREMONY.md steps 0–4](ops/CEREMONY.md#0-before-anything-coordinator): pin the tos revision, preflight hosts, prepare validators/DHT, derive each validator's staking pool from its operator wallet and exchange public records.
+2. Follow [steps 5–7](ops/CEREMONY.md#5-coordinator-manifest-genesis-global-config): generate and publish genesis/config, activate, then compare nodes.
 3. For a disposable local chain instead, use [local initialization](local/README.md#initialize).
 
 ### Onboard, top up or withdraw
 
-1. Follow [onboarding §8.1](testnet/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections), including both-validator checks and readiness before enabling elections.
-2. For later fee money, follow [fee top-ups](testnet/CEREMONY.md#topping-up-an-operator-wallet): a journaled `top-up` from the pool owner to the recorded operator wallet (before the bootstrap [sweep](testnet/CEREMONY.md#sweeping-the-bootstrap-wallet) a `fund` out of its 50 TOS margin may still serve); the stake principal stays in the pool. The bootstrap wallet is swept to the ConfigParam 5 blackhole once two elected sets hold the four stakes, and is never a funding source after that.
-3. Use the same [§8.1 operation procedures](testnet/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections) for withdrawal or interrupted operations. Inspect `reconcile`; verify evidence with `record`, resubmit only the original message, or explicitly `retry` a terminal failure. A baseline is a deliberate history acknowledgement, not an automatic recovery.
+1. Follow [onboarding §8.1](ops/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections), including both-validator checks and readiness before enabling elections.
+2. For later fee money, follow [fee top-ups](ops/CEREMONY.md#topping-up-an-operator-wallet): a journaled `top-up` from the pool owner to the recorded operator wallet (before the bootstrap [sweep](ops/CEREMONY.md#sweeping-the-bootstrap-wallet) a `fund` out of its 50 TOS margin may still serve); the stake principal stays in the pool. The bootstrap wallet is swept to the ConfigParam 5 blackhole once two elected sets hold the four stakes, and is never a funding source after that.
+3. Use the same [§8.1 operation procedures](ops/CEREMONY.md#81-onboarding-a-genesis-validator-for-elections) for withdrawal or interrupted operations. Inspect `reconcile`; verify evidence with `record`, resubmit only the original message, or explicitly `retry` a terminal failure. A baseline is a deliberate history acknowledgement, not an automatic recovery.
 
 ### Retire and reset
 
-1. Follow [§9](testnet/CEREMONY.md#9-resetting-the-testnet): confirm the ended epoch's zero state and archive evidence before retirement.
+1. Follow [§9](ops/CEREMONY.md#9-resetting-the-testnet): confirm the ended epoch's zero state and archive evidence before retirement.
 2. Preserve the previous ceremony records, then start a new ceremony with fresh identities and the documented previous-epoch checks. Local resets use the separate [local reset checklist](local/README.md#startup-checklist-after-a-reset).
 
 ### Check and observe
 
-1. Use [live-chain checks](testnet/CEREMONY.md#7-coordinator-the-chain-is-live) with `check-testnet.py` against at least two independent endpoints; agreement is observation, not a consensus proof.
-2. Follow [network watching](testnet/README.md#watching-the-network) for ongoing host samples, and [local health rebinding](local/README.md#rebinding-the-local-health-stack) after a development-chain reset.
+1. Use [live-chain checks](ops/CEREMONY.md#7-coordinator-the-chain-is-live) with `check-nodes.py` against at least two independent endpoints; agreement is observation, not a consensus proof.
+2. Follow [network watching](ops/README.md#watching-the-network) for ongoing host samples, and [local health rebinding](local/README.md#rebinding-the-local-health-stack) after a development-chain reset.
 
 ### Relay alerts
 
-1. Follow [alert setup](testnet/README.md#alerts) for the coordinator and peer units, private credentials and heartbeat monitoring.
+1. Follow [alert setup](ops/README.md#alerts) for the coordinator and peer units, private credentials and heartbeat monitoring.
 2. Use its silence/unsilence and acknowledgement procedures; the peer watches the coordinator's heartbeat, not the chain itself.
 
 ## Working rules

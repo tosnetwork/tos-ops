@@ -11,9 +11,9 @@ directory name: compare its zero-state identity with the approved ceremony.
 | Task | Read first |
 | --- | --- |
 | Find tools, tests and environment boundaries | [README.md](README.md) |
-| Operate an independent testnet validator | [testnet/OPERATOR.md](testnet/OPERATOR.md) |
-| Genesis, staking pools, coordinator signing, onboarding, fee top-ups, recovery or reset | [testnet/CEREMONY.md](testnet/CEREMONY.md) |
-| Cross-node checks, watching and alert relay | [testnet/README.md](testnet/README.md) |
+| Operate an independent testnet validator | [ops/OPERATOR.md](ops/OPERATOR.md) |
+| Genesis, staking pools, coordinator signing, onboarding, fee top-ups, recovery or reset | [ops/CEREMONY.md](ops/CEREMONY.md) |
+| Cross-node checks, watching and alert relay | [ops/README.md](ops/README.md) |
 | Disposable local chain / health stack | [local/README.md](local/README.md), then [local/OPERATIONS.md](local/OPERATIONS.md) |
 | Production planning | [production/README.md](production/README.md); proposals, not a deployment approval |
 
@@ -77,7 +77,7 @@ assume that is a supported ARM build procedure.
 | `tos` | Non-login node account; `/var/lib/tos/<role>` (0700), `/var/log/tos/<role>` (0750) |
 | `tos-ctl` | Non-login elections account; `/var/lib/tos-ctl` (0700); every host `tosctl` invocation runs as this account |
 | `tos-alert` | Non-login alert-peer account; `/var/lib/tos-alert` |
-| `/opt/tos-testnet` | Root-owned, service-readable copy of `testnet/` |
+| `/opt/tos-testnet` | Root-owned, service-readable copy of `ops/` |
 | `/etc/tos` | Public global config and root-only `tosctl.env` (0600); never display the latter |
 | `/usr/local/bin` | Installed binaries; `/var/lib/tos-build` holds pinned builds and receipts |
 
@@ -86,7 +86,7 @@ DHT **30300/udp**. JSON-RPC **8081/tcp** and exporter **9100/tcp** stay on
 loopback. The console **30002/tcp** listens on every address (the engine binds its
 control port by number only, as upstream does); the host firewall must not admit it,
 and it needs its client key. Full-node lite server is **30003/tcp**; a validator
-has no public lite server. Check [profile.json](testnet/network/profile.json)
+has no public lite server. Check [profile.json](ops/network/profile.json)
 and installed unit, rather than opening a port from memory.
 
 ## Changes, verification and reporting

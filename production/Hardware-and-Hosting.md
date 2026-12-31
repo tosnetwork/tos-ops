@@ -2,8 +2,8 @@
 
 **Requirements proposal, not an accepted or measured production profile.**
 Use [Production-Node.md](Production-Node.md) for the design and acceptance gaps.
-Public-testnet admission uses [profile.json](../testnet/network/profile.json),
-not this proposal. [OPERATOR.md](../testnet/OPERATOR.md#2-host-requirements-clock-and-preflight)
+Public-testnet admission uses [profile.json](../ops/network/profile.json),
+not this proposal. [OPERATOR.md](../ops/OPERATOR.md#2-host-requirements-clock-and-preflight)
 is the implemented testnet host procedure.
 
 ## 1. Physical configuration
@@ -18,11 +18,11 @@ Proposed starting profile, subject to representative-load measurements:
 | CPU | At least 6 physical cores with hardware SHA-256 visible to the OS. x86-64 needs SHA-NI, SSSE3, SSE4.1 and SSE4.2. arm64 needs AES, PMULL, SHA1 and SHA2. Prefer high single-core performance because the engine's one shared I/O (poll) thread runs QUIC processing alongside ADNL socket readiness and HTTP connection I/O. Record the CPU model, instruction baseline and frequency policy. |
 | Frequency | For comparable release measurements: performance governor, boost disabled; not an instruction to retune a live validator |
 | RAM | 64 GiB recommended, at least 32 GiB, ECC preferred; measure node RSS, caches, page cache and peak recovery needs |
-| Storage | NVMe, required, at least 500 GB, 1 TB recommended (a validator keeps about one day of blocks and states, and on the public testnet its data stayed near 50 GiB; the larger size is a margin for higher load), enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical. SATA SSDs are not accepted: on a testnet host with two of them in software RAID 1 a synchronous write took 25 to 35 ms and the validator created a block in only about half of its leader slots (testnet/README.md, "Why NVMe is required") |
+| Storage | NVMe, required, at least 500 GB, 1 TB recommended (a validator keeps about one day of blocks and states, and on the public testnet its data stayed near 50 GiB; the larger size is a margin for higher load), enough capacity for TTLs plus GC/serializer lag and recovery reserve; isolate logs where practical. SATA SSDs are not accepted: on a testnet host with two of them in software RAID 1 a synchronous write took 25 to 35 ms and the validator created a block in only about half of its leader slots (ops/README.md, "Why NVMe is required") |
 | Endurance | Measure sustained writes and rated TBW/DWPD; keep replacement headroom |
 | Public address | Static public IPv4 configured on the host's own interface; no NAT or port forwarding |
 | Network | At least 1 Gbit/s symmetric and unmetered, with at least 200 Mbit/s of sustained upload available to the node |
-| UDP path | ADNL (30001) and QUIC (31001) UDP not filtered, shaped or rate-limited anywhere on the path; before activation, probe every current validator from the host with `testnet/scripts/quic-probe.py` (tos-ops #167), at least 60 probes per target, and expect about 0% loss to each; a sample is not enough, because a path can cut QUIC to some hosting networks and not others (section 1.4) |
+| UDP path | ADNL (30001) and QUIC (31001) UDP not filtered, shaped or rate-limited anywhere on the path; before activation, probe every current validator from the host with `ops/scripts/quic-probe.py` (tos-ops #167), at least 60 probes per target, and expect about 0% loss to each; a sample is not enough, because a path can cut QUIC to some hosting networks and not others (section 1.4) |
 | Latency | Round-trip time to most other validators at most about 50–80 ms; prefer the region where most validators run |
 | UDP buffers | `net.core.rmem_max` and `net.core.wmem_max` at least 33554432 (32 MiB) |
 | Time | Selected reachable NTP source; a synchronization flag alone is insufficient |
@@ -150,7 +150,7 @@ reachability. Confirm both provider security groups and host firewall. Verify
 that the public IPv4 address is assigned to the host's own interface and that
 no provider NAT or port forwarding is involved; a NAT-backed host does not meet
 this proposal. (The public testnet admits verified forwarding; see
-[OPERATOR.md](../testnet/OPERATOR.md#2-host-requirements-clock-and-preflight).
+[OPERATOR.md](../ops/OPERATOR.md#2-host-requirements-clock-and-preflight).
 That exception does not carry over to production.) Keep console
 access for recovery. Do not commit real provider accounts, addresses or credentials.
 
