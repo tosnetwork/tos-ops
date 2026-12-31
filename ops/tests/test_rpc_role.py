@@ -20,7 +20,7 @@ import pytest
 import tos_lib as lib
 from ops_support import SCRIPTS
 
-SYSTEMD = SCRIPTS.parent / "systemd"
+SYSTEMD = SCRIPTS.parent / "systemd" / "testnet"
 INSTALL = SCRIPTS / "install-node.sh"
 BUILD = SCRIPTS / "build-node-binaries.sh"
 PIN = "4b4892b8d94e33fcb9699a9fd9b8032c12efdfd0"
@@ -474,7 +474,7 @@ def test_rpc_activation_enables_through_the_install_sections():
 
 def test_the_firewall_example_opens_neither_service_port():
     ports = lib.load_profile()["ports"]
-    nft = (SCRIPTS.parent / "firewall" / "tos-testnet.nft").read_text()
+    nft = (SCRIPTS.parent / "firewall" / "testnet" / "tos-testnet.nft").read_text()
     rules = [
         line for line in nft.splitlines() if "dport" in line and not line.lstrip().startswith("#")
     ]

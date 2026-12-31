@@ -121,7 +121,7 @@ Real inventories and ceremony directories stay outside the tree.
 | [enable-elections.sh](ops/scripts/enable-elections.sh) / [disable-elections.sh](ops/scripts/disable-elections.sh) | On a validator host: set the election policy and start the election task; at the end of a round, stop new stakes, restart the task so it applies that and check its log, without stopping either service. |
 | [upgrade-node.sh](ops/scripts/upgrade-node.sh) | On a validator host: build an announced tos commit while the node runs, then stop, install, start and check it in the scheduled slot. |
 | [retire-host.sh](ops/scripts/retire-host.sh) | Archive evidence, then retire a host bound to the explicitly confirmed old zero state. |
-| [systemd/](ops/systemd/) / [firewall/](ops/firewall/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
+| [systemd/testnet/](ops/systemd/testnet/) / [firewall/testnet/](ops/firewall/testnet/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
 | [rehearse-loopback.sh](ops/scripts/rehearse-loopback.sh) | Rehearse genesis and node activation on an isolated loopback network. |
 
 Tests: [ops/tests/](ops/tests/); operation mutation controls are in
@@ -157,7 +157,7 @@ under [ops/acceptance](ops/acceptance/)).
 
 - [README.md](production/README.md): scope and prerequisites for using the templates.
 - [Hardware-and-Hosting.md](production/Hardware-and-Hosting.md): proposed capacity and hosting-diversity requirements.
-- [systemd/](production/systemd/): the units a mainnet host gets from `install-node.sh prepare --network mainnet`, generated from the test network's unit files ([README.md](production/README.md#preparing-a-mainnet-host)).
+- [Mainnet units](ops/systemd/) and [firewall example](ops/firewall/tos.nft) are copied directly by the [installers](production/README.md#preparing-a-mainnet-host).
 
 The read-only [network checker](production/scripts/README.md) verifies explicit
 network identity, held-anchor PQ finality and Elector results over HTTP. Follow

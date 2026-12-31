@@ -704,7 +704,7 @@ def test_host_put_failure_is_reported(monkeypatch, tmp_path):
 
 
 def test_elections_unit_runs_as_tos_ctl_with_matching_hardening():
-    text = (SCRIPTS.parent / "systemd" / "tos-testnet-elections.service").read_text()
+    text = (SCRIPTS.parent / "systemd" / "testnet" / "tos-testnet-elections.service").read_text()
     for line in (
         "User=tos-ctl",
         "Group=tos-ctl",
@@ -725,8 +725,8 @@ def test_elections_unit_runs_as_tos_ctl_with_matching_hardening():
 def test_no_testnet_or_production_unit_runs_as_root():
     repo = SCRIPTS.parent.parent
     units = sorted((repo / "ops" / "systemd").glob("*.service"))
-    units += sorted((repo / "production" / "systemd").glob("*.service"))
-    assert len(units) >= 8
+    units += sorted((repo / "ops" / "systemd" / "testnet").glob("*.service"))
+    assert len(units) >= 14
     for unit in units:
         text = unit.read_text()
         if "WantedBy=default.target" in text:
@@ -738,8 +738,8 @@ def test_production_elections_unit_keeps_the_testnet_sandbox():
     repo = SCRIPTS.parent.parent
     service = {}
     for path in (
-        repo / "ops" / "systemd" / "tos-testnet-elections.service",
-        repo / "production" / "systemd" / "tos-elections.service",
+        repo / "ops" / "systemd" / "testnet" / "tos-testnet-elections.service",
+        repo / "ops" / "systemd" / "tos-elections.service",
     ):
         section = path.read_text().split("[Service]\n", 1)[1].split("\n[", 1)[0]
         service[path.name] = sorted(
@@ -773,6 +773,7 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
     checked = [
         SCRIPTS / name
         for name in (
+            "install-node.sh",
             "init-operator.sh",
             "enable-elections.sh",
             "disable-elections.sh",

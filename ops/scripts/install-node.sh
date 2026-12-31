@@ -29,8 +29,7 @@
 # tos-testnet-<role>.service, the install tree is /opt/tos, and the scripts
 # read the network profile the marker names (--profile FILE, an absolute path;
 # default /opt/tos/network/profile.json), which must be a profile of kind
-# mainnet. The mainnet units are the test network's unit files with only those
-# names rewritten (host_naming.py render), and prepare also leaves the firewall
+# mainnet. Units are copied from the network's directory. Prepare also leaves the firewall
 # example with the table `tos` at /etc/tos/tos.nft, never replacing one that is
 # there. A host is one or the other: --network mainnet is refused on a host
 # with a test network unit or /opt/tos-testnet, every step is refused on a host
@@ -273,7 +272,7 @@ fi
 PROFILE=${TOS_PROFILE_FILE:-$PROFILE}
 naming_check_profile "$PROFILE"
 if [ -n "$STANDBY" ]; then
-  [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--standby applies only to activate --role validator"
+  [[ "$STEP" = activate && "$ROLE" = validator ]] || die "--standby applies only to activate --role validator"
   [ -z "$CEREMONY" ] || die "--standby is never a genesis validator (--genesis-ceremony)"
   [ "$TOS_NETWORK_KIND" != mainnet ] || die "--standby is refused on a mainnet host: a main network has no standby seats"
 fi
@@ -282,19 +281,20 @@ if [ -n "$REPLACE_STANDBY" ]; then
   [[ "$REPLACE_STANDBY" =~ ^[0-9a-f]{64}$ ]] || die "--replace-standby-drop-in takes the existing drop-in's SHA-256 (64 hex digits)"
 fi
 if [ -n "$CEREMONY" ]; then
-  [ "$STEP" = activate ] && [ "$ROLE" = validator ] || die "--genesis-ceremony applies only to activate --role validator"
+  [[ "$STEP" = activate && "$ROLE" = validator ]] || die "--genesis-ceremony applies only to activate --role validator"
   [ -n "$GENESIS" ] || die "--genesis-ceremony needs --genesis: the ledger starts at that zero state"
 fi
 RESOURCES=""
 if [ -n "$CACHE_BYTES$MEMORY_MAX$MEMORY_HIGH" ]; then
-  [ "$STEP" = activate ] && [ "$ROLE" = validator ] \
+  [[ "$STEP" = activate && "$ROLE" = validator ]] \
     || die "--cache-bytes, --memory-max and --memory-high apply only to activate --role validator"
-  [ -n "$CACHE_BYTES" ] && [ -n "$MEMORY_MAX" ] || die "--cache-bytes and --memory-max are required together"
+  [[ -n "$CACHE_BYTES" && -n "$MEMORY_MAX" ]] || die "--cache-bytes and --memory-max are required together"
   RESOURCES=1
 fi
 DB="$DB_ROOT/$ROLE"
 LOG="$LOG_ROOT/$ROLE"
 UNIT="$TOS_UNIT_PREFIX$ROLE.service"
+UNIT_SOURCE=$(naming_unit_dir "$TESTNET/systemd")
 # The rpc role's services read the co-hosted full node; they own no node DB.
 SOURCE_DB="$DB_ROOT/fullnode"
 RPC_UNITS=("${TOS_UNIT_PREFIX}wallet-index.service" "${TOS_UNIT_PREFIX}rpc.service")
@@ -433,7 +433,8 @@ binaries() {
 # is the operator's to edit and is never replaced.
 install_network_marker() {
   [ "$TOS_NETWORK_KIND" = mainnet ] || return 0
-  local tmp
+  local tmp firewall=$TESTNET/firewall/$TOS_NFT_TABLE.nft
+  if [ ! -e "$ETC/$TOS_NFT_TABLE.nft" ]; then naming_check_file "$firewall"; fi
   install -d -m 0755 -o root -g root "$ETC"
   tmp=$(mktemp)
   if [ -n "$WRITE_MARKER" ]; then
@@ -442,9 +443,7 @@ install_network_marker() {
     echo "network: this is now a mainnet host ($NAMING_MARKER); units ${TOS_UNIT_PREFIX}<role>.service, profile $TOS_PROFILE"
   fi
   if [ ! -e "$ETC/$TOS_NFT_TABLE.nft" ]; then
-    python3 "$HERE/host_naming.py" render "$TESTNET/firewall/tos-testnet.nft" > "$tmp" \
-      || { rm -f "$tmp"; die "cannot render the firewall example"; }
-    install -m 0644 -o root -g root "$tmp" "$ETC/$TOS_NFT_TABLE.nft"
+    install -m 0644 -o root -g root "$firewall" "$ETC/$TOS_NFT_TABLE.nft"
   fi
   rm -f "$tmp"
 }
@@ -514,7 +513,7 @@ genesis_ceremony() {
     echo "install-node: $DB already has a signing ledger; genesis ceremony not repeated"
     return
   fi
-  [ -f "$genesis/zerostate.rhash" ] && [ -f "$genesis/zerostate.fhash" ] \
+  [[ -f "$genesis/zerostate.rhash" && -f "$genesis/zerostate.fhash" ]] \
     || die "$genesis/zerostate.rhash and zerostate.fhash are required for the genesis ceremony"
   root=$(od -An -tx1 -v "$genesis/zerostate.rhash" | tr -d ' \n')
   file=$(od -An -tx1 -v "$genesis/zerostate.fhash" | tr -d ' \n')
@@ -535,15 +534,10 @@ place_static() {
 }
 
 install_unit() {
-  local unit=${1:-$UNIT} tmp
-  if [ "$TOS_NETWORK_KIND" = mainnet ]; then
-    tmp=$(mktemp)
-    naming_unit_text "$TESTNET/systemd" "$unit" > "$tmp" || { rm -f "$tmp"; die "cannot render $unit"; }
-    install -m 0644 -o root -g root "$tmp" "$UNIT_DIR/$unit"
-    rm -f "$tmp"
-  else
-    install -m 0644 -o root -g root "$TESTNET/systemd/$unit" "$UNIT_DIR/$unit"
-  fi
+  local unit=${1:-$UNIT}
+  # Again, beside the copy: the first check was before a possibly long setup.
+  naming_check_file "$UNIT_SOURCE/$unit"
+  install -m 0644 -o root -g root "$UNIT_SOURCE/$unit" "$UNIT_DIR/$unit"
   systemctl daemon-reload
   systemd-analyze verify "$UNIT_DIR/$unit"
 }
@@ -623,7 +617,7 @@ install_resources() {
 # the installed template, in which only `--archive-ttl <validator ttl>` becomes the
 # standby value (exactly one occurrence, or it refuses). An existing drop-in with
 # other content is refused, never silently replaced: after a change of the unit
-# template (systemd/tos-testnet-validator.service) the drop-in no longer matches,
+# template (systemd/testnet/tos-testnet-validator.service) the drop-in no longer matches,
 # and the operator stops the unit and reruns activate --standby with
 # --replace-standby-drop-in <SHA-256 of the existing drop-in>, which the refusal
 # prints; the old drop-in is kept beside the new one as .replaced-<UTC>.
@@ -635,7 +629,7 @@ install_standby() {
   seat_ttl=$(profile retention validator archive_ttl)
   [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || die "retention.standby archive_ttl is not a whole number of seconds"
   tmp=$(mktemp)
-  python3 - "$TESTNET/systemd/$UNIT" "$seat_ttl" "$ttl" > "$tmp" <<'PY' \
+  python3 - "$UNIT_SOURCE/$UNIT" "$seat_ttl" "$ttl" > "$tmp" <<'PY' \
     || { rm -f "$tmp"; die "cannot derive the standby ExecStart from $UNIT"; }
 import re, sys
 text = open(sys.argv[1]).read()
@@ -665,6 +659,12 @@ PY
 }
 
 activate() {
+  local unit
+  if [ "$ROLE" = rpc ]; then
+    for unit in "${RPC_UNITS[@]}"; do naming_check_file "$UNIT_SOURCE/$unit"; done
+  else
+    naming_check_file "$UNIT_SOURCE/$UNIT"
+  fi
   check_resources
   # prepare set the clock up (setup-time.sh); a validator starts only while it is
   # still NTP-disciplined, since consensus reads it.
@@ -675,7 +675,7 @@ activate() {
   if [ -n "$NO_START" ] && [ "$ROLE" != fullnode ]; then
     die "--no-start is for a full node that tosctl node sync bootstrap fills; a $ROLE is never bootstrapped"
   fi
-  [ -n "$GLOBAL_CONFIG" ] && [ -n "$SHA256" ] || die "--global-config and --sha256 are required"
+  [[ -n "$GLOBAL_CONFIG" && -n "$SHA256" ]] || die "--global-config and --sha256 are required"
   [ "$(sha256sum "$GLOBAL_CONFIG" | cut -d' ' -f1)" = "$SHA256" ] || die "global config SHA-256 mismatch"
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import json, tos_lib as l; c=json.load(open(sys.argv[2])); sys.exit("refused: placeholder config" if l.is_pregenesis(c) else 0)' \
     "$HERE" "$GLOBAL_CONFIG"

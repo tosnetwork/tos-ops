@@ -256,7 +256,7 @@ def test_the_drop_in_names_only_the_limits_and_both_caches():
 
 
 def test_the_unit_reads_the_cache_variable_the_drop_in_sets():
-    unit = (lib.HERE.parent / "systemd" / UNIT).read_text()
+    unit = (lib.HERE.parent / "systemd" / "testnet" / UNIT).read_text()
     for variable in ("TOS_ROCKSDB_BLOCK_CACHE_SIZE", "TOS_CELLDB_CACHE_BYTES"):
         assert f"Environment={variable}=" in unit
     assert unit.count("${TOS_CELLDB_CACHE_BYTES}") == 2

@@ -560,7 +560,7 @@ that tells a seat from a standby refuses a ceremony without it.
   left.
 - **A unit-template change.** The standby drop-in `60-standby.conf` is a
   snapshot of the validator unit's command. After a change of
-  `systemd/tos-testnet-validator.service`, `install-node.sh activate --standby`
+  `systemd/testnet/tos-testnet-validator.service`, `install-node.sh activate --standby`
   refuses the old drop-in and prints its SHA-256; the operator stops the unit
   and reruns `activate --role validator --standby ...
   --replace-standby-drop-in <that SHA-256>` (the old drop-in is kept as
@@ -834,7 +834,7 @@ Full node: `install-node.sh prepare --role fullnode ...` and then `activate`.
 A full node started at genesis passes `--genesis`; a later one syncs from the
 network instead.
 
-Apply the firewall: `firewall/tos-testnet.nft`, with the role block uncommented.
+Apply the firewall: `firewall/testnet/tos-testnet.nft`, with the role block uncommented.
 
 The host firewall is not the only one. Most VPS providers also filter traffic
 outside the VM, with a stateful security group that by default admits only
@@ -1482,7 +1482,7 @@ steps, in order:
    (`config bind add --pool`), then runs `enable-elections.sh --stake-tos <the pool's stake> --max-factor <F>`
    (3.0, tosctl's default, for every pool; for the team pool after probing the
    host's tosctl for it before step 1), which installs
-   `systemd/tos-testnet-elections.service` (`Restart=always`).
+   `systemd/testnet/tos-testnet-elections.service` (`Restart=always`).
 
 The election task (`tosctl service`) refuses to start without a master wallet
 (`service failed: initialize runtime config store: master wallet not

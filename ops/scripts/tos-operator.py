@@ -2,8 +2,9 @@
 """What a genesis validator operator runs on their own hosts.
 
 FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
+(<INSTALL_ROOT> is where these tools are installed: /opt/tos on the main network)
 
-  sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle \\
+  sudo python3 <INSTALL_ROOT>/scripts/tos-operator.py bundle \\
     --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \\
     --pool-owner <POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \\
     --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
@@ -1130,6 +1131,7 @@ def git(checkout: Path, *argv: str) -> str:
 
 def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
     name = tb.check_node(args.name)
+    tb.refuse_main_network_final(profile, vh.names(host).kind)
     for flag in ("prep_revision", "final_revision", "profile_sha256", "global_config"):
         if not getattr(args, flag):
             raise lib.TestnetError(f"--final needs --{flag.replace('_', '-')}")

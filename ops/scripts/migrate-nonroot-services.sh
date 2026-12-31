@@ -5,7 +5,7 @@
 #   migrate-nonroot-services.sh --role dht         # tos-testnet-alert-peer -> tos-alert
 #
 # Install the updated ops/ tree at /opt/tos-testnet first: the new unit is
-# taken from ../systemd beside this script.
+# taken from ../systemd/testnet beside this script.
 #
 # validator: the election task (tosctl service) runs as tos-ctl. Everything
 #   under /var/lib/tos-ctl becomes tos-ctl's (tosctl refuses a vault, lock or
@@ -83,7 +83,7 @@ case "$ROLE" in
   *) die "--role must be validator or dht" ;;
 esac
 INSTALLED=/etc/systemd/system/$UNIT
-NEW=$TESTNET/systemd/$UNIT
+NEW=$(naming_unit_dir "$TESTNET/systemd")/$UNIT
 
 # ---------------------------------------------------------------- 1 preconditions
 [ -f "$NEW" ] || die "$NEW is missing; install the updated ops/ tree first"

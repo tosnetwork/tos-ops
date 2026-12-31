@@ -13,6 +13,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -1065,6 +1066,27 @@ def test_the_final_bundle_holds_the_revision_checks():
 def test_the_final_bundle_refuses(change, message):
     with pytest.raises(lib.TestnetError, match=message):
         tb.build_final(**final_inputs(**change))
+
+
+def test_the_final_bundle_is_refused_for_the_main_network():
+    profile = {**PROFILE, "kind": "mainnet"}
+    with pytest.raises(lib.TestnetError, match="only the first bundle") as refused:
+        tb.build_final(**final_inputs(profile=profile, installed_profile_sha256="3" * 64))
+    assert "/opt/tos" not in str(refused.value)
+    args = argparse.Namespace(name="ext-01")
+    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+        operator.bundle_final(args, None, profile)
+    host = argparse.Namespace(naming=operator.vh.host_naming.MAINNET)
+    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+        operator.bundle_final(args, host, PROFILE)
+    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+        tb.run_intake(None, {}, profile, None, REV, [], {}, "", final_expect={})
+
+
+def test_help_works_without_docstrings():
+    command = [sys.executable, "-OO", str(SCRIPTS / "tos-operator.py"), "--help"]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 0 and "bundle" in done.stdout, done.stderr
 
 
 # ---------------------------------------------------------------- intake of the Dec 3 bundles

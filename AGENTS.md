@@ -77,9 +77,15 @@ assume that is a supported ARM build procedure.
 | `tos` | Non-login node account; `/var/lib/tos/<role>` (0700), `/var/log/tos/<role>` (0750) |
 | `tos-ctl` | Non-login elections account; `/var/lib/tos-ctl` (0700); every host `tosctl` invocation runs as this account |
 | `tos-alert` | Non-login alert-peer account; `/var/lib/tos-alert` |
-| `/opt/tos-testnet` | Root-owned, service-readable copy of `ops/` |
+| `/opt/tos-testnet` | Root-owned, service-readable copy of `ops/` for testnet |
+| `/opt/tos` | Mainnet copy of `ops/` with the approved mainnet profile named by the host marker |
 | `/etc/tos` | Public global config and root-only `tosctl.env` (0600); never display the latter |
 | `/usr/local/bin` | Installed binaries; `/var/lib/tos-build` holds pinned builds and receipts |
+
+Installers copy mainnet files from [systemd](ops/systemd/) and
+[firewall](ops/firewall/). The [testnet units](ops/systemd/testnet/) and
+[testnet firewall](ops/firewall/testnet/) have their own directories.
+Keep corresponding files in sync and run `ops/tests/test_host_naming.py`.
 
 Profile defaults: validator/full-node ADNL **30001/udp**, QUIC **31001/udp**;
 DHT **30300/udp**. JSON-RPC **8081/tcp** and exporter **9100/tcp** stay on
