@@ -68,16 +68,29 @@ def test_clearing_removes_what_the_mainnet_install_refuses(tmp_path):
         naming_check_host mainnet {tmp_path}"""
     refused = subprocess.run(["bash", "-c", naming], capture_output=True, text=True)
     assert refused.returncode != 0 and "test network unit" in refused.stderr
-    script = clearing_block().replace("sudo systemctl daemon-reload\n", "").replace("sudo ", "")
-    script = script.replace("/etc/", f"{tmp_path}/etc/").replace("/opt/", f"{tmp_path}/opt/")
-    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    script = (
+        clearing_block()
+        .replace("sudo ", "")
+        .replace("/etc/", f"{tmp_path}/etc/")
+        .replace("/opt/", f"{tmp_path}/opt/")
+    )
+
+    def clear(active):
+        systemctl = f"systemctl() {{ [ $1 != is-active ] || return {0 if active else 3}; }}\n"
+        env = {**os.environ, "LC_ALL": "C"}
+        return subprocess.run(
+            ["bash", "-c", systemctl + script], env=env, capture_output=True, text=True
+        )
+
+    assert "STOP" in clear(active=True).stdout and root.is_dir()
+    done = clear(active=False)
     assert done.stdout == "" and done.stderr.count("No such file or directory") == 2
     assert [p.name for p in units.iterdir()] == ["ssh.service"]
     accepted = subprocess.run(["bash", "-c", naming], capture_output=True, text=True)
     assert accepted.returncode == 0, accepted.stderr
 
 
-@pytest.mark.parametrize("case", ["new", "returning", "unknown commit", "changed", "occupied"])
+@pytest.mark.parametrize("case", ["new", "returning", "unknown commit", "occupied"])
 def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
     def git(*args, cwd):
         command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args]
@@ -95,14 +108,16 @@ def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
         if version == "old" and case != "new":
             git("clone", "-q", str(origin), "tos-ops", cwd=home)
     commit = "0" * 40 if case == "unknown commit" else git("rev-parse", "HEAD", cwd=origin)
-    if case == "changed":
+    if case == "returning":
+        (home / "tos-ops" / "testnet" / "version").write_text("changed by hand")
         (home / "tos-ops" / "testnet" / "extra").touch()
     if case == "occupied":
         opt.mkdir()
     (block,) = [b for b in blocks("bash") if "echo installed" in b]
     script = "\n".join(line for line in block.splitlines() if "apt-get" not in line)
-    script = script.replace("sudo chown -R root:root /opt/tos", "true").replace("sudo ", "")
-    script = script.replace("https://github.com/tosnetwork/tos-ops.git", str(origin))
+    script = script.replace("sudo ", "").replace(
+        "https://github.com/tosnetwork/tos-ops.git", str(origin)
+    )
     script = script.replace("/opt/tos", str(opt)).replace("<TOS_OPS_COMMIT>", commit)
     done = subprocess.run(
         ["bash", "-c", script],
@@ -115,6 +130,8 @@ def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
     assert (opt / "version").is_file() == good
     if good:
         assert (opt / "version").read_text() == "new" and commit in done.stdout
+        assert [p.name for p in opt.iterdir()] == ["version"]
+        assert (opt / "version").stat().st_mode & 0o022 == 0
 
 
 def test_the_old_tosctl_objects_are_moved_before_the_build():

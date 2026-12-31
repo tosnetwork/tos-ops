@@ -110,12 +110,18 @@ Ubuntu. Otherwise clear the server before you go on:
    script has finished without an error:
 
    ```bash
-   sudo rm -rf /etc/systemd/system/tos-testnet-* /opt/tos-testnet
-   sudo systemctl daemon-reload
+   if systemctl is-active --quiet 'tos-testnet-*'; then
+     echo 'STOP: a test network service still runs'
+   else
+     sudo rm -rf /etc/systemd/system/tos-testnet-* /opt/tos-testnet
+     sudo systemctl daemon-reload
+   fi
    ls -d /etc/systemd/system/tos-testnet-* /opt/tos-testnet
    ```
 
-   The last command must say `No such file or directory` for both.
+   The last command must say `No such file or directory` for both. If you see
+   `STOP`, nothing was removed: send us the output of `systemctl list-units
+   'tos-testnet-*'`.
 3. Remove any cron line of your own that names `/opt/tos-testnet`.
 
 ### Install the tools
@@ -129,19 +135,18 @@ sudo apt-get install -y git ca-certificates python3
 OPS_COMMIT='<TOS_OPS_COMMIT>'
 test -d "$HOME/tos-ops/.git" \
   || git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
-git -C "$HOME/tos-ops" fetch origin \
-  && git -C "$HOME/tos-ops" checkout --detach "$OPS_COMMIT"
-git -C "$HOME/tos-ops" rev-parse HEAD
-test "$(git -C "$HOME/tos-ops" rev-parse HEAD)" = "$OPS_COMMIT" \
-  && test -z "$(git -C "$HOME/tos-ops" status --porcelain)" \
+git -C "$HOME/tos-ops" fetch origin
+git -C "$HOME/tos-ops" rev-parse --verify "$OPS_COMMIT^{commit}" \
   && test ! -e /opt/tos && sudo install -d -m 0755 /opt/tos \
-  && sudo cp -a "$HOME/tos-ops/testnet/." /opt/tos/ \
-  && sudo chown -R root:root /opt/tos && echo installed
+  && (set -o pipefail
+      git -C "$HOME/tos-ops" -c tar.umask=0022 archive "$OPS_COMMIT" testnet \
+        | sudo tar -x --no-same-owner --strip-components=1 -C /opt/tos) \
+  && echo installed
 ```
 
-You must see the commit you asked for, then `installed`. Without `installed`,
-nothing was copied: the commit is a different one, the checkout has changed files,
-or `/opt/tos` already exists. Stop and send us the output.
+You must see the commit you asked for, then `installed`. The files come from that
+commit, not from the files in `~/tos-ops`. Without `installed`, do not go on: the
+commit is missing, or `/opt/tos` already exists. Send us the output.
 
 **Clock.**
 
