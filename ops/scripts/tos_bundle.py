@@ -5,7 +5,7 @@ what it never holds, and how both are enforced. The coordinator's side
 (`tos-coordinator.py intake`) reads the same file list from this module.
 
 WHAT `tos-operator.py bundle` DOES, STEP BY STEP
-  1. Loads the network profile of the installed tos-ops bundle (/opt/tos-testnet).
+  1. Loads the network profile of the installed tos-ops bundle.
   2. Reads your post-build preflight report (the --preflight file) and refuses
      unless it has no FAIL, `sha256` and `sha256-backend` PASS and the disk floor
      is the profile's (a standby seat, --standby: run with --role validator
@@ -123,6 +123,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+import host_naming
 import tos_lib as lib
 
 FORMAT = "tos-testnet.operator-bundle.v1"
@@ -329,7 +330,9 @@ def preflight_problems(
     return problems
 
 
-def forwarding_instructions(node: str, standby: bool = False) -> str:
+def forwarding_instructions(
+    node: str, standby: bool = False, *, kind: str = lib.KIND_TESTNET
+) -> str:
     """The same complete preflight is the UDP proof and the bundle's --preflight input."""
     roles = "--role validator" + (" --role archive" if standby else "")
     report = f"/tmp/preflight-udp-{node}.json"
@@ -338,7 +341,7 @@ def forwarding_instructions(node: str, standby: bool = False) -> str:
         "Install tcpdump on the node if needed (sudo apt-get install -y tcpdump). "
         "Run these at the same tos-ops commit (OPERATOR.md, the udp step):\n"
         "On your node (listen for 120 seconds):\n"
-        f"sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name {node} "
+        f"sudo python3 {host_naming.for_kind(kind).install_root}/scripts/preflight.py --local --name {node} "
         f"{roles} --public-ip <PUBLIC_IPV4> --listen-seconds 120 "
         f"--expect-from <SENDER_NAME>@<SENDER_IPV4> --out {report}\n"
         "On the other machine, within those 120 seconds:\n"
@@ -637,6 +640,15 @@ def final_change_problems(changed: list[str]) -> list[str]:
     return []
 
 
+def refuse_main_network_final(profile: dict, host_kind: str = lib.KIND_TESTNET) -> None:
+    """The final checks compare the test network's profile, which no mainnet host may install."""
+    if lib.KIND_MAINNET in (lib.network_kind(profile), host_kind):
+        raise lib.TestnetError(
+            "bundle --final belongs to a test network's genesis round; a main network "
+            "validator sends only the first bundle. Do not copy a profile; ask the coordinator"
+        )
+
+
 def build_final(
     *,
     profile: dict,
@@ -656,6 +668,7 @@ def build_final(
 ) -> bytes:
     """Check the final ceremony revision and the global config, then pack the final bundle."""
     check_node(node)
+    refuse_main_network_final(profile)
     problems = []
     for what, value in (
         ("--prep-revision", preparation),
@@ -877,7 +890,7 @@ def check_preparation_bundle(
                     Problem(
                         "udp",
                         f"forwarding application requires exactly one {check} PASS result",
-                        forwarding_instructions(node, standby),
+                        forwarding_instructions(node, standby, kind=lib.network_kind(profile)),
                     )
                 )
     recorded = waivers.get(node, {})
@@ -1187,6 +1200,8 @@ def run_intake(
 ) -> dict:
     """Check every bundle in bundle_dir; returns the status of every seat and every bundle."""
     final = final_expect is not None
+    if final:
+        refuse_main_network_final(profile)
     entries: list[dict] = []
     for path in sorted(Path(bundle_dir).iterdir()):
         if path.is_dir() or not path.name.endswith(".tar"):

@@ -1467,3 +1467,13 @@ def test_a_continuation_line_without_a_limit_changes_nothing(tmp_path):
         tmp_path, "192.0.2.1 via 198.51.100.1 dev eth0 src 198.51.100.7 uid 0 \n    cache", LINKS
     )
     assert (facts["out_dev"], facts["out_mtu"], facts.get("route_mtu", "")) == ("eth0", "1500", "")
+
+
+@pytest.mark.parametrize(
+    "kind,path", [("testnet", "testnet/tos-testnet.nft"), ("mainnet", "tos.nft")]
+)
+def test_firewall_warning_uses_shipped_policy(kind, path):
+    facts = dict(GOOD_FACTS, ufw="Status: inactive|")
+    results = preflight.evaluate_host(host(), facts, dict(PROFILE, kind=kind))
+    warning = next(r for r in results if r.check == "ufw")
+    assert warning.detail.endswith(f"apply firewall/{path}")

@@ -180,15 +180,18 @@ naming_check_profile() {
     || naming_die "the profile $1 describes a $kind network, but this is a $TOS_NETWORK_KIND host"
 }
 
-# Print the unit $2 (its name on this host) from the unit templates in $1. A
-# test network host gets the shipped file; a mainnet host gets the same file
-# with only the names rewritten (host_naming.py render).
-naming_unit_text() {
-  local source=$1/$NAMING_TESTNET_PREFIX${2#"$TOS_UNIT_PREFIX"}
+# Select the directory containing this network's shipped units.
+naming_unit_dir() {
   if [ "$TOS_NETWORK_KIND" = mainnet ]; then
-    python3 "$NAMING_HERE/host_naming.py" render "$source"
+    echo "$1"
   else
-    cat "$source"
+    echo "$1/testnet"
+  fi
+}
+
+naming_check_file() {
+  if [ "$TOS_NETWORK_KIND" = mainnet ]; then
+    python3 "$NAMING_HERE/host_naming.py" check "$1" || naming_die "cannot install $1"
   fi
 }
 

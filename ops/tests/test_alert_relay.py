@@ -700,7 +700,7 @@ def test_dead_after_defaults_to_150_s_in_the_script_and_both_units():
             argv += ["--state-dir", "s", "--inventory", "i", "--peer", "p"]
         assert parser.parse_args(argv).dead_after == 150.0
     for unit in ("tos-testnet-alert-peer.service", "tos-testnet-alert-coordinator.service"):
-        text = (SCRIPTS.parent / "systemd" / unit).read_text()
+        text = (SCRIPTS.parent / "systemd" / "testnet" / unit).read_text()
         assert "  --dead-after 150\n" in text and "--interval 60" in text
 
 
@@ -772,7 +772,7 @@ def test_peer_reads_replies_only_while_the_coordinator_is_dead(tmp_path):
 
 
 def test_peer_unit_runs_as_its_own_user_with_root_only_secrets_as_credentials():
-    text = (SCRIPTS.parent / "systemd" / "tos-testnet-alert-peer.service").read_text()
+    text = (SCRIPTS.parent / "systemd" / "testnet" / "tos-testnet-alert-peer.service").read_text()
     assert "User=tos-alert\n" in text and "Group=tos-alert\n" in text
     assert "User=root" not in text
     assert "LoadCredential=token:/etc/tos-alert/token\n" in text

@@ -44,6 +44,7 @@ def commands():
     finally:
         patch.undo()
     parser = got.value.args[0]
+    assert "--profile" in parser._option_string_actions
     (sub,) = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
     return {
         name: {flag for action in child._actions for flag in action.option_strings}
@@ -69,11 +70,18 @@ def script_runs() -> list[list[str]]:
     for block in code_blocks("bash"):
         joined = block.replace("\\\n", " ")
         for line in joined.splitlines():
-            if not line.startswith('python3 "$S" '):
+            if not line.startswith(
+                ('python3 "$S" ', 'python3 "$OPS/ops/scripts/tos-elections.py" ')
+            ):
                 continue
             # Placeholders are in angle brackets; a shell would not take them.
             words = shlex.split(re.sub(r"<[^<>]*>", "X", line), comments=True)
-            runs.append(words[2:])
+            if words[1] == "$OPS/ops/scripts/tos-elections.py":
+                assert words[2:4] == ["--profile", "$OPS/ops/network/profile-mainnet.json"]
+                runs.append(words[4:])
+            else:
+                assert words[2] != "fee-wallet" and "--to-fee-wallet" not in words
+                runs.append(words[2:])
     return runs
 
 

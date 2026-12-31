@@ -5,7 +5,7 @@ a mainnet host (host-naming.sh, host_naming.py). These tests keep four things:
 
 - a host without a marker is installed exactly as before the marker existed
   (a recorded trace of the installer, see GOLDEN);
-- a mainnet host gets the mainnet names everywhere, from the same unit files;
+- a mainnet host gets the mainnet names everywhere, from its own unit files;
 - the marker is read strictly, and alike by the shell reader, the Python
   reader and check-host-disk.py's own;
 - a host that mixes the two kinds, and a test network tool on a mainnet host,
@@ -45,8 +45,8 @@ from test_rpc_role import build_fake_host, documented_steps  # noqa: E402
 from test_tos_lib import mainnet_profile  # noqa: E402
 
 REPO = SCRIPTS.parents[1]
-TESTNET_UNITS = SCRIPTS.parent / "systemd"
-MAINNET_UNITS = REPO / "production" / "systemd"
+TESTNET_UNITS = SCRIPTS.parent / "systemd" / "testnet"
+MAINNET_UNITS = REPO / "ops" / "systemd"
 GOLDEN = Path(__file__).resolve().parent / "data" / "host-naming-testnet-trace.json"
 HELPER = SCRIPTS / "host-naming.sh"
 ROLES = ("validator", "fullnode", "dht", "elections", "wallet-index", "rpc")
@@ -224,8 +224,44 @@ PAIRS = [
     (TESTNET_UNITS / f"tos-testnet-{role}.service", MAINNET_UNITS / f"tos-{role}.service")
     for role in ROLES
 ] + [
-    (SCRIPTS.parent / "firewall" / "tos-testnet.nft", REPO / "production" / "firewall" / "tos.nft")
+    (
+        SCRIPTS.parent / "firewall" / "testnet" / "tos-testnet.nft",
+        REPO / "ops" / "firewall" / "tos.nft",
+    )
 ]
+
+
+# The names rewritten, in this order, when a test network file is rendered for
+# a mainnet host. Nothing else of a file changes.
+RENDER_TOKENS = (
+    (host_naming.TESTNET.install_root, host_naming.MAINNET.install_root),
+    (host_naming.TESTNET.unit_prefix, host_naming.MAINNET.unit_prefix),
+    (
+        f"table inet {host_naming.TESTNET.nft_table} ",
+        f"table inet {host_naming.MAINNET.nft_table} ",
+    ),
+    ("TOS public testnet ", "TOS "),
+    ("a public testnet host", "a mainnet host"),
+)
+# Exactly one of these names what the file is; a file without it is not a
+# template this renders.
+_RENDER_ANCHORS = (
+    "\nDescription=TOS public testnet ",
+    f"\ntable inet {host_naming.TESTNET.nft_table} {{\n",
+)
+
+
+def render(text: str) -> str:
+    """A test network unit or firewall file with the mainnet names, or NamingError."""
+    if sum(text.count(anchor) for anchor in _RENDER_ANCHORS) != 1:
+        raise host_naming.NamingError(
+            "not a test network unit or firewall file: it needs exactly one Description= "
+            "of a public testnet service or one test network table"
+        )
+    for old, new in RENDER_TOKENS:
+        text = text.replace(old, new)
+    host_naming.check_mainnet(text, firewall="table inet tos {" in text)
+    return text
 
 
 def with_mainnet_names(line: str) -> str:
@@ -246,29 +282,31 @@ def assert_no_testnet_name(text: str, where: str) -> None:
 
 @pytest.mark.parametrize("source,rendered", PAIRS, ids=lambda p: p.name)
 def test_a_mainnet_file_is_the_test_network_file_with_only_the_names_rewritten(source, rendered):
-    regenerate = (
-        f"python3 ops/scripts/host_naming.py render {source.relative_to(REPO)} "
-        f"> {rendered.relative_to(REPO)}"
-    )
+    regenerate = f"update {rendered} and {source} together"
     ours, theirs = rendered.read_text(), source.read_text()
     # Line for line: the same line, or the same line with a name rewritten.
     assert len(ours.splitlines()) == len(theirs.splitlines()), regenerate
     for number, (mainnet, testnet) in enumerate(zip(ours.splitlines(), theirs.splitlines()), 1):
         assert mainnet == with_mainnet_names(testnet), f"{rendered.name}:{number}; {regenerate}"
     assert ours.endswith("\n") == theirs.endswith("\n")
-    # It is what the installer renders at install time.
-    assert host_naming.render(theirs) == ours, regenerate
+    assert with_mainnet_names(source.read_bytes().decode()).encode() == rendered.read_bytes()
+    assert render(theirs) == ours, regenerate
     assert_no_testnet_name(ours, rendered.name)
     assert ours != theirs
 
 
 def test_every_unit_the_installers_set_up_has_its_mainnet_copy_and_nothing_else_does():
-    assert sorted(p.name for p in MAINNET_UNITS.iterdir()) == sorted(
+    assert sorted(p.name for p in MAINNET_UNITS.glob("*.service")) == sorted(
         f"tos-{role}.service" for role in ROLES
     )
     assert tuple(host_naming.UNIT_ROLES) == ROLES
-    assert host_naming.RENDER_TOKENS == NAME_TOKENS
-    assert host_naming.RENDER_COMMENT_TOKENS == COMMENT_TOKENS
+    assert RENDER_TOKENS == NAME_TOKENS
+    assert set(host_naming.MAINNET_COMMENTS) == {
+        line
+        for _, shipped in PAIRS
+        for line in shipped.read_text().splitlines()
+        if "testnet" in line.lower()
+    }
     helper = HELPER.read_text()
     assert f"NAMING_UNIT_ROLES=({' '.join(ROLES)})\n" in helper
 
@@ -320,21 +358,21 @@ def test_render_refuses_a_file_it_cannot_rename_completely(change, refusal):
     text = (TESTNET_UNITS / "tos-testnet-validator.service").read_text()
     assert text.count(change[0]) >= 1
     with pytest.raises(host_naming.NamingError, match=refusal):
-        host_naming.render(text.replace(change[0], change[1], 1))
+        render(text.replace(change[0], change[1], 1))
     # The control: the file as shipped renders.
-    assert "tos-testnet" not in host_naming.render(text)
+    assert "tos-testnet" not in render(text)
 
 
-def test_render_through_the_command_line_fails_closed(tmp_path):
+def test_check_through_the_command_line_fails_closed(tmp_path):
     bad = tmp_path / "unit.service"
     bad.write_text("[Unit]\nDescription=something else\n")
     result = subprocess.run(
-        [sys.executable, str(SCRIPTS / "host_naming.py"), "render", str(bad)],
+        [sys.executable, str(SCRIPTS / "host_naming.py"), "check", str(bad)],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 1 and result.stdout == ""
-    assert "not a test network unit or firewall file" in result.stderr
+    assert "expected a mainnet unit Description=" in result.stderr
 
 
 # ---------------------------------------------------------------- reading the marker
@@ -629,7 +667,7 @@ def test_prepare_writes_the_marker_and_installs_a_validator_under_the_mainnet_na
     assert marker.stat().st_mode & 0o777 == 0o644
     # The firewall example, with the mainnet table.
     nft = (host.prefix / "etc/tos/tos.nft").read_text()
-    assert nft == (REPO / "production/firewall/tos.nft").read_text()
+    assert nft == (REPO / "ops/firewall/tos.nft").read_text()
     assert "table inet tos {" in nft
     # The marker decides from here: activate takes no --network.
     ok(host([activate]))
@@ -661,23 +699,8 @@ def test_mainnet_dht_and_elections_install_the_shipped_unit(tmp_path, role):
         (db / "config.json").write_text("{}")
         ok(host([f"{INSTALL} activate --role dht {ACTIVATE}"]))
     else:
-        # Exercise the unit installation block without touching a wallet or service.
-        source = (SCRIPTS / "enable-elections.sh").read_text()
-        start = source.index('if [ "$TOS_NETWORK_KIND" = mainnet ]; then')
-        block = source[start : source.index("systemctl daemon-reload", start)]
-        block = block.replace("/etc/systemd/system/", "$TOS_INSTALL_PREFIX/etc/systemd/system/")
-        subprocess.run(
-            [
-                "bash",
-                "-euc",
-                '. "$1/scripts/host-naming.sh"; load_host_naming; TESTNET=$1; '
-                "UNIT=${TOS_UNIT_PREFIX}elections.service\n" + block,
-                "bash",
-                str(SCRIPTS.parent),
-            ],
-            env={**host.env, "TMPDIR": str(tmp_path)},
-            check=True,
-        )
+        result = install_elections_unit(host, tmp_path)
+        assert result.returncode == 0, result.stderr
     unit = f"tos-{role}.service"
     installed = host.prefix / "etc/systemd/system" / unit
     assert installed.read_bytes() == (MAINNET_UNITS / unit).read_bytes()
@@ -1038,8 +1061,10 @@ def test_disable_elections_restarts_the_mainnet_election_task(tmp_path):
 def test_the_election_scripts_install_and_drive_the_hosts_unit():
     enable = (SCRIPTS / "enable-elections.sh").read_text()
     assert "UNIT=${TOS_UNIT_PREFIX}elections.service\n" in enable
-    assert 'naming_unit_text "$TESTNET/systemd" "$UNIT" > "$rendered"' in enable
-    assert 'install -m 0644 -o root -g root "$rendered" "/etc/systemd/system/$UNIT"' in enable
+    assert 'naming_check_file "$UNIT_SOURCE/$UNIT"' in enable
+    assert (
+        'install -m 0644 -o root -g root "$UNIT_SOURCE/$UNIT" "/etc/systemd/system/$UNIT"' in enable
+    )
     for name in ("enable-elections.sh", "init-operator.sh"):
         text = (SCRIPTS / name).read_text()
         assert 'PROFILE=${TOS_PROFILE_FILE:-$PROFILE}\nnaming_check_profile "$PROFILE"\n' in text
@@ -1059,8 +1084,6 @@ def test_the_election_scripts_install_and_drive_the_hosts_unit():
             for line in (SCRIPTS / name).read_text().splitlines()
             if not line.lstrip().startswith("#")
         )
-        # The firewall example's file name is the one test network name left.
-        code = code.replace('"$TESTNET/firewall/tos-testnet.nft"', "")
         assert "tos-testnet" not in code and "tos_testnet" not in code, name
         assert "load_host_naming" in code, name
     for name in ("validator_host.py", "tos_lib.py", "tos-operator.py"):
@@ -1069,15 +1092,15 @@ def test_the_election_scripts_install_and_drive_the_hosts_unit():
             for line in (SCRIPTS / name).read_text().splitlines()
             if not line.lstrip().startswith("#")
         )
-        code = code.replace("sudo python3 /opt/tos-testnet/scripts/tos-operator.py bundle", "")
         assert "tos-testnet-" not in code and "/opt/tos-testnet" not in code, name
 
 
-def test_the_shell_helper_renders_the_hosts_unit(tmp_path):
+def test_the_shell_helper_selects_the_hosts_unit(tmp_path):
     def unit_text(prefix: Path, unit: str) -> subprocess.CompletedProcess:
         script = (
             f'. "{HELPER}"; load_host_naming; naming_unit "elections"; '
-            f'naming_unit_text "{TESTNET_UNITS}" "{unit}"'
+            f'dir=$(naming_unit_dir "{MAINNET_UNITS}"); naming_check_file "$dir/{unit}"; '
+            f'cat "$dir/{unit}"'
         )
         return subprocess.run(
             ["bash", "-euo", "pipefail", "-c", script],
@@ -1271,3 +1294,144 @@ def test_the_coordinator_reads_a_remote_hosts_marker_and_names_commands_by_kind(
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         print(json.dumps(installer_trace(Path(scratch), Path(sys.argv[1]).resolve()), indent=1))
+
+
+@pytest.mark.parametrize(
+    "file,damage,reason",
+    [
+        ("tos-validator.service", "Description=TOS duplicate", "exactly one"),
+        ("tos-dht.service", "Environment=NET=TeStNeT", "still names"),
+        ("tos-fullnode.service", "# public-testnet", "still names"),
+        ("tos-wallet-index.service", "# see testnet", "still names"),
+        ("tos-rpc.service", "User=tos-testnet", "still names"),
+        ("tos.nft", "table inet tos {", "exactly one"),
+        ("tos.nft", "table inet other {", "expected the mainnet"),
+        ("tos.nft", "add table inet other", "exactly one"),
+        ("tos.nft", "define x = 1; table ip other { }", "exactly one"),
+        ("tos.nft", "# public-testnet", "still names"),
+        ("tos.nft", "add rule inet tos_testnet", "still names"),
+        ("tos.nft", "", "exactly one"),
+        ("tos-validator.service", "", "exactly one"),
+    ],
+)
+def test_damaged_mainnet_file_refuses_before_host_changes(tmp_path, file, damage, reason):
+    host = fake_host_with_values(tmp_path, mainnet=True)
+    if file == "tos.nft":
+        path = host.bundle / "firewall" / file
+        steps = [mainnet(scenarios()["validator"][0])]
+        anchor = "table inet tos {"
+    else:
+        write_marker(host.prefix, MAINNET_MARKER)
+        path = host.bundle / "systemd" / file
+        role = file[4:-8].replace("wallet-index", "rpc")
+        steps = [f"{INSTALL} activate --role {role} {ACTIVATE}"]
+        anchor = next(
+            line for line in path.read_text().splitlines() if line.startswith("Description=")
+        )
+    text = path.read_text()
+    if damage in ("", "table inet other {"):
+        text = text.replace(anchor, damage)
+    else:
+        text += damage + "\n"
+    path.write_text(text)
+
+    def snapshot():
+        return {
+            p: (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+            for p in host.prefix.rglob("*")
+        }
+
+    before = snapshot()
+    result = host(steps)
+    assert result.returncode == 1 and reason in result.stderr
+    assert snapshot() == before
+    assert not list(host.state.iterdir())
+
+
+@pytest.mark.parametrize(
+    "guard,left,right",
+    [
+        ("--standby applies only", "STEP=activate", "ROLE=validator"),
+        ("--genesis-ceremony applies only", "STEP=activate", "ROLE=validator"),
+        ("--memory-high apply only", "STEP=activate", "ROLE=validator"),
+        ("--memory-max are required together", "CACHE_BYTES=1", "MEMORY_MAX=1"),
+        ("zerostate.fhash are required", "zerostate.rhash", "zerostate.fhash"),
+        ("--sha256 are required", "GLOBAL_CONFIG=file", "SHA256=digest"),
+    ],
+)
+def test_installer_compound_guards(tmp_path, guard, left, right):
+    script = (SCRIPTS / "install-node.sh").read_text().replace("\\\n", "")
+    (line,) = [line.strip() for line in script.splitlines() if guard in line]
+    assert line.startswith("[[ ") and re.search(r" \]\]\s+\|\| die ", line)
+    for a, b in ((False, False), (True, False), (False, True), (True, True)):
+        env = {"genesis": str(tmp_path)}
+        for value, present in ((left, a), (right, b)):
+            if "=" in value:
+                key, setting = value.split("=")
+                env[key] = setting if present else "wrong" if key in ("STEP", "ROLE") else ""
+            elif present:
+                (tmp_path / value).touch()
+            else:
+                (tmp_path / value).unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-euc", "die() { exit 17; }; " + line], env=env, capture_output=True
+        )
+        assert result.returncode == (0 if a and b else 17), result.stderr
+
+
+def test_operator_help_names_the_install_root_without_a_profile(tmp_path):
+    command = [
+        sys.executable,
+        SCRIPTS / "tos-operator.py",
+        "--profile",
+        tmp_path / "none",
+        "--help",
+    ]
+    shown = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    assert "<INSTALL_ROOT> is where these tools are installed: /opt/tos on the main" in shown
+    assert "sudo python3 <INSTALL_ROOT>/scripts/tos-operator.py bundle" in shown
+
+
+def test_the_rpc_lifecycle_check_reads_shipped_units():
+    script = (Path(__file__).parent / "check-rpc-units-lifecycle.sh").read_text()
+    folder = re.search(r'^SYSTEMD="\$\(dirname "\$HERE"\)/(\S+)"$', script, re.M).group(1)
+    for name in re.findall(r'copy_unit "\$SYSTEMD/(\S+)"', script):
+        assert (SCRIPTS.parent / folder / name).is_file(), name
+
+
+def install_elections_unit(host, tmp_path):
+    # Exercise the unit installation block without touching a wallet or service.
+    source = (SCRIPTS / "enable-elections.sh").read_text()
+    start = source.index("UNIT_SOURCE=")
+    block = source[start : source.index("# The task runs", start)]
+    block += source[source.index("install -m 0644") : source.index("systemctl daemon-reload")]
+    block = block.replace("/etc/systemd/system/", "$TOS_INSTALL_PREFIX/etc/systemd/system/")
+    return subprocess.run(
+        [
+            "bash",
+            "-euc",
+            '. "$1/scripts/host-naming.sh"; load_host_naming; TESTNET=$1; '
+            "UNIT=${TOS_UNIT_PREFIX}elections.service\n" + block,
+            "bash",
+            str(host.bundle),
+        ],
+        env={**host.env, "TMPDIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_damaged_elections_unit_refuses_before_setup(tmp_path):
+    host = fake_host_with_values(tmp_path, mainnet=True)
+    write_marker(host.prefix, MAINNET_MARKER)
+    source = (host.bundle / "scripts/enable-elections.sh").read_text()
+    assert (
+        source.index("naming_check_file")
+        < source.index("useradd ")
+        < source.index("as_ctl tosctl config")
+    )
+    path = host.bundle / "systemd/tos-elections.service"
+    path.write_text(path.read_text() + "User=tos-testnet\n")
+    result = install_elections_unit(host, tmp_path)
+    assert result.returncode == 1 and "still names" in result.stderr
+    assert not list((host.prefix / "etc/systemd/system").iterdir())

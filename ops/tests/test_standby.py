@@ -186,7 +186,7 @@ def test_the_standby_drop_in_changes_only_the_archive_retention():
     script = (SCRIPTS / "install-node.sh").read_text()
     # After the `<<'PY' \` line comes the `|| { ...; }` line, then the program.
     code = script.split("<<'PY'", 1)[1].split("\nPY\n", 1)[0].split("\n", 2)[2]
-    unit = REPO / "systemd" / "tos-testnet-validator.service"
+    unit = REPO / "systemd" / "testnet" / "tos-testnet-validator.service"
     seat_ttl = PROFILE["retention"]["validator"]["archive_ttl"]
     standby_ttl = PROFILE["retention"]["standby"]["archive_ttl"]
     out = subprocess.run(

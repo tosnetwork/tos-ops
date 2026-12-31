@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The names a host's services, install tree and firewall table carry.
 
-  host_naming.py render FILE     a test network unit or firewall file as a
-                                 mainnet host installs it, on standard output
+  host_naming.py check FILE      check a shipped mainnet unit or firewall file
   host_naming.py marker PROFILE  the marker of a mainnet host whose scripts
                                  read the network profile at PROFILE
 
@@ -20,11 +19,8 @@ The marker holds these four lines and nothing else, in any order:
 It is data, never executed. host-naming.sh is the same reader for the shell
 scripts; a test keeps the two in agreement.
 
-There is one set of unit templates and one firewall example, the test
-network's under ops/systemd and ops/firewall. A mainnet host's units
-are those files with only the names rewritten (render): the unit prefix, the
-install root, the description wording and the firewall table. render refuses a
-file in which a test network name would survive outside a comment.
+The installers copy the files of the selected network. Check mainnet files
+before changing the host.
 
 Standard library only, and no import of the other scripts: every host script
 can load it.
@@ -244,58 +240,40 @@ def from_probe(output: str) -> Naming:
         raise NamingError(f"{MARKER} {exc}") from exc
 
 
-# ---------------------------------------------------------------- one set of templates
-
-# The names rewritten, in this order, when a test network file is rendered for
-# a mainnet host. Nothing else of a file changes.
-RENDER_TOKENS = (
-    (TESTNET.install_root, MAINNET.install_root),
-    (TESTNET.unit_prefix, MAINNET.unit_prefix),
-    (f"table inet {TESTNET.nft_table} ", f"table inet {MAINNET.nft_table} "),
-    ("TOS public testnet ", "TOS "),
-    ("a public testnet host", "a mainnet host"),
+# Only these complete comments refer to the notes behind the retention limits.
+MAINNET_COMMENTS = (
+    "# at the first epoch's volume (decision 2026-10-12; memo public-testnet",
+    "# public-testnet E23-18). CellDb V2 otherwise raises its block cache to",
 )
-# What still reads "testnet" after rendering, in comments only: the names of
-# scripts and of the profile's directory in this repository, which are the
-# same on every network, and a reference to the notes a limit was decided in.
-RENDER_COMMENT_TOKENS = (
-    "tos-operator.py",
-    "tos-dht.py",
-    "ops/network/profile.json",
-    "public-testnet",
-)
-# Exactly one of these names what the file is; a file without it is not a
-# template this renders.
-_RENDER_ANCHORS = ("\nDescription=TOS public testnet ", f"\ntable inet {TESTNET.nft_table} {{\n")
 
 
-def render(text: str) -> str:
-    """A test network unit or firewall file with the mainnet names, or NamingError."""
-    if sum(text.count(anchor) for anchor in _RENDER_ANCHORS) != 1:
-        raise NamingError(
-            "not a test network unit or firewall file: it needs exactly one Description= "
-            "of a public testnet service or one test network table"
-        )
-    for old, new in RENDER_TOKENS:
-        text = text.replace(old, new)
-    for number, line in enumerate(text.split("\n"), 1):
-        rest = line
-        if line.lstrip().startswith("#"):
-            for token in RENDER_COMMENT_TOKENS:
-                rest = rest.replace(token, "")
-        if KIND_TESTNET in rest.lower():
-            raise NamingError(f"line {number} still names a test network: {line.strip()!r}")
-    return text
+def check_mainnet(text: str, *, firewall: bool) -> None:
+    anchors = [
+        line.strip()
+        for line in text.splitlines()
+        if re.match(r"\s*Description\s*=" if not firewall else r"[^#]*\btable\b", line)
+    ]
+    if len(anchors) != 1:
+        raise NamingError("expected exactly one Description= or firewall table")
+    if firewall:
+        if anchors[0] != f"table inet {MAINNET.nft_table} {{":
+            raise NamingError("expected the mainnet firewall table")
+    elif not anchors[0].startswith("Description=TOS "):
+        raise NamingError("expected a mainnet unit Description=")
+    for number, line in enumerate(text.splitlines(), 1):
+        if KIND_TESTNET in line.lower() and line not in MAINNET_COMMENTS:
+            raise NamingError(f"line {number} still names a test network")
 
 
 def main(argv: list[str]) -> int:
     try:
-        if len(argv) == 2 and argv[0] == "render":
-            sys.stdout.write(render(Path(argv[1]).read_text()))
+        if len(argv) == 2 and argv[0] == "check":
+            path = Path(argv[1])
+            check_mainnet(path.read_text(), firewall=path.suffix == ".nft")
         elif len(argv) == 2 and argv[0] == "marker":
             sys.stdout.write(marker_text(for_kind(KIND_MAINNET, argv[1])))
         else:
-            print("usage: host_naming.py render FILE | marker PROFILE", file=sys.stderr)
+            print("usage: host_naming.py check FILE | marker PROFILE", file=sys.stderr)
             return 2
     except (NamingError, OSError) as exc:
         print(f"host-naming: {exc}", file=sys.stderr)
