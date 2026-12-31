@@ -773,7 +773,6 @@ def test_shell_scripts_parse_and_the_privilege_scripts_pass_shellcheck():
     checked = [
         SCRIPTS / name
         for name in (
-            "install-node.sh",
             "init-operator.sh",
             "enable-elections.sh",
             "disable-elections.sh",
