@@ -1076,6 +1076,11 @@ def test_the_final_bundle_is_refused_for_the_main_network():
     args = argparse.Namespace(name="ext-01")
     with pytest.raises(lib.TestnetError, match="only the first bundle"):
         operator.bundle_final(args, None, profile)
+    host = argparse.Namespace(naming=operator.vh.host_naming.MAINNET)
+    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+        operator.bundle_final(args, host, PROFILE)
+    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+        tb.run_intake(None, {}, profile, None, REV, [], {}, "", final_expect={})
 
 
 def test_help_works_without_docstrings():

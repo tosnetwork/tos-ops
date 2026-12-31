@@ -1379,23 +1379,24 @@ def test_installer_compound_guards(tmp_path, guard, left, right):
         assert result.returncode == (0 if a and b else 17), result.stderr
 
 
-@pytest.mark.parametrize(
-    "profile,root", [("profile.json", "/opt/tos-testnet"), ("profile-mainnet.json", "/opt/tos")]
-)
-def test_operator_help_respects_profile(profile, root):
-    result = subprocess.run(
-        [
-            sys.executable,
-            SCRIPTS / "tos-operator.py",
-            "--profile",
-            SCRIPTS.parent / "network" / profile,
-            "--help",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert f"sudo python3 {root}/scripts/tos-operator.py bundle" in result.stdout
+def test_operator_help_names_the_install_root_without_a_profile(tmp_path):
+    command = [
+        sys.executable,
+        SCRIPTS / "tos-operator.py",
+        "--profile",
+        tmp_path / "none",
+        "--help",
+    ]
+    shown = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    assert "<INSTALL_ROOT> is where these tools are installed: /opt/tos on the main" in shown
+    assert "sudo python3 <INSTALL_ROOT>/scripts/tos-operator.py bundle" in shown
+
+
+def test_the_rpc_lifecycle_check_reads_shipped_units():
+    script = (Path(__file__).parent / "check-rpc-units-lifecycle.sh").read_text()
+    folder = re.search(r'^SYSTEMD="\$\(dirname "\$HERE"\)/(\S+)"$', script, re.M).group(1)
+    for name in re.findall(r'copy_unit "\$SYSTEMD/(\S+)"', script):
+        assert (SCRIPTS.parent / folder / name).is_file(), name
 
 
 def install_elections_unit(host, tmp_path):

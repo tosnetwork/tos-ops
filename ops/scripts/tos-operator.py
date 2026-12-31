@@ -2,8 +2,9 @@
 """What a genesis validator operator runs on their own hosts.
 
 FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
+(<INSTALL_ROOT> is where these tools are installed: /opt/tos on the main network)
 
-  sudo python3 {install_root}/scripts/tos-operator.py bundle \\
+  sudo python3 <INSTALL_ROOT>/scripts/tos-operator.py bundle \\
     --name <NODE_NAME> --operator-label <OPERATOR_LABEL> --rev <TOS_COMMIT> \\
     --pool-owner <POOL_OWNER_ADDRESS> --preflight /root/tos-bundle/preflight.json \\
     --clock /root/tos-bundle/clock.txt --out-dir /root/tos-bundle
@@ -1130,7 +1131,7 @@ def git(checkout: Path, *argv: str) -> str:
 
 def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
     name = tb.check_node(args.name)
-    tb.refuse_main_network_final(profile)
+    tb.refuse_main_network_final(profile, vh.names(host).kind)
     for flag in ("prep_revision", "final_revision", "profile_sha256", "global_config"):
         if not getattr(args, flag):
             raise lib.TestnetError(f"--final needs --{flag.replace('_', '-')}")
@@ -1252,26 +1253,9 @@ def cmd_apply(args: argparse.Namespace, run=None, ask_line=input, say=print) -> 
     say(f"send {filename} and this sha256 privately to your coordinator")
 
 
-class BundleHelp(argparse.Action):
-    """Resolve the example only for help, after parsing any explicit profile."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        try:
-            root = tb.install_root(lib.load_profile(namespace.profile))
-        except (OSError, ValueError, lib.TestnetError) as exc:
-            parser.error(str(exc))
-        if parser.description:  # absent when Python strips docstrings
-            parser.description = parser.description.replace("{install_root}", root)
-        parser.print_help()
-        parser.exit()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False
-    )
-    parser.add_argument(
-        "-h", "--help", action=BundleHelp, nargs=0, help="show this help message and exit"
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--profile", type=Path, default=lib.PROFILE_PATH)
     sub = parser.add_subparsers(dest="command", required=True)

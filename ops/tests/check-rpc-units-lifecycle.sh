@@ -27,7 +27,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SYSTEMD="$(dirname "$HERE")/systemd"
+SYSTEMD="$(dirname "$HERE")/systemd/testnet"
 P=tosrpctest
 DIR="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set; no user manager}/systemd/user"
 NODE=$P-fullnode.service

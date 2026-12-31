@@ -330,10 +330,6 @@ def preflight_problems(
     return problems
 
 
-def install_root(profile: dict) -> str:
-    return host_naming.for_kind(lib.network_kind(profile)).install_root
-
-
 def forwarding_instructions(
     node: str, standby: bool = False, *, kind: str = lib.KIND_TESTNET
 ) -> str:
@@ -644,9 +640,9 @@ def final_change_problems(changed: list[str]) -> list[str]:
     return []
 
 
-def refuse_main_network_final(profile: dict) -> None:
-    """The checks below compare the test network's profile, which no mainnet host may install."""
-    if lib.network_kind(profile) == lib.KIND_MAINNET:
+def refuse_main_network_final(profile: dict, host_kind: str = lib.KIND_TESTNET) -> None:
+    """The final checks compare the test network's profile, which no mainnet host may install."""
+    if lib.KIND_MAINNET in (lib.network_kind(profile), host_kind):
         raise lib.TestnetError(
             "bundle --final belongs to a test network's genesis round; a main network "
             "validator sends only the first bundle. Do not copy a profile; ask the coordinator"
@@ -1204,6 +1200,8 @@ def run_intake(
 ) -> dict:
     """Check every bundle in bundle_dir; returns the status of every seat and every bundle."""
     final = final_expect is not None
+    if final:
+        refuse_main_network_final(profile)
     entries: list[dict] = []
     for path in sorted(Path(bundle_dir).iterdir()):
         if path.is_dir() or not path.name.endswith(".tar"):
