@@ -1083,6 +1083,14 @@ def test_the_final_bundle_is_refused_for_the_main_network():
         tb.run_intake(None, {}, profile, None, REV, [], {}, "", final_expect={})
 
 
+def test_seat_notices_are_refused_for_the_main_network(tmp_path, capsys):
+    out, profile = tmp_path / "out", SCRIPTS.parent / "network" / "profile-mainnet.json"
+    command = ["--profile", str(profile), "intake-apply", str(tmp_path), "--out", str(out)]
+    assert coordinator.main([*command, *COMMITS]) != 0
+    assert "no such round" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_help_works_without_docstrings():
     command = [sys.executable, "-OO", str(SCRIPTS / "tos-operator.py"), "--help"]
     done = subprocess.run(command, capture_output=True, text=True)

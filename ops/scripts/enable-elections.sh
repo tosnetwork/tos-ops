@@ -126,6 +126,7 @@ os.chmod(path + ".tmp", os.stat(path).st_mode)
 os.replace(path + ".tmp", path)
 ' "$CONFIG_PATH" "$NAME"
 
+naming_check_file "$UNIT_SOURCE/$UNIT"  # again, beside the copy
 install -m 0644 -o root -g root "$UNIT_SOURCE/$UNIT" "/etc/systemd/system/$UNIT"
 systemctl daemon-reload
 systemd-analyze verify "/etc/systemd/system/$UNIT"

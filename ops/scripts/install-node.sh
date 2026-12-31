@@ -535,6 +535,8 @@ place_static() {
 
 install_unit() {
   local unit=${1:-$UNIT}
+  # Again, beside the copy: the first check was before a possibly long setup.
+  naming_check_file "$UNIT_SOURCE/$unit"
   install -m 0644 -o root -g root "$UNIT_SOURCE/$unit" "$UNIT_DIR/$unit"
   systemctl daemon-reload
   systemd-analyze verify "$UNIT_DIR/$unit"
