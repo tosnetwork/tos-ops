@@ -1410,11 +1410,16 @@ names what still fits:
 the fee wallet ADDRESS holds B nanotos and C more may be on their way: with V nanotos it would hold more than its cap of M nanotos (elections.fee_wallet_max_tos); at most R nanotos fit now
 ```
 
+For these mainnet examples use a complete, reviewed tos-ops checkout.
+Set `OPS` to its absolute path and verify the mainnet profile against the
+approved ceremony. Keep the same working directory for the relative ceremony
+path in `C` from section 2.
+
 Show it (the first run makes it; a first `owner-fund --to-fee-wallet` makes it
 as well):
 
 ```bash
-python3 "$S" fee-wallet "${C[@]}"
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" fee-wallet "${C[@]}"
 ```
 
 It prints the address, state, balance and cap (`fee_wallet`, `state`,
@@ -1463,7 +1468,7 @@ its code (operations `fund-fee-wallet` and `activate-fee-wallet`, both signed on
 the coordinator):
 
 ```bash
-python3 "$S" fee-wallet "${C[@]}" --activate --amount <TOS>
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" fee-wallet "${C[@]}" --activate --amount <TOS>
 ```
 
 A second run sends nothing; a run with another `--amount` than the planned
@@ -1476,7 +1481,7 @@ holds money.
 **Adding to it** afterwards is an owner transfer, one signing trip:
 
 ```bash
-python3 "$S" owner-fund "${C[@]}" --name node-1 --id fee-wallet-1 --new \
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" owner-fund "${C[@]}" --name node-1 --id fee-wallet-1 --new \
   --to-fee-wallet --amount <TOS> --purpose fee-wallet "${O[@]}"
 ```
 
@@ -1487,8 +1492,8 @@ before the signed order is sent.
 ### Top-up
 
 ```bash
-python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5 --dry-run
-python3 "$S" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5 --dry-run
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" top-up "${C[@]}" --name node-1 --id top-up-node-1-1 --new --amount 5
 ```
 
 For a seat with an offline owner **the owner signs nothing and no option of the

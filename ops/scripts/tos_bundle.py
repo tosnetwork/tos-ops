@@ -5,7 +5,7 @@ what it never holds, and how both are enforced. The coordinator's side
 (`tos-coordinator.py intake`) reads the same file list from this module.
 
 WHAT `tos-operator.py bundle` DOES, STEP BY STEP
-  1. Loads the network profile of the installed tos-ops bundle (/opt/tos-testnet).
+  1. Loads the network profile of the installed tos-ops bundle.
   2. Reads your post-build preflight report (the --preflight file) and refuses
      unless it has no FAIL, `sha256` and `sha256-backend` PASS and the disk floor
      is the profile's (a standby seat, --standby: run with --role validator
@@ -123,6 +123,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+import host_naming
 import tos_lib as lib
 
 FORMAT = "tos-testnet.operator-bundle.v1"
@@ -329,7 +330,13 @@ def preflight_problems(
     return problems
 
 
-def forwarding_instructions(node: str, standby: bool = False) -> str:
+def install_root(profile: dict) -> str:
+    return host_naming.for_kind(lib.network_kind(profile)).install_root
+
+
+def forwarding_instructions(
+    node: str, standby: bool = False, *, kind: str = lib.KIND_TESTNET
+) -> str:
     """The same complete preflight is the UDP proof and the bundle's --preflight input."""
     roles = "--role validator" + (" --role archive" if standby else "")
     report = f"/tmp/preflight-udp-{node}.json"
@@ -338,7 +345,7 @@ def forwarding_instructions(node: str, standby: bool = False) -> str:
         "Install tcpdump on the node if needed (sudo apt-get install -y tcpdump). "
         "Run these at the same tos-ops commit (OPERATOR.md, the udp step):\n"
         "On your node (listen for 120 seconds):\n"
-        f"sudo python3 /opt/tos-testnet/scripts/preflight.py --local --name {node} "
+        f"sudo python3 {host_naming.for_kind(kind).install_root}/scripts/preflight.py --local --name {node} "
         f"{roles} --public-ip <PUBLIC_IPV4> --listen-seconds 120 "
         f"--expect-from <SENDER_NAME>@<SENDER_IPV4> --out {report}\n"
         "On the other machine, within those 120 seconds:\n"
@@ -670,13 +677,13 @@ def build_final(
         )
     problems += final_change_problems(changed)
     for what, value in (
-        ("the installed /opt/tos-testnet/network/profile.json", installed_profile_sha256),
+        (f"the installed {install_root(profile)}/network/profile.json", installed_profile_sha256),
         ("the checkout's ops/network/profile.json", checkout_profile_sha256),
     ):
         if value != profile_sha256:
             problems.append(
                 f"{what} has SHA-256 {value}, not the announced {profile_sha256}: copy the final "
-                "revision into /opt/tos-testnet again (OPERATOR.md#update-the-operations-bundle)"
+                f"revision into {install_root(profile)} again (OPERATOR.md#update-the-operations-bundle)"
             )
     if global_config_sha256 != announced_global_config_sha256:
         problems.append(
@@ -877,7 +884,7 @@ def check_preparation_bundle(
                     Problem(
                         "udp",
                         f"forwarding application requires exactly one {check} PASS result",
-                        forwarding_instructions(node, standby),
+                        forwarding_instructions(node, standby, kind=lib.network_kind(profile)),
                     )
                 )
     recorded = waivers.get(node, {})

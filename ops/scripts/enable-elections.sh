@@ -20,7 +20,7 @@
 # a tosctl that rejects a pool's factor stops here instead of staking with
 # another one. Enables elections for
 # node NAME, turns tosctl's explorer indexer off (indexer_enabled: false),
-# installs systemd/tos-testnet-elections.service and starts it. The task and
+# installs systemd/testnet/tos-testnet-elections.service and starts it. The task and
 # every tosctl call here run as the non-login user tos-ctl (created if missing).
 # Refuses unless the clock is NTP-disciplined (check-clock.py) and the node is
 # bound to a wallet and a pool (onboard-validator).
@@ -44,8 +44,7 @@ as_ctl() { runuser -u "$USER_NAME" -- "$@"; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 # The unit and the profile are those of the network this host runs
-# (host-naming.sh): a mainnet host's unit is the same file with the names
-# rewritten.
+# (host-naming.sh). Each network ships its own unit.
 # shellcheck disable=SC1091
 . "$HERE/host-naming.sh"
 load_host_naming
@@ -81,6 +80,8 @@ fi
 # A validator stakes only with an NTP-disciplined clock: consensus reads it.
 python3 "$HERE/check-clock.py" \
   || die "the clock is not NTP-disciplined (above); run setup-time.sh and check again before enabling elections"
+UNIT_SOURCE=$(naming_unit_dir "$TESTNET/systemd")
+naming_check_file "$UNIT_SOURCE/$UNIT"
 # The task runs as tos-ctl (see the unit); so does every tosctl call here, so
 # nothing it writes in /var/lib/tos-ctl becomes root-owned.
 if ! id -u "$USER_NAME" >/dev/null 2>&1; then
@@ -125,14 +126,7 @@ os.chmod(path + ".tmp", os.stat(path).st_mode)
 os.replace(path + ".tmp", path)
 ' "$CONFIG_PATH" "$NAME"
 
-if [ "$TOS_NETWORK_KIND" = mainnet ]; then
-  rendered=$(mktemp)
-  naming_unit_text "$TESTNET/systemd" "$UNIT" > "$rendered" || { rm -f "$rendered"; die "cannot render $UNIT"; }
-  install -m 0644 -o root -g root "$rendered" "/etc/systemd/system/$UNIT"
-  rm -f "$rendered"
-else
-  install -m 0644 -o root -g root "$TESTNET/systemd/$UNIT" "/etc/systemd/system/$UNIT"
-fi
+install -m 0644 -o root -g root "$UNIT_SOURCE/$UNIT" "/etc/systemd/system/$UNIT"
 systemctl daemon-reload
 systemd-analyze verify "/etc/systemd/system/$UNIT"
 systemctl enable "$UNIT" >/dev/null 2>&1

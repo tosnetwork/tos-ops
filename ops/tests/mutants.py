@@ -43,8 +43,8 @@ BUILD = W / "scripts/build-node-binaries.sh"
 OPERATOR = W / "scripts/tos-operator.py"
 VHOST = W / "scripts/validator_host.py"
 PREFLIGHT = W / "scripts/preflight.py"
-INDEX_UNIT = W / "systemd/tos-testnet-wallet-index.service"
-RPC_UNIT = W / "systemd/tos-testnet-rpc.service"
+INDEX_UNIT = W / "systemd/testnet/tos-testnet-wallet-index.service"
+RPC_UNIT = W / "systemd/testnet/tos-testnet-rpc.service"
 COLLECTOR = W / "scripts/load_finality_collector.py"
 CHECK = W / "scripts/check-nodes.py"
 
@@ -3480,16 +3480,28 @@ M += [
         "    return naming\n",
     ),
     (
-        "HN28 a rendered mainnet file may still name a test network",
+        "HN28 a shipped mainnet file may still name a test network",
         NAMING_PY,
-        "        if KIND_TESTNET in rest.lower():",
+        "        if KIND_TESTNET in line.lower() and line not in MAINNET_COMMENTS:",
         "        if False:",
     ),
     (
-        "HN29 any file is rendered as a unit",
+        "HN29 missing or repeated anchors are accepted",
         NAMING_PY,
-        "    if sum(text.count(anchor) for anchor in _RENDER_ANCHORS) != 1:",
+        "    if len(anchors) != 1:",
         "    if False:",
+    ),
+    (
+        "HNC any comment may name the test network",
+        NAMING_PY,
+        "and line not in MAINNET_COMMENTS:",
+        'and not line.lstrip().startswith("#"):',
+    ),
+    (
+        "HNF accept another firewall table",
+        NAMING_PY,
+        '        if anchors[0] != f"table inet {MAINNET.nft_table} {{":',
+        "        if False:",
     ),
     (
         "HN30 the host report trusts any marker file",

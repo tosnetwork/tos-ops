@@ -213,3 +213,21 @@ def test_each_forwarding_port_requires_one_pass(code, tmp_path, port, shape):
     row = intake(tmp_path, code, {"ext-01": bundle}, nodes)["ext-01"]
     assert row["status"] == "failed"
     assert f"udp:{port} PASS" in row["reply"]
+
+
+def test_forwarding_reply_uses_profile_install_root(request, tmp_path, monkeypatch):
+    pool_code = request.getfixturevalue("code")
+    report = udp_report(status="missing")
+    bundle = ok_bundle(pool_code, "ext-01", preflight=tb.json_bytes(report))
+    nodes = roster("ext-01")
+    nodes["ext-01"]["public_ipv4"] = "forwarding"
+
+    def reply():
+        row = intake(tmp_path, pool_code, {"ext-01": bundle}, nodes)["ext-01"]
+        assert row["status"] == "failed"
+        return row["reply"]
+
+    original = reply()
+    assert "sudo python3 /opt/tos-testnet/scripts/preflight.py --local" in original
+    monkeypatch.setitem(PROFILE, "kind", "mainnet")
+    assert reply() == original.replace("/opt/tos-testnet/", "/opt/tos/")

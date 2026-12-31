@@ -688,7 +688,12 @@ def evaluate_host(host: Host, facts: dict[str, str], profile: dict) -> list[Resu
             detail += f"; console TCP {console} is allowed from outside"
         add("ufw", not missing and not console_open, detail)
     else:
-        add("ufw", False, f"{state}: no host firewall; apply firewall/tos-testnet.nft", warn=True)
+        policy = (
+            "tos.nft"
+            if lib.network_kind(profile) == lib.KIND_MAINNET
+            else "testnet/tos-testnet.nft"
+        )
+        add("ufw", False, f"{state}: no host firewall; apply firewall/{policy}", warn=True)
 
     listeners = facts.get("udp_listen", "").split()
     busy = []

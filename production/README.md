@@ -17,8 +17,8 @@ evidence are in [`ops/acceptance/`](../ops/acceptance/).
 | --- | --- |
 | [Production-Node.md](Production-Node.md) | Roles, custody, layout, retention, lifecycle, maintenance and [acceptance gaps](Production-Node.md#12-gaps-before-this-procedure-can-be-followed) |
 | [Hardware-and-Hosting.md](Hardware-and-Hosting.md) | Proposed capacity, endurance and failure-domain requirements |
-| [systemd/](systemd/) | The units a mainnet host gets, generated from the test network's ([below](#preparing-a-mainnet-host)) |
-| [firewall/tos.nft](firewall/tos.nft) | The inbound policy example with the mainnet table, generated the same way |
+| [ops/systemd/](../ops/systemd/) | Shipped mainnet units ([below](#preparing-a-mainnet-host)) |
+| [ops/firewall/tos.nft](../ops/firewall/tos.nft) | Mainnet inbound policy example |
 | [scripts/check-network.py](scripts/README.md) | Read-only network correctness check |
 
 The installer is the test network's,
@@ -60,16 +60,13 @@ host is one or the other: `--network mainnet` is refused on a host that has a
 units contradict its marker, and the marker is never rewritten. `--standby`,
 `retire-host.sh` and `migrate-nonroot-services.sh` refuse on a mainnet host.
 
-There is one set of unit files and one firewall example, the test network's.
-A mainnet host's are those files with only the names rewritten
-(`host_naming.py render`), done by the installer at install time. The copies
-under [systemd/](systemd/) and [firewall/](firewall/) show the result and are
-checked by a test; after changing a test network unit, regenerate its copy:
-
-```bash
-python3 ops/scripts/host_naming.py render ops/systemd/tos-testnet-validator.service \
-  > production/systemd/tos-validator.service
-```
+The installers check and copy the mainnet files listed above. Prepare leaves
+the firewall example in place if it already exists. Activate installs the node
+units and `enable-elections.sh` installs the election unit. The
+[test network units](../ops/systemd/testnet/) and
+[firewall](../ops/firewall/testnet/) are shipped separately. Update both
+files in each pair together. The comparison in `ops/tests/test_host_naming.py`
+allows only the network name changes. The two alert units are testnet-only.
 
 Node interfaces were checked against tos `85c679c3454f306eb867e25b1960ae3d757bd3dd`.
 Available tooling does not establish mainnet readiness. Keep generated state,

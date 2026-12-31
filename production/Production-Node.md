@@ -220,11 +220,11 @@ cleanup observations do not certify production capacity or every restart path.
 
 ## 7. Service definitions
 
-The files under [systemd/](systemd/) are the units a mainnet host gets from
-`install-node.sh` (see [README.md](README.md#preparing-a-mainnet-host)). They are
-not maintained by hand: each is the test network's unit file under
-[`ops/systemd`](../ops/systemd/) with only the names rewritten, and a test
-fails when one differs from that. The validator unit follows (tests check it
+The mainnet units in [ops/systemd/](../ops/systemd/) are copied directly by
+`install-node.sh activate` and `enable-elections.sh` (see
+[README.md](README.md#preparing-a-mainnet-host)). Tests compare each with
+its [test network counterpart](../ops/systemd/testnet/) after mapping names.
+The validator unit follows (tests check it
 stays identical):
 
 ```ini
@@ -297,7 +297,7 @@ CapabilityBoundingSet=
 WantedBy=multi-user.target
 ```
 
-The companion [tos-elections.service](systemd/tos-elections.service) runs
+The companion [tos-elections.service](../ops/systemd/tos-elections.service) runs
 `tosctl service` as `tos-ctl` with `Restart=always`: the program can exit 0 while
 RPC is unavailable. A live installation still needs approval and acceptance.
 No service runs as root. Maintain the cache/log/resource choices in reviewed
@@ -423,10 +423,10 @@ use `--arch x86_64` on x86-64 or `--arch arm64` on arm64.
 ```bash
 sudo apt-get install libjemalloc2 libblas3 libreadline8t64
 # On arm64, also install libatomic1. For a release that requires libgsl.so.27, install libgsl27.
-sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
+sudo python3 /opt/tos/scripts/fetch-release.py --tag v<VERSION> \
   --rev <FULL_40_CHARACTER_COMMIT> --role validator \
   --out /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT>
-sudo /opt/tos-testnet/scripts/install-node.sh binaries --role validator \
+sudo /opt/tos/scripts/install-node.sh binaries --role validator \
   --release /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT> --rev <FULL_40_CHARACTER_COMMIT>
 ```
 
@@ -487,20 +487,20 @@ installs them together, so the index always matches the source node's version.
 This requires the release to include `tos-rpc-linux-<arch>` and
 `tos-wallet-index-linux-<arch>`, as members of `tos-node-linux-<arch>.zip` with
 `sha256` and `needed` lines in its build record; the fetch refuses a release
-without them. The unit templates and the operating procedure are the testnet's
+without them. The mainnet units are in [ops/systemd/](../ops/systemd/). See the testnet procedure
 ([OPERATOR.md section 10](../ops/OPERATOR.md#10-run-the-public-rpc-role)),
 an implementation reference, not a production approval.
 
 ```bash
-sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
+sudo python3 /opt/tos/scripts/fetch-release.py --tag v<VERSION> \
   --rev <FULL_40_CHARACTER_COMMIT> --role rpc \
   --out /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT>
 # binaries and prepare refuse while the node or a service runs: stopping the
 # node stops the index and tos-rpc with it, starting it starts them again.
-sudo systemctl stop tos-testnet-fullnode
-sudo /opt/tos-testnet/scripts/install-node.sh binaries --role rpc \
+sudo systemctl stop tos-fullnode
+sudo /opt/tos/scripts/install-node.sh binaries --role rpc \
   --release /var/lib/tos-build/release-<FULL_40_CHARACTER_COMMIT> --rev <FULL_40_CHARACTER_COMMIT>
-sudo systemctl start tos-testnet-fullnode
+sudo systemctl start tos-fullnode
 ```
 
 On a new host, install from that directory with the order in
@@ -515,10 +515,10 @@ fetches it, and the host needs no Rust toolchain:
 
 ```bash
 sudo apt-get install libssl3t64
-sudo python3 /opt/tos-testnet/scripts/fetch-release.py --tag v<VERSION> \
+sudo python3 /opt/tos/scripts/fetch-release.py --tag v<VERSION> \
   --rev <FULL_40_CHARACTER_COMMIT> --role tosctl \
   --out /var/lib/tos-build/tosctl-<FULL_40_CHARACTER_COMMIT>
-sudo /opt/tos-testnet/scripts/install-tosctl.sh \
+sudo /opt/tos/scripts/install-tosctl.sh \
   --release /var/lib/tos-build/tosctl-<FULL_40_CHARACTER_COMMIT> --rev <FULL_40_CHARACTER_COMMIT>
 ```
 

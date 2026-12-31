@@ -225,7 +225,7 @@ for a full node or a standby host and can be skipped.
 | Node type | What it is | Commands | Public ports | Retention | Free disk |
 |---|---|---|---|---|---|
 | Validator | the validator engine bound to a staking pool; no lite server | `preflight.py --role validator`; `install-node.sh prepare --role validator`, `activate --role validator --validator-id <POOL_ID>`; `tos-operator.py onboard` | UDP 30001, 31001 | `retention.validator`: states and archive about 1 day | 160 GiB |
-| Lite server | a full node serving a lite server on TCP 30003 on every address (`tos-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
+| Lite server | a full node serving a lite server on TCP 30003 on every address (`tos-operator.py configure` adds it at activation and writes `console-client/liteserver.pub`, the key clients connect with) | `preflight.py --role fullnode`; `install-node.sh prepare --role fullnode`, `activate --role fullnode` | UDP 30001, 31001; TCP 30003 (uncomment its line in `firewall/testnet/tos-testnet.nft` and open it at the provider) | `retention.fullnode`: archive 30 days | 160 GiB |
 | Archive node | a lite server node that holds the archive of the whole test: the full node's 30-day `archive_ttl` is longer than the test; activate it with `--genesis` at the epoch start so it holds the archive from block 1 | as the lite server, with `activate --role fullnode --genesis <DIR>`, and the preflight with `--role fullnode --role archive` | as the lite server | `retention.fullnode`: archive 30 days | 320 GiB (`host_requirements.roles.archive`, the whole test estimate at N = 20) |
 | Standby seat | validator + lite server + archive on one host ([Standby seats](#standby-seats)) | `preflight.py --role validator --role archive`; `install-node.sh activate --role validator --standby` (the lite server through `configure --liteserver`, the archive through the drop-in `60-standby.conf` with `retention.standby`); `tos-operator.py bundle --standby`, `onboard --standby` | UDP 30001, 31001; TCP 30003 | `retention.standby`: archive 30 days | 320 GiB |
 
@@ -501,7 +501,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    **Host firewall.** What must hold on a validator host: inbound UDP 30001
    and 31001 are admitted, inbound TCP 30002 is not, and your own SSH access
    stays open. The bundle ships one inbound policy as an example,
-   [`firewall/tos-testnet.nft`](firewall/tos-testnet.nft) (nftables). Its
+   [`firewall/testnet/tos-testnet.nft`](firewall/testnet/tos-testnet.nft) (nftables). Its
    default is to drop, it admits UDP 30001 and 31001, loopback, ICMP and
    replies to connections the host opened, and it admits SSH (TCP 22) only from
    the placeholder range `192.0.2.0/24`. Copy it, replace that range with the
@@ -509,7 +509,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    lines commented, and load your copy:
 
    ```bash
-   sudo cp /opt/tos-testnet/firewall/tos-testnet.nft /root/tos-testnet.nft
+   sudo cp /opt/tos-testnet/firewall/testnet/tos-testnet.nft /root/tos-testnet.nft
    # edit /root/tos-testnet.nft: the "tcp dport 22 ip saddr ..." line
    sudo nft -f /root/tos-testnet.nft
    ```
@@ -525,7 +525,7 @@ production capacity guarantee. See [profile](network/profile.json) and
    ufw active it is PASS when the status lists an ALLOW rule for `30001/udp`
    and for `31001/udp` and none for TCP 30002, and FAIL otherwise. With ufw
    inactive or absent it is a WARN, `no host firewall; apply
-   firewall/tos-testnet.nft`, and it stays a WARN after you load the nftables
+   firewall/testnet/tos-testnet.nft`, and it stays a WARN after you load the nftables
    file, because the preflight does not read nftables. A WARN does not stop
    the bundle. Its `ports` line checks only that no other program holds UDP
    30001 or 31001. Neither line proves that packets arrive from outside. The
@@ -2029,7 +2029,7 @@ artifact and build record.
 proxy on this host, which forwards to `127.0.0.1:8080` and replaces any
 client-supplied identity headers. The host firewall opens the proxy's port and
 nothing for 8080, 8081 or 8083 (see the rpc block in
-[tos-testnet.nft](firewall/tos-testnet.nft)). The index endpoint and the full
+[tos-testnet.nft](firewall/testnet/tos-testnet.nft)). The index endpoint and the full
 node's operator RPC are never proxy routes. For per-client attribution behind
 the proxy, set in the root-owned `/etc/tos/tos-rpc.env`:
 

@@ -89,7 +89,8 @@ ops/
 │   ├── retire-host.sh            archive a host's evidence, then retire it from an ended epoch (root)
 │   ├── migrate-nonroot-services.sh  once per host: move the election task / alert peer off root (root)
 │   └── rehearse-loopback.sh      the whole ceremony on one host, unprivileged
-├── systemd/
+├── systemd/                      mainnet node and elections units, fee watch and user/
+├── systemd/testnet/
 │   ├── tos-testnet-validator.service         user tos
 │   ├── tos-testnet-fullnode.service          user tos
 │   ├── tos-testnet-dht.service               user tos
@@ -98,7 +99,8 @@ ops/
 │   ├── tos-testnet-elections.service         validator hosts, user tos-ctl
 │   ├── tos-testnet-alert-peer.service        DHT host, user tos-alert
 │   └── tos-testnet-alert-coordinator.service user-unit example for the coordinator
-├── firewall/tos-testnet.nft      inbound policy example
+├── firewall/tos.nft              mainnet inbound policy example
+├── firewall/testnet/tos-testnet.nft  testnet inbound policy example
 └── tests/                        pytest for the scripts
 ```
 
@@ -192,7 +194,7 @@ scripts refuse or flag it rather than choose silently.
 | Genesis set and external validators | `network/profile.json` `genesis.validators`, `elections.external_validators`, `elections.max_external_validators`; `manifest` writes `genesis-set.json` and `genesis-records.json` | Since the December 5 round (owner decision 65, 2026-11-30): the genesis set is the team's 1 validator, with ordinary weight; accepted external validators register a record and a pool before genesis and stand from the first election. S = 0, no standby seats or waiting list. The published seat list replaces individual confirmations. E (`external_validators`) is set once the bundles close (Epoch 10: December 20, 12:00 UTC; `intake.json`; the December 5 round closed with E = 19); until then it is `null` and `manifest`, `genesis` and team onboarding refuse (CEREMONY.md, "Stake, weight and funding") |
 | Election limits (ConfigParam 16 and 17) and weights | `network/profile.json` `genesis.validator_num`, `genesis.stake_limits`, `elections.stake_tos`, `elections.max_factor`; `genesis` replaces the template lines and reads them back | Preparation ConfigParam 16 capacity = 21 / 21 / 1 (not the final elected population), ConfigParam 17 = 10,000 / 10,003 / 10,000 / 1 (the template's 40,000 minimum total would stall a team-only election; a max stake of one credited unit gives every pool exactly one equal seat, so pooled stakes cannot be elected alone). Every pool, the team's included, stakes 10,002 with tosctl's default max factor 3.0; ConfigParam 17's max factor 1 counts every equal stake in full, so every elected validator weighs the same and the external validators finalize without the team from E = 2. For N = 1 + E, ceil(2N/3) must be online (N = 20: 14 online, 7 offline halt). In the 2026-12-03 rehearsal on a local PQ network, the chain stopped as soon as more than one third of validator weight went offline and resumed by itself 234 seconds after those validators returned: an 18-minute halt within one term, with no manual step. A halt spanning an election window or the end of a term remains exception X5: the coordinator decides within 12 hours whether to restart from a new genesis. See CEREMONY.md, "Liveness" |
 | Genesis supply and burning (ConfigParam 5) | `network/profile.json` `elections.bootstrap_wallet_tos`, `genesis.total_supply_tos`; derived and checked by `tos_lib.election_plan` (`tos-coordinator.py plan`), written into the template by `genesis` | the funding of 1 + E pools plus a 13 TOS margin per pool and the transfer fees (20,041 TOS for E = 0; 400,801 TOS for E = 19, S = 0, the December 5 round's figures; Epoch 10's follow from its E), total 1,000 TOS more; ConfigParam 5 = blackhole `-1:ff…ff`, fees burned 0/1, critical. `genesis` refuses any other state; the bootstrap wallet is swept to the blackhole once the team pool and every funded external pool stood in two elected sets; never-onboarded externals' allocations are burned, and a funded external that never stood is excluded by name (`sweep --exclude NAME --reason TEXT`, CEREMONY.md, "Sweeping the bootstrap wallet") |
-| Validator retention | `network/profile.json` `retention`, `systemd/tos-testnet-validator.service` | `state_ttl` 86,400 s, `archive_ttl` 86,400 s, as upstream TON's validator settings (mytonctrl validator mode, upstream docker); full node `archive_ttl` 2,592,000 s, as mytonctrl's liteserver mode. A test keeps the units and the profile equal |
+| Validator retention | `network/profile.json` `retention`, `systemd/testnet/tos-testnet-validator.service` | `state_ttl` 86,400 s, `archive_ttl` 86,400 s, as upstream TON's validator settings (mytonctrl validator mode, upstream docker); full node `archive_ttl` 2,592,000 s, as mytonctrl's liteserver mode. A test keeps the units and the profile equal |
 | D05 privacy | the template deploys no pool; `network/profile.json` `features.shielded_pool` and `shielded_pool_record` | epochs 7 and 8: `disabled`, no record. Epoch 6 carried `restricted-epoch-6-test` (memo STATUS 13.250, 13.267–13.269): one bounded PRI-01..03 test from three fresh test wallets, 150 TOS budget, with a record bound to the epoch-6 AUTH tag and zero state (its last copy is in git history before this change). A restricted status needs such a record; it is metadata that deploys and protects nothing, and `load_profile` refuses a record bound to another global id, epoch or AUTH tag, or an address that is not the StateInit hash. The pool is not part of Gate C or D, so a later test needs a new record bound to its epoch and a new approval. Version 16 without `quantum-admission-candidate` |
 | AUTH network tag (ConfigParam 48) | `network/profile.json` `genesis.auth_network_tag`, given to `genesis` as `TOS_AUTH_NETWORK_TAG` | epoch 8 (2026-11-22; the owner may replace the rule): SHA-256 of `TOS-AUTH-NETWORK-TAG-v1;network=tos-public-testnet;global_id=2;epoch=8` = `b7d72ce5…2011`, a new tag every epoch. Version 16 makes ConfigParam 48 mandatory and critical; tos assigns no tag (CEREMONY.md section 5) |
 | D02 distribution | how operators receive `global-config.json` | the coordinator publishes it with its SHA-256; nodes install it only on a matching digest |
@@ -799,7 +801,7 @@ passing secrets through an agent, and an agreed acknowledgement procedure.
 The peer is a heartbeat watchdog, not an independent chain observer.
 
 1. On the coordinator, prepare the user-unit template from
-   [systemd/tos-testnet-alert-coordinator.service](systemd/tos-testnet-alert-coordinator.service).
+   [systemd/testnet/tos-testnet-alert-coordinator.service](systemd/testnet/tos-testnet-alert-coordinator.service).
    It expects the `%h/tos-ops` checkout and inventory at
    `%h/.config/tos-alert/hosts.json`, with peer label `node-dht`. Confirm those
    inputs or obtain a reviewed template change before installing; do not edit an
@@ -811,7 +813,7 @@ The peer is a heartbeat watchdog, not an independent chain observer.
    reviewed bundle's template:
 
    ```bash
-   sudo install -m 0644 /opt/tos-testnet/systemd/tos-testnet-alert-peer.service /etc/systemd/system/
+   sudo install -m 0644 /opt/tos-testnet/systemd/testnet/tos-testnet-alert-peer.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemd-analyze verify /etc/systemd/system/tos-testnet-alert-peer.service
    sudo systemctl enable --now tos-testnet-alert-peer
@@ -845,7 +847,7 @@ The peer is a heartbeat watchdog, not an independent chain observer.
 `scripts/alert-relay.py` turns the watch into messages to a person over a
 Telegram bot. Two roles, on two hosts, each watching the other's heartbeat:
 
-- `coordinator` (on the coordinator, `systemd/tos-testnet-alert-coordinator.service`
+- `coordinator` (on the coordinator, `systemd/testnet/tos-testnet-alert-coordinator.service`
   as a user unit) runs `watch-nodes.py` with no duration and restarts it if
   it exits. It sends a message when an anomaly key (`node-1:head_age`,
   `node-3:unit`: host and kind, without the value) first appears, with the
@@ -859,7 +861,7 @@ Telegram bot. Two roles, on two hosts, each watching the other's heartbeat:
   dead-man window plus one peer interval (about 3.5 minutes) can fall between
   the peer's samples, yet a reboot still ends every job the coordinator was
   running or waiting to run.
-- `peer` (on the DHT host, `systemd/tos-testnet-alert-peer.service`, user `tos-alert`)
+- `peer` (on the DHT host, `systemd/testnet/tos-testnet-alert-peer.service`, user `tos-alert`)
   touches `heartbeat-peer` every minute and alerts when the coordinator's beat
   is older than 150 s, then reports its return. While that beat is dead it
   also reads the chat's replies (see below).
