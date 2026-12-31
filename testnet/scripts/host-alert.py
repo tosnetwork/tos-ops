@@ -8,7 +8,8 @@
 
 What to check is set in CONF/host.json:
 
-  {"drives": 2,                          physical drives that must be visible (default 2)
+  {"drives": 2,                          physical drives that must be visible (default 2);
+                                         0 on a virtual machine: no drive health, no smartmontools
    "raid": true,                         false on a host without Linux RAID
    "units": ["tos-validator"],           services that must be active, besides UNITS
    "peers": {"backup node": "192.0.2.1"},   addresses that must answer a ping
@@ -52,7 +53,8 @@ from pathlib import Path
 CONF = Path(os.environ.get("TOS_ALERT_CONF", "/etc/tos-alert"))
 STATE = Path(os.environ.get("TOS_ALERT_STATE", "/var/lib/tos-host-alert"))
 CLOCK = Path(__file__).resolve().parent / "check-clock.py"
-UNITS = ("nftables", "ntpsec", "smartmontools", "cron")
+UNITS = ("nftables", "ntpsec", "cron")
+DRIVE_UNIT = "smartmontools"  # not needed where there is no drive health to read
 MIN_FREE_PERCENT = 30
 ELECTOR = "-1:" + "33" * 32
 NANO = 10**9
@@ -141,6 +143,8 @@ def drive_issues(j):
 
 def check_drives():
     bad, want = {}, settings().get("drives", 2)
+    if want == 0:  # a virtual disk has no health data
+        return {}
     drives = sorted([*Path("/dev").glob("nvme[0-9]"), *Path("/dev").glob("sd[a-z]")])
     if len(drives) < want:
         bad["drive-count"] = f"drives: {len(drives)} of {want} visible"
@@ -160,7 +164,9 @@ def check_units():
     # Socket activation leaves the service inactive until the first login.
     if all(run("systemctl", "is-active", u)[1] != "active" for u in ("ssh.service", "ssh.socket")):
         bad["unit-ssh"] = "service ssh: neither the service nor its socket is active"
-    for u in (*UNITS, *settings().get("units", [])):
+    conf = settings()
+    drive_units = [] if conf.get("drives", 2) == 0 else [DRIVE_UNIT]
+    for u in (*UNITS, *drive_units, *conf.get("units", [])):
         _, out = run("systemctl", "is-active", u)
         if out != "active":
             bad["unit-" + u] = f"service {u}: {out[:40]}"

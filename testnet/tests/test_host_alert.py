@@ -241,7 +241,7 @@ def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
     )
     assert list(alert.check_peers()) == ["peer-backup node"]
     assert {"unit-tos-validator", "unit-ssh"} <= set(alert.check_units())
-    active = {"ssh.socket", "tos-validator", *alert.UNITS}
+    active = {"ssh.socket", "tos-validator", *alert.UNITS, alert.DRIVE_UNIT}
     monkeypatch.setattr(
         alert,
         "run",
@@ -251,6 +251,30 @@ def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
         ),
     )
     assert alert.check_units() == {}
+
+
+@pytest.mark.parametrize(
+    "drives, unit_wanted, problems",
+    [
+        ({}, True, {"drive-count"}),
+        ({"drives": 1}, True, {"drive-count"}),
+        ({"drives": 0}, False, set()),
+    ],
+)
+def test_a_virtual_machine_reads_no_drive_health(alert, monkeypatch, drives, unit_wanted, problems):
+    configure(alert, chain=None, **drives)
+    monkeypatch.setattr(alert.Path, "glob", lambda self, pattern: iter(()))
+    active = {"ssh.socket", *alert.UNITS}
+    monkeypatch.setattr(
+        alert,
+        "run",
+        lambda *argv, **kw: (
+            0,
+            ("inactive", "active")[argv[2] in active] if "is-active" in argv else "",
+        ),
+    )
+    assert set(alert.check_drives()) == problems
+    assert ("unit-smartmontools" in alert.check_units()) == unit_wanted
 
 
 def test_drive_reports(alert):
