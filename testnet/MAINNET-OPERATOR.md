@@ -49,9 +49,9 @@ another operator. If the two differ, stop and ask.
 | Clearing a host | `retire-host.sh` | refused on a mainnet host |
 | Standby seats | possible | none |
 
-A server runs one network. A server that ran the test network must be cleared or
-reinstalled first; the mainnet install refuses otherwise. **Never reuse a test
-network key, wallet or database.**
+A server runs one network. A server that ran the test network must be reinstalled
+or [cleared](#if-this-server-ran-the-test-network) first; the mainnet install
+refuses otherwise. **Never reuse a test network key, wallet or database.**
 
 ## Who does what
 
@@ -97,22 +97,51 @@ not replace the list.
 
 ## 2. Clock, firewall and host check
 
-Install the tools at the commit named above:
+### If this server ran the test network
+
+Skip this part on a server that never ran it. The simplest way is to reinstall
+Ubuntu. Otherwise clear the server before you go on:
+
+1. Retire the test node with `retire-host.sh`, as [After the last term: retire the
+   host](OPERATOR.md#after-the-last-term-retire-the-host) describes. It needs our
+   approval for your host and deletes the test node's keys and database.
+2. The script leaves the test network's service files and tools in place, and the
+   mainnet install refuses a server that has them. Remove them only after the
+   script has finished without an error:
+
+   ```bash
+   sudo rm -rf /etc/systemd/system/tos-testnet-* /opt/tos-testnet
+   sudo systemctl daemon-reload
+   ls -d /etc/systemd/system/tos-testnet-* /opt/tos-testnet
+   ```
+
+   The last command must say `No such file or directory` for both.
+3. Remove any cron line of your own that names `/opt/tos-testnet`.
+
+### Install the tools
+
+Use the commit named above. The block also works when `~/tos-ops` is still there
+from the test network:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates python3
-git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
 OPS_COMMIT='<TOS_OPS_COMMIT>'
-git -C "$HOME/tos-ops" checkout --detach "$OPS_COMMIT"
+test -d "$HOME/tos-ops/.git" \
+  || git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
+git -C "$HOME/tos-ops" fetch origin \
+  && git -C "$HOME/tos-ops" checkout --detach "$OPS_COMMIT"
 git -C "$HOME/tos-ops" rev-parse HEAD
-test ! -e /opt/tos && sudo install -d -m 0755 /opt/tos \
+test "$(git -C "$HOME/tos-ops" rev-parse HEAD)" = "$OPS_COMMIT" \
+  && test -z "$(git -C "$HOME/tos-ops" status --porcelain)" \
+  && test ! -e /opt/tos && sudo install -d -m 0755 /opt/tos \
   && sudo cp -a "$HOME/tos-ops/testnet/." /opt/tos/ \
   && sudo chown -R root:root /opt/tos && echo installed
 ```
 
 You must see the commit you asked for, then `installed`. Without `installed`,
-`/opt/tos` already exists: stop and ask.
+nothing was copied: the commit is a different one, the checkout has changed files,
+or `/opt/tos` already exists. Stop and send us the output.
 
 **Clock.**
 
@@ -150,8 +179,9 @@ sudo python3 /opt/tos/scripts/preflight.py --local \
 ```
 
 There must be no `FAIL`. Fix every `FAIL` and run again with a new `--out` name.
-Expected warnings at this stage: `udp` (a host cannot prove its own ingress), and
-`ufw` when you use nftables.
+Expected warnings at this stage: `udp` (a host cannot prove its own ingress),
+`ufw` when you use nftables, and `sha256-backend` (`not yet verifiable`) until the
+node is built in step 4.
 
 ## 3. Acceptance test and agreement
 
@@ -165,14 +195,22 @@ partner agreement and send you the two values step 4 needs.
 You need two values from us first: your **node name** and your **pool owner
 address**. `<OPERATOR_LABEL>` below is the public name you chose. The node cannot start without the pool that is derived from them.
 
+**Do this first if the server ever built `tosctl`,** for the test network too.
+Old objects can otherwise end up in the new binary. On a new server it does
+nothing:
+
+```bash
+sudo test ! -e /var/lib/tos-build/tosctl-target \
+  || sudo mv -T /var/lib/tos-build/tosctl-target /var/lib/tos-build/tosctl-target.old
+```
+
+Then build:
+
 ```bash
 TOS_COMMIT='e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07'
 sudo /opt/tos/scripts/build-node-binaries.sh --rev "$TOS_COMMIT" --role validator
 sudo /opt/tos/scripts/build-tosctl.sh --rev "$TOS_COMMIT"
 ```
-
-If this server ever built `tosctl` before, first move `/var/lib/tos-build/tosctl-target`
-to another name. Old objects can otherwise end up in the new binary.
 
 Then prepare the host. **`--network mainnet` is what makes it a mainnet host.**
 

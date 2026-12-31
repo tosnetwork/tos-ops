@@ -1,10 +1,13 @@
 """MAINNET-OPERATOR.md states the mainnet profile's values and real tool options."""
 
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 TESTNET = Path(__file__).resolve().parent.parent
 GUIDE = (TESTNET / "MAINNET-OPERATOR.md").read_text()
@@ -42,12 +45,80 @@ def test_the_schedule_snippet_runs():
 
 
 def test_commands_use_mainnet_names_and_existing_scripts():
-    commands = "\n".join(blocks("bash") + blocks("text"))
+    commands = "\n".join(b for b in blocks("bash") + blocks("text") if b != clearing_block())
     assert "/opt/tos-testnet" not in commands and "tos-testnet-" not in commands
     scripts = set(re.findall(r"/opt/tos/scripts/([\w.-]+)", commands))
     assert scripts and all((TESTNET / "scripts" / name).is_file() for name in scripts)
     assert "--genesis-ceremony" not in commands
     assert "retire-host.sh" not in commands
+
+
+def clearing_block():
+    (block,) = [b for b in blocks("bash") if "rm -rf" in b]
+    return block
+
+
+def test_clearing_removes_what_the_mainnet_install_refuses(tmp_path):
+    units, root = tmp_path / "etc/systemd/system", tmp_path / "opt/tos-testnet"
+    for path in (units / "tos-testnet-validator.service.d", root):
+        path.mkdir(parents=True)
+    (units / "tos-testnet-elections.service").touch()
+    (units / "ssh.service").touch()
+    naming = f"""TOS_INSTALL_PREFIX={tmp_path}; . {TESTNET}/scripts/host-naming.sh
+        naming_check_host mainnet {tmp_path}"""
+    refused = subprocess.run(["bash", "-c", naming], capture_output=True, text=True)
+    assert refused.returncode != 0 and "test network unit" in refused.stderr
+    script = clearing_block().replace("sudo systemctl daemon-reload\n", "").replace("sudo ", "")
+    script = script.replace("/etc/", f"{tmp_path}/etc/").replace("/opt/", f"{tmp_path}/opt/")
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert done.stdout == "" and done.stderr.count("No such file or directory") == 2
+    assert [p.name for p in units.iterdir()] == ["ssh.service"]
+    accepted = subprocess.run(["bash", "-c", naming], capture_output=True, text=True)
+    assert accepted.returncode == 0, accepted.stderr
+
+
+@pytest.mark.parametrize("case", ["new", "returning", "unknown commit", "changed", "occupied"])
+def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
+    def git(*args, cwd):
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args]
+        done = subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    origin, home, opt = tmp_path / "origin", tmp_path / "home", tmp_path / "opt-tos"
+    (origin / "testnet").mkdir(parents=True)
+    home.mkdir()
+    git("init", "-q", cwd=origin)
+    for version in ("old", "new"):
+        (origin / "testnet" / "version").write_text(version)
+        git("add", "-A", cwd=origin)
+        git("commit", "-qm", version, cwd=origin)
+        if version == "old" and case != "new":
+            git("clone", "-q", str(origin), "tos-ops", cwd=home)
+    commit = "0" * 40 if case == "unknown commit" else git("rev-parse", "HEAD", cwd=origin)
+    if case == "changed":
+        (home / "tos-ops" / "testnet" / "extra").touch()
+    if case == "occupied":
+        opt.mkdir()
+    (block,) = [b for b in blocks("bash") if "echo installed" in b]
+    script = "\n".join(line for line in block.splitlines() if "apt-get" not in line)
+    script = script.replace("sudo chown -R root:root /opt/tos", "true").replace("sudo ", "")
+    script = script.replace("https://github.com/tosnetwork/tos-ops.git", str(origin))
+    script = script.replace("/opt/tos", str(opt)).replace("<TOS_OPS_COMMIT>", commit)
+    done = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "HOME": str(home)},
+        capture_output=True,
+        text=True,
+    )
+    good = case in ("new", "returning")
+    assert ("installed" in done.stdout) == good, done.stderr
+    assert (opt / "version").is_file() == good
+    if good:
+        assert (opt / "version").read_text() == "new" and commit in done.stdout
+
+
+def test_the_old_tosctl_objects_are_moved_before_the_build():
+    assert GUIDE.index("mv -T /var/lib/tos-build/tosctl-target") < GUIDE.index("build-tosctl.sh")
 
 
 def test_the_height_comes_from_the_operators_own_node():
