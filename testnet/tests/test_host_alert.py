@@ -241,7 +241,7 @@ def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
     )
     assert list(alert.check_peers()) == ["peer-backup node"]
     assert {"unit-tos-validator", "unit-ssh"} <= set(alert.check_units())
-    active = {"ssh.socket", "tos-validator", *alert.UNITS}
+    active = {"ssh.socket", "tos-validator", *alert.UNITS, alert.DRIVE_UNIT}
     monkeypatch.setattr(
         alert,
         "run",
@@ -251,6 +251,33 @@ def test_peers_and_units_come_from_the_configuration(alert, monkeypatch):
         ),
     )
     assert alert.check_units() == {}
+
+
+@pytest.mark.parametrize(
+    "drives, checked", [({}, True), ({"drives": 1}, True), ({"drives": 0}, False)]
+)
+def test_a_virtual_machine_reads_no_drive_health(alert, monkeypatch, drives, checked):
+    """A virtual disk is visible but has no health data, and smartmontools fails there."""
+    configure(alert, chain=None, **drives)
+    monkeypatch.setattr(
+        alert.Path, "glob", lambda self, pattern: iter([self / "sda"] if "sd" in pattern else [])
+    )
+    active = {"ssh.socket", *alert.UNITS}
+    commands = []
+
+    def run(*argv, **kw):
+        commands.append(argv[0])
+        if "is-active" in argv:
+            return 0, ("inactive", "active")[argv[2] in active]
+        if "--failed" in argv:
+            return 0, "smartmontools.service loaded failed\nother.service loaded failed"
+        return 1, "{}"
+
+    monkeypatch.setattr(alert, "run", run)
+    assert ("drive-sda" in alert.check_drives()) == checked
+    assert ("smartctl" in commands) == checked
+    drive_unit = {"unit-smartmontools", "failed-smartmontools.service"}
+    assert set(alert.check_units()) == {"failed-other.service"} | (drive_unit if checked else set())
 
 
 def test_drive_reports(alert):
