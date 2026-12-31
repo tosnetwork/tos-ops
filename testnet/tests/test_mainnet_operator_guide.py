@@ -138,6 +138,14 @@ def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
         assert (opt / "version").stat().st_mode & 0o022 == 0
 
 
+def test_no_wallet_is_made_unless_the_host_is_a_mainnet_host():
+    (block,) = [b for b in blocks("bash") if "init-operator.sh" in b]
+    assert re.search(
+        r'--rev "\$TOS_COMMIT" \\\n  && grep -x TOS_NETWORK_KIND=mainnet \S+ \\\n  && sudo \S+init-op',
+        block,
+    )
+
+
 def test_the_old_tosctl_objects_are_moved_before_the_build():
     assert GUIDE.index("mv -T /var/lib/tos-build/tosctl-target") < GUIDE.index("build-tosctl.sh")
 

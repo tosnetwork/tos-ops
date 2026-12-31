@@ -15,7 +15,9 @@ They serve both networks. What makes a host a mainnet host is `--network
 mainnet` in [step 4](#4-build-and-prepare).
 
 Every step gives the command, what you must see, and when to stop. If a command
-refuses or the result differs, stop and send us the exact output. Do not try a
+refuses or the result differs, stop and send us the output. Read it first: it must
+not hold a password, a private key, recovery words or the contents of
+`/etc/tos/tosctl.env`. Remove such a part and say that you did. Do not try a
 variation.
 
 ## Mainnet at a glance
@@ -226,14 +228,16 @@ Then prepare the host. **`--network mainnet` is what makes it a mainnet host.**
 sudo /opt/tos/scripts/install-node.sh prepare --role validator --network mainnet \
   --profile /opt/tos/network/profile-mainnet.json \
   --public-ip <PUBLIC_IPV4> \
-  --release "/var/lib/tos-build/release-$TOS_COMMIT" --rev "$TOS_COMMIT"
-cat /etc/tos/network.env
-sudo /opt/tos/scripts/init-operator.sh --name <NODE_NAME> --wallet-only
+  --release "/var/lib/tos-build/release-$TOS_COMMIT" --rev "$TOS_COMMIT" \
+  && grep -x TOS_NETWORK_KIND=mainnet /etc/tos/network.env \
+  && sudo /opt/tos/scripts/init-operator.sh --name <NODE_NAME> --wallet-only
 ```
+
+The wallet is made only if the server was prepared for mainnet.
 
 You must see:
 
-- `TOS_NETWORK_KIND=mainnet` in `/etc/tos/network.env`;
+- `TOS_NETWORK_KIND=mainnet`;
 - the public consensus key (`algorithm mldsa44`, `key_id`, `public`);
 - as the last line, `op-<NODE_NAME>` and your operator wallet's address.
 
@@ -338,13 +342,15 @@ curl -fsS --max-time 5 http://127.0.0.1:8081/ -H 'Content-Type: application/json
 **Just before we start**, look for the custody line:
 
 ```bash
-sudo sh -c 'grep -ha "post-quantum consensus custody" /var/log/tos/validator/node.log*' | tail -n 1
+sudo sh -c '{ journalctl -u tos-validator -o cat --no-pager; cat /var/log/tos/validator/node.log*; } \
+  | grep -a "post-quantum consensus custody" | tail -n 1'
 ```
 
 If it shows your validator id, go on. The node writes this line only when it
 starts, and hours of running push it out of the log. If nothing is printed,
-restart the node, wait until it is synchronized again and look once more. Your
-node is not in the validator set yet, so this restart affects nobody:
+tell us, and restart the node when we agree. Your node is not in the validator set
+yet, so this restart affects nobody. Wait until it is synchronized again and look
+once more:
 
 ```bash
 sudo systemctl restart tos-validator
@@ -488,7 +494,8 @@ Leave `/opt/tos` as it is unless we name a new `tos-ops` commit.
 
 | What you see | What to do |
 | --- | --- |
-| Service stopped | Read `sudo journalctl -u tos-validator -n 100`. The service restarts itself after a crash. After exit status 2 it does not: that is a refusal. Do not force it; send us the line. |
+| `tos-elections` stopped or restarting | Read `sudo journalctl -u tos-elections -n 40`. It restarts itself and waits until the node is synchronized. If it still fails with a synchronized node, send us the lines: without it no stake is sent. |
+| `tos-validator` stopped | Read `sudo journalctl -u tos-validator -n 100`. The service restarts itself after a crash. After exit status 2 it does not: that is a refusal. Do not force it; send us the line. |
 | Head does not rise | Run `tosctl node status` as in [section 6](#is-it-synchronized) twice, a minute apart. If `Last MC block` is the same, send us that height and the UTC time at once: we tell you whether the network moves. Meanwhile check your disk, clock and network. |
 | Head far behind after downtime | Wait. In a rehearsal a validator caught up in 4 minutes after 18 minutes offline. `tos-elections` may restart until the node is synchronized; that is normal. |
 | Stake missing in an open election | Send us the last 40 lines of `tos-elections`. Do not send anything from the wallet. |
