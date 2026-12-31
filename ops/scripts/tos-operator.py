@@ -1130,6 +1130,7 @@ def git(checkout: Path, *argv: str) -> str:
 
 def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, bytes]:
     name = tb.check_node(args.name)
+    tb.refuse_main_network_final(profile)
     for flag in ("prep_revision", "final_revision", "profile_sha256", "global_config"):
         if not getattr(args, flag):
             raise lib.TestnetError(f"--final needs --{flag.replace('_', '-')}")
@@ -1259,7 +1260,8 @@ class BundleHelp(argparse.Action):
             root = tb.install_root(lib.load_profile(namespace.profile))
         except (OSError, ValueError, lib.TestnetError) as exc:
             parser.error(str(exc))
-        parser.description = parser.description.replace("{install_root}", root)
+        if parser.description:  # absent when Python strips docstrings
+            parser.description = parser.description.replace("{install_root}", root)
         parser.print_help()
         parser.exit()
 

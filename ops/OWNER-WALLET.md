@@ -1472,9 +1472,10 @@ python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-
 ```
 
 A second run sends nothing; a run with another `--amount` than the planned
-first money is refused and names the planned amount. **Activate the fee wallet
-before the bootstrap wallet is retired** (its sweep): afterwards a fee wallet
-that is not active has no way to its first money, because the owner's tool does
+first money is refused and names the planned amount. The main network keeps its
+bootstrap wallet for later validators and refuses its sweep. On a test network,
+**activate the fee wallet before the bootstrap wallet is retired** (its sweep):
+afterwards a fee wallet that is not active has no way to its first money, because the owner's tool does
 not pay a typed address that is not active and nothing else on the coordinator
 holds money.
 

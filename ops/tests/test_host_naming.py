@@ -1306,6 +1306,8 @@ if __name__ == "__main__":
         ("tos-rpc.service", "User=tos-testnet", "still names"),
         ("tos.nft", "table inet tos {", "exactly one"),
         ("tos.nft", "table inet other {", "expected the mainnet"),
+        ("tos.nft", "add table inet other", "exactly one"),
+        ("tos.nft", "define x = 1; table ip other { }", "exactly one"),
         ("tos.nft", "# public-testnet", "still names"),
         ("tos.nft", "add rule inet tos_testnet", "still names"),
         ("tos.nft", "", "exactly one"),

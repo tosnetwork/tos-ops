@@ -251,7 +251,7 @@ def check_mainnet(text: str, *, firewall: bool) -> None:
     anchors = [
         line.strip()
         for line in text.splitlines()
-        if re.match(r"\s*(?:Description\s*=|table\s+)", line)
+        if re.match(r"\s*Description\s*=" if not firewall else r"[^#]*\btable\b", line)
     ]
     if len(anchors) != 1:
         raise NamingError("expected exactly one Description= or firewall table")

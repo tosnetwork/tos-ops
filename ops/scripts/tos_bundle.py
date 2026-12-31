@@ -644,6 +644,15 @@ def final_change_problems(changed: list[str]) -> list[str]:
     return []
 
 
+def refuse_main_network_final(profile: dict) -> None:
+    """The checks below compare the test network's profile, which no mainnet host may install."""
+    if lib.network_kind(profile) == lib.KIND_MAINNET:
+        raise lib.TestnetError(
+            "bundle --final belongs to a test network's genesis round; a main network "
+            "validator sends only the first bundle. Do not copy a profile; ask the coordinator"
+        )
+
+
 def build_final(
     *,
     profile: dict,
@@ -663,6 +672,7 @@ def build_final(
 ) -> bytes:
     """Check the final ceremony revision and the global config, then pack the final bundle."""
     check_node(node)
+    refuse_main_network_final(profile)
     problems = []
     for what, value in (
         ("--prep-revision", preparation),
@@ -677,13 +687,13 @@ def build_final(
         )
     problems += final_change_problems(changed)
     for what, value in (
-        (f"the installed {install_root(profile)}/network/profile.json", installed_profile_sha256),
+        ("the installed /opt/tos-testnet/network/profile.json", installed_profile_sha256),
         ("the checkout's ops/network/profile.json", checkout_profile_sha256),
     ):
         if value != profile_sha256:
             problems.append(
                 f"{what} has SHA-256 {value}, not the announced {profile_sha256}: copy the final "
-                f"revision into {install_root(profile)} again (OPERATOR.md#update-the-operations-bundle)"
+                "revision into /opt/tos-testnet again (OPERATOR.md#update-the-operations-bundle)"
             )
     if global_config_sha256 != announced_global_config_sha256:
         problems.append(
