@@ -908,12 +908,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     # revisions to build, as APPLY.md promises.
     revisions = ta.build_revisions(args.tos_commit, args.ops_commit)
     selection = seat_selection_module()
-    profile = lib.load_profile(args.profile)
-    if lib.network_kind(profile) == lib.KIND_MAINNET:
-        raise lib.TestnetError(
-            "intake-apply writes a test network round's seat notices; a main network has no such round"
-        )
-    network = profile["network"]
+    network = lib.load_profile(args.profile)["network"]
     entries, refused = [], []
     if not Path(args.applications).is_dir():
         # A mistyped path must not pass for "nobody applied".
