@@ -2,7 +2,9 @@
 
 **Status: draft of 2027-01-01.** Mainnet is running and its values are filled in
 below. Do not install from this draft yet: we still have to run the guide on a
-clean server. We announce the final version before the first partners join.
+clean server, and to rehearse the `tos` commit it names. The first validator
+started the chain with `e03a7fc1b`. We announce the final version before the first
+partners join.
 
 This guide is for a partner validator on TOS mainnet. It is complete for the
 normal path: prepare a server, follow the chain, join the elections, keep the
@@ -27,7 +29,7 @@ variation.
 | Genesis | 2027-01-01 00:00:00 UTC (`1798761600`) |
 | Partner validators join | from 2027-01-15, in small groups |
 | Network id (global id) | 1 |
-| `tos` commit | `e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07` |
+| `tos` commit | `43f038379bb06bbc399740c91fda2f0ba96ef94b` |
 | `tos-ops` commit | `f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6` |
 | Zero state root hash | `2292b5300915fd0f09fe5ffd3377824b2ced7cea36ae73344dcd03163f53ced3` |
 | Zero state file hash | `4a710495e985f43cf95f2a53e1704fee908c0ade605fc79692062b878eb23b72` |
@@ -219,7 +221,7 @@ sudo test ! -e /var/lib/tos-build/tosctl-target \
 Then build:
 
 ```bash
-TOS_COMMIT='e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07'
+TOS_COMMIT='43f038379bb06bbc399740c91fda2f0ba96ef94b'
 sudo /opt/tos/scripts/build-node-binaries.sh --rev "$TOS_COMMIT" --role validator
 sudo /opt/tos/scripts/build-tosctl.sh --rev "$TOS_COMMIT"
 ```
@@ -260,7 +262,7 @@ The bundle is one file with public facts about your server and node. It holds no
 key.
 
 ```bash
-TOS_COMMIT='e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07'
+TOS_COMMIT='43f038379bb06bbc399740c91fda2f0ba96ef94b'
 if sudo test -e /root/tos-bundle; then
   sudo mv -T /root/tos-bundle "/root/tos-bundle.$(date -u +%Y%m%dT%H%M%SZ)"
 fi &&

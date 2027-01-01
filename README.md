@@ -25,8 +25,8 @@ belong outside the repository.
 
 CI ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs both
 suites on every pull request and every push to main. It builds tos at the
-commit in [`.github/tos-revision`](.github/tos-revision), the node revision the
-main network runs, with only the targets the tests use. To move tos-ops to a
+commit in [`.github/tos-revision`](.github/tos-revision), the node revision
+[MAINNET-OPERATOR.md](ops/MAINNET-OPERATOR.md) tells operators to build, with only the targets the tests use. To move tos-ops to a
 newer tos, change that file in its own pull request; its run shows whether the
 scripts still agree with that tos.
 

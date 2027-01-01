@@ -1,5 +1,6 @@
 """network/profile-mainnet.json: what the main network's genesis is generated from."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -124,6 +125,9 @@ def test_only_a_dht_host_may_have_one_gigabyte(roles, mem_kib, passes):
     assert (mem_kib / 1048576 >= floor["min_memory_gib"]) is passes
 
 
-def test_ci_runs_against_the_node_revision_of_the_main_network():
-    tested = (OPS.parent / ".github" / "tos-revision").read_text().strip()
-    assert tested == lib.load_profile(PROFILE)["genesis"]["tos_revision"]["value"]
+def test_ci_runs_against_the_node_revision_operators_build():
+    """The profile names the revision that made the genesis; that one never changes."""
+    guide = (OPS / "MAINNET-OPERATOR.md").read_text()
+    (built,) = re.findall(r"^\| `tos` commit \| `([0-9a-f]{40})` \|$", guide, re.M)
+    for name in ("tos-revision", "owner-tool-revision"):
+        assert (OPS.parent / ".github" / name).read_text().strip() == built, name
