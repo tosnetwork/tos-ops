@@ -122,3 +122,8 @@ def test_the_node_commit_is_the_chosen_one():
 def test_only_a_dht_host_may_have_one_gigabyte(roles, mem_kib, passes):
     floor = preflight.role_floor(roles, lib.load_profile(PROFILE))
     assert (mem_kib / 1048576 >= floor["min_memory_gib"]) is passes
+
+
+def test_ci_runs_against_the_node_revision_of_the_main_network():
+    tested = (TESTNET.parent / ".github" / "tos-revision").read_text().strip()
+    assert tested == lib.load_profile(PROFILE)["genesis"]["tos_revision"]["value"]
