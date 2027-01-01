@@ -1066,7 +1066,7 @@ M += [
     (
         "N1 the record read before the lock (the original race)",
         OPS,
-        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            record = self.begin(op_id, params)\n',
+        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            if record is None and before_plan:\n                before_plan()\n            record = self.begin(op_id, params)\n',
         '        op_id = self.journal.newest(step)\n        record = self.journal.record(op_id) or self.begin(op_id, params)\n        with self.journal.lock(wallet):\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n',
     ),
     (
@@ -3675,7 +3675,7 @@ M += [
     (
         "EX2 money that is not there is recorded as a funding",
         EL,
-        "        if head is None or balance < value:\n",
+        "        if head is None or balance < needed:\n",
         "        if head is None:\n",
     ),
     (
@@ -3725,8 +3725,8 @@ M += [
     (
         "EX10 a recovery that cannot go out leaves its plan",
         EL,
-        "            operations.gate(fee, op_id)\n        prerequisites()\n",
-        "            operations.gate(fee, op_id)\n",
+        "prerequisites, before_plan=prerequisites\n",
+        "prerequisites\n",
     ),
     (
         "EX11 a pool that has not joined yet is paid",
@@ -3745,6 +3745,54 @@ M += [
         CO,
         "    if standby:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
         "    if False:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
+    ),
+    (
+        "EX14 a key whose pool was never recorded becomes an owner after genesis",
+        EL,
+        '        if not paths["key"].is_file() or name not in read_pools(ceremony):\n',
+        '        if not paths["key"].is_file():\n',
+    ),
+    (
+        "EX15 a seat with a coordinator's key joins the running main network",
+        CO,
+        "                and kind != elections.ops.OWNER_KIND_OFFLINE\n",
+        "                and False\n",
+    ),
+    (
+        "EX16 a seat that staked in a later election is taken over",
+        EL,
+        "                if later is not None:\n                    taken",
+        "                if False:\n                    taken",
+    ),
+    (
+        "EX17 a stake in a later election does not give the role back",
+        EL,
+        "            if pool_staked_after(operations, account, intent) is not None:\n",
+        "            if False:\n",
+    ),
+    (
+        "EX18 a stake in the open election counts as recovered",
+        EL,
+        "        and not open_stake\n",
+        "",
+    ),
+    (
+        "EX19 a payment for the second unit may use up the withdrawal reserve",
+        EL,
+        "            needed += OWNER_MESSAGE_NANOTOS + 2 * (ops.FEE_ALLOWANCE_NANOTOS // 10)\n",
+        "            pass\n",
+    ),
+    (
+        "EX20 a vacancy is recorded over another open order of the owner",
+        EL,
+        "            owner_has_no_other_order(operations.journal, owner)\n",
+        "            pass\n",
+    ),
+    (
+        "EX21 a vacancy is cancelled before the role is seen back",
+        EL,
+        "                if holder != previous:\n",
+        "                if False:\n",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",
@@ -5709,13 +5757,13 @@ M += [
     (
         "OS16 the second unit goes on to a pool that is not read as the seat's",
         EL,
-        '                    verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n                    owner_holds(operations, owner, value, "the second unit")',
-        '                    owner_holds(operations, owner, value, "the second unit")',
+        '                    verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n                    owner_keeps(operations, owner, value)',
+        '                    owner_keeps(operations, owner, value)',
     ),
     (
         "OS17 the second unit goes on for an owner that cannot pay it",
         EL,
-        '                    owner_holds(operations, owner, value, "the second unit")\n',
+        '                    owner_keeps(operations, owner, value)\n',
         "",
     ),
     (

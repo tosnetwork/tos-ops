@@ -2530,7 +2530,15 @@ class Operations:
         return True
 
     def run(
-        self, step: str, params: dict, sign, validate, prerequisites=None, expect=None, export=None
+        self,
+        step: str,
+        params: dict,
+        sign,
+        validate,
+        prerequisites=None,
+        expect=None,
+        export=None,
+        before_plan=None,
     ) -> dict:
         """Gate, sign once, journal, broadcast once, watch for settlement, all decided
         with the journal lock held and the record re-read under it.
@@ -2538,7 +2546,8 @@ class Operations:
         `step` resolves to its newest attempt. `sign(seqno)` returns the external
         message BOC; `validate(decoded)` refuses a message that is not exactly the
         intended one; `prerequisites()` checks spending conditions right before
-        signing. Returns the settled record."""
+        signing; `before_plan()` is asked before a new record exists, under the same
+        lock, so that what it refuses leaves no open plan. Returns the settled record."""
         if params["kind"] not in KINDS:
             raise OperationRefused(f"unknown operation kind {params['kind']}")
         wallet = params["wallet"]
@@ -2553,6 +2562,8 @@ class Operations:
             record = self.journal.record(op_id)
             if state_of(record) in (None, "planned"):
                 self.gate(wallet, op_id)
+            if record is None and before_plan:
+                before_plan()
             record = self.begin(op_id, params)
             if state_of(record) == "settled":
                 return record

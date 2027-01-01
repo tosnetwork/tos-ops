@@ -1566,8 +1566,19 @@ def cmd_join(args: argparse.Namespace) -> None:
                     f"{entry['node']}'s record names validator id {record['validator_id']}, but "
                     f"the ceremony records {recorded or 'no pool'} for it: run `intake --register`"
                 )
-            if record not in joined:
-                new.append(record)
+            if record in joined:
+                continue
+            kind = pools[entry["node"]].get("owner_kind")
+            if (
+                lib.confirmed_global_id(profile) == lib.MAINNET_GLOBAL_ID
+                and kind != elections.ops.OWNER_KIND_OFFLINE
+            ):
+                raise lib.OpsError(
+                    f"{entry['node']}'s pool owner key is held by the coordinator: on the main "
+                    "network a pool that joins after genesis has an offline post-quantum owner "
+                    "(OWNER-WALLET.md)"
+                )
+            new.append(record)
         # One check over every record, so a new seat shares no identity or host with
         # any validator that is already registered.
         lib.check_operator_set(genesis + joined + new)

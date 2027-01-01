@@ -779,8 +779,8 @@ Then, in this order:
    No owner key is made for these nodes. An address is used for one node only and
    never changes afterwards.
 2. **The operator makes the bundle** with that address as `--pool-owner`.
-3. **Check the bundles** with `intake`, without `--register`. It prints each
-   seat's operator wallet.
+3. **Check the bundles** with `intake`, without `--register`. Each seat's
+   operator wallet is then in `OUT/intake.json`, field `accepted[].wallet`.
 4. **The pool into the identity file**, in every copy of it: the node's name and
    that operator wallet as `initial_operator`. Place `wallet-identity.json` and
    `owner-online.json` in `owner-wallets/<NODE>/`: here `<WALLET>` is the node's
@@ -972,8 +972,9 @@ seat's owner from there and add `--owner-funded` to `onboard --no-host` or
    `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS, less than the
    <AMOUNT> of fund-owner-node-1`. Nothing is recorded for that step.
 2. Pay that amount from the treasury **by the seat's identity file**
-   (`owner-fund --to-wallet`, or the tool's `transfer --to-identity`): a wallet
-   that was never used accepts no other check of its address.
+   (the tool's `transfer --to-identity`): a wallet that was never used accepts no
+   other check of its address. `owner-fund --to-wallet` is only for a payment from
+   the owner of another registered seat; the treasury has no pool and is none.
 3. Run the command again. Once both validators show the amount, the step is
    recorded as settled with the kind `owner-funded`, and nothing is signed for it
    here. Later runs need the option no more.

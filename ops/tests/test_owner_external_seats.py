@@ -192,7 +192,12 @@ def test_the_second_unit_may_come_from_another_wallet_too(external):
     with pytest.raises(lib.OpsError, match=f"less than the .* of {FUND_SECOND}"):
         s.second_unit(owner_funded=True)
     assert s.journal.record(FUND_SECOND) is None
-    s.paid_by_another_wallet(AMOUNTS["second_unit"])
+    # The deposit alone would leave nothing for the message of a withdrawal.
+    short = AMOUNTS["second_unit"] + NANO // 5 - s.balance(OWNER)
+    s.paid_by_another_wallet(short)
+    with pytest.raises(lib.OpsError, match=f"less than the .* of {FUND_SECOND}"):
+        s.second_unit(owner_funded=True)
+    s.paid_by_another_wallet(AMOUNTS["second_unit"] - short)
     s.finish(lambda: s.second_unit(owner_funded=True))
     assert s.signed == signed
     assert s.journal.record(FUND_SECOND)["kind"] == ops.OWNER_FUNDED_KIND
@@ -395,6 +400,9 @@ def test_no_new_owner_key_is_made_on_the_running_main_network(tmp_path, pinned_t
         make(2)
     # A key that exists is still read: the pool it owns must be emptied with it.
     elections.pool_owner_paths(ceremony, "ext-01")["key"].write_bytes(b"k" * 32)
+    with pytest.raises(lib.OpsError, match="no owner key is made here for ext-01"):
+        make(lib.MAINNET_GLOBAL_ID)  # of no recorded pool: it would be a new one
+    elections.record_pool(ceremony, "ext-01", pool="-1:" + "ab" * 32)
     with pytest.raises(Ran):
         make(lib.MAINNET_GLOBAL_ID)
 
@@ -460,6 +468,95 @@ def test_a_stake_that_lands_meanwhile_gives_the_role_back(external):
     assert account not in elections.vacated_validator_ids(s.ceremony)
 
 
+LATER = ELECTION_1 + 3600
+
+
+def waiting_takeover(s) -> str:
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.vacate(ELECTION_1 - 9000)
+    return f"vacate-take-{SEAT}-{ELECTION_1}"
+
+
+def test_a_seat_that_stakes_in_a_later_election_is_not_taken_over(external):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    take = waiting_takeover(s)
+    s.sign(take)
+    sent = s.sent()
+    elect(s, [account], LATER)
+    with pytest.raises(lib.OpsError, match=f"has a stake in the later election {LATER}"):
+        s.vacate(LATER - 9000)
+    assert s.sent() == sent and s.roles() == (OWNER, s.operator)
+
+
+def test_a_vacancy_without_an_order_ends_when_the_seat_staked_later(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    with monkeypatch.context() as m:
+        m.setattr(elections, "offline_owner_order", lambda *a, **k: (_ for _ in ()).throw(StopHere))
+        with pytest.raises(StopHere):
+            s.vacate(ELECTION_1 - 9000)
+    elect(s, [account], LATER)
+    assert s.vacate(LATER - 9000)["state"] == "cancelled"
+    assert s.roles() == (OWNER, s.operator)
+
+
+def test_a_stake_in_a_later_election_gives_the_role_back(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    take = waiting_takeover(s)
+    s.sign(take)
+    with monkeypatch.context() as m:
+        m.setattr(elections, "pool_staked_in", lambda *a: (_ for _ in ()).throw(StopHere))
+        with pytest.raises(StopHere):
+            s.vacate(ELECTION_1 - 9000)
+    elect(s, [account], LATER)
+    assert s.finish(lambda: s.vacate(LATER - 9000))["state"] == "cancelled"
+    assert s.roles() == (OWNER, s.operator)
+
+
+def test_a_vacancy_is_not_cancelled_before_the_role_is_back(external, monkeypatch):
+    s = external
+    fee = vacant_seat(s)
+    account, now = s.pool.split(":")[1], ELECTION_1 - 9000
+    s.sign(waiting_takeover(s))
+    elect(s, [account])
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.vacate(now)
+    s.sign(f"vacate-back-{SEAT}-{ELECTION_1}")
+    with monkeypatch.context() as m:
+        m.setattr(elections, "role_holder", lambda *a: fee)
+        with pytest.raises(lib.OpsError, match="the vacancy is not cancelled"):
+            s.vacate(now)
+    assert s.vacate(now)["state"] == "cancelled"
+
+
+def test_an_open_stake_is_not_recovered_principal(external):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    elect(s, [account], LATER)
+    held = s.vacate(LATER - 9000)
+    assert held["sent"] == [] and held["open_stake_nanotos"] == STAKE
+    assert held["principal_recovered"] is False
+    elect(s, [], LATER)
+    assert s.vacate(LATER - 9000)["principal_recovered"] is True
+
+
+def test_no_vacancy_is_recorded_over_another_order_of_the_owner(external):
+    s = external
+    vacant_seat(s)
+    order = {"kind": "owner-withdraw", "wallet": OWNER, "name": SEAT, "signer": ops.OFFLINE_SIGNER}
+    s.journal.append("return-principal-1", dict(order, state="planned"))
+    message = "operation return-principal-1 of the owner .* is unfinished"
+    refused(s, message, lambda: s.vacate(ELECTION_1 - 9000))
+    assert not (s.ceremony / elections.VACANCIES_FILE).exists()
+
+
 def test_what_became_of_a_role_change_is_recorded_before_any_condition(external):
     s = external
     vacant_seat(s)
@@ -503,7 +600,7 @@ def test_a_recovery_that_cannot_go_out_is_not_recorded(external):
     onboarded(s)
     fee = s.active_fee_wallet()
     args = s.namespace()
-    body = s.ceremony / "body.boc"
+    body = elections.recover_stake_body(args, s.ceremony)
 
     def no() -> None:
         raise lib.OpsError("cannot pay for the recovery")
