@@ -168,7 +168,8 @@ installed() {
   for name in "${BINARIES[@]}"; do cmp -s "$RELEASE/$name" "$BIN/$name" || return 1; done
 }
 
-# "HEAD AGE" of the running full node, whole numbers; nothing if unknown.
+# "HEAD AGE" of the running full node, whole numbers; without AGE, or nothing,
+# if unknown.
 head_and_age() {
   local report=""
   report=$(python3 "$HERE/check-host-disk.py" --db "$DB" --unit '' --min-free-gib 0 2>/dev/null) || true
@@ -176,7 +177,8 @@ head_and_age() {
 import json, sys
 try:
     r = json.loads(sys.argv[1])
-    print(int(r["head_seqno"]), int(r["head_age_seconds"]))
+    print(int(r["head_seqno"]), end=" ")
+    print(int(r["head_age_seconds"]), end="")
 except (ValueError, KeyError, TypeError):
     pass
 ' "$report"
@@ -210,12 +212,24 @@ processes() {
   echo "$list"
 }
 
+# Adds the process to STARTED right after the start, so that a crash at any time
+# after it shows.
 start_role() {
   local unit
   unit=$(naming_unit "$1")
   systemctl "${2:-start}" "$unit" || return 1
+  STARTED+="$1=$(main_pid "$1") " || return 1
   sleep $((3 * POLL))
   running "$unit"
+}
+
+# The started processes are still the same ones after a minute.
+live_on() {
+  local i
+  for ((i = 0; i <= 12; i++)); do
+    [ "$(processes)" = "$STARTED" ] || return 1
+    [ "$i" = 12 ] || sleep "$POLL"
+  done
 }
 
 stop_all() {
@@ -237,11 +251,14 @@ restore() {
   fi
   if [ -f "$SAVED/BUILD-INFO" ]; then install -m 0644 "$SAVED/BUILD-INFO" "$PREFIX/etc/tos/BUILD-INFO" || true; fi
   # restart: one that could not be stopped still runs the new program.
+  STARTED=""
   for role in "${ROLES[@]}"; do
     { start_role "$role" restart && runs_from "$role" "$SAVED"; } || down+=" $(naming_unit "$role")"
   done
   if [ -n "$down" ]; then
     say "NOT RUNNING the previous version after it was put back:$down"
+  elif ! live_on; then
+    say "THE PREVIOUS VERSION DOES NOT STAY UP: it was put back and started, but a service ended; see systemctl status"
   else
     say "the previous version runs again"
   fi
@@ -272,13 +289,9 @@ host_ok() {
 # The started processes live on, and the full node follows the chain. Ends the
 # script when they do not; restore runs then if a failure is to be undone.
 watch() {
-  local first="" head="" age="" deadline i
-  [ "$(processes)" = "$STARTED" ] || die "a service did not stay up with $REV"
+  local first="" head="" age="" deadline
   say "watching the services for $((12 * POLL)) s"
-  for ((i = 0; i < 12; i++)); do
-    sleep "$POLL"
-    [ "$(processes)" = "$STARTED" ] || die "a service did not stay up with $REV"
-  done
+  live_on || die "a service did not stay up with $REV"
   HEAD="no full node here"
   has fullnode || return 0
   say "waiting for the full node's head (up to $WAIT s)"
@@ -291,7 +304,7 @@ watch() {
     # The first head after the start can be read from the database: only a
     # rise above it shows new blocks.
     if [ -n "$head" ] && [ -z "$first" ]; then first=$head; fi
-    if [ -n "$head" ] && [ "$head" -gt "$BEFORE" ] && [ "$head" -gt "$first" ] && [ "$age" -le "$MAX_HEAD_AGE" ]; then break; fi
+    if [ -n "$age" ] && [ "$head" -gt "$BEFORE" ] && [ "$head" -gt "$first" ] && [ "$age" -le "$MAX_HEAD_AGE" ]; then break; fi
     if [ "$SECONDS" -ge "$deadline" ]; then
       STOPPED=0
       die "the services run $REV, but after $WAIT s the full node's head is '${head:-unknown}' (before: $BEFORE), age '${age:-unknown}' s. They were left running. See whether the network makes blocks; to go back: swap --rev PREVIOUS_COMMIT --node-is-behind"
@@ -318,6 +331,8 @@ swap() {
     || die "the installed binaries could not be copied to $SAVED. Nothing was stopped."
   # What runs is what is known to work; the installed file can be another one.
   for role in "${ROLES[@]}"; do
+    runs_from "$role" "$BIN" \
+      || say "note: $(naming_unit "$role") does not run the installed program. After a failure the one that runs is put back; the other tools and BUILD-INFO stay those of the installed version"
     install -m 0755 "$PREFIX/proc/$(main_pid "$role")/exe" "$SAVED/$(program "$role")" \
       || die "the running program of $(naming_unit "$role") could not be copied. Nothing was stopped."
   done
@@ -334,6 +349,7 @@ swap() {
   trap '' HUP INT TERM PIPE
   trap restore EXIT
   STOPPED=1
+  STARTED=""
   stop_all || die "the services did not stop"
   bash "$HERE/install-node.sh" binaries --role "$(install_role)" --release "$RELEASE" --rev "$REV" >>"$LOG" 2>&1 \
     || die "install-node.sh refused: $(tail -n 1 "$LOG")"
@@ -344,7 +360,6 @@ swap() {
     runs_from "$role" "$RELEASE" || die "$unit does not run $REV"
     say "$unit runs $REV"
   done
-  STARTED=$(processes) || die "a service did not stay up with $REV"
   watch
   STOPPED=0
   report_ok

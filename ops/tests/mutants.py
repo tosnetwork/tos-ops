@@ -1678,8 +1678,8 @@ M += [
     (
         "US14 upgrade-service-node takes a service in a crash loop for running",
         W / "scripts/upgrade-service-node.sh",
-        'list+="$role=$(main_pid "$role") "',
-        'list+="$role "',
+        '    [ "$(processes)" = "$STARTED" ] || return 1\n',
+        '    [ -n "$(processes)" ] || return 1\n',
     ),
     (
         "US15 upgrade-service-node keeps the installed programs, not those that ran",
@@ -1704,6 +1704,24 @@ M += [
         W / "scripts/upgrade-service-node.sh",
         'elif [ ! -e "$BIN/$role" ]',
         'elif false && [ ! -e "$BIN/$role" ]',
+    ),
+    (
+        "US19 upgrade-service-node notes a started process only after its wait",
+        W / "scripts/upgrade-service-node.sh",
+        '  STARTED+="$1=$(main_pid "$1") " || return 1\n  sleep $((3 * POLL))\n',
+        '  sleep $((3 * POLL))\n  main_pid "$1" >/dev/null\n  STARTED+="$1=$(main_pid "$1") " || return 1\n',
+    ),
+    (
+        "US20 upgrade-service-node says that a crashing previous version runs",
+        W / "scripts/upgrade-service-node.sh",
+        '  elif ! live_on; then',
+        '  elif false; then',
+    ),
+    (
+        "US21 upgrade-service-node forgets a head whose age is unknown",
+        W / "scripts/upgrade-service-node.sh",
+        '    print(int(r["head_seqno"]), end=" ")\n    print(int(r["head_age_seconds"]), end="")\n',
+        '    print(int(r["head_seqno"]), int(r["head_age_seconds"]))\n',
     ),
     # Stopping new stakes at the end of a round.
     (

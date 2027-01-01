@@ -49,7 +49,15 @@ if verb == "show":
     count = int(starts.read_text()) if starts.exists() else 0
     installed = root / "usr/local/bin" / programs[role]
     new = count and os.environ["FAKE_REV"] in installed.read_text()
-    if role == os.environ.get("FAKE_CRASH_LOOP") and new:
+    shows = state / ("shows-" + role + str(count))
+    shows.write_text(shows.read_text() + "x" if shows.exists() else "x")
+    crashes = role == os.environ.get("FAKE_CRASH_LOOP") and new
+    # Once, between the first two looks at the started process.
+    once = os.environ.get("FAKE_CRASH_ONCE" if new else "FAKE_OLD_CRASHES")
+    if role == once and count and not (state / "crashed").exists() and len(shows.read_text()) == 2:
+        (state / "crashed").touch()
+        crashes = True
+    if crashes:
         count += 1
         starts.write_text(str(count))
         proc = root / "proc" / (pids[role] + str(count))
@@ -62,7 +70,8 @@ units = [a.removesuffix(".service") for a in args[1:]]
 if verb == "is-active":
     flag = state / ("active-" + units[0])
     found = (flag.read_text() or "active") if flag.exists() else "inactive"
-    print(found)
+    if "--quiet" not in sys.argv:
+        print(found)
     sys.exit(0 if found == "active" else 3)
 if verb == "is-enabled":
     sys.exit(0 if (state / ("enabled-" + units[0])).exists() else 1)
@@ -459,6 +468,7 @@ FAILURES = [
     {"FAKE_LATE_CRASH": "dht"},
     {"FAKE_CRASH_LOOP": "dht"},
     {"FAKE_CRASH_LOOP": "fullnode"},
+    {"FAKE_CRASH_ONCE": "dht"},
 ]
 
 
@@ -470,6 +480,30 @@ def test_a_failed_swap_puts_the_previous_version_back(make, fault):
     done = host.swap(**fault)
     assert done.returncode == 1 and "the previous version runs again" in done.stdout
     assert host.all_are(OLD) and host.all_run()
+
+
+def test_a_crash_loop_on_a_dht_host_is_no_success(make):
+    host = make("dht")
+    done = host.swap(FAKE_CRASH_LOOP="dht")
+    assert done.returncode == 1 and "the previous version runs again" in done.stdout
+    assert host.all_are(OLD) and host.all_run()
+
+
+def test_a_previous_version_that_does_not_stay_up_is_reported(make):
+    host = make("dht", "fullnode")
+    done = host.swap(FAKE_START_FAILS="fullnode", FAKE_OLD_CRASHES="dht")
+    assert done.returncode == 1 and "DOES NOT STAY UP" in done.stdout
+    assert "the previous version runs again" not in done.stdout
+
+
+def test_a_head_without_an_age_still_counts_as_the_one_before(make):
+    host = make("fullnode")
+    (host.state / "report").write_text(report(1000, None))
+    done = host(
+        "swap", "--rev", REV, "--node-is-behind",
+        FAKE_REPORT_AFTER=report(900), FAKE_RISES="3", TOS_UPGRADE_WAIT="1",
+    )  # fmt: skip
+    assert done.returncode == 1 and "before: 1000" in done.stderr
 
 
 @pytest.mark.parametrize(
