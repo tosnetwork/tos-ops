@@ -1596,6 +1596,85 @@ M += [
         "inactive|failed|unknown) return 1",
         "inactive|failed|unknown|activating) return 1",
     ),
+    # Upgrading a full node or DHT host.
+    (
+        "US1 upgrade-service-node stops a node that is behind",
+        W / "scripts/upgrade-service-node.sh",
+        '[ "$age" -le "$MAX_HEAD_AGE" ] || die "the full',
+        'true || die "the full',
+    ),
+    (
+        "US2 upgrade-service-node leaves the services down after a failure",
+        W / "scripts/upgrade-service-node.sh",
+        "  STOPPED=1\n",
+        "  STOPPED=0\n",
+    ),
+    (
+        "US3 upgrade-service-node takes the first head after the start for new blocks",
+        W / "scripts/upgrade-service-node.sh",
+        '[ "$head" -gt "$first" ]',
+        '[ "$head" -ge "$first" ]',
+    ),
+    (
+        "US4 upgrade-service-node accepts a head below the one before the stop",
+        W / "scripts/upgrade-service-node.sh",
+        '[ "$head" -gt "$BEFORE" ]',
+        "true",
+    ),
+    (
+        "US5 upgrade-service-node accepts a service that runs the old program",
+        W / "scripts/upgrade-service-node.sh",
+        '    runs_new "$role" || die',
+        "    true || die",
+    ),
+    (
+        "US6 upgrade-service-node starts a half-installed version again",
+        W / "scripts/upgrade-service-node.sh",
+        'copy_binaries "$SAVED" "$BIN"',
+        "true",
+    ),
+    (
+        "US7 upgrade-service-node runs on a validator host",
+        W / "scripts/upgrade-service-node.sh",
+        "for role in validator elections; do",
+        "for role in; do",
+    ),
+    (
+        "US8 upgrade-service-node overlooks a service that is down",
+        W / "scripts/upgrade-service-node.sh",
+        'die "$unit is set up on this host but not running',
+        'true "$unit is set up on this host but not running',
+    ),
+    (
+        "US9 upgrade-service-node leaves an installed program at the old version",
+        W / "scripts/upgrade-service-node.sh",
+        'if [ -e "$BIN/$role" ] && [ ! -e "$RELEASE/$role" ]; then',
+        "if false; then",
+    ),
+    (
+        "US10 upgrade-service-node allows two swaps at once",
+        W / "scripts/upgrade-service-node.sh",
+        "flock -n 9 || die",
+        "true || die",
+    ),
+    (
+        "US11 upgrade-service-node overlooks a service that stops later",
+        W / "scripts/upgrade-service-node.sh",
+        '        running "$(naming_unit "$role")" || die',
+        "        true || die",
+    ),
+    (
+        "US12 upgrade-service-node starts the full node before the DHT node",
+        W / "scripts/upgrade-service-node.sh",
+        "for role in dht fullnode wallet-index rpc; do",
+        "for role in fullnode dht wallet-index rpc; do",
+    ),
+    (
+        "US13 upgrade-service-node stops services whose program it cannot read",
+        W / "scripts/upgrade-service-node.sh",
+        '&& [ -r "$file" ] \\\n      || die',
+        "|| true \\\n      || die",
+    ),
     # Stopping new stakes at the end of a round.
     (
         "DE1 disable-elections accepts a binding that is still enabled",

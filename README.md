@@ -121,6 +121,7 @@ Real inventories and ceremony directories stay outside the tree.
 | [alert-relay.py](ops/scripts/alert-relay.py) | Telegram alerts, acknowledgements, silence windows and coordinator/peer heartbeats. |
 | [enable-elections.sh](ops/scripts/enable-elections.sh) / [disable-elections.sh](ops/scripts/disable-elections.sh) | On a validator host: set the election policy and start the election task; at the end of a round, stop new stakes, restart the task so it applies that and check its log, without stopping either service. |
 | [upgrade-node.sh](ops/scripts/upgrade-node.sh) | On a validator host: build an announced tos commit while the node runs, then stop, install, start and check it in the scheduled slot. |
+| [upgrade-service-node.sh](ops/scripts/upgrade-service-node.sh) | On a full node or DHT host: stop, install, start and check a built release, and put the previous one back when a service does not stay up. |
 | [retire-host.sh](ops/scripts/retire-host.sh) | Archive evidence, then retire a host bound to the explicitly confirmed old zero state. |
 | [systemd/testnet/](ops/systemd/testnet/) / [firewall/testnet/](ops/firewall/testnet/) | Node, elections and alert units, the rpc role's `tos-testnet-wallet-index` and `tos-testnet-rpc` units; inbound firewall example. |
 | [rehearse-loopback.sh](ops/scripts/rehearse-loopback.sh) | Rehearse genesis and node activation on an isolated loopback network. |

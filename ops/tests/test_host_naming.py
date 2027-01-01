@@ -908,6 +908,7 @@ def test_a_marker_that_contradicts_the_installed_units_is_refused_by_every_scrip
     for script, arguments in (
         ("install-node.sh", ["binaries", "--role", "validator"]),
         ("upgrade-node.sh", ["swap", "--rev", "68" * 20]),
+        ("upgrade-service-node.sh", ["check", "--rev", "68" * 20]),
         ("disable-elections.sh", ["--name", "node-7"]),
         ("enable-elections.sh", ["--name", "node-7"]),
         ("init-operator.sh", ["--name", "node-7", "--wallet-only"]),
@@ -1072,6 +1073,7 @@ def test_the_election_scripts_install_and_drive_the_hosts_unit():
     for name in (
         "install-node.sh",
         "upgrade-node.sh",
+        "upgrade-service-node.sh",
         "enable-elections.sh",
         "disable-elections.sh",
         "init-operator.sh",
