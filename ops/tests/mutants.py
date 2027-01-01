@@ -1405,8 +1405,8 @@ M += [
     (
         "P14 a team pool can be excluded",
         EL,
-        "            if team:\n                raise lib.OpsError(\n",
-        "            if False:\n                raise lib.OpsError(\n",
+        "            if team:\n                raise lib.OpsError(",
+        "            if False:\n                raise lib.OpsError(",
     ),
     (
         "P15 a half-onboarded external is waited for silently",
@@ -6319,8 +6319,8 @@ M += [
     (
         "OF160 the fee wallet is made before genesis",
         EL,
-        '    if not (ceremony / "genesis.json").is_file():\n        raise lib.OpsError(\n            f"{ceremony} has no genesis.json: the fee wallet',
-        '    if False:\n        raise lib.OpsError(\n            f"{ceremony} has no genesis.json: the fee wallet',
+        '    if not (ceremony / "genesis.json").is_file():\n        raise lib.OpsError(f"{ceremony} has no genesis.json: the fee wallet',
+        '    if False:\n        raise lib.OpsError(f"{ceremony} has no genesis.json: the fee wallet',
     ),
     (
         "OF161 a recorded fee wallet whose key is lost is taken as one that can sign",
