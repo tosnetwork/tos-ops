@@ -211,7 +211,8 @@ class Host:
             "FAKE_REPORT_AFTER": report(1005),
             "FAKE_RISES": "99",
             "TOS_INSTALL_PREFIX": str(self.prefix),
-            "TOS_UPGRADE_WAIT": "1",
+            # Every case but the ones of a lagging node ends by what it sees, not by this.
+            "TOS_UPGRADE_WAIT": "600",
             "TOS_UPGRADE_POLL": "0",
             **extra,
         }
@@ -391,7 +392,7 @@ def test_a_failed_swap_puts_the_previous_version_back(make, fault):
 )
 def test_a_node_that_is_not_level_is_left_running_and_reported(make, after):
     host = make("dht", "fullnode")
-    done = host.swap(FAKE_REPORT_AFTER=after[0], FAKE_RISES=after[1])
+    done = host.swap(FAKE_REPORT_AFTER=after[0], FAKE_RISES=after[1], TOS_UPGRADE_WAIT="1")
     assert done.returncode == 1 and "left running" in done.stderr
     assert host.all_are(REV) and host.all_run() and "UPGRADE OK" not in done.stdout
 
