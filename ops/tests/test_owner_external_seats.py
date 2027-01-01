@@ -199,6 +199,54 @@ def test_the_second_unit_may_come_from_another_wallet_too(external):
     assert s.journal.record(SECOND)["state"] == "settled"
 
 
+@pytest.mark.parametrize("state", ["planned", "signed", "broadcast"])
+def test_an_open_payment_of_the_bootstrap_wallet_is_not_passed_over(external, state):
+    s = external
+    # The operator's fee money is settled, the owner's funding not recorded yet.
+    with pytest.raises(lib.OpsError, match="less than the"):
+        s.onboard(owner_funded=True)
+    s.paid_by_another_wallet(AMOUNTS["owner_funding"])
+    plan = elections.bootstrap_fund_plan(OWNER, AMOUNTS["owner_funding"], FUND)
+    s.journal.append(FUND, dict(plan, state=state))
+    signed = list(s.signed)
+    with pytest.raises(lib.OpsError, match=f"bootstrap wallet's payment and is {state}"):
+        s.onboard(owner_funded=True)
+    assert s.signed == signed
+    assert s.journal.record(FUND)["state"] == state
+
+
+def test_a_payment_recorded_meanwhile_is_not_overwritten(external, monkeypatch):
+    s = external
+    s.paid_by_another_wallet(AMOUNTS["owner_funding"])
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.onboard(owner_funded=True)
+    s.journal.path(FUND).unlink()
+    plan = elections.bootstrap_fund_plan(OWNER, AMOUNTS["owner_funding"], FUND)
+    network = s.ops.check_network
+
+    def another_run():
+        network()
+        s.journal.append(FUND, dict(plan, state="planned"))
+
+    monkeypatch.setattr(s.ops, "check_network", another_run)
+    steps = elections.journal_steps(s.args, s.ops, SEAT, PROFILE)
+    with pytest.raises(lib.OpsError, match=f"{FUND} is fund and planned by now"):
+        elections.observe_owner_funding(s.ops, SEAT, OWNER, FUND, AMOUNTS["owner_funding"], steps)
+    assert s.journal.record(FUND)["kind"] == "fund"
+
+
+def test_the_team_pools_factor_is_no_condition_of_an_external_seat(external):
+    s = external
+    s.paid_by_another_wallet(AMOUNTS["owner_funding"])
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(
+            elections,
+            "team_operator_run_factors",
+            lambda profile: pytest.fail("a condition of the team's pool"),
+        )
+        onboarded(s, owner_funded=True)
+
+
 def test_an_owner_whose_address_is_not_established_is_not_recorded_as_funded(external):
     s = external
     s.paid_by_another_wallet(AMOUNTS["owner_funding"])
@@ -304,6 +352,8 @@ def test_a_seat_is_recorded_before_it_joins_and_gets_nothing_until_then(external
     (s.ceremony / lib.JOINED_RECORDS_FILE).unlink()
     assert registration(s)["pool"] == s.pool
     refused(s, "is not a validator id in the genesis records", s.onboard)
+    with pytest.raises(lib.OpsError, match=f"{SEAT} has not joined the network"):
+        elections.bootstrap_may_pay(s.ceremony, s.pool)
     s.join()
     with pytest.raises(elections.owner_orders.OwnerWaiting):
         s.onboard()
@@ -340,6 +390,9 @@ def test_no_new_owner_key_is_made_on_the_running_main_network(tmp_path, pinned_t
         make(lib.MAINNET_GLOBAL_ID)
     with pytest.raises(Ran):
         make(2)
+    (ceremony / lib.GENESIS_FILE).write_text(json.dumps({"global_id": lib.MAINNET_GLOBAL_ID}))
+    with pytest.raises(lib.OpsError, match="is of the network 1, the profile of 2"):
+        make(2)
     # A key that exists is still read: the pool it owns must be emptied with it.
     elections.pool_owner_paths(ceremony, "ext-01")["key"].write_bytes(b"k" * 32)
     with pytest.raises(Ran):
@@ -367,7 +420,7 @@ def test_a_seat_with_an_offline_owner_is_vacated_by_the_fee_wallet_and_the_owner
     fee = vacant_seat(s)
     account, now = s.pool.split(":")[1], ELECTION_1 - 9000
     result = s.finish(lambda: s.vacate(now))
-    take = f"vacate-validator-{SEAT}-{ELECTION_1}"
+    take = f"vacate-take-{SEAT}-{ELECTION_1}"
     assert s.sent()[-2:] == [take, f"vacate-withdraw-{SEAT}-1"]
     assert s.roles() == (OWNER, fee) and s.balance(s.pool) == NANO
     assert result["state"] == "complete" and result["pool"] == s.pool
@@ -395,14 +448,14 @@ def test_a_stake_that_lands_meanwhile_gives_the_role_back(external):
     s = external
     fee = vacant_seat(s)
     account, now = s.pool.split(":")[1], ELECTION_1 - 9000
-    take = f"vacate-validator-{SEAT}-{ELECTION_1}"
+    take = f"vacate-take-{SEAT}-{ELECTION_1}"
     with pytest.raises(elections.owner_orders.OwnerWaiting):
         s.vacate(now)
     s.sign(take)
     elect(s, [account])
     result = s.finish(lambda: s.vacate(now))
     assert result["state"] == "cancelled"
-    assert s.sent()[-2:] == [take, f"vacate-restore-{SEAT}-{ELECTION_1}"]
+    assert s.sent()[-2:] == [take, f"vacate-back-{SEAT}-{ELECTION_1}"]
     assert s.roles() == (OWNER, s.operator) != (OWNER, fee)
     assert account not in elections.vacated_validator_ids(s.ceremony)
 
@@ -410,7 +463,7 @@ def test_a_stake_that_lands_meanwhile_gives_the_role_back(external):
 def test_what_became_of_a_role_change_is_recorded_before_any_condition(external):
     s = external
     vacant_seat(s)
-    take = f"vacate-validator-{SEAT}-{ELECTION_1}"
+    take = f"vacate-take-{SEAT}-{ELECTION_1}"
     with pytest.raises(elections.owner_orders.OwnerWaiting):
         s.vacate(ELECTION_1 - 9000)
     assert elections.open_vacancy_orders(s.journal, SEAT) == [take]
@@ -445,6 +498,29 @@ def test_no_role_moves_to_a_fee_wallet_that_is_not_active(external):
     assert not (s.ceremony / elections.VACANCIES_FILE).exists()
 
 
+def test_a_recovery_that_cannot_go_out_is_not_recorded(external):
+    s = external
+    onboarded(s)
+    fee = s.active_fee_wallet()
+    args = s.namespace()
+    body = s.ceremony / "body.boc"
+
+    def no() -> None:
+        raise lib.OpsError("cannot pay for the recovery")
+
+    with pytest.raises(lib.OpsError, match="cannot pay for the recovery"):
+        elections.fee_wallet_recovers(
+            args, s.ops, 2, SEAT, f"vacate-recover-{SEAT}-1", s.pool, fee, body, no
+        )
+    assert s.journal.record(f"vacate-recover-{SEAT}-1") is None
+
+
+def test_the_longest_node_name_leaves_room_for_a_retry():
+    for name in ("vacate-take", "vacate-back"):
+        step = f"{name}-{'n' * 31}-{ELECTION_1}.attempt-2"
+        assert elections.owner_orders.check_name(step) == step
+
+
 # ---------------------------------------------------------------- the coordinator's files
 
 
@@ -458,17 +534,22 @@ def test_a_bundle_names_an_owner_of_either_workchain():
 def owners(tmp_path, given, nodes):
     path = tmp_path / "owners.json"
     path.write_text(json.dumps(given))
-    return coordinator_tool.offline_pool_owners(path, nodes)
+    return coordinator_tool.offline_pool_owners(path, nodes, tmp_path)
 
 
 def test_the_roster_takes_one_offline_owner_for_each_node(tmp_path):
     a, b = "0:" + "a1" * 32, "0:" + "b1" * 32
     nodes = {"ext-01": {}, "ext-02": {"pool_owner": b}, "ext-03": {}}
+    nodes["sb-01"] = {"status": "standby"}
+    with pytest.raises(lib.OpsError, match="for seats that join after genesis"):
+        owners(tmp_path, {"ext-01": a}, nodes)
+    (tmp_path / lib.GENESIS_FILE).write_text("{}")
     assert owners(tmp_path, {"ext-01": a, "ext-02": b}, nodes) == {"ext-01": a, "ext-02": b}
     for given, message in (
         ({"ext-09": a}, "ext-09 is no node of the roster"),
         ({"ext-01": "-1:" + "a1" * 32}, "is not in workchain 0"),
         ({"ext-01": None}, "is not in workchain 0"),
+        ({"sb-01": a}, "sb-01 is a standby"),
         ({"ext-02": a}, "it never changes"),
         ({"ext-01": b}, "owns more than one node's pool"),
         ({"ext-01": a, "ext-03": a}, "owns more than one node's pool"),

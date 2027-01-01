@@ -2220,7 +2220,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 # ---------------------------------------------------------------- what stays refused
 
 
-@pytest.mark.parametrize("operation", ["vacate", "promote"])
+@pytest.mark.parametrize("operation", ["promote"])
 def test_the_operations_that_have_no_path_stay_refused(seat, operation):
     with pytest.raises(lib.OpsError, match="is not available yet for a seat with an offline"):
         elections.owner_operation(seat.ceremony, SEAT, operation)

@@ -591,16 +591,29 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}: {len(seated)} seats, {len(standby)} standby (public values only)")
 
 
-def offline_pool_owners(path: Path, nodes: dict) -> dict[str, str]:
+def offline_pool_owners(path: Path, nodes: dict, ceremony: Path) -> dict[str, str]:
     """roster --pool-owners: node name -> the workchain-0 address of the offline owner
     wallet made for that node. Each node has a wallet of its own, and an owner that
-    the roster names already never changes: the operator derives its pool from it."""
+    the roster names already never changes: the operator derives its pool from it.
+
+    Only for seats that join a running network: before genesis only the genesis
+    validator's pool may have an offline owner (manifest), and a standby's never."""
+    if not (Path(ceremony) / lib.GENESIS_FILE).is_file():
+        raise lib.OpsError(
+            f"{Path(ceremony) / lib.GENESIS_FILE} is missing: --pool-owners is for seats that "
+            "join after genesis"
+        )
     given = json.loads(Path(path).read_text())
     if not isinstance(given, dict):
         raise lib.OpsError(f"{path}: --pool-owners is a JSON object, node name -> 0:<64 hex>")
     unknown = sorted(set(given) - set(nodes))
     if unknown:
         raise lib.OpsError(f"{path}: {', '.join(unknown)} is no node of the roster")
+    standby = sorted(n for n in given if nodes[n].get("status") == "standby")
+    if standby:
+        raise lib.OpsError(
+            f"{path}: {', '.join(standby)} is a standby: only a seat may have an offline owner"
+        )
     owners = {}
     for node, address in sorted(given.items()):
         owner = lib.check_raw_address(address) if isinstance(address, str) else ""
@@ -741,7 +754,9 @@ def cmd_roster(args: argparse.Namespace) -> None:
         for applicant in seats.get(group, [])
     }
     pool_owners = getattr(args, "pool_owners", None)
-    for node, owner in (offline_pool_owners(pool_owners, nodes) if pool_owners else {}).items():
+    for node, owner in (
+        offline_pool_owners(pool_owners, nodes, args.ceremony) if pool_owners else {}
+    ).items():
         nodes[node]["pool_owner"] = owner
     for node, entry in sorted(nodes.items()):
         application = applications.get(entry["applicant"], {})

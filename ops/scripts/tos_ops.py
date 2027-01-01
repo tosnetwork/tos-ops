@@ -1583,6 +1583,19 @@ class Operations:
         data = self.wallet_data(wallet)
         return (data[0], data[1]) if data else None
 
+    def holdings(self, wallet: str) -> tuple[dict | None, int]:
+        """(newest transaction, balance) of one account state, agreed by both."""
+
+        def read(node):
+            account = node.account(wallet)
+            last = account.get("last_transaction_id") or {}
+            head = None
+            if str(last.get("lt", "0")) != "0":
+                head = {"lt": str(last["lt"]), "hash": b64hash(last["hash"]).hex()}
+            return head, int(account["balance"])
+
+        return self.both(read)
+
     def balance(self, address: str) -> int:
         return self.both(lambda n: int(n.account(address)["balance"]))
 

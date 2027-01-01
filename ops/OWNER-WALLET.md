@@ -966,9 +966,11 @@ treasury, [section 6](#move-the-teams-money-to-post-quantum-wallets)), pay the
 seat's owner from there and add `--owner-funded` to `onboard --no-host` or
 `second-unit`:
 
-1. Run the seat's command with `--owner-funded` before paying. It refuses with the
-   amount it needs: `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS,
-   less than the <AMOUNT> of fund-owner-node-1`. Nothing was recorded.
+1. Run the seat's command with `--owner-funded` before paying. The first run of
+   `onboard` **pays the operator wallet its fee money** (`fund-op-<name>`, from the
+   bootstrap wallet); then it refuses with the amount the owner needs:
+   `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS, less than the
+   <AMOUNT> of fund-owner-node-1`. Nothing is recorded for that step.
 2. Pay that amount from the treasury **by the seat's identity file**
    (`owner-fund --to-wallet`, or the tool's `transfer --to-identity`): a wallet
    that was never used accepts no other check of its address.
@@ -976,7 +978,9 @@ seat's owner from there and add `--owner-funded` to `onboard --no-host` or
    recorded as settled with the kind `owner-funded`, and nothing is signed for it
    here. Later runs need the option no more.
 
-The bootstrap wallet still pays the operator's fee money (`fund-op-<name>`).
+A funding that is already recorded as the bootstrap wallet's and is not settled is
+refused with `--owner-funded`: finish it without the option.
+
 The record says that the owner held the amount, not who paid it.
 
 ### The second unit
@@ -1329,8 +1333,8 @@ the owner needs about 1 TOS for its two orders. Run the command again until it s
 
 | Step | Signed by |
 | --- | --- |
-| `vacate-validator-<name>-<election>`: the role goes to the fee wallet | the owner: one signing trip |
-| `vacate-restore-<name>-<election>`: only when the seat staked after all | the owner: one signing trip |
+| `vacate-take-<name>-<election>`: the role goes to the fee wallet | the owner: one signing trip |
+| `vacate-back-<name>-<election>`: only when the seat staked after all | the owner: one signing trip |
 | `vacate-withdraw-<name>-<k>`: what is free in the pool | the owner: one signing trip |
 | `vacate-recover-<name>-<k>`: a stake the Elector released | the fee wallet, here |
 
@@ -1606,9 +1610,13 @@ or a consensus key. So the team's new pool is a new seat on a second host:
    (`disable-elections.sh`). The node itself runs on until its last term ends.
 3. When the Elector has released the old pool's last stake and the pool has it
    back, take it out with `withdraw --all`.
-4. Send the old owner's balance to the treasury: `owner-fund --to=<TREASURY>`.
-5. Keep the old keys until both old wallets and the old pool are empty and no
-   stake of the pool is left at the Elector.
+4. Send the old owner's balance to the treasury: `owner-fund --to=<TREASURY>`. The
+   owner keeps about 1.3 TOS, which a last withdrawal would cost; the command
+   refuses an amount that leaves less.
+5. What stays behind, for good: about 1 TOS in the pool (its storage reserve), that
+   rest of the owner's, and in the bootstrap wallet what `fund` leaves for its fee.
+   Keep the old keys until only these rests are left and no stake of the pool is at
+   the Elector.
 
 The operator wallets and the fee wallet stay Ed25519 wallets: the Elector takes
 orders from the masterchain only, and the post-quantum owner wallet exists in

@@ -3687,8 +3687,9 @@ M += [
     (
         "EX4 a recorded funding of another amount is taken as this one",
         EL,
-        "operations.settled_as(op_id, [owner_funded_plan(owner, value)]) is not None",
-        "steps[1](op_id)",
+        "    step = steps[0]\n    if operations.settled_as(op_id, [owner_funded_plan(owner, value)]) "
+        "is not None:\n",
+        "    step = steps[0]\n    if steps[1](op_id):\n",
     ),
     (
         "EX5 a payment seen on chain needs no named owner as its wallet",
@@ -3707,6 +3708,43 @@ M += [
         EL,
         "        fee_wallet_is_active(operations, ceremony, taker)\n    state",
         "        pass\n    state",
+    ),
+    (
+        "EX8 an open payment of the bootstrap wallet is passed over",
+        EL,
+        '    if asked and ops.state_of(record) != "settled":\n',
+        "    if False:\n",
+    ),
+    (
+        "EX9 a payment recorded meanwhile is overwritten",
+        EL,
+        "        seen = operations.journal.record(operations.journal.newest(op_id))\n"
+        "        if seen is not None:\n",
+        "        seen = None\n        if seen is not None:\n",
+    ),
+    (
+        "EX10 a recovery that cannot go out leaves its plan",
+        EL,
+        "            operations.gate(fee, op_id)\n        prerequisites()\n",
+        "            operations.gate(fee, op_id)\n",
+    ),
+    (
+        "EX11 a pool that has not joined yet is paid",
+        EL,
+        "    refuse_unregistered_offline_pool(ceremony, to)\n\n\n",
+        "\n\n",
+    ),
+    (
+        "EX12 a key is made under another network's profile",
+        EL,
+        "    if recorded is not None and recorded != global_id:\n",
+        "    if False:\n",
+    ),
+    (
+        "EX13 a standby gets an offline owner in the roster",
+        CO,
+        "    if standby:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
+        "    if False:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",
@@ -5791,8 +5829,8 @@ M += [
     (
         "OS36 the standing takes its amounts from another profile than the run's",
         EL,
-        '            if profile is None:\n                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
-        '            profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
+        '            if profile is None:\n                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, team, False)',
+        '            profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, team, False)',
     ),
     (
         "OS37 the answer for an order goes on with another plan than the one journaled",
