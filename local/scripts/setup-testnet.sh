@@ -165,9 +165,12 @@ def sample():
 a=sample(); time.sleep(1); b=sample(); d=[y-x for x,y in zip(a,b)]
 busy=os.cpu_count()*(1-(d[3]+d[4])/max(1,sum(d)))
 m=dict(line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines())
-total=int(m['MemTotal'].split()[0]); available=int(m['MemAvailable'].split()[0])
+available=int(m['MemAvailable'].split()[0])
 print(f'Network admission: CPU used {busy:.1f}/{os.cpu_count()}, memory available {available/1024**2:.1f} GiB')
-if busy+32 > os.cpu_count()*2/3 or total-available+31*1024**2 > total*2/3:
+# Refuse only when the host is already busy (more than two-thirds of its cores in
+# use) or has under ~2 GiB available, so the guard fits both a shared build host and
+# a dedicated small VPS (available is in KiB; 2*1024**2 KiB = 2 GiB).
+if busy > os.cpu_count()*2/3 or available < 2*1024**2:
     raise SystemExit('Network resource budget unavailable')
 for port in [*range(2001,2023), *range(8011,8018)]:
     for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):

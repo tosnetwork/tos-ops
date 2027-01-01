@@ -68,6 +68,8 @@ find "$SRC" -name __pycache__ -type d -prune -exec rm -rf {} +
 # The interpreter and dependencies come from the checkout's lock, installed into the
 # snapshot as copies (never links into a cache) from a clean environment; the
 # workspace package is not installed, its sources are on PYTHONPATH from src/.
+# UV_PYTHON is pinned because only-managed selection otherwise takes the newest
+# managed CPython, which can outrun PyO3's supported ceiling and break native builds.
 PASS=()
 for name in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR; do
     [[ -z "${!name:-}" ]] || PASS+=("$name=${!name}")
@@ -76,12 +78,13 @@ mkdir "$WORK/home" "$WORK/cache"
 env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$WORK/home" \
     "${PASS[@]}" UV_CACHE_DIR="$WORK/cache" UV_LINK_MODE=copy UV_NO_CONFIG=1 \
     UV_PYTHON_INSTALL_DIR="$DEST/python" UV_PROJECT_ENVIRONMENT="$DEST/venv" \
-    UV_PYTHON_PREFERENCE=only-managed \
+    UV_PYTHON_PREFERENCE=only-managed UV_PYTHON=3.14 \
     "$UV" sync --project "$REPO" --frozen --no-dev --no-install-workspace --quiet
-# The managed interpreter's Tk bindings carry their build machine's library search
-# path (/tools/deps/lib), which a root process must not consult; the services never
-# use Tk, so the bindings are not part of the snapshot.
-find "$DEST/python" \( -name '_tkinter*.so' -o -name 'libtcl*.so*' -o -name 'libtk*.so*' \) -delete
+# The managed interpreter's Tk, curses and readline extension modules carry a
+# RUNPATH that climbs above $ORIGIN into their build machine's library tree, which
+# a root process must not consult and which the snapshot check refuses; the services
+# are non-interactive and use none of them, so these bindings are dropped.
+find "$DEST/python" \( -name '_tkinter*.so' -o -name 'libtcl*.so*' -o -name 'libtk*.so*' -o -name '_curses*.so' -o -name 'readline*.so' \) -delete
 touch "$DEST/$MARKER"
 chmod -R u+rwX,go+rX,go-w "$DEST"
 if [[ $EUID -eq 0 ]]; then
