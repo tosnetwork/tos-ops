@@ -1,7 +1,7 @@
 name: Tests
 
 # The repository's test suites against a tos checkout built at the commit named
-# in .github/tos-revision: the node revision the public testnet runs. Changing
+# in .github/tos-revision: the node revision the main network runs. Changing
 # that file is how tos-ops moves to a newer tos; the run then shows whether the
 # scripts still agree with it.
 #
@@ -133,7 +133,7 @@ jobs:
     # the real tool: the report of `wallet owner check-identity` is read as the
     # scripts read it, and the pool address the tool computes is the one the
     # scripts derive. The job above cannot do this: its tos revision is the node
-    # the public testnet runs (.github/tos-revision), which has no such command,
+    # the main network runs (.github/tos-revision), which has no such command,
     # and every other suite is tested against that node. Without the two
     # variables set here the test skips, so this job fails unless it ran.
     name: owner tool
