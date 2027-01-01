@@ -1,4 +1,7 @@
-"""The mutation guards still find their code: a renamed or reformatted line breaks them."""
+"""The mutation guards still find their code: a renamed or reformatted line breaks them.
+
+mutants.py leaves this file out of its own runs.
+"""
 
 import mutants
 

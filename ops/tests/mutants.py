@@ -7430,8 +7430,11 @@ M += [
 
 
 def suite(env: dict) -> subprocess.CompletedProcess:
+    # The check of the patterns fails on every mutant: it would hide the survivors.
+    skipped = f"--ignore={W / 'tests/test_mutant_patterns.py'}"
+    options = ["-q", "-x", "-p", "no:cacheprovider", skipped]
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", str(W / "tests")],
+        [sys.executable, "-m", "pytest", *options, str(W / "tests")],
         capture_output=True,
         text=True,
         env=env,
