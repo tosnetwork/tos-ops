@@ -5649,7 +5649,9 @@ def offline_owner_pool(
         offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)
         one_owner_wallet_per_seat(pools, name, owner, wallet)
         owner_is_reserved_for_no_other(ceremony, name, owner)
-        wallets_recordable(ceremony, wallets, previous)
+        # The epochs that the ceremony records count without being named again.
+        epochs = [*previous, *(recorded_history(ceremony) or [])]
+        wallets_recordable(ceremony, wallets, epochs)
         # The first write, and it refuses an owner or owner wallet another seat names.
         record_pool(
             ceremony,
@@ -7653,7 +7655,9 @@ def _next_op_id(operations: ops.Operations, prefix: str) -> str:
     if latest == 0:
         return f"{prefix}-1"
     step = f"{prefix}-{latest}"
-    if ops.state_of(journal.record(journal.newest(step))) == "settled":
+    if ops.state_of(journal.record(journal.newest(step))) == "settled" or recovery_given_up(
+        journal, step
+    ):
         return f"{prefix}-{latest + 1}"
     return step
 
@@ -7662,8 +7666,23 @@ def _unsettled(operations: ops.Operations, step: str) -> bool:
     """Whether the step has an attempt that is not settled (open, or failed and
     waiting for an authorized retry): vacate continues it before anything new."""
     journal = operations.journal
-    return bool(journal.attempts(step)) and (
-        ops.state_of(journal.record(journal.newest(step))) != "settled"
+    return (
+        bool(journal.attempts(step))
+        and ops.state_of(journal.record(journal.newest(step))) != "settled"
+        and not recovery_given_up(journal, step)
+    )
+
+
+def recovery_given_up(journal: ops.Journal, step: str) -> bool:
+    """A RECOVER_STAKE that was planned, never signed, and closed by record --abandoned:
+    nothing waits for it. Whether another is due, the Elector says."""
+    op_id = journal.newest(step)
+    record = journal.record(op_id)
+    return (
+        ops.state_of(record) == "failed"
+        and record.get("kind") == "recover-stake"
+        and all(line["state"] in ("planned", "failed") for line in journal.lines(op_id))
+        and not record.get("boc")
     )
 
 
@@ -7944,7 +7963,8 @@ def vacate(
         ) or waits_for_its_second_unit(args, operations, name, account):
             raise lib.OpsError(
                 f"{name} waits for principal that the coordinator has not supplied: it cannot "
-                "stake, and that is no vacancy (participants lists it)"
+                "stake, and that is no vacancy (participants lists it). A seat that is absent "
+                "once it has its principal (onboard, second-unit) is one"
             )
         record = {
             "name": name,

@@ -953,6 +953,41 @@ def test_an_exception_recorded_during_the_takeover_gives_the_role_back(external,
     assert s.roles() == (OWNER, s.operator)
 
 
+def test_an_exception_counts_also_when_the_election_had_no_result(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    with monkeypatch.context() as m:
+        m.setattr(elections, "pool_staked_in", lambda *a: None)
+        with pytest.raises(lib.OpsError, match="neither open nor recorded"):
+            s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+        excuse(s)
+        result = s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert result["state"] == "cancelled" and s.roles() == (OWNER, s.operator)
+
+
+def test_a_recovery_that_was_given_up_keeps_no_vacancy_waiting(external):
+    s = external
+    fee = vacant_seat(s)
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    step = f"vacate-recover-{SEAT}-1"
+    body = elections.recover_stake_body(s.namespace(), s.ceremony)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(elections, "sign_wallet_v3", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            elections.fee_wallet_recovers(
+                s.namespace(), s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None
+            )
+    # Another recovery was faster: the stake is back in the pool.
+    s.chain.account(s.pool)["balance"] += STAKE
+    with pytest.raises(lib.OpsError, match=f"record --id {step} --abandoned"):
+        s.vacate(ELECTION_1 + 9000)
+    s.chain.tick()
+    s.ops.record_abandoned(step)
+    s.finish(lambda: s.vacate(ELECTION_1 + 9000))
+    assert s.vacate(ELECTION_1 + 9000)["principal_recovered"] is True
+    assert s.balance(s.pool) == NANO and s.journal.record(f"vacate-recover-{SEAT}-2") is None
+
+
 def test_an_exception_recorded_during_the_last_reads_gives_the_role_back(external, monkeypatch):
     s = external
     vacant_seat(s)
@@ -1146,6 +1181,18 @@ def test_intake_registers_an_offline_owner_with_its_wallet(external, tmp_path):
     coordinator_tool.register_pools(args, profile, accepted)
     entry = elections.read_pools(s.ceremony)[SEAT]
     assert entry["owner_kind"] == ops.OWNER_KIND_OFFLINE and entry["pool"] == s.pool
+
+
+def test_no_seat_is_registered_with_a_wallet_of_a_recorded_earlier_epoch(external):
+    s = external
+    (s.ceremony / "pools.json").unlink()
+    (s.ceremony / lib.WALLETS_FILE).unlink()
+    (s.ceremony / elections.HISTORY_FILE).write_text(
+        json.dumps({"epochs": [{"op-old": s.operator}]})
+    )
+    with pytest.raises(lib.OpsError, match=s.operator.split(":")[1][:16]):
+        registration(s)
+    assert elections.read_pools(s.ceremony) == {}
 
 
 def test_no_seat_is_registered_with_an_owner_that_a_roster_gave_to_another(external):

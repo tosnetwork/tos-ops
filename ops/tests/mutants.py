@@ -4025,6 +4025,18 @@ M += [
         "    if False:\n        raise lib.OpsError(\n            f\"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing",
     ),
     (
+        "EX62 a recovery that was given up keeps the vacancy waiting",
+        EL,
+        '        ops.state_of(record) == "failed"\n        and record.get("kind") == "recover-stake"\n',
+        '        False\n        and record.get("kind") == "recover-stake"\n',
+    ),
+    (
+        "EX63 a wallet of a recorded earlier epoch is registered",
+        EL,
+        "        epochs = [*previous, *(recorded_history(ceremony) or [])]\n",
+        "        epochs = previous\n",
+    ),
+    (
         "EX49 a roster records owners in another network's ceremony",
         CO,
         "                elections.ceremony_is_of_network(\n                    Path(args.ceremony), global_id, \"no pool owner is recorded\"\n                )\n",
@@ -4429,7 +4441,7 @@ M += [
     (
         "OW73 the marker is written before the seat's wallets are known to be recordable",
         EL,
-        "        wallets_recordable(ceremony, wallets, previous)\n",
+        "        wallets_recordable(ceremony, wallets, epochs)\n",
         "",
     ),
     (

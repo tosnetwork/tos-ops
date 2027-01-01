@@ -970,8 +970,8 @@ seat's owner from there and add `--owner-funded` to `onboard --no-host` or
    `onboard` **pays the operator wallet its fee money** (`fund-op-<name>`, from the
    bootstrap wallet); then it refuses with what the owner needs and what
    is missing: `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS, less
-   than the <NEEDED> of fund-owner-node-1: <AMOUNT> TOS are missing.` Nothing is
-   recorded for that step.
+   than the <NEEDED> of fund-owner-node-1: <AMOUNT> TOS are missing, with the fees
+   of the payment's arrival.` Nothing is recorded for that step.
 2. Pay **what is missing** from the treasury **by the seat's identity file**
    (the tool's `transfer --to-identity`): a wallet that was never used accepts no
    other check of its address. `owner-fund --to-wallet` is only for a payment from
@@ -984,6 +984,12 @@ A funding that is already recorded as the bootstrap wallet's and is not settled 
 refused with `--owner-funded`: finish it without the option.
 
 The record says that the owner held the amount, not who paid it.
+
+**The deposit's request ends before the next election opens.** For a seat that joins a
+running network, `onboard` and `second-unit` hand out no deposit that could still run
+then (`the owner's request could still run <N> s into the next election`). Give a
+shorter `--valid-for`, at least 600 s, or run the command again after that election
+closes. A request that was prepared and then refused ends by its own deadline.
 
 ### The second unit
 
