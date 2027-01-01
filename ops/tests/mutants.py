@@ -3803,7 +3803,7 @@ M += [
     (
         "EX23 a seat whose principal was not supplied is vacated",
         EL,
-        "        if waits_for_its_principal(\n            operations, ceremony, account, seat_stake\n        ) or",
+        "        if waits_for_its_principal(\n            operations, ceremony, account, seat_stake, election[\"elect_close\"]\n        ) or",
         "        if",
     ),
     (
@@ -3823,8 +3823,8 @@ M += [
     (
         "EX26 another roster's registered owner is given out again",
         CO,
-        '            if (other == node) != (entry.get("owner") == owner):\n',
-        "            if False:\n",
+        "        elections.one_owner_wallet_per_seat(pools, node, owner, node)\n",
+        "",
     ),
     (
         "EX27 an answer that did not stay in the pool counts as recovered",
@@ -3885,6 +3885,18 @@ M += [
         CO,
         '        if paths["key"].exists() or paths["addr"].exists():\n',
         "        if False:\n",
+    ),
+    (
+        "EX37 a stake that is frozen beyond the election counts as one it had",
+        EL,
+        '            operations, ceremony, account, seat_stake, election["elect_close"]\n        ) or',
+        "            operations, ceremony, account, seat_stake\n        ) or",
+    ),
+    (
+        "EX38 a recovery goes on with an owner identity of before",
+        EL,
+        "                owner_identity_is_current(args, seat_owner(ceremony, name))\n                fee",
+        "                fee",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",

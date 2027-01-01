@@ -5273,7 +5273,8 @@ def offline_deposit_until(
         and record.get("state") in owner_orders.OPEN_STATES
     ]
     valid_for = getattr(args, "valid_for", None) or OFFLINE_REQUEST_SECONDS
-    return max(out) if out else int(operations.clock()) + int(valid_for)
+    # The tool sets the deadline a little later, from the time the chain shows it then.
+    return max(out) if out else int(operations.clock()) + int(valid_for) + 60
 
 
 def joined_seat_may_be_funded(
@@ -7413,12 +7414,17 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
 
 
 def waits_for_its_principal(
-    operations: ops.Operations, ceremony: Path, account: str, seat_stake: int
+    operations: ops.Operations,
+    ceremony: Path,
+    account: str,
+    seat_stake: int,
+    by: int | None = None,
 ) -> bool:
     """A joined seat whose principal waits for its group, or was taken back, has
-    nothing to stake: it is not a vacancy."""
+    nothing to stake: it is not a vacancy. With `by`, a stake that is frozen beyond
+    that election's close is none that it could have staked there."""
     return account in joined_validator_ids(ceremony) and not holds_a_principal(
-        operations, f"-1:{account}", seat_stake
+        operations, f"-1:{account}", seat_stake, by
     )
 
 
@@ -7497,6 +7503,14 @@ def participants(args: argparse.Namespace, operations: ops.Operations, clock=tim
     }
     absent = seats - staking - unfunded
     waiting = {i for i in absent if waits_for_its_second_unit(args, operations, names.get(i), i)}
+    # Its first unit is frozen and the other one was taken back.
+    taken_back = {
+        i
+        for i in absent - waiting
+        if waits_for_its_principal(operations, ceremony, i, seat_stake, election["elect_close"])
+    }
+    unfunded |= taken_back
+    absent -= taken_back
     excused_now = {
         i for i in absent - waiting if excused(ceremony, names.get(i), election["election_id"])
     }
@@ -7825,7 +7839,7 @@ def vacate(
         profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
         seat_stake = int(profile["elections"]["stake_tos"]) * NANO
         if waits_for_its_principal(
-            operations, ceremony, account, seat_stake
+            operations, ceremony, account, seat_stake, election["elect_close"]
         ) or waits_for_its_second_unit(args, operations, name, account):
             raise lib.OpsError(
                 f"{name} waits for principal that the coordinator has not supplied: it cannot "
@@ -8063,6 +8077,8 @@ def vacate(
 
             body = recover_stake_body(args, work)
             if offline:
+                # The identity may have changed since the owner's last order.
+                owner_identity_is_current(args, seat_owner(ceremony, name))
                 fee_wallet_recovers(
                     args,
                     operations,

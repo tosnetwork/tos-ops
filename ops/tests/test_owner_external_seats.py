@@ -438,8 +438,16 @@ def test_a_seat_with_an_offline_owner_is_vacated_by_the_fee_wallet_and_the_owner
     unfreeze = ELECTION_1 + 3600
     early = s.vacate(unfreeze - 1)
     assert early["sent"] == [] and early["principal_recovered"] is False
-    late = s.vacate(unfreeze)
+    checked, current = [], elections.owner_identity_is_current
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(
+            elections,
+            "owner_identity_is_current",
+            lambda args, seat: (checked.append(seat.name), current(args, seat))[1],
+        )
+        late = s.vacate(unfreeze)
     assert late["sent"] == [f"vacate-recover-{SEAT}-1"]
+    assert checked == [SEAT]
     recovery = s.journal.record(f"vacate-recover-{SEAT}-1")
     assert recovery["wallet"] == fee and recovery["destination"] == s.pool
     assert s.signed[-1][:2] == ["fee-wallet.pk", s.pool]
@@ -508,7 +516,7 @@ def test_a_deposit_request_ends_before_the_next_election_may_open(external, monk
     step, now = f"principal-{SEAT}", s.chain.now
     opens = {"gap": 32_768, "closes": now + 90_000}
     monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=now + 1500))
-    with pytest.raises(elections.WaitingForSeats, match="could still run 300 s into the next"):
+    with pytest.raises(elections.WaitingForSeats, match="could still run 360 s into the next"):
         s.onboard()
     assert s.journal.record(step) is None
     with pytest.raises(elections.owner_orders.OwnerWaiting):
@@ -706,6 +714,24 @@ def test_a_seat_that_waits_for_the_coordinators_money_is_not_vacant(external):
     other = {"kind": "fund", "wallet": MASTER, "destination": MASTER, "value": 1, "name": SEAT}
     s.journal.append(SECOND, dict(other, state="settled"))
     refused(s, message, lambda: s.vacate(now))
+    # Both were supplied, and the one that is free was taken back.
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(elections, "waits_for_its_second_unit", lambda *a: False)
+        close = elections.elector_state(s.ops)["open"]["elect_close"]
+        m.setattr(
+            elections,
+            "_elector_holdings",
+            lambda *a: {
+                "credit_nanotos": 0,
+                "open_nanotos": 0,
+                "frozen": [{"stake_nanotos": STAKE, "unfreeze_at": close + 1}],
+            },
+        )
+        s.chain.account(s.pool)["balance"] = NANO
+        refused(s, message, lambda: s.vacate(now))
+        seats = elections.participants(s.namespace(), s.ops, clock=lambda: now)
+        assert SEAT in seats["seats_waiting_for_principal"]
+        assert SEAT not in seats["seats_without_stake"]
     # Its first principal has not reached the pool.
     elect(s)
     s.chain.account(s.pool)["balance"] = NANO
@@ -793,15 +819,29 @@ def test_the_roster_takes_one_offline_owner_for_each_node(tmp_path):
             owners(tmp_path, given, nodes)
     # A seat that another roster of this ceremony registered.
     (tmp_path / elections.POOLS_FILE).write_text(json.dumps({"ext-08": {"owner": a}}))
-    for given, names in (({"ext-01": a}, nodes), ({"ext-08": b}, {"ext-08": {}})):
-        with pytest.raises(lib.OpsError, match="as the owner of ext-08's pool"):
+    for given, names, message in (
+        ({"ext-01": a}, nodes, "is already ext-08's owner"),
+        ({"ext-08": b}, {"ext-08": {}}, "as the owner of ext-08's pool"),
+    ):
+        with pytest.raises(lib.OpsError, match=message):
             owners(tmp_path, given, names)
+    # A team pool whose owner wallet has the name of the new seat.
+    team = {"team": {"owner": "0:" + "e1" * 32, "owner_wallet": "ext-01"}}
+    registered = (tmp_path / elections.POOLS_FILE).read_text()
+    (tmp_path / elections.POOLS_FILE).write_text(json.dumps(team))
+    with pytest.raises(lib.OpsError, match="the owner wallet ext-01 is already team's"):
+        owners(tmp_path, {"ext-01": "0:" + "e2" * 32}, nodes)
+    (tmp_path / elections.POOLS_FILE).write_text(registered)
     assert owners(tmp_path, {"ext-08": a}, {"ext-08": {}}) == {"ext-08": a}
     # What registration would refuse only after the operator built its bundle.
     c = "0:" + "c1" * 32
     (tmp_path / elections.HISTORY_FILE).write_text(json.dumps({"epochs": [{"op-old": c}]}))
     with pytest.raises(lib.OpsError, match="c1c1"):
         owners(tmp_path, {"ext-03": c}, nodes)
+    f, path = "0:" + "f1" * 32, tmp_path / "owners.json"
+    path.write_text(json.dumps({"ext-03": f}))
+    with pytest.raises(lib.OpsError, match="f1f1"):
+        coordinator_tool.offline_pool_owners(path, nodes, tmp_path, [{"op-old": f}])
     (tmp_path / "secret").mkdir()
     elections.pool_owner_paths(tmp_path, "ext-03")["key"].write_bytes(b"k")
     with pytest.raises(lib.OpsError, match="ext-03 has an owner key held on this machine"):

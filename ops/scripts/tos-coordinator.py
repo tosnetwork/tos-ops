@@ -591,7 +591,7 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}: {len(seated)} seats, {len(standby)} standby (public values only)")
 
 
-def offline_pool_owners(path: Path, nodes: dict, ceremony: Path) -> dict[str, str]:
+def offline_pool_owners(path: Path, nodes: dict, ceremony: Path, previous=()) -> dict[str, str]:
     """roster --pool-owners: node name -> the workchain-0 address of the offline owner
     wallet made for that node. Each node has a wallet of its own, and an owner that
     the roster names already never changes: the operator derives its pool from it.
@@ -627,28 +627,25 @@ def offline_pool_owners(path: Path, nodes: dict, ceremony: Path) -> dict[str, st
     repeated = sorted({o for o in owners.values() if everyone.count(o) > 1})
     if repeated:
         raise lib.OpsError(f"{path}: {', '.join(repeated)} owns more than one node's pool")
-    # Other rosters of this ceremony: a seat they registered keeps its owner to itself.
-    for other, entry in elections_module().read_pools(ceremony).items():
-        for node, owner in owners.items():
-            if (other == node) != (entry.get("owner") == owner):
-                raise lib.OpsError(
-                    f"{path}: the ceremony records {entry.get('owner')} as the owner of "
-                    f"{other}'s pool; it cannot be given {owner} for {node}"
-                )
-    # What registration asks again later, before the operator builds on the address.
+    # What registration asks again later, before the operator builds on the address:
+    # other rosters of this ceremony may have given out the owner or the name.
     elections = elections_module()
+    pools = elections.read_pools(ceremony)
+    epochs = [*previous, *(elections.recorded_history(ceremony) or [])]
     for node, owner in owners.items():
+        if node in pools and pools[node].get("owner") != owner:
+            raise lib.OpsError(
+                f"{path}: the ceremony records {pools[node].get('owner')} as the owner of "
+                f"{node}'s pool; it never changes"
+            )
+        elections.one_owner_wallet_per_seat(pools, node, owner, node)
         paths = elections.pool_owner_paths(ceremony, node)
         if paths["key"].exists() or paths["addr"].exists():
             raise lib.OpsError(
                 f"{path}: {node} has an owner key held on this machine; who signs for a seat's "
                 "owner never changes"
             )
-        elections.wallets_recordable(
-            Path(ceremony),
-            {f"pool-owner-{node}": owner},
-            elections.recorded_history(ceremony) or [],
-        )
+        elections.wallets_recordable(Path(ceremony), {f"pool-owner-{node}": owner}, epochs)
     return owners
 
 
@@ -777,7 +774,7 @@ def cmd_roster(args: argparse.Namespace) -> None:
     }
     pool_owners = getattr(args, "pool_owners", None)
     for node, owner in (
-        offline_pool_owners(pool_owners, nodes, args.ceremony) if pool_owners else {}
+        offline_pool_owners(pool_owners, nodes, args.ceremony, previous) if pool_owners else {}
     ).items():
         nodes[node]["pool_owner"] = owner
     for node, entry in sorted(nodes.items()):
