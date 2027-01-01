@@ -31,7 +31,7 @@ variation.
 | `tos-ops` commit | `f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6` |
 | Zero state root hash | `2292b5300915fd0f09fe5ffd3377824b2ced7cea36ae73344dcd03163f53ced3` |
 | Zero state file hash | `4a710495e985f43cf95f2a53e1704fee908c0ade605fc79692062b878eb23b72` |
-| SHA-256 of the genesis `global-config.json` | `44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5` |
+| SHA-256 of the genesis [global config](network/global-config-mainnet.json) | `44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5` |
 | Install directory | `/opt/tos` |
 | Services | `tos-validator`, `tos-elections` |
 | Term | 65,536 s, about 18 h 12 min |
@@ -288,12 +288,19 @@ message, not in public: it holds your IP address.
 
 ## 6. Start the node and synchronize
 
-Wait until we confirm your bundle. Download the published global config, check it
-and start:
+Wait until we confirm your bundle. Download the global config. If our announcement
+names a newer one, take its link and its SHA-256 instead of these two:
 
 ```bash
-GLOBAL_CONFIG='<PATH_TO_GLOBAL_CONFIG_JSON>'
-CONFIG_SHA256='<PUBLISHED_SHA256>'
+GLOBAL_CONFIG="$HOME/global-config-mainnet.json"
+CONFIG_SHA256='44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5'
+curl -fsSL -o "$GLOBAL_CONFIG" \
+  https://raw.githubusercontent.com/tosnetwork/tos-ops/1c2e39538c278889fd5ad12c8776526124f19180/ops/network/global-config-mainnet.json
+```
+
+In the same terminal, check it and start:
+
+```bash
 VALIDATOR_ID='<64_HEX_DIGITS>'
 printf '%s  %s\n' "$CONFIG_SHA256" "$GLOBAL_CONFIG" | sha256sum --check \
   && sudo /opt/tos/scripts/install-node.sh activate --role validator \

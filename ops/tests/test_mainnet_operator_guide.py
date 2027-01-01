@@ -1,6 +1,7 @@
 """MAINNET-OPERATOR.md states the mainnet profile's values and real tool options."""
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -28,7 +29,12 @@ def test_every_tos_commit_is_the_pinned_one():
 def test_the_chain_values_agree():
     row = dict(re.findall(r"^\| ([^|]+?) \| `([0-9a-f]{40,64})` \|$", GUIDE, re.M))
     assert f"OPS_COMMIT='{row['`tos-ops` commit']}'" in GUIDE
-    assert len(row["SHA-256 of the genesis `global-config.json`"]) == 64
+    config = (OPS / "network" / "global-config-mainnet.json").read_bytes()
+    checksum = hashlib.sha256(config).hexdigest()
+    assert row["SHA-256 of the genesis [global config](network/global-config-mainnet.json)"] == (
+        checksum
+    )
+    assert f"CONFIG_SHA256='{checksum}'" in GUIDE
     for name in ("root", "file"):
         shown = re.search(rf"^- `{name}_hash`: `([^`]+)`$", GUIDE, re.M).group(1)
         assert base64.b64decode(shown).hex() == row[f"Zero state {name} hash"]
@@ -199,7 +205,12 @@ def test_the_height_comes_from_the_operators_own_node():
     assert set(re.findall(r"https?://[\w.:-]+", "\n".join(blocks("bash")))) <= {
         "http://127.0.0.1:8081",
         "https://github.com",
+        "https://raw.githubusercontent.com",
     }
+    (config,) = re.findall(r"https://raw\.githubusercontent\.com/\S+", GUIDE)
+    assert re.fullmatch(
+        r"\S+/tosnetwork/tos-ops/[0-9a-f]{40}/ops/network/global-config-mainnet\.json", config
+    )
 
 
 def test_every_shell_block_parses():
