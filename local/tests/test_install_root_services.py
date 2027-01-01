@@ -465,14 +465,14 @@ def test_a_loadable_library_with_a_program_interpreter_is_still_a_library(tmp_pa
 # The services run from BASE/current/src with the drivers' REPO-relative
 # defaults, so a default naming a checkout file the installer does not copy
 # fails only when the service starts. The drivers are read from the units
-# setup-testnet.sh writes, and the paths are found in their source:
+# setup-local.sh writes, and the paths are found in their source:
 # REPO-relative expressions, argparse defaults joined with a further path
 # (`args.build / "toslib/..."`), and a default passed to a repository helper
 # that joins it (`local.get_method(args.build, ...)` joining
 # `build / "lite-client/lite-client"`).
 
 CHECKOUT = Path(os.environ.get("TOS_ROOT", "")).resolve()
-SETUP = SCRIPTS / "setup-testnet.sh"
+SETUP = SCRIPTS / "setup-local.sh"
 
 
 def root_drivers():

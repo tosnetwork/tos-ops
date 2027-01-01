@@ -215,11 +215,11 @@ def test_the_v4_values_pass_and_the_boundaries_hold():
     assert lib.validator_resources(str(lib.RESOURCE_CACHE_MIN), str(floor), None, TOTAL)
     assert lib.validator_resources(str(lib.RESOURCE_CACHE_MAX), "3G", None, TOTAL)
     assert lib.validator_resources("268435456", str(TOTAL), None, TOTAL)
-    with pytest.raises(lib.TestnetError, match="outside"):
+    with pytest.raises(lib.OpsError, match="outside"):
         lib.validator_resources(str(lib.RESOURCE_CACHE_MIN - 1), "4G", None, TOTAL)
-    with pytest.raises(lib.TestnetError, match="leaves less than 1 GiB"):
+    with pytest.raises(lib.OpsError, match="leaves less than 1 GiB"):
         lib.validator_resources(str(lib.RESOURCE_CACHE_MIN), str(floor - 1), None, TOTAL)
-    with pytest.raises(lib.TestnetError, match="exceeds"):
+    with pytest.raises(lib.OpsError, match="exceeds"):
         lib.validator_resources("268435456", str(TOTAL + 1), None, TOTAL)
 
 
@@ -232,13 +232,13 @@ def test_sizes_are_1024_based(value, expected):
 
 @pytest.mark.parametrize("value", ["", "0", "01", "1k", "1T", " 1", "1 ", "1.5G", "1e9", None, 5])
 def test_malformed_sizes_are_refused(value):
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.resource_size(value, "x")
 
 
 def test_mem_total_comes_from_meminfo():
     assert lib.mem_total_bytes("MemFree: 1 kB\nMemTotal:     4019876 kB\n") == 4019876 * 1024
-    with pytest.raises(lib.TestnetError, match="MemTotal"):
+    with pytest.raises(lib.OpsError, match="MemTotal"):
         lib.mem_total_bytes("MemFree: 1 kB\n")
 
 

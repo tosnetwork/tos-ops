@@ -500,7 +500,7 @@ def request_hash(request: dict) -> str:
     try:
         boc = base64.b64decode(request["request_boc"], validate=True)
         return lib.parse_boc(boc).hash().hex()
-    except (KeyError, TypeError, ValueError, IndexError, lib.TestnetError) as exc:
+    except (KeyError, TypeError, ValueError, IndexError, lib.OpsError) as exc:
         raise ops.OperationRefused(f"the request file carries no readable request: {exc}") from exc
 
 
@@ -1183,7 +1183,7 @@ class OwnerOrders:
             for path in self.request_dirs(op_id, number):
                 lib.check_entry(path, lib.PRIVATE_DIR)
             self.journal.appendable(op_id)
-        except lib.TestnetError as exc:
+        except lib.OpsError as exc:
             return str(exc)
         return None
 

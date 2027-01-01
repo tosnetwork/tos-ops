@@ -20,7 +20,7 @@ import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 
-import local_pq_testnet as local
+import local_pq_network as local
 import nacl.signing
 from contract import WalletV1Blueprint
 from pytosiq_core import Address, Cell

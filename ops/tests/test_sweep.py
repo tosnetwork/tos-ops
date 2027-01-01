@@ -272,7 +272,7 @@ def test_an_unpromoted_standby_needs_only_its_onboarding_funding(world):
     elections.sweep_prerequisites(w.args, w.operations)
     # Without its onboarding funding it is refused.
     forget(w, "node-4", ("fund-owner",))
-    with pytest.raises(lib.TestnetError, match="standby node-4: operation fund-owner-node-4"):
+    with pytest.raises(lib.OpsError, match="standby node-4: operation fund-owner-node-4"):
         elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
 
 
@@ -285,7 +285,7 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     promotion = {"name": "node-4", "validator_id": standby, "vacated": "node-3"}
     elections._append_jsonl(w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="intent"))
     # An unfinished promotion stops the sweep.
-    with pytest.raises(lib.TestnetError, match=r"promotion of \['node-4'\] is not complete"):
+    with pytest.raises(lib.OpsError, match=r"promotion of \['node-4'\] is not complete"):
         elections.sweep_standing(w.ceremony, w.operations.journal, states(w))
     elections._append_jsonl(
         w.ceremony, elections.PROMOTIONS_FILE, dict(promotion, state="complete")
@@ -296,7 +296,7 @@ def test_a_promoted_standby_follows_the_seat_prerequisites(world):
     # The last standby was just promoted and has no second unit yet: the sweep is
     # refused (it would burn that unit) and names the command to run.
     forget(w, "node-4", ("fund-second", "principal2"))
-    with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
+    with pytest.raises(lib.OpsError, match="second-unit --name node-4"):
         run_sweep(w, dry_run=True)
     # After the test, a promoted standby without its second unit is excluded.
     without(w, "node-4")
@@ -333,7 +333,7 @@ def test_a_promoted_standby_vacated_before_its_second_unit_does_not_block(world)
     settle(w, "node-4", "fund-promote")
     forget(w, "node-4", ("fund-second", "principal2"))
     without(w, "node-4")
-    with pytest.raises(lib.TestnetError, match="second-unit --name node-4"):
+    with pytest.raises(lib.OpsError, match="second-unit --name node-4"):
         run_sweep(w, dry_run=True)
     elections._append_jsonl(
         w.ceremony,
@@ -355,7 +355,7 @@ def test_the_sweep_waits_while_a_standby_may_still_be_promoted(world):
     settle(w, "node-4", "fund-op", "fund-owner")
     forget(w, "node-4", ("principal", "fund-second", "principal2"))
     without(w, "node-4")
-    with pytest.raises(lib.TestnetError, match="may still be promoted"):
+    with pytest.raises(lib.OpsError, match="may still be promoted"):
         run_sweep(w, dry_run=True)
     run_sweep(w, dry_run=True, test_ended=True)
     # Passed over (skip-standby): nothing is waiting any more.
@@ -372,7 +372,7 @@ def test_the_main_networks_bootstrap_wallet_is_never_swept(world):
     is signed or journaled."""
     for dry_run in (True, False):
         args = argparse.Namespace(**dict(vars(world.args), dry_run=dry_run))
-        with pytest.raises(lib.TestnetError, match="never swept"):
+        with pytest.raises(lib.OpsError, match="never swept"):
             elections.sweep(args, world.operations, lib.MAINNET_GLOBAL_ID)
     assert world.signed == []
     assert world.operations.journal.record(elections.SWEEP_ID) is None
@@ -393,7 +393,7 @@ def test_a_signed_sweep_is_not_resubmitted_on_the_main_network(world, monkeypatc
         **dict(vars(world.args), command="resubmit", id=elections.SWEEP_ID, block_boc=None)
     )
     elections.manual(args, world.operations)
-    with pytest.raises(lib.TestnetError, match="never swept"):
+    with pytest.raises(lib.OpsError, match="never swept"):
         ran[0]()
 
 
@@ -542,10 +542,10 @@ def damage_external_half_onboarded(w):
 )
 def test_a_sweep_waits_for_every_prerequisite(world, damage, message):
     damage(world)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.sweep_prerequisites(world.args, world.operations)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             run_sweep(world, dry_run=dry_run)
     assert world.signed == [] and world.chain.sent == []
 
@@ -618,7 +618,7 @@ def test_the_sweep_signs_mode_160_and_settles_with_its_burn_block(world, tmp_pat
     assert world.chain.account(BOOT)["deleted"]
     # Asking again reports the settled sweep; another id is refused.
     assert run_sweep(world)["state"] == "settled"
-    with pytest.raises(lib.TestnetError, match="already swept"):
+    with pytest.raises(lib.OpsError, match="already swept"):
         run_sweep(world, id="sweep-two")
 
 
@@ -647,7 +647,7 @@ def test_a_block_file_is_only_for_a_sweep(world, tmp_path):
             block_boc=tmp_path / "x",
         )
     )
-    with pytest.raises(lib.TestnetError, match="not a sweep"):
+    with pytest.raises(lib.OpsError, match="not a sweep"):
         elections.manual(args, world.operations)
 
 
@@ -675,7 +675,7 @@ def test_fund_is_refused_after_the_sweep_even_as_a_dry_run(world, tmp_path, dry_
             dry_run=dry_run,
         )
     )
-    with pytest.raises(lib.TestnetError, match="has been swept"):
+    with pytest.raises(lib.OpsError, match="has been swept"):
         elections.fund(args, world.operations, 2)
     assert len(world.signed) == signed
 
@@ -720,7 +720,7 @@ def test_a_top_up_after_the_sweep_comes_from_the_pool_owner(world, tmp_path, cap
     # The same id reports, never funds twice; --new on it is refused.
     elections.top_up(top_up_args(world, new=False), world.operations, 2)
     assert world.chain.account(operator_of("node-1"))["balance"] == before + 2 * NANO
-    with pytest.raises(lib.TestnetError, match="exists"):
+    with pytest.raises(lib.OpsError, match="exists"):
         elections.top_up(top_up_args(world), world.operations, 2)
 
 
@@ -735,7 +735,7 @@ def test_a_top_up_after_the_sweep_comes_from_the_pool_owner(world, tmp_path, cap
 )
 def test_a_top_up_is_refused_before_signing(world, change, message):
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.top_up(top_up_args(world, dry_run=dry_run, **change), world.operations, 2)
     assert world.signed == []
 
@@ -744,7 +744,7 @@ def test_a_top_up_is_refused_for_a_frozen_operator_wallet(world):
     # Frozen: the node reports the state and a state hash, no code and no data.
     world.chain.account(operator_of("node-1")).update(state="frozen", code=None, data=None)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match="is frozen, neither active nor uninitialized"):
+        with pytest.raises(lib.OpsError, match="is frozen, neither active nor uninitialized"):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert world.signed == [] and world.chain.sent == []
 
@@ -752,7 +752,7 @@ def test_a_top_up_is_refused_for_a_frozen_operator_wallet(world):
 def test_a_top_up_is_refused_for_an_active_account_that_is_no_wallet(world):
     world.chain.account(operator_of("node-1")).update(code=None, data=None)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match="active but holds no wallet code"):
+        with pytest.raises(lib.OpsError, match="active but holds no wallet code"):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert world.signed == [] and world.chain.sent == []
 
@@ -771,7 +771,7 @@ def test_load_is_funded_by_the_owner_never_the_bootstrap_wallet(world, monkeypat
     assert kw["bounce"] is False
     assert BOOT not in json.dumps([list(map(str, a)), {k: str(v) for k, v in kw.items()}])
     # Its prerequisite keeps the owner's withdrawal money: 5 TOS cannot pay 5 more.
-    with pytest.raises(lib.TestnetError, match="cannot pay"):
+    with pytest.raises(lib.OpsError, match="cannot pay"):
         a[9]()
     calls.clear()
     driver.fund_from_owner("0:" + "46" * 32, 2 * NANO, "load-wallet", None)
@@ -864,10 +864,10 @@ def test_an_owner_funds_a_named_undeployed_wallet(world):
     # The same id reports and never funds twice; --new on it is refused.
     elections.owner_fund(owner_fund_args(world, new=False), world.operations, 2)
     assert world.chain.account(PRI)["balance"] == 2 * NANO and len(world.signed) == 1
-    with pytest.raises(lib.TestnetError, match="exists"):
+    with pytest.raises(lib.OpsError, match="exists"):
         elections.owner_fund(owner_fund_args(world), world.operations, 2)
     # Another transfer under the same id is refused, not merged.
-    with pytest.raises(lib.TestnetError, match="another transfer"):
+    with pytest.raises(lib.OpsError, match="another transfer"):
         elections.owner_fund(owner_fund_args(world, new=False, amount="3"), world.operations, 2)
 
 
@@ -896,7 +896,7 @@ def test_an_owner_funds_a_named_undeployed_wallet(world):
 )
 def test_an_owner_fund_is_refused_before_signing_and_leaves_no_record(world, change, message):
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.owner_fund(
                 owner_fund_args(world, dry_run=dry_run, **change), world.operations, 2
             )
@@ -915,7 +915,7 @@ def test_rewards_go_back_to_a_bootstrap_wallet_that_still_funds(world, monkeypat
     # Swept, it funds nothing any more: money sent there would be stuck.
     swept = {BOOT: "sweep-bootstrap"}
     monkeypatch.setattr(world.operations, "bootstrap_retired", swept.get)
-    with pytest.raises(lib.TestnetError, match="funds nothing any more"):
+    with pytest.raises(lib.OpsError, match="funds nothing any more"):
         elections.owner_fund(owner_fund_args(world, to=BOOT, id="again"), world.operations, 2)
     assert len(world.signed) == signed
     assert not world.operations.journal.path("again").exists()
@@ -930,7 +930,7 @@ def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeyp
     with pytest.raises(RuntimeError, match="stopped"):
         elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
     # The sweep waits for it, and it is not sent again once a sweep began.
-    with pytest.raises(lib.TestnetError, match="pri-e6-sender-b is open"):
+    with pytest.raises(lib.OpsError, match="pri-e6-sender-b is open"):
         elections.sweep_prerequisites(
             argparse.Namespace(**dict(vars(world.args), id="sweep-bootstrap")), world.operations
         )
@@ -938,13 +938,13 @@ def test_a_transfer_to_a_swept_bootstrap_wallet_is_not_sent_again(world, monkeyp
         "sweep-bootstrap", {"state": "signed", "kind": "sweep", "wallet": BOOT}
     )
     args = argparse.Namespace(**dict(vars(world.args), command="resubmit", id="pri-e6-sender-b"))
-    with pytest.raises(lib.TestnetError, match="funds nothing any more"):
+    with pytest.raises(lib.OpsError, match="funds nothing any more"):
         elections.manual(args, world.operations)
 
 
 def test_an_owner_fund_leaves_a_second_unit_that_waits(world):
     world.operations.journal.append("principal2-node-1", {"state": "failed"})
-    with pytest.raises(lib.TestnetError, match="cannot pay"):
+    with pytest.raises(lib.OpsError, match="cannot pay"):
         elections.owner_fund(owner_fund_args(world, to=BOOT), world.operations, 2)
     assert world.signed == []
 
@@ -953,7 +953,7 @@ def test_an_owner_fund_is_refused_while_another_operation_of_the_owner_is_open(w
     world.operations.journal.append(
         "withdraw-node-1-x", {"state": "signed", "kind": "withdraw", "wallet": owner_of("node-1")}
     )
-    with pytest.raises(lib.TestnetError, match="withdraw-node-1-x"):
+    with pytest.raises(lib.OpsError, match="withdraw-node-1-x"):
         elections.owner_fund(owner_fund_args(world), world.operations, 2)
     assert world.signed == []
     assert not world.operations.journal.path("pri-e6-sender-b").exists()
@@ -961,23 +961,23 @@ def test_an_owner_fund_is_refused_while_another_operation_of_the_owner_is_open(w
 
 def test_an_owner_fund_with_an_unknown_outcome_is_reconciled_never_resent(world, monkeypatch):
     def lost(boc):
-        raise lib.TestnetError("connection reset after the request was written")
+        raise lib.OpsError("connection reset after the request was written")
 
     monkeypatch.setattr(world.chain, "send", lost)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.owner_fund(owner_fund_args(world), world.operations, 2)
     record = world.operations.journal.record("pri-e6-sender-b")
     assert record["state"] == "signed" and record.get("external_hash")
     assert len(world.signed) == 1
     # Running it again neither signs nor sends: the open record sends the operator to reconcile.
-    with pytest.raises(lib.TestnetError, match="reconcile"):
+    with pytest.raises(lib.OpsError, match="reconcile"):
         elections.owner_fund(owner_fund_args(world, new=False), world.operations, 2)
     assert len(world.signed) == 1
     # It also fences every other operation of the owner.
-    with pytest.raises(lib.TestnetError, match="pri-e6-sender-b"):
+    with pytest.raises(lib.OpsError, match="pri-e6-sender-b"):
         elections.top_up(top_up_args(world), world.operations, 2)
     # And it cannot be abandoned: a signed copy exists.
-    with pytest.raises(lib.TestnetError, match="unsigned planned"):
+    with pytest.raises(lib.OpsError, match="unsigned planned"):
         world.operations.record_abandoned("pri-e6-sender-b")
     assert world.chain.account(PRI)["balance"] == 0
 
@@ -1010,7 +1010,7 @@ def test_a_registered_validator_without_a_pool_is_not_onboarded(world):
 
 def test_a_funded_external_that_never_stood_refuses_until_excluded(world):
     without(world, "node-4")
-    with pytest.raises(lib.TestnetError, match=r"lacks the pools of \['node-4'\]"):
+    with pytest.raises(lib.OpsError, match=r"lacks the pools of \['node-4'\]"):
         run_sweep(world)
     assert world.signed == []
     # A dry run checks the exclusion and records nothing.
@@ -1034,7 +1034,7 @@ def test_the_sweep_waits_for_the_second_unit(world, name):
     """Staged funding: a pool's second unit (fund-second-, principal2-, after
     election 1) is part of its onboarding; the sweep refuses until it settled."""
     forget(world, name, ("principal2",))
-    with pytest.raises(lib.TestnetError, match=f"principal2-{name} is not settled"):
+    with pytest.raises(lib.OpsError, match=f"principal2-{name} is not settled"):
         elections.sweep_prerequisites(world.args, world.operations)
 
 
@@ -1063,7 +1063,7 @@ def test_an_excluded_pool_may_still_be_in_a_set(world):
 )
 def test_an_exclusion_is_refused_unless_it_is_well_formed(world, exclude, reason, message):
     without(world, "node-1")
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         run_sweep(world, exclude=exclude, reason=reason)
     assert world.signed == []
     assert not world.operations.journal.path("sweep-exclude-node-1").exists()
@@ -1072,7 +1072,7 @@ def test_an_exclusion_is_refused_unless_it_is_well_formed(world, exclude, reason
 def test_a_never_funded_external_needs_no_exclusion(world):
     forget(world, "node-4")
     without(world, "node-4")
-    with pytest.raises(lib.TestnetError, match="never funded: it needs no exclusion"):
+    with pytest.raises(lib.OpsError, match="never funded: it needs no exclusion"):
         run_sweep(world, exclude=["node-4"], reason="gone")
     assert not world.operations.journal.path("sweep-exclude-node-4").exists()
 
@@ -1080,7 +1080,7 @@ def test_a_never_funded_external_needs_no_exclusion(world):
 def test_an_exclusion_is_not_recorded_while_another_prerequisite_fails(world):
     without(world, "node-4")
     world.chain.config[5] = None
-    with pytest.raises(lib.TestnetError, match="ConfigParam 5"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 5"):
         run_sweep(world, exclude=["node-4"], reason="host never came up")
     assert not world.operations.journal.path("sweep-exclude-node-4").exists()
     assert world.signed == []
@@ -1089,7 +1089,7 @@ def test_an_exclusion_is_not_recorded_while_another_prerequisite_fails(world):
 @pytest.mark.parametrize("dry_run", [True, False])
 def test_an_exclusion_of_a_name_without_a_pool_is_refused_up_front(world, dry_run):
     without(world, "node-4")
-    with pytest.raises(lib.TestnetError, match="node-9 has no pool in pools.json"):
+    with pytest.raises(lib.OpsError, match="node-9 has no pool in pools.json"):
         run_sweep(world, dry_run=dry_run, exclude=["node-9"], reason="unknown")
     assert world.signed == [] and world.chain.sent == []
     assert not world.operations.journal.path("sweep-exclude-node-9").exists()
@@ -1157,7 +1157,7 @@ def test_no_top_up_while_the_owner_holds_the_role(roles, tmp_path):
     hold_role(world, "node-1", owner_of("node-1"))
     signed = len(world.signed)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match="held by its owner"):
+        with pytest.raises(lib.OpsError, match="held by its owner"):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert len(world.signed) == signed
 
@@ -1222,7 +1222,7 @@ def test_a_top_up_reaches_an_undeployed_wallet_holding_the_role(roles, capsys):
     again = elections.top_up(top_up_args(world, new=False), world.operations, 2)
     assert again == result and len(world.signed) == 1
     assert world.chain.account(MOVED)["balance"] == 2 * NANO
-    with pytest.raises(lib.TestnetError, match="exists"):
+    with pytest.raises(lib.OpsError, match="exists"):
         elections.top_up(top_up_args(world), world.operations, 2)
     # Once the wallet has activated itself, the report is the one of an active wallet.
     world.chain.wallet(MOVED, 2 * NANO)
@@ -1245,7 +1245,7 @@ def test_the_owner_keeps_its_reserve_when_the_wallet_is_undeployed(roles, amount
     world = roles
     hold_role(world, "node-1", MOVED)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match="cannot pay"):
+        with pytest.raises(lib.OpsError, match="cannot pay"):
             elections.top_up(
                 top_up_args(world, dry_run=dry_run, amount=amount), world.operations, 2
             )
@@ -1258,7 +1258,7 @@ def test_a_frozen_wallet_holding_the_role_is_refused(roles):
     hold_role(world, "node-1", MOVED)
     world.chain.account(MOVED).update(state="frozen", balance=NANO)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match=f"{MOVED} is frozen"):
+        with pytest.raises(lib.OpsError, match=f"{MOVED} is frozen"):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert world.signed == [] and world.chain.sent == []
 
@@ -1291,7 +1291,7 @@ def test_an_answer_that_is_not_an_undeployed_account_is_refused(roles, changes, 
     hold_role(world, "node-1", MOVED)
     answering(world, [0, 1], MOVED, **changes)
     for dry_run in (True, False):
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.top_up(top_up_args(world, dry_run=dry_run), world.operations, 2)
     assert world.signed == [] and world.chain.sent == []
 
@@ -1300,7 +1300,7 @@ def test_the_sweep_checks_the_recovery_fee_of_the_wallet_holding_the_role(roles)
     world = roles
     hold_role(world, "node-1", MOVED)
     world.chain.wallet(MOVED, NANO)
-    with pytest.raises(lib.TestnetError, match="op-node-1 holds 1.000000000 TOS"):
+    with pytest.raises(lib.OpsError, match="op-node-1 holds 1.000000000 TOS"):
         elections.sweep_prerequisites(world.args, world.operations)
     world.chain.wallet(MOVED, elections.FIRST_RECOVERY_NANOTOS + NANO)
     found = elections.sweep_prerequisites(world.args, world.operations)
@@ -1325,7 +1325,7 @@ def test_the_change_history_of_a_pool(world):
 
 def test_a_change_of_another_pool_is_refused(world):
     record_change(world, "node-1", operator_of("node-1"), MOVED, pool="-1:" + "99" * 32)
-    with pytest.raises(lib.TestnetError, match="names pool"):
+    with pytest.raises(lib.OpsError, match="names pool"):
         lib.change_wallets(world.ceremony, "node-1", pool_of("node-1"))
 
 
@@ -1338,7 +1338,7 @@ def test_a_change_of_another_pool_is_refused(world):
 )
 def test_an_unreadable_change_file_is_refused(world, line, message):
     (world.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(line + "\n")
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.change_wallets(world.ceremony, "node-1", pool_of("node-1"))
 
 
@@ -1382,7 +1382,7 @@ def test_the_sweep_waits_for_a_standbys_funding_whatever_is_named_like_it(world,
             run_sweep(w, dry_run=dry, test_ended=True)
         assert "'destination'" in str(refused.value)
     # Without --test-ended the sweep waits for the standby itself.
-    with pytest.raises(lib.TestnetError, match="may still be promoted"):
+    with pytest.raises(lib.OpsError, match="may still be promoted"):
         run_sweep(w, dry_run=True)
     assert w.signed == [] and w.chain.sent == []
     assert w.operations.journal.record("sweep-bootstrap")["state"] == "planned"

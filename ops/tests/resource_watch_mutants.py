@@ -360,7 +360,7 @@ M = [
         "            report, reason = probe(h, args.cpu_sample)\n",
         "            report, reason = probe(h, args.cpu_sample)\n"
         "            if report is None:\n"
-        '                raise lib.TestnetError("host unavailable")\n',
+        '                raise lib.OpsError("host unavailable")\n',
     ),
     (
         "P2 primary: malformed probe output passed to row()",

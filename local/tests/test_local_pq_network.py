@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parents[1] / "scripts/local_pq_testnet.py"
+SOURCE = Path(__file__).resolve().parents[1] / "scripts/local_pq_network.py"
 spec = importlib.util.spec_from_file_location(
     "local_pq", os.environ.get("LOCAL_PQ_TEST_SOURCE", SOURCE)
 )

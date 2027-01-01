@@ -124,7 +124,7 @@ HEADER_FIELDS = (
 VerifyFn = Callable[[bytes, bytes, bytes], bool]
 
 
-class HandoverError(lib.TestnetError):
+class HandoverError(lib.OpsError):
     """A refusal to collect or verify at all (bad input, missing verifier)."""
 
 
@@ -345,7 +345,7 @@ def result_of(entry: Any, what: str) -> Any:
         raise Reject(f"{what}: transport error {entry['transport_error']}")
     try:
         result = lib.rpc_result(entry.get("answer"), "node", entry.get("method", "?"))
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         raise Reject(f"{what}: {exc}") from exc
     if not isinstance(result, dict):
         raise Reject(f"{what}: the result is {type(result).__name__}, not an object")
@@ -712,7 +712,7 @@ def decode_set(boc_b64: str) -> dict[str, Any]:
     """A ConfigParam 32/34 cell, decoded and checked by the shared strict decoder."""
     try:
         value = shared.decode_set(lib.parse_boc(b64(boc_b64)))
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         raise Reject(f"validator set does not decode: {exc}") from exc
     validators = {}
     for row in value["validators"]:
@@ -1453,7 +1453,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": True, **collect(args)}, indent=2))
             return 0
         report = run_verify(args)
-    except (lib.TestnetError, OSError, KeyError, ValueError, TypeError) as exc:
+    except (lib.OpsError, OSError, KeyError, ValueError, TypeError) as exc:
         print(json.dumps({"ok": False, "refused": str(exc)}))
         return 2
     summary = {

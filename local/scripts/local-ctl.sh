@@ -25,13 +25,13 @@ POOL
         else echo 'Shielded pool: no verified deployment receipt'; fi ;;
     check)
         [[ -n "${TOS_ROOT:-}" ]] || { echo 'Set TOS_ROOT to the tos checkout'; exit 2; }
-        cd "$TOS_ROOT"; uv run python "$HERE/local_pq_testnet.py" check
+        cd "$TOS_ROOT"; uv run python "$HERE/local_pq_network.py" check
         if [[ -f /data/configs/node-7.json ]]; then
             sudo /usr/bin/python3 -I -S /usr/local/lib/tos-dev-services/current/src/scripts/check-local-pq-elections.py
         fi ;;
     deploy-pool)
         [[ -n "${TOS_ROOT:-}" ]] || { echo 'Set TOS_ROOT to the tos checkout'; exit 2; }
-        cd "$TOS_ROOT"; sudo TOS_ROOT="$TOS_ROOT" "$(command -v uv)" run python "$HERE/local_pq_testnet.py" deploy ;;
+        cd "$TOS_ROOT"; sudo TOS_ROOT="$TOS_ROOT" "$(command -v uv)" run python "$HERE/local_pq_network.py" deploy ;;
     logs)
         node="${2:-1}"
         [[ "$node" =~ ^[1-6]$ ]] || { echo 'Node must be 1..6'; exit 2; }

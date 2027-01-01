@@ -184,7 +184,7 @@ def test_nothing_is_paid_to_an_owner_wallet_made_for_another_namespace(seat, com
         path.write_text(json.dumps(dict(json.loads(path.read_text()), namespace=other)))
     sent, journal = list(s.chain.sent), s.states()
     with pytest.raises(
-        lib.TestnetError,
+        lib.OpsError,
         match=f"of the namespace '{other}', not of this network's AUTH tag {NAMESPACE}.*"
         "nothing is paid to it",
     ):
@@ -271,7 +271,7 @@ def test_the_second_unit_is_the_owners_deposit_too(seat, capsys):  # noqa: F811
     s = seat
     s.finish(lambda: ssh(s))
     set_elector({"chain": s.chain})
-    with pytest.raises(lib.TestnetError, match="election 1's result is not final"):
+    with pytest.raises(lib.OpsError, match="election 1's result is not final"):
         second_unit(s)
     assert f"fund-second-{SEAT}" not in s.states()
     election_one_is_final(s)
@@ -354,13 +354,13 @@ def test_a_deposit_that_is_out_is_recorded_before_any_condition_of_the_command(s
     s.land(step)
 
     def down():
-        raise lib.TestnetError("the network cannot be read")
+        raise lib.OpsError("the network cannot be read")
 
     with pytest.MonkeyPatch.context() as m:
         # The first thing each of the commands does after its look.
         m.setattr(elections, "previous_wallets", lambda args: down())
         m.setattr(elections.lib, "pool_amounts", lambda *a, **k: down())
-        with pytest.raises(lib.TestnetError, match="^the network cannot be read$"):
+        with pytest.raises(lib.OpsError, match="^the network cannot be read$"):
             command()
     assert s.states()[step] == "settled"
     assert s.sent().count(step) == 1 and s.actions()[-1] == "look"
@@ -373,7 +373,7 @@ def test_a_signed_deposit_is_not_sent_once_the_owner_cannot_pay_it(seat, step): 
     sent, files = s.sent(), s.journal_files()
     wallet = s.chain.account(s.owner)
     before, wallet["balance"] = wallet["balance"], amount - 1
-    with pytest.raises(lib.TestnetError, match="the pool owner .*holds") as refused:
+    with pytest.raises(lib.OpsError, match="the pool owner .*holds") as refused:
         command()
     assert "Nothing was sent: the signed request of " + step in str(refused.value)
     assert "left to expire" in str(refused.value)
@@ -390,7 +390,7 @@ def test_a_signed_deposit_is_not_sent_to_a_pool_that_changed(seat, step):  # noq
     sent = s.sent()
     pool = s.chain.account(s.pool)
     code, pool["code"] = pool["code"], fakechain.WALLET_CODE
-    with pytest.raises(lib.TestnetError, match="Nothing was sent"):
+    with pytest.raises(lib.OpsError, match="Nothing was sent"):
         command()
     assert s.sent() == sent and s.states()[step] == "prepared"
     pool["code"] = code
@@ -421,7 +421,7 @@ def test_no_order_is_planned_before_the_owner_was_funded(seat, call, funded):  #
     files = s.journal_files()
     steps = elections.journal_steps(s.args, s.ops, SEAT)
     common = (s.args, s.ops, 2, SEAT, s.pool, s.owner, s.operator)
-    with pytest.raises(lib.TestnetError, match=f"operation {missing}-{SEAT} is not settled"):
+    with pytest.raises(lib.OpsError, match=f"operation {missing}-{SEAT} is not settled"):
         if call == "principal":
             s.chain.account(s.pool).update(state="active")
             elections.send_principal(*common, AMOUNTS["principal"], steps, operation="onboard")
@@ -439,7 +439,7 @@ def test_no_order_is_planned_before_the_owner_was_funded(seat, call, funded):  #
 def test_a_principal_outside_an_enabled_command_is_refused(seat):  # noqa: F811
     s = seat
     steps = elections.journal_steps(s.args, s.ops, SEAT)
-    with pytest.raises(lib.TestnetError, match=f"^{PRINCIPAL} is not available yet for a seat"):
+    with pytest.raises(lib.OpsError, match=f"^{PRINCIPAL} is not available yet for a seat"):
         elections.send_principal(
             s.args, s.ops, 2, SEAT, s.pool, s.owner, s.operator, AMOUNTS["principal"], steps
         )
@@ -460,7 +460,7 @@ def test_a_deposit_settles_only_with_the_planned_amount_credited(seat, step):  #
         f"{s.pool}, not the planned {amount}"
     )
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match=re.escape(message)):
+        with pytest.raises(lib.OpsError, match=re.escape(message)):
             command()
         assert s.states()[step] == "broadcast" and s.sent().count(step) == 1
     if step == PRINCIPAL:
@@ -476,7 +476,7 @@ def test_a_deposit_settles_only_when_the_pool_reads_as_planned(seat, step):  # n
     pool = s.chain.account(s.pool)
     code, pool["code"] = pool["code"], fakechain.WALLET_CODE
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="but the pool is not the expected one"):
+        with pytest.raises(lib.OpsError, match="but the pool is not the expected one"):
             command()
         assert s.states()[step] == "prepared" and s.sent().count(step) == 1
     pool["code"] = code
@@ -484,7 +484,7 @@ def test_a_deposit_settles_only_when_the_pool_reads_as_planned(seat, step):  # n
     with pytest.MonkeyPatch.context() as m:
 
         def unread(*args, **kwargs):
-            raise lib.TestnetError("http://b: timed out")
+            raise lib.OpsError("http://b: timed out")
 
         m.setattr(elections, "verify_pool_both", unread)
         with pytest.raises(towner.OwnerWaiting, match="could not be read on both validators"):
@@ -504,7 +504,7 @@ def test_the_second_unit_reaches_a_pool_whose_role_was_moved_on_record(seat):  #
     s.chain.account(s.pool)["data"] = lib.cell_from_bits(
         elections.address_bits(s.owner) + elections.address_bits(moved)
     )
-    with pytest.raises(lib.TestnetError, match="reports roles"):
+    with pytest.raises(lib.OpsError, match="reports roles"):
         second_unit(s)
     assert SECOND not in s.states()
     entry = {
@@ -524,12 +524,12 @@ def test_a_failed_deposit_is_sent_again_only_by_a_persons_retry(seat, step):  # 
     s = seat
     command, _ = prepared(s, step)
     s.edit(lambda state: state.update(on_send="failed"))
-    with pytest.raises(lib.TestnetError, match=f"operation {step} failed"):
+    with pytest.raises(lib.OpsError, match=f"operation {step} failed"):
         command()
     s.edit(lambda state: state.update(on_send="confirmed"))
     calls = s.calls()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match=f"A person may start.*retry --step {step}"):
+        with pytest.raises(lib.OpsError, match=f"A person may start.*retry --step {step}"):
             command()
     assert s.calls() == calls and s.sent().count(step) == 1
     assert s.states()[step] == "failed"
@@ -551,14 +551,14 @@ def test_a_request_for_a_pool_the_tool_derives_otherwise_is_withheld(seat, step,
     before(s)
     s.edit(lambda state: state.update(prepare={"pool": OTHER_POOL}))
     capsys.readouterr()
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent") as refused:
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent") as refused:
         command(s)
     assert f"the tool computed the pool ['{SEAT} {OTHER_POOL}']" in str(refused.value)
     assert "The owner carries" not in capsys.readouterr().out
     assert s.view(step).current.line["withheld"]
     # Not sent even when a signed order for it turns up.
     s.sign(step)
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         command(s)
     assert step not in s.sent()
 
@@ -575,7 +575,7 @@ def test_a_recorded_pool_that_the_roles_do_not_derive_is_refused(seat, command):
     # is asked again because the record is not the one it derived the pool for.
     either = "but its owner and operator derive|the owner's tool reports for .* the pools"
     sent = list(s.chain.sent)
-    with pytest.raises(lib.TestnetError, match=either):
+    with pytest.raises(lib.OpsError, match=either):
         command(s)
     assert s.calls() == [] and s.journal_files() == {} and s.chain.sent == sent
 
@@ -594,7 +594,7 @@ def test_the_owner_does_not_take_over_a_failed_deployment_of_the_operator_wallet
     plan = {"kind": "deploy-pool", "wallet": s.operator, "destination": s.pool, "name": SEAT}
     s.journal.append(DEPLOY, dict(plan, state="planned"))
     s.journal.append(DEPLOY, {"state": "failed"})
-    with pytest.raises(lib.TestnetError, match="does not succeed an attempt of another wallet"):
+    with pytest.raises(lib.OpsError, match="does not succeed an attempt of another wallet"):
         no_host(s)
     assert s.calls() == [] and s.journal.attempts(DEPLOY) == [(1, DEPLOY)]
 
@@ -607,7 +607,7 @@ def test_only_the_teams_own_pool_is_onboarded_with_an_offline_owner(seat, comman
     s = seat
     (s.ceremony / "genesis-set.json").write_text("[]")
     sent = list(s.chain.sent)
-    with pytest.raises(lib.TestnetError, match="only the team's own pool may have one"):
+    with pytest.raises(lib.OpsError, match="only the team's own pool may have one"):
         command(s)
     assert s.calls() == [] and s.journal_files() == {} and s.chain.sent == sent
 
@@ -619,7 +619,7 @@ def test_an_owner_wallet_that_is_not_the_seats_is_never_funded(seat, command):  
     identity["address"] = "0:" + "d5" * 32
     s.identity.write_text(json.dumps(identity))
     sent = list(s.chain.sent)
-    with pytest.raises(lib.TestnetError, match=f"not {SEAT}'s owner"):
+    with pytest.raises(lib.OpsError, match=f"not {SEAT}'s owner"):
         command(s)
     assert s.journal_files() == {} and s.chain.sent == sent
 
@@ -629,7 +629,7 @@ def test_an_owner_wallet_of_an_earlier_epoch_is_never_funded(seat, monkeypatch):
     monkeypatch.setattr(
         elections, "previous_wallets", lambda args: [{f"pool-owner-{SEAT}": s.owner}]
     )
-    with pytest.raises(lib.TestnetError, match="earlier"):
+    with pytest.raises(lib.OpsError, match="earlier"):
         ssh(s)
     assert f"fund-owner-{SEAT}" not in s.states() and s.calls() == []
 
@@ -639,7 +639,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_owner_tool(boarding, command):  
     b = boarding
     args = argparse.Namespace(**dict(vars(b["args"]), owner_tosctl="/usr/local/bin/tosctl"))
     run = elections.onboard if command == "onboard" else elections.second_unit
-    with pytest.raises(lib.TestnetError, match="take no option of the owner's tool"):
+    with pytest.raises(lib.OpsError, match="take no option of the owner's tool"):
         run(args, b["ops"], 2, PROFILE)
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
     assert b["host"].commands == []
@@ -648,7 +648,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_owner_tool(boarding, command):  
 def test_an_open_order_needs_the_tool_and_a_settled_onboarding_does_not(seat):  # noqa: F811
     s = seat
     tool, s.args.owner_tosctl = s.args.owner_tosctl, None
-    with pytest.raises(lib.TestnetError, match="needs the owner's tool: --owner-tosctl PATH"):
+    with pytest.raises(lib.OpsError, match="needs the owner's tool: --owner-tosctl PATH"):
         ssh(s)
     assert PRINCIPAL not in s.states()
     s.args.owner_tosctl = tool

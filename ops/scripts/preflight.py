@@ -323,15 +323,15 @@ WAIVABLE = ("memory", "cpu", "disk")
 def load_waivers(entry: dict) -> dict[str, str]:
     waive = entry.get("waive", {})
     if not isinstance(waive, dict):
-        raise lib.TestnetError(f"{entry.get('name')}: waive must be an object")
+        raise lib.OpsError(f"{entry.get('name')}: waive must be an object")
     unknown = sorted(set(waive) - set(WAIVABLE))
     if unknown:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{entry.get('name')}: only {list(WAIVABLE)} can be waived, not {unknown}"
         )
     for check, reason in waive.items():
         if not isinstance(reason, str) or not reason.strip():
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{entry.get('name')}: the {check} waiver needs a reason (who decided it, where)"
             )
     return {check: reason.strip() for check, reason in waive.items()}
@@ -349,7 +349,7 @@ def load_inventory(path: Path) -> list[Host]:
     for entry in data.get("hosts", []):
         roles = entry.get("roles", [])
         if not roles or any(r not in ROLES for r in roles):
-            raise lib.TestnetError(f"{entry.get('name')}: roles must be a subset of {ROLES}")
+            raise lib.OpsError(f"{entry.get('name')}: roles must be a subset of {ROLES}")
         ipaddress.IPv4Address(entry["address"])
         hosts.append(
             Host(
@@ -363,11 +363,11 @@ def load_inventory(path: Path) -> list[Host]:
             )
         )
     if not hosts:
-        raise lib.TestnetError("the inventory names no hosts")
+        raise lib.OpsError("the inventory names no hosts")
     for field in ("name", "address"):
         values = [getattr(h, field) for h in hosts]
         if len(set(values)) != len(values):
-            raise lib.TestnetError(f"two inventory hosts share one {field}")
+            raise lib.OpsError(f"two inventory hosts share one {field}")
     return hosts
 
 
@@ -718,13 +718,13 @@ INTERFACE = re.compile(r"[A-Za-z0-9_.:@-]{1,32}")
 def interface_exists_command(interface: str) -> str:
     """Prints `present` when the kernel has a network interface of this name."""
     if not INTERFACE.fullmatch(interface):
-        raise lib.TestnetError(f"not an interface name: {interface!r}")
+        raise lib.OpsError(f"not an interface name: {interface!r}")
     return f"test -e /sys/class/net/{interface} && echo present; true"
 
 
 def capture_command(ports: list[int], seconds: int, interface: str = "any") -> str:
     if not INTERFACE.fullmatch(interface):
-        raise lib.TestnetError(f"not an interface name: {interface!r}")
+        raise lib.OpsError(f"not an interface name: {interface!r}")
     port_expr = " or ".join(f"dst port {p}" for p in ports)
     return (
         f"timeout {seconds} tcpdump -n -l -A -i {interface} "
@@ -890,13 +890,13 @@ def local_runner(host: Host, command: str, timeout: int) -> subprocess.Completed
 
 def check_name(name: str, what: str) -> str:
     if not NAME.fullmatch(name or ""):
-        raise lib.TestnetError(f"{what} must be 1-40 letters, digits, dots, dashes or underscores")
+        raise lib.OpsError(f"{what} must be 1-40 letters, digits, dots, dashes or underscores")
     return name
 
 
 def check_roles(roles: list[str]) -> list[str]:
     if not roles or any(r not in ROLES for r in roles):
-        raise lib.TestnetError(f"--role must be one or more of {ROLES}")
+        raise lib.OpsError(f"--role must be one or more of {ROLES}")
     return [r for r in ROLES if r in roles]
 
 
@@ -907,9 +907,9 @@ def parse_waive_flags(values: list[str], name: str) -> dict[str, str]:
         check, sep, reason = value.partition("=")
         check = check.strip()
         if not sep:
-            raise lib.TestnetError(f"--waive takes CHECK=REASON, not {value!r}")
+            raise lib.OpsError(f"--waive takes CHECK=REASON, not {value!r}")
         if check in waive:
-            raise lib.TestnetError(f"--waive names {check} twice")
+            raise lib.OpsError(f"--waive names {check} twice")
         waive[check] = reason
     return load_waivers({"name": name, "waive": waive})
 
@@ -918,7 +918,7 @@ def local_host(name: str, roles: list[str], public_ip: str, waive: dict[str, str
     try:
         address = str(ipaddress.IPv4Address(public_ip))
     except ValueError as exc:
-        raise lib.TestnetError(f"--public-ip must be an IPv4 address: {public_ip!r}") from exc
+        raise lib.OpsError(f"--public-ip must be an IPv4 address: {public_ip!r}") from exc
     return Host(
         name=check_name(name, "--name"),
         address=address,
@@ -938,7 +938,7 @@ def parse_expect_from(value: str) -> tuple[str, str | None]:
     try:
         return name, str(ipaddress.IPv4Address(address))
     except ValueError as exc:
-        raise lib.TestnetError(f"--expect-from {value!r}: not an IPv4 address") from exc
+        raise lib.OpsError(f"--expect-from {value!r}: not an IPv4 address") from exc
 
 
 def probe_refusal(source: str | None, local: set[str], expected: str | None) -> str | None:
@@ -960,11 +960,11 @@ def check_listen_interface(value: str | None, listen_seconds: int) -> str | None
     if value is None:
         return None
     if not listen_seconds:
-        raise lib.TestnetError("--listen-interface needs --listen-seconds")
+        raise lib.OpsError("--listen-interface needs --listen-seconds")
     if not INTERFACE.fullmatch(value):
-        raise lib.TestnetError(f"--listen-interface {value!r}: not an interface name")
+        raise lib.OpsError(f"--listen-interface {value!r}: not an interface name")
     if value in ("any", "lo"):
-        raise lib.TestnetError(f"--listen-interface {value}: captures this host's own traffic")
+        raise lib.OpsError(f"--listen-interface {value}: captures this host's own traffic")
     return value
 
 
@@ -1156,7 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.send_probes:
             return main_send(args, profile)
         hosts = load_inventory(args.inventory)
-    except (lib.TestnetError, KeyError, ValueError) as exc:
+    except (lib.OpsError, KeyError, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     results = run_preflight(
@@ -1170,23 +1170,23 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def main_local(args: argparse.Namespace, profile: dict, run: Runner | None = None) -> int:
-    """--local: refusals raise TestnetError (exit 2); a failed check exits 1."""
+    """--local: refusals raise OpsError (exit 2); a failed check exits 1."""
     run = run or local_runner
     if os.geteuid() != 0:
-        raise lib.TestnetError("run --local as root: ufw and the port owners are read as root")
+        raise lib.OpsError("run --local as root: ufw and the port owners are read as root")
     if args.listen_seconds < 0 or args.listen_seconds > 600:
-        raise lib.TestnetError("--listen-seconds must be between 0 and 600")
+        raise lib.OpsError("--listen-seconds must be between 0 and 600")
     expect_from = [parse_expect_from(s) for s in args.expect_from]
     if args.listen_seconds and not expect_from:
-        raise lib.TestnetError("--listen-seconds needs at least one --expect-from SENDER")
+        raise lib.OpsError("--listen-seconds needs at least one --expect-from SENDER")
     if expect_from and not args.listen_seconds:
-        raise lib.TestnetError("--expect-from needs --listen-seconds")
+        raise lib.OpsError("--expect-from needs --listen-seconds")
     listen_interface = check_listen_interface(args.listen_interface, args.listen_seconds)
     host = local_host(
         args.name or "", args.role, args.public_ip or "", parse_waive_flags(args.waive, args.name)
     )
     if args.out is not None and (args.out.exists() or args.out.is_symlink()):
-        raise lib.TestnetError(f"{args.out} already exists; reports are never overwritten")
+        raise lib.OpsError(f"{args.out} already exists; reports are never overwritten")
     results = run_local(host, profile, run, args.listen_seconds, expect_from, listen_interface)
     document = local_report(host, profile, results)
     if args.out is not None:
@@ -1206,9 +1206,9 @@ def main_send(args: argparse.Namespace, profile: dict, send=None) -> int:
     try:
         target = str(ipaddress.IPv4Address(args.to or ""))
     except ValueError as exc:
-        raise lib.TestnetError(f"--to must be an IPv4 address: {args.to!r}") from exc
+        raise lib.OpsError(f"--to must be an IPv4 address: {args.to!r}") from exc
     if not 1 <= args.seconds <= 600:
-        raise lib.TestnetError("--seconds must be between 1 and 600")
+        raise lib.OpsError("--seconds must be between 1 and 600")
     ports = role_udp_ports(check_roles(args.role), profile)
     count = send(sender, [(target, p) for p in ports], args.seconds)
     print(f"sent {count} probes as {sender} to {target} on UDP {ports}")

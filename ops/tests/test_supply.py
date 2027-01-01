@@ -103,7 +103,7 @@ def test_the_decided_burning_config_is_accepted():
     ],
 )
 def test_any_other_burning_config_is_refused(cell, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.check_burning_config(cell)
 
 
@@ -123,7 +123,7 @@ def test_the_account_reader_reads_real_create_state_output():
 def test_the_genesis_check_refuses_the_template_before_cfg01():
     # The red control of the check: the canonical genesis it replaces has no
     # ConfigParam 5 and a 100,000 TOS bootstrap wallet.
-    with pytest.raises(lib.TestnetError, match="no ConfigParam 5"):
+    with pytest.raises(lib.OpsError, match="no ConfigParam 5"):
         check(OLD_STATE)
 
 
@@ -160,7 +160,7 @@ def with_params(boc, monkeypatch, **changes):
 )
 def test_the_genesis_check_refuses_another_config_param_5(monkeypatch, changes, message):
     with_params(CANDIDATE, monkeypatch, **changes)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         check(CANDIDATE)
 
 
@@ -170,7 +170,7 @@ def test_the_genesis_check_requires_config_param_5_critical(monkeypatch):
     assert 5 in critical
     without = chainbuild.hashmap({k: ("", []) for k in critical if k != 5}, 32)
     with_params(CANDIDATE, monkeypatch, p10=without)
-    with pytest.raises(lib.TestnetError, match="not critical"):
+    with pytest.raises(lib.OpsError, match="not critical"):
         check(CANDIDATE)
 
 
@@ -183,12 +183,12 @@ def test_the_genesis_check_requires_config_param_5_critical(monkeypatch):
     ],
 )
 def test_the_genesis_check_refuses_another_supply(wallet, total, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.zero_state_bootstrap(CANDIDATE, wallet * NANO, total * NANO, EPOCH6)
 
 
 def test_the_genesis_check_reads_config_param_15_back():
-    with pytest.raises(lib.TestnetError, match="ConfigParam 15 in the zero state"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 15 in the zero state"):
         check(CANDIDATE, dict(EPOCH6, elected_for=14400))
 
 
@@ -197,10 +197,10 @@ def test_the_profile_supply_targets_are_the_planned_ones():
     # The team's pool and two external pools: 3 x (20,027 + 13) + 1 TOS of fees.
     assert lib.genesis_supply_targets(profile) == (60_121 * NANO, 61_121 * NANO)
     profile["genesis"]["total_supply_tos"] = 61_120
-    with pytest.raises(lib.TestnetError, match="plus 1000 TOS"):
+    with pytest.raises(lib.OpsError, match="plus 1000 TOS"):
         lib.genesis_supply_targets(profile)
     del profile["elections"]["bootstrap_wallet_tos"]
-    with pytest.raises(lib.TestnetError, match="bootstrap_wallet_tos"):
+    with pytest.raises(lib.OpsError, match="bootstrap_wallet_tos"):
         lib.genesis_supply_targets(profile)
 
 
@@ -222,12 +222,12 @@ def test_the_block_reader_reads_a_real_masterchain_block():
 
 
 def test_a_block_is_only_read_with_its_exotic_state_update_admitted():
-    with pytest.raises(lib.TestnetError, match="exotic"):
+    with pytest.raises(lib.OpsError, match="exotic"):
         lib.parse_boc(BLOCK)
     cells, root = lib.parse_boc_cells(BLOCK, exotic=True)
     update = cells[root].refs[2]
     assert update.exotic
-    with pytest.raises(lib.TestnetError, match="exotic"):
+    with pytest.raises(lib.OpsError, match="exotic"):
         cells[root].hash()
 
 
@@ -235,9 +235,9 @@ def test_a_value_flow_v2_carries_the_burn_and_must_balance():
     flow = chainbuild.balanced_flow(7 * NANO)
     read = lib.value_flow(chainbuild.value_flow(flow))
     assert read["version"] == 2 and read["burned"] == 7 * NANO
-    with pytest.raises(lib.TestnetError, match="does not balance"):
+    with pytest.raises(lib.OpsError, match="does not balance"):
         lib.value_flow(chainbuild.value_flow(dict(flow, burned=7 * NANO + 1)))
-    with pytest.raises(lib.TestnetError, match="not a ValueFlow"):
+    with pytest.raises(lib.OpsError, match="not a ValueFlow"):
         lib.value_flow(lib.cell_from_bits(chainbuild.bits(0x12345678, 32)))
 
 
@@ -426,11 +426,11 @@ def test_the_december_genesis_set_and_limits_reach_the_zero_state(tmp_path, exte
     assert read["main"] == 1 and len(read["validators"]) == 1
     assert read["total_weight"] == read["validators"][0]["weight"] == 17
     # The read-back refuses another set or other limits.
-    with pytest.raises(lib.TestnetError, match="validator set is 1 validators other than"):
+    with pytest.raises(lib.OpsError, match="validator set is 1 validators other than"):
         lib.check_zero_state_genesis_set(boc, limits, disposable_records(2)[1:])
-    with pytest.raises(lib.TestnetError, match="ConfigParam 16"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 16"):
         lib.check_zero_state_genesis_set(boc, dict(limits, min_validators=4), records)
-    with pytest.raises(lib.TestnetError, match="ConfigParam 17"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 17"):
         lib.check_zero_state_genesis_set(boc, dict(limits, min_total_stake_tos=40000), records)
 
 
@@ -502,5 +502,5 @@ def test_a_validator_set_whose_total_weight_disagrees_is_refused(tmp_path, monke
         return root, global_id, params
 
     monkeypatch.setattr(lib, "zero_state_config", tampered)
-    with pytest.raises(lib.TestnetError, match="total weight"):
+    with pytest.raises(lib.OpsError, match="total weight"):
         lib.zero_state_genesis_set(december_state)

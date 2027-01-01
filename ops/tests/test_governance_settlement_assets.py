@@ -129,26 +129,26 @@ def test_the_value_tosctl_built_for_the_local_asset_decodes():
     ],
 )
 def test_a_malformed_value_is_refused(bad, reason):
-    with pytest.raises(lib.TestnetError, match=reason):
+    with pytest.raises(lib.OpsError, match=reason):
         gov.decode_settlement_assets(bad())
 
 
 def test_a_non_minimal_coins_length_is_refused():
     body = bits(1, 8) + bits(1, 8) + bits(6, 8) + "0" * 512 + bits(2, 4) + bits(5, 16)
-    with pytest.raises(lib.TestnetError, match="non-minimal"):
+    with pytest.raises(lib.OpsError, match="non-minimal"):
         gov.decode_settlement_assets(value({1: (body, [origin()])}))
 
 
 def test_an_origin_of_another_length_is_refused():
     short = lib.cell_from_bits(bits(1, 8) + "0" * 255)
     body, _ = record()
-    with pytest.raises(lib.TestnetError, match="origin cell"):
+    with pytest.raises(lib.OpsError, match="origin cell"):
         gov.decode_settlement_assets(value({1: (body, [short])}))
 
 
 def test_sixteen_entries_pass_and_seventeen_are_refused():
     assert len(gov.decode_settlement_assets(value({k: record() for k in range(16)}))) == 16
-    with pytest.raises(lib.TestnetError, match="17 entries, more than 16"):
+    with pytest.raises(lib.OpsError, match="17 entries, more than 16"):
         gov.decode_settlement_assets(value({k: record() for k in range(17)}))
 
 
@@ -157,9 +157,9 @@ def test_a_value_over_the_validation_budget_is_refused():
     leaf = lib.cell_from_bits("1")
     for _ in range(6):
         leaf = lib.cell_from_bits("", [leaf] * 4)
-    with pytest.raises(lib.TestnetError, match="more than 1024 cells"):
+    with pytest.raises(lib.OpsError, match="more than 1024 cells"):
         gov.validation_visits(leaf)
-    with pytest.raises(lib.TestnetError, match="more than 1024 cells"):
+    with pytest.raises(lib.OpsError, match="more than 1024 cells"):
         gov.decode_settlement_assets(lib.cell_from_bits(bits(1, 8) + "1", [leaf]))
 
 
@@ -176,9 +176,9 @@ def test_a_change_must_touch_exactly_one_entry():
     assert gov.settlement_assets_change({one: entry()}, {})["action"] == "remove"
     changed = gov.settlement_assets_change({one: entry()}, {one: entry("admission_suspended")})
     assert changed["action"] == "change" and changed["master"] == one
-    with pytest.raises(lib.TestnetError, match="changes 2"):
+    with pytest.raises(lib.OpsError, match="changes 2"):
         gov.settlement_assets_change({}, {one: entry(), two: entry()})
-    with pytest.raises(lib.TestnetError, match="changes 0"):
+    with pytest.raises(lib.OpsError, match="changes 0"):
         gov.settlement_assets_change({one: entry()}, {one: entry()})
 
 
@@ -193,7 +193,7 @@ def bridge_params(bridge: str) -> lib.Cell:
 def test_a_bridge_change_is_refused_while_an_active_asset_names_the_old_bridge():
     old, new = bridge_params(BRIDGE), bridge_params("ef" * 32)
     assets = {f"{1:064x}": entry()}
-    with pytest.raises(lib.TestnetError, match="still lists active assets"):
+    with pytest.raises(lib.OpsError, match="still lists active assets"):
         gov.check_bridge_migration(79, old, new, assets)
     # Suspended first, or another chain's slot, or the same bridge: allowed.
     gov.check_bridge_migration(79, old, new, {f"{1:064x}": entry("admission_suspended")})
@@ -287,7 +287,7 @@ def test_the_rollout_precondition_needs_every_member_on_the_schema(tmp_path):
     repo, commit = git_repo(tmp_path, "_ SettlementAssets = ConfigParam 84; // critical\n")
     rows = gov.check_node_releases(evidence(tmp_path, commit), str(repo), current_set(), now=NOW)
     assert [r["public_key"] for r in rows] == MEMBERS
-    with pytest.raises(lib.TestnetError, match="needs --node-release-evidence"):
+    with pytest.raises(lib.OpsError, match="needs --node-release-evidence"):
         gov.check_node_releases(None, str(repo), current_set(), now=NOW)
 
 
@@ -304,7 +304,7 @@ def test_the_rollout_precondition_needs_every_member_on_the_schema(tmp_path):
 )
 def test_the_evidence_must_be_exactly_the_current_set(tmp_path, keys, reason):
     repo, commit = git_repo(tmp_path, "_ SettlementAssets = ConfigParam 84;\n")
-    with pytest.raises(lib.TestnetError, match=reason):
+    with pytest.raises(lib.OpsError, match=reason):
         gov.check_node_releases(evidence(tmp_path, commit, keys), str(repo), current_set(), now=NOW)
 
 
@@ -327,20 +327,20 @@ def test_the_evidence_must_be_exactly_the_current_set(tmp_path, keys, reason):
 def test_stale_or_undated_evidence_is_refused(tmp_path, observed, now, reason):
     repo, commit = git_repo(tmp_path, "_ SettlementAssets = ConfigParam 84;\n")
     path = evidence(tmp_path, commit, observed=observed)
-    with pytest.raises(lib.TestnetError, match=reason):
+    with pytest.raises(lib.OpsError, match=reason):
         gov.check_node_releases(path, str(repo), current_set(), now=now)
 
 
 def test_the_attested_output_must_name_the_commit(tmp_path):
     repo, commit = git_repo(tmp_path, "_ SettlementAssets = ConfigParam 84;\n")
     path = evidence(tmp_path, commit, output="[ Commit: 0000, Date: x]")
-    with pytest.raises(lib.TestnetError, match="does not name"):
+    with pytest.raises(lib.OpsError, match="does not name"):
         gov.check_node_releases(path, str(repo), current_set(), now=NOW)
 
 
 def test_a_release_without_the_schema_is_refused(tmp_path):
     repo, commit = git_repo(tmp_path, "_ TokenBridgeParams = ConfigParam 79;\n")
-    with pytest.raises(lib.TestnetError, match="no ConfigParam 84 schema"):
+    with pytest.raises(lib.OpsError, match="no ConfigParam 84 schema"):
         gov.check_node_releases(evidence(tmp_path, commit), str(repo), current_set(), now=NOW)
 
 
@@ -348,7 +348,7 @@ def test_a_fork_with_a_trailing_bit_is_refused():
     good = value({1: record(), 2: record()})
     fork = good.refs[0]
     bad = lib.cell_from_bits(cell_bits(fork) + "1", fork.refs)
-    with pytest.raises(lib.TestnetError, match="exactly its label and two references"):
+    with pytest.raises(lib.OpsError, match="exactly its label and two references"):
         gov.decode_settlement_assets(lib.cell_from_bits(cell_bits(good), [bad]))
 
 
@@ -356,7 +356,7 @@ def test_a_fork_with_a_third_reference_is_refused():
     good = value({1: record(), 2: record()})
     fork = good.refs[0]
     bad = lib.cell_from_bits(cell_bits(fork), [*fork.refs, lib.cell_from_bits("")])
-    with pytest.raises(lib.TestnetError, match="exactly its label and two references"):
+    with pytest.raises(lib.OpsError, match="exactly its label and two references"):
         gov.decode_settlement_assets(lib.cell_from_bits(cell_bits(good), [bad]))
 
 
@@ -364,7 +364,7 @@ def test_an_over_long_label_is_refused():
     body, refs = record()
     # hml_long with n = 257 for a 256-bit key: 9 bits can say 257.
     leaf = lib.cell_from_bits("10" + bits(257, 9) + "0" * 257 + body, refs)
-    with pytest.raises(lib.TestnetError, match="longer than its key"):
+    with pytest.raises(lib.OpsError, match="longer than its key"):
         gov.decode_settlement_assets(lib.cell_from_bits(bits(1, 8) + "1", [leaf]))
 
 
@@ -424,7 +424,7 @@ OLD_BRIDGE, NEW_BRIDGE = bridge_params(BRIDGE), bridge_params("ef" * 32)
 def test_a_second_pending_cp84_proposal_is_refused_but_the_same_one_resumes(monkeypatch):
     v = value({1: record()})
     Chain(monkeypatch, {}, {"aa" * 32: {"param": 84, "value": value({2: record()})}})
-    with pytest.raises(lib.TestnetError, match="another ConfigParam 84 proposal is pending"):
+    with pytest.raises(lib.OpsError, match="another ConfigParam 84 proposal is pending"):
         gov.check_rules(ARGS, 84, v, "bb" * 32, critical=True)
     # The identical proposal, already registered, is not counted against itself.
     Chain(monkeypatch, {}, {"bb" * 32: {"param": 84, "value": v}})
@@ -433,13 +433,13 @@ def test_a_second_pending_cp84_proposal_is_refused_but_the_same_one_resumes(monk
 
 def test_cp84_must_be_critical(monkeypatch):
     Chain(monkeypatch, {}, {})
-    with pytest.raises(lib.TestnetError, match="must be listed in ConfigParam 10"):
+    with pytest.raises(lib.OpsError, match="must be listed in ConfigParam 10"):
         gov.check_rules(ARGS, 84, value({1: record()}), "bb" * 32, critical=False)
 
 
 def test_cp84_waits_for_a_pending_bridge_change(monkeypatch):
     Chain(monkeypatch, {79: OLD_BRIDGE}, {"aa" * 32: {"param": 79, "value": NEW_BRIDGE}})
-    with pytest.raises(lib.TestnetError, match="a bridge address change is pending"):
+    with pytest.raises(lib.OpsError, match="a bridge address change is pending"):
         gov.check_rules(ARGS, 84, value({1: record()}), "bb" * 32, critical=True)
     # A pending 79 proposal that keeps the bridge (a price change) does not block it.
     Chain(monkeypatch, {79: OLD_BRIDGE}, {"aa" * 32: {"param": 79, "value": bridge_params(BRIDGE)}})
@@ -448,7 +448,7 @@ def test_cp84_waits_for_a_pending_bridge_change(monkeypatch):
 
 def test_a_bridge_change_waits_for_a_pending_cp84_proposal(monkeypatch):
     Chain(monkeypatch, {79: OLD_BRIDGE}, {"aa" * 32: {"param": 84, "value": value({1: record()})}})
-    with pytest.raises(lib.TestnetError, match="a ConfigParam 84 proposal is pending"):
+    with pytest.raises(lib.OpsError, match="a ConfigParam 84 proposal is pending"):
         gov.check_rules(ARGS, 79, NEW_BRIDGE, "bb" * 32, critical=False)
     # The first installation of 79 replaces no bridge, and is not held back.
     Chain(monkeypatch, {}, {"aa" * 32: {"param": 84, "value": value({1: record()})}})
@@ -457,7 +457,7 @@ def test_a_bridge_change_waits_for_a_pending_cp84_proposal(monkeypatch):
 
 def test_a_bridge_change_is_refused_against_the_adopted_record(monkeypatch):
     Chain(monkeypatch, {79: OLD_BRIDGE, 84: value({1: record()})}, {})
-    with pytest.raises(lib.TestnetError, match="still lists active assets"):
+    with pytest.raises(lib.OpsError, match="still lists active assets"):
         gov.check_rules(ARGS, 79, NEW_BRIDGE, "bb" * 32, critical=False)
 
 
@@ -484,9 +484,9 @@ def test_signing_revalidates_the_rules(monkeypatch, tmp_path):
             "inventory": None,
         },
     )()
-    with pytest.raises(lib.TestnetError, match="a ConfigParam 84 proposal is pending"):
+    with pytest.raises(lib.OpsError, match="a ConfigParam 84 proposal is pending"):
         gov.cmd_sign(args)
-    with pytest.raises(lib.TestnetError, match="a ConfigParam 84 proposal is pending"):
+    with pytest.raises(lib.OpsError, match="a ConfigParam 84 proposal is pending"):
         gov.revalidate(args, "bb" * 32)
 
 
@@ -569,10 +569,10 @@ def test_the_local_network_writes_and_then_pins_its_zero_state(tmp_path):
             }
         )
     )
-    with pytest.raises(lib.TestnetError, match="names another zero state"):
+    with pytest.raises(lib.OpsError, match="names another zero state"):
         gov.network_global_id(args)
     network.write_text(json.dumps({"global_id": 7, "scope": "testnet"}))
-    with pytest.raises(lib.TestnetError, match="does not describe the local development network"):
+    with pytest.raises(lib.OpsError, match="does not describe the local development network"):
         gov.network_global_id(args)
 
 
@@ -602,7 +602,7 @@ def test_a_set_change_between_propose_and_vote_rechecks_the_releases(monkeypatch
     # The set rotates: member 14 leaves and 99 joins, with no evidence.
     chain.config[34] = cp34({0: pq_descr(11), 1: pq_descr(12), 2: pq_descr(13), 3: pq_descr(99)})
     with pytest.raises(
-        lib.TestnetError, match=f"no release evidence for current validators {99:064x}"
+        lib.OpsError, match=f"no release evidence for current validators {99:064x}"
     ):
         gov.revalidate(args, phash)
     # Fresh evidence for the new set, given to sign or vote, is accepted.
@@ -624,5 +624,5 @@ def test_a_cp84_round_needs_the_tos_root(monkeypatch, tmp_path):
             "node_release_evidence": None,
         },
     )()
-    with pytest.raises(lib.TestnetError, match="--tos-root is needed"):
+    with pytest.raises(lib.OpsError, match="--tos-root is needed"):
         gov.revalidate(args, "cc" * 32)

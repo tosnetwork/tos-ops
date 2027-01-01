@@ -10,7 +10,7 @@ No public-network acceptance is implied.
 ## Prerequisites
 
 - An approved existing global-id-3, version-16 network, with its matching
-  `TOS_ROOT`, `/data/network.json` and healthy `testnet-ctl.sh check`.
+  `TOS_ROOT`, `/data/network.json` and healthy `local-ctl.sh check`.
 - Completed bridge run in `/data/usdc`, with test USDC in its buyer's wallet.
 - A separate clean `TOKEN_TOOLS_ROOT` checkout containing the token actor,
   and its built `tosctl` in `TOKEN_TOSCTL`. Building client/contract tools does

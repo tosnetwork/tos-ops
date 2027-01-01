@@ -337,7 +337,7 @@ def test_header_mismatch_and_bad_inventory_still_refuse(tmp_path):
     old = tmp_path / "series.tsv"
     # A series written before missing_reason existed is refused, not extended.
     old.write_text("\t".join(watch_testnet.COLUMNS[:-1]) + "\n")
-    with pytest.raises(watch_testnet.lib.TestnetError, match="TSV header differs"):
+    with pytest.raises(watch_testnet.lib.OpsError, match="TSV header differs"):
         watch_testnet.append_rows(old, [watch_testnet.row(0, "node-1", None, "ssh_failed")])
     assert old.read_text() == "\t".join(watch_testnet.COLUMNS[:-1]) + "\n"
     bad = tmp_path / "bad.json"

@@ -326,12 +326,12 @@ def offline_owner_wallets(ceremony: Path) -> dict[str, tuple[str, str]]:
     for seat, entry in pools.items():
         kind = entry.get("owner_kind") if isinstance(entry, dict) else None
         if kind not in (None, OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE):
-            raise lib.TestnetError(f"{path} records {seat} with the unknown owner kind {kind!r}")
+            raise lib.OpsError(f"{path} records {seat} with the unknown owner kind {kind!r}")
         if kind != OWNER_KIND_OFFLINE:
             continue
         wallet = entry.get("owner_wallet")
         if not isinstance(wallet, str) or not wallet or wallet in wallets:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{path} records {seat}'s offline owner without an owner wallet of its own"
             )
         wallets[wallet] = (seat, str(entry.get("owner")))
@@ -351,11 +351,11 @@ def owner_wallet_files(ceremony: Path) -> dict[str, dict]:
     wallets = offline_owner_wallets(ceremony)
     root = ceremony / OWNER_WALLETS_DIR
     if root.is_symlink() or (root.exists() and not root.is_dir()):
-        raise lib.TestnetError(f"{root} is not a directory")
+        raise lib.OpsError(f"{root} is not a directory")
     present = sorted(e.name for e in root.iterdir()) if root.is_dir() else []
     unnamed = [name for name in present if name not in wallets]
     if unnamed:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{root} holds {unnamed}, which no seat recorded with an offline owner names; "
             "use a new directory"
         )
@@ -364,13 +364,13 @@ def owner_wallet_files(ceremony: Path) -> dict[str, dict]:
     for wallet, (seat, owner) in sorted(wallets.items(), key=lambda item: item[1]):
         directory = root / wallet
         if directory.is_symlink() or not directory.is_dir():
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{seat} is recorded with an offline owner, but its directory {directory} is missing"
             )
         names = sorted(e.name for e in directory.iterdir())
         plain = all((directory / n).is_file() and not (directory / n).is_symlink() for n in names)
         if names != sorted(OWNER_WALLET_FILES) or not plain:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{directory} holds {names}; an offline owner's directory holds exactly the "
                 f"regular files {sorted(OWNER_WALLET_FILES)}"
             )
@@ -398,7 +398,7 @@ def owner_wallets_unchanged(ceremony: Path) -> None:
         changed = sorted(
             seat for seat in set(now) | set(recorded) if now.get(seat) != recorded.get(seat)
         )
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the offline owner files of {changed} are not the ones the manifest step "
             f"recorded in {path.name}; start a new ceremony directory"
         )
@@ -416,7 +416,7 @@ def staking_ceremony(path: Path) -> Path:
             f"secret/{e.name}" for e in secret.iterdir() if not STAKING_SECRET.match(e.name)
         )
     if extra:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{path} holds {extra}; only the outputs of `tos-elections.py pool` may "
             "precede the manifest, so use a new directory"
         )
@@ -451,7 +451,7 @@ def checked_owner_wallets(
         elections.seat_owner(ceremony, seat, profile)
         owner_address_established(ceremony, seat)
         if str(pools[seat].get("pool", "")).split(":")[-1].lower() not in team:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{seat} has an offline owner but is not a pool of the genesis set: only "
                 "the team's own pool may have one"
             )
@@ -467,7 +467,7 @@ def owner_address_established(ceremony: Path, seat: str) -> None:
     Reads only."""
     reason = elections_module().owner_identity_unestablished(ceremony, seat)
     if reason is not None:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{seat}'s offline owner is not admitted: {reason}. Run the seat's "
             "`tos-elections.py pool --quantum-owner ... --owner-tosctl PATH` again: it "
             "asks the owner's tool and records the answer"
@@ -489,16 +489,16 @@ def read_intake(path: Path) -> dict:
     (external_validators) and standby pools (standby_validators)."""
     intake = json.loads(Path(path).read_text())
     if not isinstance(intake, dict) or intake.get("format") != tb.INTAKE_FORMAT:
-        raise lib.TestnetError(f"{path} is not a {tb.INTAKE_FORMAT} intake file")
+        raise lib.OpsError(f"{path} is not a {tb.INTAKE_FORMAT} intake file")
     if intake.get("kind") != tb.KIND_PREPARATION:
-        raise lib.TestnetError(f"{path} is the intake of {intake.get('kind')} bundles")
+        raise lib.OpsError(f"{path} is the intake of {intake.get('kind')} bundles")
     accepted = intake.get("accepted") or []
     standby = sum(1 for entry in accepted if entry.get("kind") == "standby")
     intake.setdefault("standby_validators", 0)
     if intake.get("standby_validators") != standby:
-        raise lib.TestnetError(f"{path}: standby_validators is not the accepted standby count")
+        raise lib.OpsError(f"{path}: standby_validators is not the accepted standby count")
     if intake.get("external_validators") != len(accepted) - standby:
-        raise lib.TestnetError(f"{path}: external_validators is not the accepted seat count")
+        raise lib.OpsError(f"{path}: external_validators is not the accepted seat count")
     return intake
 
 
@@ -532,20 +532,20 @@ def seat_names(path: Path, applicants: list[str], prefix: str) -> dict[str, str]
     if not isinstance(names, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in names.items()
     ):
-        raise lib.TestnetError(f"{path}: --names is a JSON object, applicant name -> node name")
+        raise lib.OpsError(f"{path}: --names is a JSON object, applicant name -> node name")
     missing = sorted(set(applicants) - set(names))
     extra = sorted(set(names) - set(applicants))
     if missing:
-        raise lib.TestnetError(f"{path}: no node name for {', '.join(missing)}")
+        raise lib.OpsError(f"{path}: no node name for {', '.join(missing)}")
     if extra:
-        raise lib.TestnetError(f"{path}: {', '.join(extra)} is not a seated applicant")
+        raise lib.OpsError(f"{path}: {', '.join(extra)} is not a seated applicant")
     pattern = re.compile(rf"{re.escape(prefix)}-[0-9]{{2}}")
     bad = sorted(v for v in names.values() if not pattern.fullmatch(v))
     if bad:
-        raise lib.TestnetError(f"{path}: {', '.join(bad)} is not a {prefix}-NN node name")
+        raise lib.OpsError(f"{path}: {', '.join(bad)} is not a {prefix}-NN node name")
     repeated = sorted({v for v in names.values() if list(names.values()).count(v) > 1})
     if repeated:
-        raise lib.TestnetError(f"{path}: node name {', '.join(repeated)} is given twice")
+        raise lib.OpsError(f"{path}: node name {', '.join(repeated)} is given twice")
     return names
 
 
@@ -558,11 +558,11 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
     profile = lib.load_profile(args.profile)
     nodes = tb.load_roster(args.roster)
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args.selected_utc):
-        raise lib.TestnetError("--selected-utc is a date, YYYY-MM-DD")
+        raise lib.OpsError("--selected-utc is a date, YYYY-MM-DD")
 
     def public(node: str, entry: dict) -> dict:
         if not entry.get("pool_owner"):
-            raise lib.TestnetError(f"{node} has no pool owner in {args.roster}")
+            raise lib.OpsError(f"{node} has no pool owner in {args.roster}")
         return {
             "node": node,
             "operator_label": entry["operator_label"],
@@ -575,7 +575,7 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
         key=lambda n: (int(nodes[n].get("standby") or 0), n),
     )
     if not seated:
-        raise lib.TestnetError(f"{args.roster} has no seated node")
+        raise lib.OpsError(f"{args.roster} has no seated node")
     lib.write_new_json(
         args.out,
         {
@@ -601,7 +601,7 @@ def cmd_roster(args: argparse.Namespace) -> None:
     names = None
     if getattr(args, "names", None):
         if nodes:
-            raise lib.TestnetError("--names applies only when the roster is created")
+            raise lib.OpsError("--names applies only when the roster is created")
         names = seat_names(Path(args.names), [s["name"] for s in seats["seats"]], args.prefix)
 
     def label_for(applicant: str, node: str) -> str:
@@ -636,7 +636,7 @@ def cmd_roster(args: argparse.Namespace) -> None:
             }
     for node in args.vacate:
         if node not in nodes or nodes[node]["status"] not in ("seated", "standby"):
-            raise lib.TestnetError(f"{node} is not a seated or standby node of the roster")
+            raise lib.OpsError(f"{node} is not a seated or standby node of the roster")
         nodes[node]["status"] = "vacated"
 
     def next_node(prefix: str) -> str:
@@ -653,14 +653,14 @@ def cmd_roster(args: argparse.Namespace) -> None:
     overflow = seats.get("waiting_list", [])
     for applicant in args.promote:
         if sum(s["status"] == "seated" for s in nodes.values()) >= len(seats["seats"]):
-            raise lib.TestnetError("every seat is filled; vacate one first")
+            raise lib.OpsError("every seat is filled; vacate one first")
         queue = standing_standby()
         promoted = next((n for n in queue if nodes[n]["applicant"] == applicant), None)
         if promoted is not None:
             # A vacated seat goes to standby #1: the standby keeps its node, its
             # label and its pool owner, and now stakes a seat's unit.
             if promoted != queue[0]:
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     f"{applicant} is not standby #1: a vacated seat goes to "
                     f"{nodes[queue[0]]['applicant']} ({queue[0]}) first"
                 )
@@ -668,16 +668,16 @@ def cmd_roster(args: argparse.Namespace) -> None:
             nodes[promoted]["promoted_from_standby"] = nodes[promoted].pop("standby", None)
             continue
         if applicant not in {a["name"] for a in overflow}:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{applicant} is neither a standby nor on the overflow list of {args.seats}"
             )
         if queue:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"a vacated seat goes to standby #1, {nodes[queue[0]]['applicant']} "
                 f"({queue[0]}), before any overflow applicant"
             )
         if any(s["applicant"] == applicant for s in nodes.values()):
-            raise lib.TestnetError(f"{applicant} already has a node in the roster")
+            raise lib.OpsError(f"{applicant} already has a node in the roster")
         node = next_node(args.prefix)
         nodes[node] = {
             "seat": None,
@@ -803,7 +803,7 @@ def write_private_json(path: Path, value) -> None:
 def read_received(path: Path) -> bytes:
     """A received file, refused by size before it is read."""
     if path.stat().st_size > MAX_RECEIVED_BYTES:
-        raise lib.TestnetError(f"{path} is above {MAX_RECEIVED_BYTES} bytes; not a package")
+        raise lib.OpsError(f"{path} is above {MAX_RECEIVED_BYTES} bytes; not a package")
     return path.read_bytes()
 
 
@@ -890,7 +890,7 @@ def read_filed(sidecar: Path, network: str) -> dict:
     meta = json.loads(sidecar.read_text())
     data = read_received(sidecar.parent / meta["file"])
     if hashlib.sha256(data).hexdigest() != meta["sha256"]:
-        raise lib.TestnetError("it changed after it was filed")
+        raise lib.OpsError("it changed after it was filed")
     parsed = ta.unpack(data, network)
     return {
         "received_at": meta["received_at"],
@@ -912,12 +912,12 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
     entries, refused = [], []
     if not Path(args.applications).is_dir():
         # A mistyped path must not pass for "nobody applied".
-        raise lib.TestnetError(f"{args.applications} is not a directory of filed applications")
+        raise lib.OpsError(f"{args.applications} is not a directory of filed applications")
     for sidecar in sorted(Path(args.applications).glob("*.json")):
         try:
             entries.append(read_filed(sidecar, network))
         except (
-            lib.TestnetError,
+            lib.OpsError,
             OSError,
             ValueError,
             TypeError,
@@ -954,7 +954,7 @@ def cmd_intake_apply(args: argparse.Namespace) -> int:
         table = selection.read_applicants(out / "applicants.csv") if rows else []
         result = selection.select(table, args.seats, deadline, args.min_disk_free_gib)
     except selection.SelectionError as exc:
-        raise lib.TestnetError(str(exc)) from exc
+        raise lib.OpsError(str(exc)) from exc
     result["ineligible"] += unavailable
     result["applicants"] += len(unavailable)
     result["host_fingerprint_matches"] = matches
@@ -1058,9 +1058,9 @@ def standby_probe_config(global_config: dict, address: str, key_b64: str) -> dic
     """The published global config with one lite server: the standby host's own."""
     ip, _, port = address.rpartition(":")
     if not port.isdigit() or not 0 < int(port) < 65536:
-        raise lib.TestnetError(f"not an IPv4:port lite server address: {address!r}")
+        raise lib.OpsError(f"not an IPv4:port lite server address: {address!r}")
     if len(base64.b64decode(key_b64, validate=True)) != 32:
-        raise lib.TestnetError("a lite server key is 32 bytes of base64")
+        raise lib.OpsError("a lite server key is 32 bytes of base64")
     config = {k: v for k, v in global_config.items() if k not in ("liteservers", "liteservers_v2")}
     config["liteservers"] = [
         {
@@ -1081,7 +1081,7 @@ def probe_one(target: dict, global_config: dict, lite_client: str, clock, run) -
         config = standby_probe_config(
             global_config, str(target["address"]), str(target["liteserver_public_key"])
         )
-    except (lib.TestnetError, KeyError, ValueError) as exc:
+    except (lib.OpsError, KeyError, ValueError) as exc:
         return dict(row, status="error", why=str(exc))
     with tempfile.TemporaryDirectory(prefix="standby-probe-") as work:
         path = Path(work) / "global-config.json"
@@ -1113,7 +1113,7 @@ def cmd_standby_probe(args: argparse.Namespace, run=subprocess.run, clock=time.t
     """Sample every standby host's lite server once (read-only) and record the result."""
     targets = json.loads(Path(args.targets).read_text())
     if not isinstance(targets, list) or not targets:
-        raise lib.TestnetError(f"{args.targets} is not a nonempty list of standby targets")
+        raise lib.OpsError(f"{args.targets} is not a nonempty list of standby targets")
     global_config = json.loads(Path(args.global_config).read_text())
     now = int(clock())
     moment = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
@@ -1199,7 +1199,7 @@ def cmd_reference(args: argparse.Namespace) -> None:
     sums = (release / tb.SUMS).read_bytes()
     for name, digest in tb.parse_sums(sums.decode()).items():
         if lib.sha256_file(release / name) != digest:
-            raise lib.TestnetError(f"{release / name} does not match its SHA256SUMS line")
+            raise lib.OpsError(f"{release / name} does not match its SHA256SUMS line")
     reference = tb.reference_from_build(
         sums, (release / tb.BUILD_INFO).read_bytes(), Path(args.tosctl_build_info).read_bytes()
     )
@@ -1218,9 +1218,9 @@ def cmd_intake(args: argparse.Namespace) -> int:
     if args.final:
         for flag in ("accepted", "prep_revision", "final_revision", "profile_sha256"):
             if not getattr(args, flag):
-                raise lib.TestnetError(f"intake --final needs --{flag.replace('_', '-')}")
+                raise lib.OpsError(f"intake --final needs --{flag.replace('_', '-')}")
         if not args.global_config_sha256:
-            raise lib.TestnetError("intake --final needs --global-config-sha256")
+            raise lib.OpsError("intake --final needs --global-config-sha256")
         final_expect = {
             "preparation": args.prep_revision,
             "final": args.final_revision,
@@ -1229,7 +1229,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
         }
         accepted_before = {e["node"]: e for e in read_intake(args.accepted)["accepted"]}
     elif args.register and not args.reference:
-        raise lib.TestnetError("--register needs the --reference builds")
+        raise lib.OpsError("--register needs the --reference builds")
     references = [tb.load_reference(p) for p in args.reference]
     reply_by = args.reply_by or (
         "your activation (T + 6 h at the latest)"
@@ -1306,7 +1306,7 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
     """Record every accepted pool in the ceremony through `tos-elections.py pool`."""
     for flag in ("ceremony", "fift"):
         if not getattr(args, flag):
-            raise lib.TestnetError(f"--register needs --{flag}")
+            raise lib.OpsError(f"--register needs --{flag}")
     elections = elections_module()
     global_id = lib.confirmed_global_id(profile)
     for entry in accepted:
@@ -1322,7 +1322,7 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
             global_id,
         )
         if result["pool"] != entry["pool"] or result["owner"] != entry["owner"]:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{entry['node']}: the ceremony derives pool {result['pool']} (owner "
                 f"{result['owner']}), not the bundle's {entry['pool']} (owner {entry['owner']})"
             )
@@ -1335,12 +1335,12 @@ def cmd_plan(args: argparse.Namespace) -> None:
     lib.profile_auth_network_tag(profile)
     intake = getattr(args, "intake", None)
     if (args.external_validators is None) == (intake is None):
-        raise lib.TestnetError("give exactly one of --external-validators and --intake")
+        raise lib.OpsError("give exactly one of --external-validators and --intake")
     if intake is None:
         external, standby = args.external_validators, getattr(args, "standby_validators", 0) or 0
     else:
         if getattr(args, "standby_validators", None):
-            raise lib.TestnetError("--intake gives the standby count; do not pass --standby")
+            raise lib.OpsError("--intake gives the standby count; do not pass --standby")
         given = read_intake(intake)
         external, standby = given["external_validators"], given["standby_validators"]
     plan = lib.election_plan(profile, external=external, standby=standby)
@@ -1374,7 +1374,7 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     intake = getattr(args, "intake", None)
     if intake is not None:
         if external_paths or standby_paths:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 "give the external records with --intake or --external/--standby, not both"
             )
         external_paths = intake_records(intake, "seat")
@@ -1382,17 +1382,17 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     external = [json.loads(Path(p).read_text()) for p in external_paths]
     standby = [json.loads(Path(p).read_text()) for p in standby_paths]
     if len(genesis_set) != limits["validators"]:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the genesis set is genesis.validators = {limits['validators']} records, "
             f"not {len(genesis_set)}"
         )
     if len(external) != plan["external_validators"]:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the profile registers {plan['external_validators']} external validators "
             f"(elections.external_validators), not the {len(external)} --external records given"
         )
     if len(standby) != plan.get("standby_validators", 0):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the profile registers {plan.get('standby_validators', 0)} standby pools "
             f"(elections.standby_validators), not the {len(standby)} --standby records given"
         )
@@ -1404,13 +1404,13 @@ def cmd_manifest(args: argparse.Namespace) -> None:
     staking = recorded_staking_accounts(ceremony)
     for record in records:
         if record["validator_id"] not in staking:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{record['operator']} names validator id {record['validator_id']}, which is "
                 "no staking pool `tos-elections.py pool` recorded in this ceremony"
             )
     unnamed = staking - {r["validator_id"] for r in records}
     if unnamed:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"pools.json records pools no record names: {sorted(v[:16] for v in unnamed)}; "
             "every recorded pool must be a registered validator"
         )
@@ -1441,7 +1441,7 @@ def cmd_manifest(args: argparse.Namespace) -> None:
         )
         packed = (ceremony / "validator-pq.pub").read_bytes()
         if packed != independent:
-            raise lib.TestnetError("the tos packer and the independent packing disagree")
+            raise lib.OpsError("the tos packer and the independent packing disagree")
     else:
         # The tos packer accepts exactly four records. Another genesis set is packed
         # here only; genesis then reads the validator set back from the zero state
@@ -1469,20 +1469,20 @@ def cmd_join(args: argparse.Namespace) -> None:
     elections = elections_module()
     ceremony = Path(args.ceremony)
     if not (ceremony / lib.GENESIS_FILE).is_file():
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{ceremony / lib.GENESIS_FILE} is missing: before genesis, register validators "
             "with `manifest`"
         )
     intake = read_intake(args.intake)
     if intake["standby_validators"]:
-        raise lib.TestnetError("a standby pool is registered only before genesis (manifest)")
+        raise lib.OpsError("a standby pool is registered only before genesis (manifest)")
     if not intake["accepted"]:
-        raise lib.TestnetError(f"{args.intake} accepts no validator")
+        raise lib.OpsError(f"{args.intake} accepts no validator")
     if elections.standby_queue(ceremony):
-        raise lib.TestnetError("a standby pool is waiting: it takes a free seat first (promote)")
+        raise lib.OpsError("a standby pool is waiting: it takes a free seat first (promote)")
     made = json.loads((ceremony / lib.GENESIS_FILE).read_text())
     if made.get("global_id") != lib.confirmed_global_id(profile):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{args.profile} is a profile of another network than {ceremony}: give --profile"
         )
     running = (
@@ -1491,7 +1491,7 @@ def cmd_join(args: argparse.Namespace) -> None:
         or made.get("tos_revision")
     )
     if intake.get("tos_revision") != running:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{args.intake} checked builds of {intake.get('tos_revision')}, not of {running}; "
             "when the network was upgraded since genesis, name its commit with --tos-commit"
         )
@@ -1506,7 +1506,7 @@ def cmd_join(args: argparse.Namespace) -> None:
             record = lib.check_operator_record(json.loads(source.read_text()))
             recorded = str(pools.get(entry["node"], {}).get("pool", ""))
             if recorded != f"-1:{record['validator_id']}":
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     f"{entry['node']}'s record names validator id {record['validator_id']}, but "
                     f"the ceremony records {recorded or 'no pool'} for it: run `intake --register`"
                 )
@@ -1528,7 +1528,7 @@ def cmd_join(args: argparse.Namespace) -> None:
         ) | {r["validator_id"] for r in new}
         most = int(profile["elections"]["max_external_validators"])
         if len(seats) > most:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{len(seats)} external seats exceed elections.max_external_validators {most}"
             )
         if new:
@@ -1567,9 +1567,9 @@ def tos_revision(tos_root: Path) -> str:
             check=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise lib.TestnetError(f"cannot read the tos revision: {exc}") from exc
+        raise lib.OpsError(f"cannot read the tos revision: {exc}") from exc
     if dirty:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "the tos checkout has uncommitted changes; a ceremony runs from a commit"
         )
     return head
@@ -1602,7 +1602,7 @@ def create_state(run_dir: Path, args: argparse.Namespace, script: Path) -> str:
     )
     (run_dir / "create-state.log").write_text(result.stdout + result.stderr)
     if result.returncode != 0:
-        raise lib.TestnetError(f"create-state failed in {run_dir}; see create-state.log")
+        raise lib.OpsError(f"create-state failed in {run_dir}; see create-state.log")
     return result.stdout
 
 
@@ -1623,17 +1623,17 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     previous = [lib.previous_wallets(d, derive_public) for d in args.previous_ceremony]
     manifest = ceremony / "validator-pq.pub"
     if not manifest.is_file():
-        raise lib.TestnetError(f"{manifest} is missing; run the manifest step first")
+        raise lib.OpsError(f"{manifest} is missing; run the manifest step first")
     owner_wallets_unchanged(ceremony)
     if (ceremony / "genesis.json").exists():
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "this ceremony already has a genesis; start a new ceremony directory"
         )
     # A genesis that stopped while publishing leaves some of these and no
     # genesis.json; a rerun would overwrite the saved key. Refuse it outright.
     leftover = [name for name in genesis_published(kind) if (ceremony / name).exists()]
     if leftover:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"an earlier genesis attempt published {', '.join(leftover)}; nothing is "
             "overwritten: start a new ceremony directory"
         )
@@ -1642,20 +1642,20 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         # --epoch would otherwise give another, equally valid zero state.
         decided = profile["genesis"].get("source_date_epoch")
         if args.epoch != decided:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"--epoch {args.epoch} is not the mainnet profile's "
                 f"genesis.source_date_epoch {decided}"
             )
         # An older or edited profile can be consistent in itself with another supply.
         supply = profile["genesis"].get("total_supply_tos")
         if supply != lib.MAINNET_TOTAL_SUPPLY_TOS:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"the profile's genesis.total_supply_tos {supply} is not the main network's "
                 f"decided {lib.MAINNET_TOTAL_SUPPLY_TOS}"
             )
     now = int(time.time())
     if args.epoch < now - MAX_EPOCH_BEHIND or args.epoch > now + MAX_EPOCH_AHEAD:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "the epoch must lie between one hour ago and fourteen days ahead; "
             "an old epoch leaves the initial set expired before the first election"
         )
@@ -1669,20 +1669,20 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     for earlier in args.previous_ceremony:
         recorded = previous_auth_tag(earlier)
         if recorded == auth_tag:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{earlier} already used AUTH network tag {auth_tag.hex()}; every epoch needs its own"
             )
     limits = lib.genesis_limits(profile)
     plan = lib.election_plan(profile)
     if not (ceremony / "genesis-set.json").is_file():
-        raise lib.TestnetError("genesis-set.json is missing; run the manifest step first")
+        raise lib.OpsError("genesis-set.json is missing; run the manifest step first")
     genesis_set = lib.check_operator_set(
         json.loads((ceremony / "genesis-set.json").read_text()), limits["validators"]
     )
     revision = tos_revision(args.tos_root)
     pinned_revision = lib.profile_tos_revision(profile)
     if pinned_revision is not None and revision != pinned_revision:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the tos checkout is at {revision}, but the profile's genesis.tos_revision is "
             f"{pinned_revision}; run the ceremony from the pinned commit"
         )
@@ -1715,7 +1715,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     stdout = create_state(runs[0], args, runs[0] / script_name)
     wallet_key = runs[0] / "main-wallet.pk"
     if not wallet_key.is_file():
-        raise lib.TestnetError("create-state did not write main-wallet.pk")
+        raise lib.OpsError("create-state did not write main-wallet.pk")
     os.chmod(wallet_key, 0o600)
     # Before the key is used again or anything is published.
     main_public = derive_public(wallet_key)
@@ -1726,7 +1726,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     for name in OUTPUTS:
         a, b = runs[0] / name, runs[1] / name
         if not a.is_file() or a.read_bytes() != b.read_bytes():
-            raise lib.TestnetError(f"{name} differs between two runs with the same inputs")
+            raise lib.OpsError(f"{name} differs between two runs with the same inputs")
 
     # Everything is validated and the summary built from run-a, before anything
     # is moved or published.
@@ -1840,7 +1840,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     try:
         os.link(wallet_key, secret / "main-wallet.pk")
     except FileExistsError as exc:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{secret / 'main-wallet.pk'} exists; nothing is overwritten"
         ) from exc
     os.remove(wallet_key)
@@ -2082,7 +2082,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(lib.cli_argv(argv))
     try:
         status = args.func(args)
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     # A command that returns its result to internal callers has succeeded.

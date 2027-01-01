@@ -184,17 +184,17 @@ def read_secret(path: Path, what: str) -> str:
     try:
         info = path.stat()
     except OSError as exc:
-        raise lib.TestnetError(f"{what} file {path} cannot be read: {exc.strerror}") from exc
+        raise lib.OpsError(f"{what} file {path} cannot be read: {exc.strerror}") from exc
     if not stat.S_ISREG(info.st_mode):
-        raise lib.TestnetError(f"{what} file {path} is not a regular file")
+        raise lib.OpsError(f"{what} file {path} is not a regular file")
     if info.st_mode & 0o077 and not is_systemd_credential(path):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{what} file {path} is readable by group or others (mode "
             f"{stat.S_IMODE(info.st_mode):04o}); chmod 600 it"
         )
     value = path.read_text().strip()
     if not value or any(c.isspace() for c in value):
-        raise lib.TestnetError(f"{what} file {path} must hold one non-empty value")
+        raise lib.OpsError(f"{what} file {path} must hold one non-empty value")
     return value
 
 
@@ -340,14 +340,14 @@ def parse_until(value: str, now: float) -> float:
     if value.startswith("+"):
         minutes = float(value[1:])
         if minutes <= 0:
-            raise lib.TestnetError("--until +MINUTES must be positive")
+            raise lib.OpsError("--until +MINUTES must be positive")
         return now + minutes * 60
     moment = datetime.fromisoformat(value)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     until = moment.timestamp()
     if until <= now:
-        raise lib.TestnetError(f"--until {value} is not in the future")
+        raise lib.OpsError(f"--until {value} is not in the future")
     return until
 
 
@@ -976,7 +976,7 @@ def watch_argv(args) -> list[str]:
 def run_coordinator(args, telegram: Telegram) -> int:
     hosts = {h.name: h for h in preflight.load_inventory(args.inventory)}
     if args.peer not in hosts:
-        raise lib.TestnetError(f"--peer {args.peer} is not in the inventory")
+        raise lib.OpsError(f"--peer {args.peer} is not in the inventory")
     peer_host = hosts[args.peer]
 
     def ssh(command: str) -> subprocess.CompletedProcess:
@@ -1033,16 +1033,16 @@ def run_notify(args) -> int:
     raw = sys.stdin.read() if args.text_file == "-" else Path(args.text_file).read_text()
     text = raw.strip()
     if not text:
-        raise lib.TestnetError("the progress message is empty")
+        raise lib.OpsError("the progress message is empty")
     if len(text) > PROGRESS_LIMIT:
-        raise lib.TestnetError(f"the progress message is longer than {PROGRESS_LIMIT} characters")
+        raise lib.OpsError(f"the progress message is longer than {PROGRESS_LIMIT} characters")
     token = read_secret(args.token_file, "token")
     chat_id = read_secret(args.chat_file, "chat")
     lib.private_dir(args.state_dir)
     notifier = Notifier(Telegram(token, chat_id), args.state_dir, args.silence_file)
     notifier.alert("progress", [], text)  # alert() flushes at once
     if notifier.outbox:
-        raise lib.TestnetError("Telegram did not take the progress message")
+        raise lib.OpsError("Telegram did not take the progress message")
     print("SENT" if notifier.silenced() is None else "RECORDED (silenced)")
     return 0
 
@@ -1100,13 +1100,13 @@ def main(argv: list[str] | None = None) -> int:
             else []
         )
         if any(not valid_scope(scope) for scope in scopes):
-            raise lib.TestnetError("invalid silence host or key")
+            raise lib.OpsError("invalid silence host or key")
         if args.command == "silence":
             if not args.reason.strip():
                 parser.error("--reason must not be empty")
             until = parse_until(args.until, time.time())
             if not math.isfinite(until):
-                raise lib.TestnetError("silence expiry must be finite")
+                raise lib.OpsError("silence expiry must be finite")
             if scopes:
                 entries = read_scopes(args.silence_file)
                 for scope in scopes:
@@ -1139,7 +1139,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "coordinator":
             return run_coordinator(args, telegram)
         return run_peer(args, telegram)
-    except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
+    except (lib.OpsError, OSError, KeyError, ValueError) as exc:
         print(f"REFUSED {exc}", file=sys.stderr)
         return 1
 

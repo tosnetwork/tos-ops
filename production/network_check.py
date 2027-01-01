@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops/scripts"))
 import tos_lib as lib  # noqa: E402
 
 SHARD = str(lib.MASTERCHAIN_SHARD)
-NetworkError = lib.TestnetError
+NetworkError = lib.OpsError
 ELECTOR = "-1:" + "3" * 64
 
 
@@ -54,17 +54,17 @@ def check_auth_policy(rpc, url: str, height: int, genesis: dict) -> dict:
     recorded = genesis["auth_policy"]
     version, _ = lib.config_version(config_cell(rpc, url, 8, height))
     if version < int(genesis["global_version"]):
-        raise lib.TestnetError(f"ConfigParam 8 is version {version} at block {height}")
+        raise lib.OpsError(f"ConfigParam 8 is version {version} at block {height}")
     cell = config_cell(rpc, url, 48, height)
     policy = lib.auth_policy(cell)
     if policy["network"].hex() != recorded["network_tag_hex"].lower():
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"live ConfigParam 48 carries tag {policy['network'].hex()}, the genesis "
             f"{recorded['network_tag_hex']}"
         )
     for number, name in ((9, "mandatory"), (10, "critical")):
         if 48 not in lib.hashmap_items(config_cell(rpc, url, number, height), 32):
-            raise lib.TestnetError(f"live ConfigParam 48 is not {name} (ConfigParam {number})")
+            raise lib.OpsError(f"live ConfigParam 48 is not {name} (ConfigParam {number})")
     return {
         "version": version,
         "network_tag_hex": policy["network"].hex(),
@@ -83,7 +83,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
 
     event("node_count")
     if len(set(args.rpc)) < 2:
-        raise lib.TestnetError("name at least two distinct nodes")
+        raise lib.OpsError("name at least two distinct nodes")
     event("node_count", {"distinct_endpoints": len(set(args.rpc))})
     event("zero_state")
     global_id = identity["global_id"]
@@ -94,7 +94,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
     for url in args.rpc:
         info = rpc(url, "getMasterchainInfo")
         if full_id(info["init"]) != expected_zero:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{url} runs a different zero state: it belongs to another network"
             )
         infos[url] = info
@@ -102,7 +102,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
     event("common_full_block_id")
     height = min(int(info["last"]["seqno"]) for info in infos.values())
     if height < 1:
-        raise lib.TestnetError("no masterchain block after the zero state yet")
+        raise lib.OpsError("no masterchain block after the zero state yet")
 
     headers = {
         url: rpc(url, "getBlockHeader", workchain=lib.MASTERCHAIN, shard=SHARD, seqno=height)
@@ -110,7 +110,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
     }
     ids = {url: full_id(h["id"]) for url, h in headers.items()}
     if len(set(ids.values())) != 1:
-        raise lib.TestnetError(f"nodes disagree on masterchain block {height}: {ids}")
+        raise lib.OpsError(f"nodes disagree on masterchain block {height}: {ids}")
     event("common_full_block_id", next(iter(headers.values()))["id"])
     event("global_id")
     header = next(iter(headers.values()))
@@ -118,7 +118,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
         url: h["global_id"] for url, h in headers.items() if int(h["global_id"]) != global_id
     }
     if foreign:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"block {height} carries wrong global ids {foreign}, expected {global_id}"
         )
     event("global_id", global_id)
@@ -135,7 +135,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
     newest = max(node["head"] for node in nodes.values())
     newest_age = min(node["age_seconds"] for node in nodes.values())
     if newest_age > args.max_age:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"no node has a head younger than {args.max_age} s; the newest, {newest}, "
             f"is {newest_age} s old: progress stalled"
         )
@@ -146,7 +146,7 @@ def check_agreement(args, identity, rpc=lib.rpc, now=time.time, audit=None):
             f"head {node['age_seconds']} s old)"
             for url, node in behind.items()
         )
-        raise lib.TestnetError(f"the network is at {newest}, but a node is behind: {detail}")
+        raise lib.OpsError(f"the network is at {newest}, but a node is behind: {detail}")
 
     event("head_freshness", {url: node["age_seconds"] for url, node in nodes.items()})
     summary = {

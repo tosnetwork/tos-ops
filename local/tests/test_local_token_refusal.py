@@ -139,7 +139,7 @@ def test_signing_finishes_before_an_extra_alias_candidate(tmp_path, monkeypatch)
             ),
             "11" * 32,
         )
-    except gov.lib.TestnetError:
+    except gov.lib.OpsError:
         votes = {}
     assert seen == [1, 2, 3, 4]
     assert set(votes) == {"0", "1", "2", "3"}

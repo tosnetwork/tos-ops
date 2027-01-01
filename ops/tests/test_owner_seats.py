@@ -173,7 +173,7 @@ def files_of(ceremony) -> dict:
 def refused(b, message, call):
     """`call` is refused with `message`, and nothing was sent, journaled or written."""
     sent, files = list(b["chain"].sent), files_of(b["ceremony"])
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         call()
     assert b["chain"].sent == sent
     assert files_of(b["ceremony"]) == files
@@ -396,7 +396,7 @@ def test_reconcile_lists_an_offline_owners_record_and_reads_no_chain_for_it(offl
 def test_an_unknown_owner_kind_stops_the_manual_paths(offline):
     b = offline
     write_pool_record(b["ceremony"], SEAT, owner_kind="ledger")
-    with pytest.raises(lib.TestnetError, match="unknown owner kind 'ledger'"):
+    with pytest.raises(lib.OpsError, match="unknown owner kind 'ledger'"):
         elections.manual(manual_args(b, "baseline", wallet=b["owner"], reason="a test"), b["ops"])
 
 
@@ -663,9 +663,9 @@ def test_seat_owner_refuses_an_offline_owner_it_cannot_check(
         tmp_path, identity=walk_identity(**(identity or {})), config=online_config(**(config or {}))
     )
     write_pool_record(tmp_path, SEAT, **offline_record(**record))
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.seat_owner(tmp_path, SEAT)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.owner_operation(tmp_path, SEAT, "withdraw")
 
 
@@ -675,19 +675,19 @@ def test_an_offline_owner_needs_both_public_files(tmp_path, missing):
     content = path.read_text()
     path.unlink()
     write_pool_record(tmp_path, SEAT, **offline_record())
-    with pytest.raises(lib.TestnetError, match=f"{missing} is missing"):
+    with pytest.raises(lib.OpsError, match=f"{missing} is missing"):
         elections.seat_owner(tmp_path, SEAT)
     # A link to a file elsewhere is not the file a person placed here.
     (tmp_path / "elsewhere.json").write_text(content)
     path.symlink_to(tmp_path / "elsewhere.json")
-    with pytest.raises(lib.TestnetError, match=f"{missing} is missing"):
+    with pytest.raises(lib.OpsError, match=f"{missing} is missing"):
         elections.seat_owner(tmp_path, SEAT)
     path.unlink()
     path.write_text("[]")
-    with pytest.raises(lib.TestnetError, match=f"{missing} is not a JSON object"):
+    with pytest.raises(lib.OpsError, match=f"{missing} is not a JSON object"):
         elections.seat_owner(tmp_path, SEAT)
     path.write_text("{")
-    with pytest.raises(lib.TestnetError, match=f"{missing} is not JSON"):
+    with pytest.raises(lib.OpsError, match=f"{missing} is not JSON"):
         elections.seat_owner(tmp_path, SEAT)
 
 
@@ -696,12 +696,12 @@ def test_a_seat_has_one_kind_of_owner(tmp_path, boarding):  # noqa: F811
     write_pool_record(tmp_path, SEAT, **offline_record())
     (tmp_path / "pool-owners").mkdir()
     (tmp_path / "pool-owners" / f"{SEAT}.addr").write_bytes(b"\x00" * 36)
-    with pytest.raises(lib.TestnetError, match="a seat has one owner"):
+    with pytest.raises(lib.OpsError, match="a seat has one owner"):
         elections.seat_owner(tmp_path, SEAT)
     # An owner key held here has no owner wallet files.
     b = boarding
     write_pool_record(b["ceremony"], "node-1", owner_wallet=SEAT)
-    with pytest.raises(lib.TestnetError, match="but not as an offline owner"):
+    with pytest.raises(lib.OpsError, match="but not as an offline owner"):
         elections.seat_owner(b["ceremony"], "node-1")
 
 
@@ -710,7 +710,7 @@ def test_a_seat_has_one_kind_of_owner(tmp_path, boarding):  # noqa: F811
 
 def test_a_bundle_names_no_workchain_0_owner(code):  # noqa: F811
     with pytest.raises(
-        lib.TestnetError, match=f"the pool owner {WALK_OWNER} is not in the masterchain"
+        lib.OpsError, match=f"the pool owner {WALK_OWNER} is not in the masterchain"
     ):
         make_bundle(code, owner=WALK_OWNER)
 
@@ -888,7 +888,7 @@ def test_pool_records_an_offline_owner_and_makes_no_key(ceremony, pinned_tos, ca
 
 def refused_pool(ceremony, tos, message, **fields):
     files = files_of(ceremony)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.stake_pool(pool_args(ceremony, tos, **fields), 2)
     assert files_of(ceremony) == files
 
@@ -914,7 +914,7 @@ def test_pool_refuses_an_offline_owner_that_is_not_the_seats(ceremony, pinned_to
 
 def test_pool_refuses_an_owner_wallet_of_another_network(ceremony, pinned_tos):  # noqa: F811
     files = files_of(ceremony)
-    with pytest.raises(lib.TestnetError, match="is of the network 2, not 3"):
+    with pytest.raises(lib.OpsError, match="is of the network 2, not 3"):
         elections.stake_pool(pool_args(ceremony, pinned_tos), 3)
     assert files_of(ceremony) == files
 
@@ -985,7 +985,7 @@ def test_pool_compares_the_namespace_with_the_profile_it_was_given(ceremony, pin
     # Every later check before genesis goes by the profile it is given, as the
     # manifest and the genesis step give theirs.
     assert elections.seat_owner(ceremony, SEAT, profile).address == WALK_OWNER
-    with pytest.raises(lib.TestnetError, match=f"not of this network's AUTH tag {AUTH_TAG}"):
+    with pytest.raises(lib.OpsError, match=f"not of this network's AUTH tag {AUTH_TAG}"):
         elections.seat_owner(ceremony, SEAT)
 
 
@@ -997,18 +997,18 @@ def test_a_public_file_swapped_after_registration_is_refused_on_every_later_chec
     assert elections.seat_owner(ceremony, SEAT).address == WALK_OWNER
     of_another_namespace(ceremony)
     message = other_namespace_refused(lib.PROFILE_PATH)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.seat_owner(ceremony, SEAT)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.owner_operation(ceremony, SEAT, "onboard")
     # One file alone is refused as before: the two are not of one network.
     place_owner_wallet(ceremony, identity=walk_identity(namespace=OTHER_NAMESPACE))
-    with pytest.raises(lib.TestnetError, match="not one network's"):
+    with pytest.raises(lib.OpsError, match="not one network's"):
         elections.seat_owner(ceremony, SEAT)
     # Hex of another case is another text: the comparison is exact.
     of_another_namespace(ceremony, namespace=AUTH_TAG.upper())
     assert AUTH_TAG.upper() != AUTH_TAG
-    with pytest.raises(lib.TestnetError, match="not of this network's AUTH tag"):
+    with pytest.raises(lib.OpsError, match="not of this network's AUTH tag"):
         elections.seat_owner(ceremony, SEAT)
 
 
@@ -1019,7 +1019,7 @@ def test_after_genesis_the_namespace_is_the_one_the_genesis_recorded(ceremony, p
     created = "5a" * 31 + "17"
     genesis.write_text(json.dumps({"global_id": 2, "auth_policy": {"network_tag_hex": created}}))
     with pytest.raises(
-        lib.TestnetError,
+        lib.OpsError,
         match=f"of the namespace '{AUTH_TAG}', not of this network's AUTH tag {created} "
         f"\\({re.escape(str(genesis))}\\)",
     ):
@@ -1028,12 +1028,12 @@ def test_after_genesis_the_namespace_is_the_one_the_genesis_recorded(ceremony, p
     assert elections.seat_owner(ceremony, SEAT).address == WALK_OWNER
     # Its global id is compared as well, also where no caller names one.
     genesis.write_text(json.dumps({"global_id": 5, "auth_policy": {"network_tag_hex": created}}))
-    with pytest.raises(lib.TestnetError, match="is of the network 2, not 5"):
+    with pytest.raises(lib.OpsError, match="is of the network 2, not 5"):
         elections.seat_owner(ceremony, SEAT)
     # A genesis record without the tag tells nothing: refused, not passed.
     for record in ({"global_id": 2}, {"auth_policy": {"network_tag_hex": created}}, []):
         genesis.write_text(json.dumps(record))
-        with pytest.raises(lib.TestnetError, match="records no global id and AUTH network tag"):
+        with pytest.raises(lib.OpsError, match="records no global id and AUTH network tag"):
             elections.seat_owner(ceremony, SEAT)
 
 
@@ -1075,11 +1075,11 @@ def test_an_owner_wallet_owns_one_seat(ceremony, pinned_tos):  # noqa: F811
 def test_the_record_itself_refuses_a_second_seat_and_a_changed_kind(ceremony, pinned_tos):  # noqa: F811
     elections.stake_pool(pool_args(ceremony, pinned_tos), 2)
     offline_fields = dict(owner_kind="quantum-offline", owner_wallet="copy")
-    with pytest.raises(lib.TestnetError, match=f"is already {SEAT}'s owner"):
+    with pytest.raises(lib.OpsError, match=f"is already {SEAT}'s owner"):
         elections.record_pool(
             ceremony, "second", WALK_POOL, WALK_OWNER, WALK_OPERATOR, **offline_fields
         )
-    with pytest.raises(lib.TestnetError, match=f"the owner wallet {SEAT} is already {SEAT}'s"):
+    with pytest.raises(lib.OpsError, match=f"the owner wallet {SEAT} is already {SEAT}'s"):
         elections.record_pool(
             ceremony,
             "second",
@@ -1089,13 +1089,13 @@ def test_the_record_itself_refuses_a_second_seat_and_a_changed_kind(ceremony, pi
             owner_kind="quantum-offline",
             owner_wallet=SEAT,
         )
-    with pytest.raises(lib.TestnetError, match=f"records {SEAT} owner_wallet {SEAT}, not copy"):
+    with pytest.raises(lib.OpsError, match=f"records {SEAT} owner_wallet {SEAT}, not copy"):
         elections.record_pool(
             ceremony, SEAT, WALK_POOL, WALK_OWNER, WALK_OPERATOR, **offline_fields
         )
-    with pytest.raises(lib.TestnetError, match="only for an offline owner and its wallet"):
+    with pytest.raises(lib.OpsError, match="only for an offline owner and its wallet"):
         elections.record_pool(ceremony, "third", owner_kind="ed25519-coordinator")
-    with pytest.raises(lib.TestnetError, match="only for an offline owner"):
+    with pytest.raises(lib.OpsError, match="only for an offline owner"):
         elections.record_pool(ceremony, "third", owner_wallet="copy")
     assert list(elections.read_pools(ceremony)) == [SEAT]
     # What every other step records leaves the two fields as they are.
@@ -1301,7 +1301,7 @@ def test_a_plain_pool_after_an_interrupted_registration_makes_no_key(
         else f"^pool without --quantum-owner for {SEAT} is not available for a seat with an "
         "offline owner"
     )
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.stake_pool(plain, 2)
     assert files_of(ceremony) == left and generated == []
     no_owner_key(ceremony)
@@ -1320,7 +1320,7 @@ def test_a_plain_pool_writes_nothing_for_a_seat_whose_owner_is_reserved(
     left, generated = files_of(ceremony), []
     with_key_generator(monkeypatch, generated)
     plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
-    with pytest.raises(lib.TestnetError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
+    with pytest.raises(lib.OpsError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
         elections.stake_pool(plain, 2)
     assert files_of(ceremony) == left and generated == []
 
@@ -1333,7 +1333,7 @@ def test_no_owner_key_is_made_beside_another_owners_reservation(ceremony, pinned
     def run(*args, **kwargs):
         raise AssertionError("the wallet generator ran")
 
-    with pytest.raises(lib.TestnetError, match="no owner key is made or used for the seat"):
+    with pytest.raises(lib.OpsError, match="no owner key is made or used for the seat"):
         REAL_ENSURE_POOL_OWNER(plain, SEAT, 2, [], run=run)
     assert files_of(ceremony) == left
 
@@ -1425,7 +1425,7 @@ def test_a_plain_pool_racing_a_registration_waits_and_makes_no_key(
         lambda: elections.stake_pool(pool_args(ceremony, pinned_tos), 2), plain
     )
     assert isinstance(registration, dict) and registration["owner"] == WALK_OWNER
-    assert isinstance(other, lib.TestnetError)
+    assert isinstance(other, lib.OpsError)
     assert "is not available for a seat with an offline owner" in str(other)
     assert generated == []
     registered(ceremony)
@@ -1453,7 +1453,7 @@ def test_two_registrations_racing_leave_one_owner_and_only_its_wallets(
         start.reset()
         results = race(register(), register(quantum_owner=OTHER_OWNER, owner_wallet="other"))
         won = [r for r in results if isinstance(r, dict)]
-        lost = [r for r in results if isinstance(r, lib.TestnetError)]
+        lost = [r for r in results if isinstance(r, lib.OpsError)]
         assert len(won) == 1 and len(lost) == 1
         owner = won[0]["owner"]
         assert elections.read_pools(ceremony)[SEAT]["owner"] == owner
@@ -1495,7 +1495,7 @@ def test_a_key_held_here_is_not_used_for_a_seat_reserved_for_another_owner(
     left, generated = files_of(ceremony), []
     with_key_generator(monkeypatch, generated)
     plain = pool_args(ceremony, pinned_tos, quantum_owner=None, owner_wallet=None)
-    with pytest.raises(lib.TestnetError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
+    with pytest.raises(lib.OpsError, match=f"reserves {SEAT}'s pool owner as {WALK_OWNER}"):
         elections.stake_pool(plain, 2)
     assert files_of(ceremony) == left and len(generated) == 1
 
@@ -1567,7 +1567,7 @@ def test_a_registration_cannot_write_between_a_plain_pools_checks_and_its_record
 
     mine, theirs = race(plain, registration)
     assert isinstance(mine, dict) and mine["operator"] == other_operator
-    assert isinstance(theirs, lib.TestnetError)
+    assert isinstance(theirs, lib.OpsError)
     assert "who signs for a seat's owner never changes" in str(theirs)
     assert elections.read_pools(ceremony)[SEAT] == {
         "pool": mine["pool"],

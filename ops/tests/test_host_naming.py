@@ -14,9 +14,9 @@ a mainnet host (host-naming.sh, host_naming.py). These tests keep four things:
 Everything runs on the unprivileged fake hosts of test_rpc_role.py and its
 neighbours: no root, no systemd, no live host.
 
-    python ops/tests/test_host_naming.py TESTNET_TREE
+    python ops/tests/test_host_naming.py OPS_TREE
 
-prints the trace of the installer in TESTNET_TREE (a ops/ directory), the
+prints the trace of the installer in OPS_TREE (an ops/ directory), the
 way GOLDEN was recorded from the revision this change started from.
 """
 
@@ -1193,7 +1193,7 @@ def test_the_host_steps_use_the_names_of_the_hosts_network():
         assert vh.node_staking_account(host) == "4f" * 32
         assert f"journalctl -u {prefix}validator -o cat" in host.commands[-1]
         running = RecordingHost(naming, {"is-active": "active\n"})
-        with pytest.raises(lib.TestnetError, match=f"{prefix}elections.service is running"):
+        with pytest.raises(lib.OpsError, match=f"{prefix}elections.service is running"):
             vh.require_stopped_elections(running)
 
 
@@ -1242,7 +1242,7 @@ def test_the_local_host_reads_its_own_marker(tmp_path, monkeypatch):
     assert vh.names(host).elections_unit == "tos-elections.service"
     assert vh.names(host).scripts == "/opt/tos/scripts"
     write_marker(tmp_path, MAINNET_MARKER + "TOS_EXTRA=1\n")
-    with pytest.raises(lib.TestnetError, match="unknown key TOS_EXTRA"):
+    with pytest.raises(lib.OpsError, match="unknown key TOS_EXTRA"):
         vh.names(vh.LocalHost())
 
 
@@ -1280,7 +1280,7 @@ def test_the_coordinator_reads_a_remote_hosts_marker_and_names_commands_by_kind(
     answer = ""
     assert elections.vh.names(elections.Host("192.0.2.1", "key")) == host_naming.TESTNET
     answer = f"1000 {0o100644:x}\n{MAINNET_MARKER}"
-    with pytest.raises(lib.TestnetError, match="owned by uid 1000, not root"):
+    with pytest.raises(lib.OpsError, match="owned by uid 1000, not root"):
         elections.vh.names(elections.Host("192.0.2.1", "key"))
     pool, owner = "-1:" + "ab" * 32, "0:" + "cd" * 32
     assert elections.operator_command("n", pool, owner).startswith(
@@ -1410,7 +1410,7 @@ def install_elections_unit(host, tmp_path):
         [
             "bash",
             "-euc",
-            '. "$1/scripts/host-naming.sh"; load_host_naming; TESTNET=$1; '
+            '. "$1/scripts/host-naming.sh"; load_host_naming; OPS=$1; '
             "UNIT=${TOS_UNIT_PREFIX}elections.service\n" + block,
             "bash",
             str(host.bundle),

@@ -64,7 +64,7 @@ def test_fresh_wallets_are_accepted_and_normalized():
     [("bootstrap", KEY_A), ("op-b", OP_A), ("highload", HIGHLOAD), ("relayer-3", RELAYER)],
 )
 def test_each_wallet_kind_reused_from_an_earlier_epoch_is_refused(label, identity):
-    with pytest.raises(lib.TestnetError, match=f"wallet {label} reuses .*fresh wallet keys"):
+    with pytest.raises(lib.OpsError, match=f"wallet {label} reuses .*fresh wallet keys"):
         lib.check_fresh_wallets({label: identity}, [earlier_epoch()])
 
 
@@ -73,10 +73,10 @@ def test_reuse_is_found_whatever_the_spelling():
         "PUBKEY:" + "A1" * 32,
         "PubKey:" + "a1" * 32,
     ):
-        with pytest.raises(lib.TestnetError, match="reuses pubkey:" + "a1" * 32):
+        with pytest.raises(lib.OpsError, match="reuses pubkey:" + "a1" * 32):
             lib.check_fresh_wallets({"bootstrap": spelling}, [earlier_epoch()])
     for spelling in ("-1:" + "C3" * 32, "-01:" + "c3" * 32):
-        with pytest.raises(lib.TestnetError, match="reuses -1:" + "c3" * 32):
+        with pytest.raises(lib.OpsError, match="reuses -1:" + "c3" * 32):
             lib.check_fresh_wallets({"op-a": spelling}, [{"x": OP_A.upper()}])
     # the same account on another workchain is another wallet
     lib.check_fresh_wallets({"op-a": "0:" + "c3" * 32}, [earlier_epoch()])
@@ -84,20 +84,20 @@ def test_reuse_is_found_whatever_the_spelling():
 
 def test_reuse_is_checked_against_every_earlier_epoch():
     second = {"bootstrap": KEY_B}
-    with pytest.raises(lib.TestnetError, match="reuses"):
+    with pytest.raises(lib.OpsError, match="reuses"):
         lib.check_fresh_wallets({"relayer-0": RELAYER}, [second, earlier_epoch()])
 
 
 def test_an_earlier_epoch_with_no_wallets_is_refused():
-    with pytest.raises(lib.TestnetError, match="saw nothing"):
+    with pytest.raises(lib.OpsError, match="saw nothing"):
         lib.check_fresh_wallets({"bootstrap": KEY_B}, [{}])
 
 
 def test_malformed_identities_are_refused():
     for bad in ("pubkey:" + "ab" * 31, "pubkey:" + "00" * 32, "EQabc", "-1:" + "zz" * 32, 7):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             lib.wallet_identity(bad)
-    with pytest.raises(lib.TestnetError, match="JSON object"):
+    with pytest.raises(lib.OpsError, match="JSON object"):
         lib.check_fresh_wallets({"x": OP_B}, [[OP_A]])
 
 
@@ -112,7 +112,7 @@ def test_wallets_record_is_extended_never_changed(tmp_path):
     path = tmp_path / lib.WALLETS_FILE
     before = path.read_bytes()
     assert json.loads(before) == {"bootstrap": KEY_A, "op-a": OP_A}
-    with pytest.raises(lib.TestnetError, match="never changed"):
+    with pytest.raises(lib.OpsError, match="never changed"):
         lib.record_wallets(tmp_path, {"highload": HIGHLOAD, "op-a": OP_B})
     assert path.read_bytes() == before
     assert path.stat().st_mode & 0o777 == 0o644
@@ -121,7 +121,7 @@ def test_wallets_record_is_extended_never_changed(tmp_path):
 def test_wallets_record_refuses_a_symlink(tmp_path):
     (tmp_path / "elsewhere.json").write_text("{}")
     (tmp_path / lib.WALLETS_FILE).symlink_to(tmp_path / "elsewhere.json")
-    with pytest.raises(lib.TestnetError, match="symlink"):
+    with pytest.raises(lib.OpsError, match="symlink"):
         lib.record_wallets(tmp_path, {"bootstrap": KEY_A})
 
 
@@ -137,7 +137,7 @@ def test_previous_ceremony_reads_wallets_and_genesis_key(tmp_path):
 def test_previous_ceremony_whose_records_disagree_is_refused(tmp_path):
     (tmp_path / "wallets.json").write_text(json.dumps({"bootstrap": KEY_B}))
     (tmp_path / "genesis.json").write_text(json.dumps({"main_wallet_public_key": "a1" * 32}))
-    with pytest.raises(lib.TestnetError, match="disagree"):
+    with pytest.raises(lib.OpsError, match="disagree"):
         lib.previous_wallets(tmp_path)
 
 
@@ -154,18 +154,18 @@ def test_old_ceremony_gives_its_bootstrap_key_through_the_secret(tmp_path):
 
     assert lib.previous_wallets(tmp_path, derive) == {"bootstrap": KEY_A}
     assert seen == [secret / "main-wallet.pk"]
-    with pytest.raises(lib.TestnetError, match="needs fift"):
+    with pytest.raises(lib.OpsError, match="needs fift"):
         lib.previous_wallets(tmp_path)
 
 
 def test_previous_ceremony_with_nothing_in_it_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="records no wallet identity"):
+    with pytest.raises(lib.OpsError, match="records no wallet identity"):
         lib.previous_wallets(tmp_path, lambda key: bytes(32))
     (tmp_path / "genesis.json").write_text(json.dumps({"global_id": 2}))
     (tmp_path / "wallets.json").write_text("{}")
-    with pytest.raises(lib.TestnetError, match="records no wallet identity"):
+    with pytest.raises(lib.OpsError, match="records no wallet identity"):
         lib.previous_wallets(tmp_path, lambda key: bytes(32))
-    with pytest.raises(lib.TestnetError, match="not a directory"):
+    with pytest.raises(lib.OpsError, match="not a directory"):
         lib.previous_wallets(tmp_path / "missing")
 
 
@@ -194,10 +194,10 @@ def test_public_key_is_parsed_from_the_marker_line(tmp_path):
         "WALLET-PUBLIC-KEY " + "ab" * 31 + "\n",
         ("WALLET-PUBLIC-KEY " + "ab" * 32 + "\n") * 2,
     ):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             lib.wallet_public_key(Path("fift"), Path("lib"), key, FakeRun(bad))
     key.write_bytes(b"k" * 31)
-    with pytest.raises(lib.TestnetError, match="32-byte"):
+    with pytest.raises(lib.OpsError, match="32-byte"):
         lib.wallet_public_key(Path("fift"), Path("lib"), key, run)
 
 
@@ -406,7 +406,7 @@ def test_pool_refuses_an_operator_wallet_an_earlier_epoch_used(tmp_path, monkeyp
     (previous / "wallets.json").write_text(json.dumps({"op-z": OP_A.upper()}))
     args.previous_ceremony = [str(previous)]
     # refused before an owner key is made or a pool derived from the wallet
-    with pytest.raises(lib.TestnetError, match="wallet op-a reuses"):
+    with pytest.raises(lib.OpsError, match="wallet op-a reuses"):
         elections.stake_pool(args, 2)
     assert not (ceremony / "wallets.json").exists()
 
@@ -494,7 +494,7 @@ def test_load_refuses_a_state_directory_from_an_earlier_epoch(tmp_path, label, i
     (previous / "wallets.json").write_text(json.dumps({"bootstrap": KEY_A, label: identity}))
     driver = load_driver(tmp_path, [str(previous)])
     # run() asks the chain nothing before the keys are checked
-    with pytest.raises(lib.TestnetError, match=f"wallet load-[0-9a-f]{{8}}/{label} reuses"):
+    with pytest.raises(lib.OpsError, match=f"wallet load-[0-9a-f]{{8}}/{label} reuses"):
         driver.run()
     assert not (tmp_path / "ceremony" / "wallets.json").exists()
 
@@ -502,7 +502,7 @@ def test_load_refuses_a_state_directory_from_an_earlier_epoch(tmp_path, label, i
 def test_load_refuses_an_empty_previous_ceremony(tmp_path):
     previous = tmp_path / "epoch-1"
     previous.mkdir()
-    with pytest.raises(lib.TestnetError, match="records no wallet identity"):
+    with pytest.raises(lib.OpsError, match="records no wallet identity"):
         load_driver(tmp_path, [str(previous)]).run()
 
 
@@ -566,7 +566,7 @@ def test_a_malformed_pinned_commit_is_refused(tmp_path, value):
     profile["genesis"]["tos_revision"]["value"] = value
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match="40-digit lowercase commit"):
+    with pytest.raises(lib.OpsError, match="40-digit lowercase commit"):
         lib.load_profile(path)
 
 
@@ -745,7 +745,7 @@ def test_a_refused_auth_policy_publishes_nothing_and_a_retry_succeeds(
     accepted = lib.zero_state_auth_policy
 
     def refuse(*a):
-        raise lib.TestnetError("ConfigParam 48 is not the announced policy")
+        raise lib.OpsError("ConfigParam 48 is not the announced policy")
 
     monkeypatch.setattr(lib, "zero_state_auth_policy", refuse)
     assert coordinator.main(args) == 1
@@ -793,7 +793,7 @@ def test_genesis_interrupted_publication_never_overwrites_on_retry(
 
     def interrupt(path, *a, **k):
         if path == target:
-            raise lib.TestnetError("interrupted publication")
+            raise lib.OpsError("interrupted publication")
         return write_new(path, *a, **k)
 
     monkeypatch.setattr(lib, "write_new", interrupt)
@@ -820,7 +820,7 @@ def test_a_refused_gas_credit_publishes_nothing(tmp_path, monkeypatch, capsys):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x07" * 32)
 
     def refuse(boc, basechain_gas_credit=None):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"ConfigParam 21 gas_credit is 20000, expected {basechain_gas_credit}"
         )
 
@@ -835,7 +835,7 @@ def test_a_retired_config_param_publishes_nothing(tmp_path, monkeypatch, capsys)
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x07" * 32)
 
     def refuse(boc):
-        raise lib.TestnetError("the zero state still defines retired ConfigParam 47")
+        raise lib.OpsError("the zero state still defines retired ConfigParam 47")
 
     monkeypatch.setattr(lib, "zero_state_retired_params", refuse)
     assert coordinator.main(args) == 1
@@ -953,21 +953,21 @@ def test_manifest_separates_the_genesis_set_from_the_registered_records(tmp_path
 )
 def test_manifest_needs_the_genesis_set_size(tmp_path, team, message):
     ceremony = pool_ceremony(tmp_path)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         manifest(tmp_path, ceremony, team=team)
     assert not (ceremony / "genesis-records.json").exists()
 
 
 def test_manifest_needs_exactly_the_profiles_external_count(tmp_path):
     ceremony = pool_ceremony(tmp_path, count=3)
-    with pytest.raises(lib.TestnetError, match="registers 3 external validators .* not the 2"):
+    with pytest.raises(lib.OpsError, match="registers 3 external validators .* not the 2"):
         manifest(tmp_path, ceremony, records=manifest_records(tmp_path)[:3])
     assert not (ceremony / "genesis-records.json").exists()
 
 
 def test_manifest_refuses_a_recorded_pool_no_record_names(tmp_path):
     ceremony = pool_ceremony(tmp_path, count=5)
-    with pytest.raises(lib.TestnetError, match="pools no record names"):
+    with pytest.raises(lib.OpsError, match="pools no record names"):
         manifest(tmp_path, ceremony)
     assert not (ceremony / "genesis-records.json").exists()
 
@@ -978,13 +978,13 @@ def test_manifest_refuses_an_external_validator_on_a_team_host(tmp_path):
     record = json.loads(paths[3].read_text())
     record["address"] = "44.0.0.1:30002"
     paths[3].write_text(json.dumps(record))
-    with pytest.raises(lib.TestnetError, match="share one host"):
+    with pytest.raises(lib.OpsError, match="share one host"):
         manifest(tmp_path, ceremony, records=paths)
 
 
 def test_manifest_refuses_a_validator_id_no_pool_recorded(tmp_path):
     ceremony = pool_ceremony(tmp_path, count=3)
-    with pytest.raises(lib.TestnetError, match="operator-4 names validator id"):
+    with pytest.raises(lib.OpsError, match="operator-4 names validator id"):
         manifest(tmp_path, ceremony)
     assert not (ceremony / "genesis-records.json").exists()
 
@@ -993,7 +993,7 @@ def test_manifest_refuses_a_validator_id_no_pool_recorded(tmp_path):
 def test_manifest_refuses_a_ceremony_with_more_than_the_pool_outputs(tmp_path, extra):
     ceremony = pool_ceremony(tmp_path)
     (ceremony / extra).write_bytes(b"x")
-    with pytest.raises(lib.TestnetError, match="only the outputs of"):
+    with pytest.raises(lib.OpsError, match="only the outputs of"):
         manifest(tmp_path, ceremony)
 
 

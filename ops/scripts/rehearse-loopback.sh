@@ -45,7 +45,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TESTNET="$(dirname "$HERE")"
+OPS="$(dirname "$HERE")"
 # A rehearsal starts a throwaway network's validators beside whatever this
 # host runs: never beside a main network node.
 # shellcheck disable=SC1091
@@ -59,7 +59,7 @@ WORK=$1
 RUN_SECONDS=${2:-300}
 HOLD_SECONDS=${REHEARSAL_HOLD_SECONDS:-0}
 BASE_PORT=${REHEARSAL_BASE_PORT:-42000}
-PROFILE=${REHEARSAL_PROFILE:-$TESTNET/network/profile.json}
+PROFILE=${REHEARSAL_PROFILE:-$OPS/network/profile.json}
 [ -f "$PROFILE" ] || { echo "no profile $PROFILE" >&2; exit 2; }
 PROFILE="$(cd "$(dirname "$PROFILE")" && pwd)/$(basename "$PROFILE")"
 [ -e "$WORK" ] && { echo "$WORK exists; use a new directory" >&2; exit 2; }

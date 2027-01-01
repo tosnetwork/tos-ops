@@ -3,14 +3,14 @@
 import sys
 from pathlib import Path
 
-TESTNET = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TESTNET / "scripts"))
+OPS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(OPS / "scripts"))
 
 import preflight  # noqa: E402
 import pytest  # noqa: E402
 import tos_lib as lib  # noqa: E402
 
-PROFILE = TESTNET / "network" / "profile-mainnet.json"
+PROFILE = OPS / "network" / "profile-mainnet.json"
 
 
 @pytest.fixture(autouse=True)
@@ -87,14 +87,14 @@ def test_the_reserve_funds_three_external_validators():
 def test_a_supply_the_reserve_does_not_explain_is_refused(value):
     profile = lib.load_profile(PROFILE)
     profile["elections"]["bootstrap_reserve_tos"] = value
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.election_plan(profile)
 
 
 def test_a_test_network_has_no_reserve():
     profile = lib.load_profile()
     profile["elections"]["bootstrap_reserve_tos"] = 1
-    with pytest.raises(lib.TestnetError, match="mainnet profile only"):
+    with pytest.raises(lib.OpsError, match="mainnet profile only"):
         lib.election_plan(profile, external=0)
 
 
@@ -125,5 +125,5 @@ def test_only_a_dht_host_may_have_one_gigabyte(roles, mem_kib, passes):
 
 
 def test_ci_runs_against_the_node_revision_of_the_main_network():
-    tested = (TESTNET.parent / ".github" / "tos-revision").read_text().strip()
+    tested = (OPS.parent / ".github" / "tos-revision").read_text().strip()
     assert tested == lib.load_profile(PROFILE)["genesis"]["tos_revision"]["value"]

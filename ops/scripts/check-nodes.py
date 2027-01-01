@@ -96,22 +96,22 @@ def check_consensus_policy(rpc, url: str, height: int, genesis: dict) -> dict:
     critical = 49 in lib.hashmap_items(config_cell(rpc, url, 10, height), 32)
     if suites is None:
         if cell is not None:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 "live ConfigParam 49 is present, but genesis.json records no consensus policy"
             )
         if critical:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 "live ConfigParam 49 is critical (ConfigParam 10), but genesis.json records "
                 "no consensus policy"
             )
         return {"present": False, "critical": False}
     if cell is None:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"live ConfigParam 49 is absent, but genesis.json records consensus policy {suites:#x}"
         )
     live = lib.pq_consensus_policy(cell)
     if recorded.get("config_param_49_critical") and not critical:
-        raise lib.TestnetError("live ConfigParam 49 is not critical (ConfigParam 10)")
+        raise lib.OpsError("live ConfigParam 49 is not critical (ConfigParam 10)")
     return {
         "present": True,
         "suites": live,
@@ -130,10 +130,10 @@ def check_gas_credits(rpc, url: str, height: int, genesis: dict) -> dict:
     for number, chain in sorted(lib.GAS_PRICES_PARAMS.items()):
         expected = recorded.get(chain) if isinstance(recorded, dict) else None
         if type(expected) is not int:
-            raise lib.TestnetError(f"genesis.json gas_credits names no {chain} credit")
+            raise lib.OpsError(f"genesis.json gas_credits names no {chain} credit")
         live = lib.gas_prices(config_cell(rpc, url, number, height), number)["gas_credit"]
         if live < expected:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"live ConfigParam {number} gas_credit is {live}, below the genesis {expected}"
             )
         found[chain] = {
@@ -157,7 +157,7 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
     elif int(genesis.get("global_version", 0)) >= 16:
         # Every version-16 genesis carries ConfigParam 48; a genesis.json that does
         # not record it is not one the ceremony wrote, so the check is not skipped.
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"genesis.json is version {genesis['global_version']} but records no auth_policy"
         )
     if "gas_credits" in genesis:
@@ -169,7 +169,7 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
         actual = {(v["validator_id_hex"], v["consensus_key_id_hex"]) for v in decoded["validators"]}
         expected = {(r["validator_id"], r["key_id"]) for r in records}
         if decoded["total"] != len(records) or actual != expected:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"live ConfigParam 34 is not the {len(records)} genesis identities"
             )
         summary["config34"] = f"the {len(records)} genesis identities"
@@ -182,14 +182,14 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
         actual = {v["validator_id_hex"] for v in decoded["validators"]}
         expected = {r["validator_id"] for r in records}
         if decoded["total"] != len(records) or decoded["main"] != decoded["total"]:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"live ConfigParam 34 has {decoded['total']} members ({decoded['main']} main), "
                 f"expected {len(records)}, all main"
             )
         if actual != expected:
             missing = sorted(c[:16] for c in expected - actual)
             foreign = sorted(c[:16] for c in actual - expected)
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"live ConfigParam 34 validator ids differ: missing {missing}, unexpected {foreign}"
             )
         summary["config34"] = {
@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         summary = check(args)
-    except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
+    except (lib.OpsError, OSError, KeyError, ValueError) as exc:
         print(json.dumps({"ok": False, "refused": str(exc)}))
         return 1
     print(json.dumps({"ok": True, **summary}, indent=2))

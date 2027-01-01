@@ -399,7 +399,7 @@ async def prepare(args):
 
     data = args.data
     if (data / "testnet").exists():
-        raise RuntimeError("existing network; use setup-testnet.sh --clean to reinitialize")
+        raise RuntimeError("existing network; use setup-local.sh --clean to reinitialize")
     async with Network(Install(args.build, REPO), data / "testnet", base_port=2000) as network:
         network.config.global_version = 16
         network.config.global_id = LOCAL_GLOBAL_ID
@@ -686,12 +686,12 @@ async def wait_network(args):
     raise RuntimeError(f"network did not become ready: {error}")
 
 
-# The lite-client setup-testnet.sh installs for the services. Root-run drivers
+# The lite-client setup-local.sh installs for the services. Root-run drivers
 # execute this explicit path: they run from a snapshot that holds no build
 # tree, and a PATH search could reach a directory another user can write.
 INSTALLED_LITE_CLIENT = Path("/usr/local/bin/tos-lite-client")
 # The production stake-order builder (tosctl's pq_pool_stake_order example),
-# installed by setup-testnet.sh; the election driver encodes no stake itself.
+# installed by setup-local.sh; the election driver encodes no stake itself.
 INSTALLED_STAKE_ORDER_BUILDER = Path("/usr/local/bin/tos-pq-pool-stake-order")
 
 

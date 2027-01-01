@@ -127,7 +127,7 @@ def test_the_plan_funds_every_standby_for_onboarding_and_promotion():
 
 def test_the_standby_cap_boundary():
     assert lib.election_plan(PROFILE, external=20, standby=E["max_standby"])
-    with pytest.raises(lib.TestnetError, match="exceed elections.max_standby"):
+    with pytest.raises(lib.OpsError, match="exceed elections.max_standby"):
         lib.election_plan(PROFILE, external=20, standby=E["max_standby"] + 1)
     # With every seat and standby registering, an election stays far below the
     # Elector's participant limit.
@@ -146,7 +146,7 @@ def test_the_standby_cap_boundary():
 def test_the_standby_terms_are_checked(change, message):
     profile = json.loads(json.dumps(PROFILE))
     profile["elections"].update(change)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.election_plan(profile, external=20, standby=1)
 
 
@@ -157,7 +157,7 @@ def test_an_unpromoted_standby_gets_no_principal():
     assert standby["owner_funding"] == (E["pool_owner_reserve_tos"] + E["pool_deploy_tos"]) * NANO
     # Its task is set to a seat's stake: once promoted it stakes like a seat.
     assert standby["stake"] == seat["stake"] and standby["second_unit"] == seat["second_unit"]
-    with pytest.raises(lib.TestnetError, match="never a standby"):
+    with pytest.raises(lib.OpsError, match="never a standby"):
         lib.pool_amounts(PROFILE, team=True, standby=True)
 
 
@@ -421,9 +421,9 @@ def test_a_vacated_seat_goes_to_standby_one_and_overflow_refills_the_standby(tmp
     roster = roster_world(tmp_path, monkeypatch)
     roster()
     # Only standby #1 may take the seat, and no overflow applicant before it.
-    with pytest.raises(lib.TestnetError, match="not standby #1"):
+    with pytest.raises(lib.OpsError, match="not standby #1"):
         roster(vacate=["ext-02"], promote=["d"])
-    with pytest.raises(lib.TestnetError, match="before any overflow applicant"):
+    with pytest.raises(lib.OpsError, match="before any overflow applicant"):
         roster(vacate=["ext-02"], promote=["e"])
     nodes = roster(vacate=["ext-02"], promote=["c"])
     # c keeps its node and now holds a seat; its standby slot goes to f, the first
@@ -599,10 +599,10 @@ def test_ssh_onboarding_enables_a_standby_pool_with_standby():
     seat_command = elections.enable_elections_command("ext-01", "external", seat, PROFILE)
     assert f"--stake-tos {E['stake_tos']} " in seat_command and "--standby" not in seat_command
     # A role/funding mismatch is refused here, which onboard() calls before any funding.
-    with pytest.raises(lib.TestnetError, match="standby pool: it gets no principal"):
+    with pytest.raises(lib.OpsError, match="standby pool: it gets no principal"):
         elections.enable_elections_command("sb-01", "standby", seat, PROFILE)
     too_low = dict(seat, stake=(E["stake_tos"] - 1) * NANO)
-    with pytest.raises(lib.TestnetError, match="below elections.stake_tos"):
+    with pytest.raises(lib.OpsError, match="below elections.stake_tos"):
         elections.enable_elections_command("ext-01", "external", too_low, PROFILE)
 
 
@@ -610,9 +610,9 @@ def test_a_ceremony_without_the_standby_set_is_refused(tmp_path):
     """A missing standby-set.json would make every standby pool look like a seat."""
     (tmp_path / "genesis-records.json").write_text(json.dumps([{"validator_id": "ab" * 32}]))
     (tmp_path / "genesis-set.json").write_text("[]")
-    with pytest.raises(lib.TestnetError, match="standby-set.json is missing"):
+    with pytest.raises(lib.OpsError, match="standby-set.json is missing"):
         elections.standby_validator_ids(tmp_path)
-    with pytest.raises(lib.TestnetError, match="standby-set.json is missing"):
+    with pytest.raises(lib.OpsError, match="standby-set.json is missing"):
         elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32)
     (tmp_path / "standby-set.json").write_text(json.dumps([{"validator_id": "ab" * 32}]))
     assert elections.genesis_staking_account(tmp_path, "-1:" + "ab" * 32) == "standby"
@@ -646,7 +646,7 @@ DEPLOY = E["pool_deploy_tos"] * NANO
     ],
 )
 def test_operator_onboard_refuses_a_flag_that_disagrees_with_the_pool(standby, funded, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         operator.check_standby_role(standby, POOL, PoolReader(funded), PROFILE)
 
 

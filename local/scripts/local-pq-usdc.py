@@ -58,8 +58,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TESTNET_SCRIPTS = HERE.parent.parent / "ops" / "scripts"
-sys.path.insert(0, str(TESTNET_SCRIPTS))
+OPS_SCRIPTS = HERE.parent.parent / "ops" / "scripts"
+sys.path.insert(0, str(OPS_SCRIPTS))
 import tos_lib as lib  # noqa: E402
 
 DATA = Path("/data")
@@ -358,7 +358,7 @@ class Chain:
         while time.monotonic() < deadline:
             try:
                 value = predicate()
-            except lib.TestnetError:
+            except lib.OpsError:
                 value = None
             if value:
                 return value
@@ -1347,7 +1347,7 @@ def step_config79_build(args, state: State, chain: Chain, tools: Tools) -> Path:
 def governance(args, *argv: str, check: bool = True) -> subprocess.CompletedProcess:
     cmd = [
         sys.executable,
-        str(TESTNET_SCRIPTS / "tos-governance.py"),
+        str(OPS_SCRIPTS / "tos-governance.py"),
         "--local-network",
         str(args.data / "network.json"),
         *argv,
@@ -1877,7 +1877,7 @@ def step_mint(args, state: State, chain: Chain, tools: Tools, keys: Path) -> Non
 
 def governance_module():
     spec = importlib.util.spec_from_file_location(
-        "testnet_governance", TESTNET_SCRIPTS / "tos-governance.py"
+        "testnet_governance", OPS_SCRIPTS / "tos-governance.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -2093,7 +2093,7 @@ def main(argv: list[str] | None = None) -> int:
                 step_config84(args, state, chain, tools)
             elif step == "status":
                 step_status(args, state, chain, tools)
-    except (Refused, lib.TestnetError) as error:
+    except (Refused, lib.OpsError) as error:
         print(f"local-pq-usdc: {step}: {error}", file=sys.stderr)
         return 1
     return 0

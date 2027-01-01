@@ -168,7 +168,7 @@ def fee_wallet_cap(profile_path: Path) -> int:
     the fee wallet may ever hold. Without it nothing is paid into the fee wallet."""
     cap = lib.load_profile(profile_path).get("elections", {}).get("fee_wallet_max_tos")
     if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the profile's elections.fee_wallet_max_tos is {cap!r}, not a positive whole "
             "number of TOS: nothing is paid into the fee wallet without its cap; set it in "
             "the network's profile"
@@ -176,7 +176,7 @@ def fee_wallet_cap(profile_path: Path) -> int:
     return cap * NANO
 
 
-class OperationRefused(lib.TestnetError):
+class OperationRefused(lib.OpsError):
     """The gate or a manual path refuses; the message says what was found."""
 
 
@@ -237,7 +237,7 @@ OWNER_IDENTITY_CHECK_FIELD = "owner_identity_check"
 
 def owner_wallet_directory(ceremony: Path, wallet: str) -> Path:
     if not isinstance(wallet, str) or not OWNER_WALLET_NAME.match(wallet):
-        raise lib.TestnetError(f"not an owner wallet name: {wallet!r}")
+        raise lib.OpsError(f"not an owner wallet name: {wallet!r}")
     return Path(ceremony) / OWNER_WALLETS_DIR / wallet
 
 
@@ -246,11 +246,11 @@ def owner_public_bytes(path: Path, what: str) -> bytes:
     owner's tool accepts and refused beyond it, before anything hashes or parses
     it."""
     if path.is_symlink() or not path.is_file():
-        raise lib.TestnetError(f"{what} {path} is missing (a regular file, placed by a person)")
+        raise lib.OpsError(f"{what} {path} is missing (a regular file, placed by a person)")
     with path.open("rb") as file:
         content = file.read(OWNER_FILE_MAX_BYTES + 1)
     if len(content) > OWNER_FILE_MAX_BYTES:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{what} {path} is larger than {OWNER_FILE_MAX_BYTES} bytes, the most the "
             "owner's tool reads"
         )
@@ -266,10 +266,10 @@ def owner_seat_record(ceremony: Path, name: str, record: dict | None = None) -> 
         record = json.loads(path.read_text()).get(name) if path.is_file() else None
     entry = record or {}
     if entry.get("owner_kind") != OWNER_KIND_OFFLINE:
-        raise lib.TestnetError(f"{name} has no offline owner")
+        raise lib.OpsError(f"{name} has no offline owner")
     found = {key: entry.get(key) for key in OWNER_IDENTITY_CHECK_KEYS[1:]}
     if not all(isinstance(value, str) and value for value in found.values()):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"pools.json records {name}'s offline owner without its owner, operator, pool "
             "or owner wallet"
         )
@@ -292,7 +292,7 @@ def owner_identity_checks(ceremony: Path) -> list:
     try:
         return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     except (ValueError, OSError) as exc:
-        raise lib.TestnetError(f"{path} cannot be read line by line: {exc}") from exc
+        raise lib.OpsError(f"{path} cannot be read line by line: {exc}") from exc
 
 
 def owner_funding_step(name: str) -> str:
@@ -324,7 +324,7 @@ def first_payment(ceremony: Path, seat: dict) -> dict | None:
     try:
         record = journal.record(journal.newest(owner_funding_step(seat["seat"])))
         lines = owner_identity_checks(ceremony)
-    except lib.TestnetError:
+    except lib.OpsError:
         return None
     if (
         state_of(record) != "settled"
@@ -391,7 +391,7 @@ def owner_identity_check(
         seat = owner_seat_record(ceremony, name)
         digest = owner_identity_sha256(ceremony, seat["owner_wallet"])
         lines = owner_identity_checks(ceremony)
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         return None, str(exc)
     of_file = [
         line
@@ -495,9 +495,9 @@ def read_address(s: lib.Slice) -> str | None:
     if tag == 0:
         return None
     if tag != 2:
-        raise lib.TestnetError(f"unsupported address tag {tag:02b}")
+        raise lib.OpsError(f"unsupported address tag {tag:02b}")
     if s.bits(1):
-        raise lib.TestnetError("anycast addresses are not used here")
+        raise lib.OpsError("anycast addresses are not used here")
     workchain = s.bits(8)
     workchain -= 256 if workchain > 127 else 0
     return f"{workchain}:{s.bytes(32).hex()}"
@@ -510,7 +510,7 @@ def read_coins(s: lib.Slice) -> int:
 def read_currency(s: lib.Slice) -> int:
     value = read_coins(s)
     if s.bits(1):
-        raise lib.TestnetError("extra currencies are not expected here")
+        raise lib.OpsError("extra currencies are not expected here")
     return value
 
 
@@ -542,7 +542,7 @@ def read_init_and_body(s: lib.Slice) -> tuple[bytes | None, bytes, lib.Cell]:
 def decode_internal(cell: lib.Cell) -> dict:
     s = lib.Slice(cell)
     if s.bits(1) != 0:
-        raise lib.TestnetError("not an internal message")
+        raise lib.OpsError("not an internal message")
     s.bits(1)  # ihr_disabled
     bounce = bool(s.bits(1))
     s.bits(1)  # bounced
@@ -565,19 +565,19 @@ def decode_internal(cell: lib.Cell) -> dict:
 def check_consensus_bytes(cell: lib.Cell, length: int) -> None:
     root = lib.Slice(cell)
     if root.bits(32) != length or root.remaining():
-        raise lib.TestnetError("consensus byte count differs from the suite")
+        raise lib.OpsError("consensus byte count differs from the suite")
     chunk = lib.Slice(root.take_ref())
     if not root.end():
-        raise lib.TestnetError("extra consensus byte-chain references")
+        raise lib.OpsError("extra consensus byte-chain references")
     while length:
         size = min(127, length)
         if chunk.remaining() != size * 8:
-            raise lib.TestnetError("invalid consensus byte-chain chunk")
+            raise lib.OpsError("invalid consensus byte-chain chunk")
         chunk.bits(size * 8)
         length -= size
         following = chunk.take_ref() if length else None
         if not chunk.end():
-            raise lib.TestnetError("trailing data in the consensus byte chain")
+            raise lib.OpsError("trailing data in the consensus byte chain")
         if following is not None:
             chunk = lib.Slice(following)
 
@@ -593,7 +593,7 @@ def outgoing_message(tx: dict, message_hash: str) -> lib.Cell:
             cell = entry.take_ref()
             if cell.hash().hex() == message_hash:
                 return cell
-    raise lib.TestnetError("verified outgoing message is missing from the transaction BOC")
+    raise lib.OpsError("verified outgoing message is missing from the transaction BOC")
 
 
 def decode_signed_header(root: lib.Cell) -> dict:
@@ -604,7 +604,7 @@ def decode_signed_header(root: lib.Cell) -> dict:
     shape."""
     s = lib.Slice(root)
     if s.bits(2) != 0b10:
-        raise lib.TestnetError("not an external inbound message")
+        raise lib.OpsError("not an external inbound message")
     read_any_address(s)
     destination = read_address(s)
     read_coins(s)
@@ -629,9 +629,9 @@ def decode_external(boc: bytes) -> dict:
     root = lib.parse_boc(boc)
     s = lib.Slice(root)
     if s.bits(2) != 0b10:
-        raise lib.TestnetError("not an external inbound message")
+        raise lib.OpsError("not an external inbound message")
     if read_address(s) is not None:
-        raise lib.TestnetError("an external message with a source address")
+        raise lib.OpsError("an external message with a source address")
     destination = read_address(s)
     read_coins(s)  # import fee
     init_hash, _, body = read_init_and_body(s)
@@ -654,7 +654,7 @@ def decode_external(boc: bytes) -> dict:
         out["mode"] = b.bits(8)
         out["internal"] = decode_internal(b.take_ref())
     if not b.end():
-        raise lib.TestnetError("trailing data in the signed part")
+        raise lib.OpsError("trailing data in the signed part")
     return out
 
 
@@ -662,7 +662,7 @@ def credit_of(transaction_boc: bytes) -> int | None:
     """The credit phase's amount of an ordinary transaction, decoded from its BOC."""
     s = lib.Slice(lib.parse_boc(transaction_boc))
     if s.bits(4) != 0b0111:
-        raise lib.TestnetError("not a transaction")
+        raise lib.OpsError("not a transaction")
     s.bits(256 + 64 + 256 + 64 + 32 + 15 + 2 + 2)
     s.take_ref()  # in_msg and out_msgs
     read_currency_dict(s)  # total fees
@@ -725,7 +725,7 @@ class Node:
     def call(self, rpc_method: str, /, **params: Any) -> Any:
         try:
             return self.rpc(self.url, rpc_method, **params)
-        except lib.TestnetError as exc:
+        except lib.OpsError as exc:
             raise Unknown(f"{self.url}: {exc}") from exc
 
     def account(self, address: str) -> dict:
@@ -954,7 +954,7 @@ class Node:
                 else:
                     raise Unknown("delivery block exceeds transaction-page budget")
                 cursor = int(header["end_lt"]) + 1
-            except (KeyError, TypeError, ValueError, lib.TestnetError) as exc:
+            except (KeyError, TypeError, ValueError, lib.OpsError) as exc:
                 raise Unknown(f"{self.url}: unknown delivery block: {exc}") from exc
         raise Unknown(f"delivery search exceeds {budget} shard blocks; remains unsettled")
 
@@ -1079,7 +1079,7 @@ def verify_transaction(data: Any, tx_hash: str, address: str, tx_lt: int) -> dic
             aborted = bool(d.bits(1))
     except Unknown:
         raise
-    except (lib.TestnetError, ValueError, IndexError) as exc:
+    except (lib.OpsError, ValueError, IndexError) as exc:
         raise Unknown(f"transaction {tx_hash} cannot be decoded: {exc}") from exc
     return {
         "hash": tx_hash,
@@ -1109,7 +1109,7 @@ def external_seqno(tx: dict) -> int | None:
         if not messages.bits(1):
             return None
         return decode_signed_header(messages.take_ref())["seqno"]
-    except (lib.TestnetError, ValueError, IndexError, KeyError):
+    except (lib.OpsError, ValueError, IndexError, KeyError):
         return None
 
 
@@ -1162,7 +1162,7 @@ def check_file(path: Path, kind: str = lib.APPENDED_FILE) -> bool:
     not write to is not read as a record either."""
     try:
         return lib.check_entry(path, kind)
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         raise OperationRefused(f"{exc}; the journal holds regular files only") from exc
 
 
@@ -1564,7 +1564,7 @@ class Operations:
                 subwallet = data_slice.bits(32)
                 public_key = data_slice.bytes(32).hex()
                 code_hash = lib.parse_boc(base64.b64decode(code)).hash().hex()
-            except (lib.TestnetError, ValueError) as exc:
+            except (lib.OpsError, ValueError) as exc:
                 raise Unknown(f"{node.url}: {wallet} is not a wallet v3: {exc}") from exc
             return code_hash, public_key, subwallet
 
@@ -1591,7 +1591,7 @@ class Operations:
                 recorded = lib.check_wallet_map(json.loads(wallets.read_text()), str(wallets))
                 if FEE_WALLET_LABEL in recorded:
                     found.add(recorded[FEE_WALLET_LABEL])
-        except (OSError, ValueError, lib.TestnetError):
+        except (OSError, ValueError, lib.OpsError):
             pass
         try:
             file = fee_wallet_files(self.ceremony)["addr"]
@@ -1603,7 +1603,7 @@ class Operations:
                             f"{int.from_bytes(data[32:], 'big', signed=True)}:{data[:32].hex()}"
                         )
                     )
-        except (OSError, ValueError, lib.TestnetError):
+        except (OSError, ValueError, lib.OpsError):
             pass
         return found
 
@@ -1718,7 +1718,7 @@ class Operations:
                 continue
             try:
                 changed = lib.change_wallets(self.ceremony, name, entry["pool"])
-            except lib.TestnetError as exc:
+            except lib.OpsError as exc:
                 raise Unknown(f"{name}'s validator changes: {exc}") from exc
             wallets = {entry["operator"], *changed} - {entry.get("owner")}
             if wallet in wallets:
@@ -1788,7 +1788,7 @@ class Operations:
                     return None
                 if not b.end() or not 0 < message["value"] <= ceiling:
                     return None
-        except (lib.TestnetError, ValueError, IndexError):
+        except (lib.OpsError, ValueError, IndexError):
             return None
 
         explanation = {
@@ -1829,7 +1829,7 @@ class Operations:
                         "ConfigParam 15 changed since genesis; election window is unknown"
                     )
                 return values
-            except (KeyError, TypeError, ValueError, lib.TestnetError) as exc:
+            except (KeyError, TypeError, ValueError, lib.OpsError) as exc:
                 raise Unknown(f"unknown current election parameters: {exc}") from exc
 
         elected_for, start_before, end_before, _held = self.both(window)
@@ -1965,7 +1965,7 @@ class Operations:
                     else {"hash": b64hash(last["hash"]).hex(), "lt": str(last["lt"])}
                 )
                 return {"head": head, "seqno": seqno, "identity": identity, "deleted": False}
-            except (KeyError, ValueError, lib.TestnetError) as exc:
+            except (KeyError, ValueError, lib.OpsError) as exc:
                 raise Unknown(f"checkpoint wallet snapshot refused: {exc}") from exc
 
         return self.both(read)
@@ -2210,7 +2210,7 @@ class Operations:
                     "wallet_tx": evidence["wallet_tx"],
                     "external_hash": record["external_hash"],
                 }
-            except (KeyError, ValueError, lib.TestnetError) as exc:
+            except (KeyError, ValueError, lib.OpsError) as exc:
                 raise Unknown(f"checkpoint receipt {record['id']} refused: {exc}") from exc
         return receipts
 
@@ -2967,7 +2967,7 @@ class Operations:
             )
         try:
             block = lib.read_block(boc)
-        except lib.TestnetError as exc:
+        except lib.OpsError as exc:
             raise OperationRefused(f"the block file cannot be read: {exc}") from exc
         if (
             block["global_id"] != self.global_id
@@ -3022,7 +3022,7 @@ class Operations:
             raise Unknown(f"ConfigParam {number} is unavailable: {exc}") from exc
         try:
             return lib.parse_boc(base64.b64decode(answer["config"]["bytes"], validate=True))
-        except (KeyError, TypeError, ValueError, lib.TestnetError) as exc:
+        except (KeyError, TypeError, ValueError, lib.OpsError) as exc:
             raise Unknown(f"{node.url}: ConfigParam {number} is unavailable: {exc}") from exc
 
     def check_activated(self, record: dict, evidence: dict) -> tuple[str, dict]:
@@ -3079,7 +3079,7 @@ class Operations:
         request = {"hash": evidence["wallet_tx"], "lt": evidence.get("wallet_tx_lt", "0")}
         try:
             newer = self.history(wallet, request)
-        except (Unknown, lib.TestnetError):
+        except (Unknown, lib.OpsError):
             return evidence
         if receipt["hash"] not in {tx["hash"] for tx in newer} or any(
             leaves(tx, wallet) for tx in newer
@@ -3183,7 +3183,7 @@ class Operations:
                 continue
             try:
                 decoded = decode_external(path.read_bytes())
-            except (OSError, lib.TestnetError, ValueError, IndexError) as exc:
+            except (OSError, lib.OpsError, ValueError, IndexError) as exc:
                 if op_id in path.name:
                     raise OperationRefused(
                         f"cannot read signed artifact {path.name}: {exc}"
@@ -3247,7 +3247,7 @@ class Operations:
                         decoded = decode_external(lib.serialize_boc(incoming.take_ref()))
                         if decoded["internal"]:
                             messages.append(decoded["internal"])
-                    except (lib.TestnetError, ValueError, IndexError) as exc:
+                    except (lib.OpsError, ValueError, IndexError) as exc:
                         raise Unknown(
                             f"cannot inspect funding intent in {tx['hash']}: {exc}"
                         ) from exc

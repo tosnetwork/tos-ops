@@ -492,7 +492,7 @@ class Chain:
         root = lib.parse_boc(boc)
         try:
             decoded = ops.decode_external(boc)
-        except lib.TestnetError:
+        except lib.OpsError:
             # A batch: several transfers in one wallet v3 message (wallet3-code.fc).
             decoded = dict(ops.decode_signed_header(root), internal=None, _batch=[])
             decoded["external_hash"] = root.hash().hex()
@@ -542,7 +542,7 @@ class NodeRpc:
     def __call__(self, url, method, /, **params):
         chain = self.chain
         if self.broken:
-            raise lib.TestnetError(f"{url} unavailable")
+            raise lib.OpsError(f"{url} unavailable")
         if method == "getMasterchainInfo":
             return {"init": dict(chain.zero_state), "last": {"seqno": 10}}
 

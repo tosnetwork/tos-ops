@@ -447,7 +447,7 @@ class Reader:
                                 row["signal"] = (
                                     "operator-reported head, full id corroborated by two team nodes"
                                 )
-            except (OSError, ValueError, KeyError, TypeError, self.lib.TestnetError):
+            except (OSError, ValueError, KeyError, TypeError, self.lib.OpsError):
                 row["status"], row["signal"] = (
                     "UNKNOWN",
                     "sync evidence or corroboration unavailable",

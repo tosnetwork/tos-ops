@@ -3,7 +3,7 @@
 
     health-deploy.py configure [--start] [--tos-root D] [--data D]
 
-The stack watches the seven nodes that setup-testnet.sh creates: per node a root
+The stack watches the seven nodes that setup-local.sh creates: per node a root
 edge (process, cgroup and native samples), an edge ingress, a collector, a native
 poll and a probe; one manager with its ingress, a witness comparer and the query
 service. Everything lives in ~/.local/state/tos-local-health/<network[:12]>; the
@@ -56,7 +56,7 @@ if not hasattr(pki, "Refusal"):
 Refusal, Unhealthy = pki.Refusal, pki.Unhealthy
 
 EXIT_OK, EXIT_UNVERIFIED, EXIT_REFUSED = 0, 1, 2
-# (alias, node index, node unit kind): the layout setup-testnet.sh creates.
+# (alias, node index, node unit kind): the layout setup-local.sh creates.
 NODES = (
     ("validator1", 1, "validator"),
     ("validator2", 2, "validator"),

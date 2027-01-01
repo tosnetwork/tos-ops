@@ -51,7 +51,7 @@ def test_existing_value_cannot_change(change):
 
 def test_seventeenth_entry_is_refused():
     old = f.value({i: f.record() for i in range(16)})
-    with pytest.raises(m.u.lib.TestnetError, match="16"):
+    with pytest.raises(m.u.lib.OpsError, match="16"):
         m.check_append(old, f.value({i: f.record() for i in range(17)}))
 
 
@@ -317,7 +317,7 @@ def test_governance_raw_preservation_refuses_a_changed_unselected_value():
     changed = f.value(
         {1: f.record(status=2), 2: f.record(), 3: f.record(token="ee" * 20)}
     )
-    with pytest.raises(m.u.lib.TestnetError, match="untouched settlement record"):
+    with pytest.raises(m.u.lib.OpsError, match="untouched settlement record"):
         gov.preserve_settlement_records(old, changed, {"master": f"{3:064x}"})
 
 

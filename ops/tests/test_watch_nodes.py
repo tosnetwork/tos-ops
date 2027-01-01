@@ -204,7 +204,7 @@ def test_tsv_schema_mismatch_does_not_append(tmp_path):
     p = tmp_path / "old.tsv"
     p.write_text("utc\thost\nold\tnode-1\n")
     original = p.read_bytes()
-    with pytest.raises(lib.TestnetError, match="TSV header differs"):
+    with pytest.raises(lib.OpsError, match="TSV header differs"):
         watch_testnet.append_rows(p, [watch_testnet.row(1, "node-1", load_report())])
     assert p.read_bytes() == original
 
@@ -303,7 +303,7 @@ def test_only_validator_hosts_are_watched_and_unknown_names_are_refused(tmp_path
         watch_testnet.preflight.load_inventory(inventory(tmp_path, extra=("dht-1",))), None
     )
     assert [h.name for h in hosts] == ["node-1", "node-2"]
-    with pytest.raises(lib.TestnetError, match="not validator hosts"):
+    with pytest.raises(lib.OpsError, match="not validator hosts"):
         watch_testnet.select_hosts(
             watch_testnet.preflight.load_inventory(inventory(tmp_path, extra=("dht-1",))), "dht-1"
         )

@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 from test_rpc_role import FAKE_ID, FAKE_INSTALL, fake_host  # noqa: F401  (pytest fixtures)
 
-TESTNET = Path(__file__).resolve().parents[1]
-SCRIPT = TESTNET / "scripts" / "install-node.sh"
-OPERATOR_MD = TESTNET / "OPERATOR.md"
+OPS = Path(__file__).resolve().parents[1]
+SCRIPT = OPS / "scripts" / "install-node.sh"
+OPERATOR_MD = OPS / "OPERATOR.md"
 INSTALLED = "etc/sysctl.d/90-udp-buffer.conf"
 INSTALL = "sudo /opt/tos-testnet/scripts/install-node.sh"
 RELEASE = '--release "$REL" --rev "$TOS_COMMIT"'

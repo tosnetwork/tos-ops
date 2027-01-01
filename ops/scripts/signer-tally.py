@@ -171,7 +171,7 @@ DEFAULT_THRESHOLD = 85
 HEX_ID = re.compile(r"^[0-9a-f]{64}$")
 
 
-class TallyError(lib.TestnetError):
+class TallyError(lib.OpsError):
     """A refusal: bad input, a ledger mismatch, a collection that cannot be read."""
 
 
@@ -448,7 +448,7 @@ def set_identities(boc: str) -> dict[str, Any]:
     """The set's hash (as the Elector records it) and each member's identity."""
     try:
         value = shared.decode_set(lib.parse_boc(ch.b64(boc)))
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         raise Reject(f"validator set does not decode: {exc}") from exc
     return {
         "hash": value["hash"],
@@ -1195,7 +1195,7 @@ def main(argv: list[str] | None = None, verify_fn: ch.VerifyFn | None = None) ->
         )
         print(json.dumps(report, indent=1))
         return 0
-    except (lib.TestnetError, OSError, KeyError, ValueError, TypeError) as exc:
+    except (lib.OpsError, OSError, KeyError, ValueError, TypeError) as exc:
         print(json.dumps({"ok": False, "refused": str(exc)}))
         return 2
 

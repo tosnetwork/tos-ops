@@ -58,7 +58,7 @@ def test_credits_within_the_bounds_are_written(credit):
 
 @pytest.mark.parametrize("credit", [0, -1, 19999, 2000001, 2**64, True, "32000", 32000.0])
 def test_a_credit_outside_the_bounds_is_refused(credit):
-    with pytest.raises(lib.TestnetError, match="basechain gas credit must be an integer from"):
+    with pytest.raises(lib.OpsError, match="basechain gas credit must be an integer from"):
         patch(basechain_gas_credit=credit)
 
 
@@ -80,7 +80,7 @@ BASE, MC = lib.TEMPLATE_GAS_PRICES_LINE, lib.TEMPLATE_MC_GAS_PRICES_LINE
 )
 @pytest.mark.parametrize("credit", [None, 32000])
 def test_a_template_with_another_basechain_gas_line_is_refused(text, credit):
-    with pytest.raises(lib.TestnetError, match="config.gas_prices! line is not exactly"):
+    with pytest.raises(lib.OpsError, match="config.gas_prices! line is not exactly"):
         patch(text, basechain_gas_credit=credit)
 
 
@@ -93,7 +93,7 @@ def test_a_template_with_another_basechain_gas_line_is_refused(text, credit):
     ],
 )
 def test_a_template_with_another_masterchain_gas_line_is_refused(text):
-    with pytest.raises(lib.TestnetError, match="config.mc_gas_prices! line is not exactly"):
+    with pytest.raises(lib.OpsError, match="config.mc_gas_prices! line is not exactly"):
         patch(text, basechain_gas_credit=32000)
 
 
@@ -119,7 +119,7 @@ def test_load_profile_refuses_a_credit_outside_the_bounds(tmp_path, credit):
     profile["genesis"]["basechain_gas_credit"] = credit
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match="basechain gas credit must be an integer from"):
+    with pytest.raises(lib.OpsError, match="basechain gas credit must be an integer from"):
         lib.load_profile(path)
 
 
@@ -167,7 +167,7 @@ def test_the_profiles_credit_is_read_back(monkeypatch):
 def test_a_state_with_the_templates_credit_is_refused_for_the_profiles(monkeypatch):
     state_with(monkeypatch, 10000, 20000)
     with pytest.raises(
-        lib.TestnetError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
+        lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
     ):
         lib.zero_state_gas_credits(b"", 32000)
 
@@ -176,7 +176,7 @@ def test_a_state_with_the_templates_credit_is_refused_for_the_profiles(monkeypat
 def test_a_raised_credit_is_refused_when_the_profile_names_none(monkeypatch, expected):
     state_with(monkeypatch, 10000, 32000)
     with pytest.raises(
-        lib.TestnetError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
+        lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
     ):
         lib.zero_state_gas_credits(b"", expected)
 
@@ -184,7 +184,7 @@ def test_a_raised_credit_is_refused_when_the_profile_names_none(monkeypatch, exp
 def test_the_masterchain_credit_stays_the_templates(monkeypatch):
     state_with(monkeypatch, 32000, 32000)
     with pytest.raises(
-        lib.TestnetError, match="ConfigParam 20 gas_credit is 32000, expected 10000"
+        lib.OpsError, match="ConfigParam 20 gas_credit is 32000, expected 10000"
     ):
         lib.zero_state_gas_credits(b"", 32000)
 
@@ -270,10 +270,10 @@ def test_create_state_writes_the_profiles_credit_and_nothing_else(tmp_path):
     assert not {20, 21} & set(lib.hashmap_items(params[10], 32))
     assert lib.zero_state_gas_credits(boc, credit) == {20: 10000, 21: 32000}
     with pytest.raises(
-        lib.TestnetError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
+        lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
     ):
         lib.zero_state_gas_credits(boc)
     with pytest.raises(
-        lib.TestnetError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
+        lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
     ):
         lib.zero_state_gas_credits(plain_boc, credit)

@@ -750,7 +750,7 @@ def test_a_settled_withdrawal_needs_no_pruned_payment(world, monkeypatch):
 
         def pruned(url, method, /, _real=real, **kw):
             if method == "getTransactionsStd":
-                raise lib.TestnetError("older history has been collected")
+                raise lib.OpsError("older history has been collected")
             return _real(url, method, **kw)
 
         monkeypatch.setattr(node, "rpc", pruned)
@@ -971,7 +971,7 @@ def test_a_node_that_cannot_load_one_transaction_is_still_unknown(world, monkeyp
         lambda url, method: lib.RpcError(
             url, method, -32005, "RATE_LIMITED", "[Error : -503 : timeout]", True
         ),
-        lambda url, method: lib.TestnetError(f"{url} {method}: HTTP 502"),
+        lambda url, method: lib.OpsError(f"{url} {method}: HTTP 502"),
     ],
 )
 def test_other_history_errors_do_not_shrink_the_page(world, monkeypatch, error):
@@ -2216,7 +2216,7 @@ def test_stake_order_above_the_profile_ceiling_is_unexplained(election_world, mo
 def test_a_profile_stake_order_below_the_pool_minimum_is_refused():
     profile = lib.load_profile()
     profile["elections"]["stake_order_nanotos"] = NANO
-    with pytest.raises(lib.TestnetError, match="single-nominator pool requires"):
+    with pytest.raises(lib.OpsError, match="single-nominator pool requires"):
         lib.election_plan(profile, external=0)
 
 
@@ -2304,7 +2304,7 @@ def test_election_message_reads_no_expired_state(election_world):
             if method == "lookupBlock" or (
                 method in {"getConfigParam", "runGetMethod"} and "seqno" in kw
             ):
-                raise lib.TestnetError("expired historical state")
+                raise lib.OpsError("expired historical state")
             return _original(url, method, **kw)
 
         node.rpc = no_archive
@@ -2705,7 +2705,7 @@ def test_abandon_stops_before_unavailable_history_older_than_the_plan(world, mon
             if method == "getTransactionsStd":
                 _calls.append(params)
                 if params["lt"] != _calls[0]["lt"] or params["limit"] != 1:
-                    raise lib.TestnetError("older history has been collected")
+                    raise lib.OpsError("older history has been collected")
             return _real(url, method, **params)
 
         monkeypatch.setattr(node, "rpc", limited)
@@ -2731,7 +2731,7 @@ def test_an_owner_plan_closes_when_everything_before_it_is_pruned(world, monkeyp
 
         def pruned(url, method, /, _real=real, **kw):
             if method == "getTransactionsStd":
-                raise lib.TestnetError("older history has been collected")
+                raise lib.OpsError("older history has been collected")
             return _real(url, method, **kw)
 
         monkeypatch.setattr(node, "rpc", pruned)
@@ -3462,7 +3462,7 @@ def test_the_burn_is_verified_only_under_the_decided_config_param_5(sweep_world,
     _, evidence = swept(operations, chain)
     boc = burn_block(chain, evidence)
     chain.config[5] = config
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         settle_burn(operations, evidence, boc)
     assert operations.journal.record("sweep-bootstrap")["state"] == "broadcast"
 

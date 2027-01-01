@@ -164,7 +164,7 @@ def test_stale_back_off_is_bounded_and_resets_on_success(tmp_path, monkeypatch):
     assert m.stale_delay(15, 2) == 30
     assert m.stale_delay(15, 3) == 60
     assert all(m.stale_delay(15, n) == m.MAX_BACKOFF_SECONDS for n in range(4, 50))
-    outcomes = iter([m.u.lib.TestnetError("x"), m.u.lib.TestnetError("y"), 0, 0])
+    outcomes = iter([m.u.lib.OpsError("x"), m.u.lib.OpsError("y"), 0, 0])
 
     def tick(args):
         value = next(outcomes)

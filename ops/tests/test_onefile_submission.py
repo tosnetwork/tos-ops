@@ -210,7 +210,7 @@ def test_apply_asks_again_on_a_bad_answer():
     ],
 )
 def test_apply_refuses_bad_scripted_answers(tmp_path, change, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         run_apply(tmp_path, answers={**ANSWERS, **change})
 
 
@@ -502,7 +502,7 @@ def test_roster_names_keep_chosen_node_names(tmp_path, monkeypatch):
     }
     assert all(e["status"] == "seated" and e["pool_owner"] for e in nodes.values())
     # The names are fixed when the roster is created; a later run cannot rename.
-    with pytest.raises(lib.TestnetError, match="only when the roster is created"):
+    with pytest.raises(lib.OpsError, match="only when the roster is created"):
         coordinator.cmd_roster(args)
     # Without --names a rerun keeps what was written.
     coordinator.cmd_roster(argparse.Namespace(**{**vars(args), "names": None}))
@@ -523,7 +523,7 @@ def test_roster_names_keep_chosen_node_names(tmp_path, monkeypatch):
 )
 def test_roster_names_are_refused_when_wrong(tmp_path, monkeypatch, names, message):
     args = roster_args(tmp_path, monkeypatch, ["anna", "bert"], names=names)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         coordinator.cmd_roster(args)
     assert not (tmp_path / "roster.json").exists()
 
@@ -985,13 +985,13 @@ def test_the_bundle_is_deterministic(code):
     ],
 )
 def test_the_bundle_refuses_bad_inputs(code, change, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         make_bundle(code, **change)
 
 
 def test_the_bundle_refuses_a_record_for_another_pool(code):
     record = record_for("ext-01", "label-one", addr("elsewhere"), "1.2.3.4")
-    with pytest.raises(lib.TestnetError, match="not the pool"):
+    with pytest.raises(lib.OpsError, match="not the pool"):
         make_bundle(code, record=record)
 
 
@@ -1064,22 +1064,22 @@ def test_the_final_bundle_holds_the_revision_checks():
     ],
 )
 def test_the_final_bundle_refuses(change, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         tb.build_final(**final_inputs(**change))
 
 
 def test_the_final_bundle_is_refused_for_the_main_network():
     profile = {**PROFILE, "kind": "mainnet"}
-    with pytest.raises(lib.TestnetError, match="only the first bundle") as refused:
+    with pytest.raises(lib.OpsError, match="only the first bundle") as refused:
         tb.build_final(**final_inputs(profile=profile, installed_profile_sha256="3" * 64))
     assert "/opt/tos" not in str(refused.value)
     args = argparse.Namespace(name="ext-01")
-    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+    with pytest.raises(lib.OpsError, match="only the first bundle"):
         operator.bundle_final(args, None, profile)
     host = argparse.Namespace(naming=operator.vh.host_naming.MAINNET)
-    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+    with pytest.raises(lib.OpsError, match="only the first bundle"):
         operator.bundle_final(args, host, PROFILE)
-    with pytest.raises(lib.TestnetError, match="only the first bundle"):
+    with pytest.raises(lib.OpsError, match="only the first bundle"):
         tb.run_intake(None, {}, profile, None, REV, [], {}, "", final_expect={})
 
 
@@ -1299,7 +1299,7 @@ def test_an_oversized_bundle_is_refused_before_it_is_read(code, tmp_path):
 
 
 def test_bundle_needs_an_existing_out_dir(tmp_path):
-    with pytest.raises(lib.TestnetError, match="not a directory"):
+    with pytest.raises(lib.OpsError, match="not a directory"):
         operator.write_bundle(tmp_path / "missing", "bundle-x.tar", b"x")
 
 
@@ -1313,7 +1313,7 @@ def fake_checkout(tmp_path, layout="ops", script="tos-operator.py") -> Path:
 
 def test_legacy_checkout_refuses_packages(tmp_path):
     checkout = fake_checkout(tmp_path, "testnet", "testnet-operator.py")
-    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+    with pytest.raises(lib.OpsError, match="inside the tos-ops checkout"):
         operator.write_bundle(checkout / "testnet", "bundle-x.tar", b"x")
     assert not list(checkout.rglob("*.tar"))
 
@@ -1323,7 +1323,7 @@ def test_packages_are_never_written_inside_the_tos_ops_checkout(tmp_path, monkey
     inside = checkout / "ops" / "out"
     inside.mkdir()
     for where in (checkout, inside):
-        with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+        with pytest.raises(lib.OpsError, match="inside the tos-ops checkout"):
             operator.write_bundle(where, "bundle-x.tar", b"x")
     # The default (the current directory) is held to the same rule, and apply refuses
     # before asking anything or reading the host.
@@ -1332,7 +1332,7 @@ def test_packages_are_never_written_inside_the_tos_ops_checkout(tmp_path, monkey
     args = argparse.Namespace(
         profile=lib.PROFILE_PATH, answers=None, ipv4_forwarding=None, out_dir=Path(".")
     )
-    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+    with pytest.raises(lib.OpsError, match="inside the tos-ops checkout"):
         operator.cmd_apply(args, run=fake_run(), ask_line=asked.append, say=asked.append)
     assert asked == [] and not list(checkout.rglob("*.tar"))
     outside = tmp_path / "tos-apply"
@@ -1349,7 +1349,7 @@ def test_bundle_refuses_an_out_dir_inside_the_checkout_before_building(tmp_path)
             raise AssertionError("nothing may be read before the out-dir check")
 
     args = argparse.Namespace(profile=lib.PROFILE_PATH, out_dir=checkout, final=False)
-    with pytest.raises(lib.TestnetError, match="inside the tos-ops checkout"):
+    with pytest.raises(lib.OpsError, match="inside the tos-ops checkout"):
         operator.cmd_bundle(args, host=NoHost())
 
 
@@ -1357,7 +1357,7 @@ def test_intake_refuses_a_misnamed_file(code, tmp_path):
     folder = tmp_path / "received"
     folder.mkdir()
     (folder / "from-discord.tar").write_bytes(ok_bundle(code, "ext-01"))
-    with pytest.raises(lib.TestnetError, match="bundle-<node>"):
+    with pytest.raises(lib.OpsError, match="bundle-<node>"):
         tb.run_intake(folder, roster("ext-01"), PROFILE, code, REV, [], {}, "x")
 
 

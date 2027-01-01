@@ -273,7 +273,7 @@ def test_the_deployment_waits_for_the_owner_to_read_active(external, monkeypatch
         return "uninitialized" if address == b["owner"] else real(address)
 
     monkeypatch.setattr(b["ops"], "state", state)
-    with pytest.raises(lib.TestnetError, match="is not active on both validators"):
+    with pytest.raises(lib.OpsError, match="is not active on both validators"):
         coordinator(b)
     # Refused before signing: no deployment and no principal was sent.
     assert b["ops"].journal.record("deploy-pool-node-1")["state"] == "planned"
@@ -291,7 +291,7 @@ def test_the_deployment_needs_the_owner_to_keep_the_principal(external, monkeypa
         return real(*args, **kwargs)
 
     monkeypatch.setattr(elections, "owner_transfer", drain)
-    with pytest.raises(lib.TestnetError, match="cannot pay"):
+    with pytest.raises(lib.OpsError, match="cannot pay"):
         coordinator(b)
     assert b["ops"].journal.record("deploy-pool-node-1")["state"] == "planned"
     assert b["chain"].account(b["pool"])["state"] != "active"
@@ -300,11 +300,11 @@ def test_the_deployment_needs_the_owner_to_keep_the_principal(external, monkeypa
 def test_without_the_principal_the_coordinator_does_not_reach_the_hand_off(external, monkeypatch):
     b = external
     monkeypatch.setattr(elections, "send_principal", lambda *args, **kwargs: None)
-    with pytest.raises(lib.TestnetError, match="less than a stake") as info:
+    with pytest.raises(lib.OpsError, match="less than a stake") as info:
         coordinator(b)
     assert not isinstance(info.value, elections.WaitingForOperator)
     # And the operator's script refuses too: the pool is deployed but not funded.
-    with pytest.raises(lib.TestnetError, match="has not sent the principal yet"):
+    with pytest.raises(lib.OpsError, match="has not sent the principal yet"):
         operator(b)
     assert not any(c.startswith("tosctl") for c in b["host"].commands)
 
@@ -314,7 +314,7 @@ def test_an_operator_wallet_without_a_stake_order_is_not_done(external):
     coordinator_until_hand_off(b)
     operator(b)
     b["chain"].account(b["host"].operator)["balance"] = NANO
-    with pytest.raises(lib.TestnetError, match="less than a stake order") as info:
+    with pytest.raises(lib.OpsError, match="less than a stake order") as info:
         coordinator(b)
     assert not isinstance(info.value, elections.WaitingForOperator)
 
@@ -328,7 +328,7 @@ def test_an_interrupted_owner_deployment_is_never_sent_twice(external, monkeypat
     monkeypatch.setattr(elections.ops, "crash_point", lambda i, p: None)
     b["chain"].settle_all()
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="open"):
+    with pytest.raises(lib.OpsError, match="open"):
         coordinator(b)
     assert b["chain"].sent == sent
     record = b["ops"].journal.record("deploy-pool-node-1")
@@ -358,7 +358,7 @@ def test_a_team_host_onboarded_over_ssh_needs_nothing_more(boarding):  # noqa: F
 
 def test_the_operator_script_waits_for_the_coordinator(external):
     b = external
-    with pytest.raises(lib.TestnetError, match="has not deployed it yet"):
+    with pytest.raises(lib.OpsError, match="has not deployed it yet"):
         operator(b)
     assert [c for c in b["host"].commands if "init-operator.sh" not in c] == []
     assert b["chain"].sent == []
@@ -368,7 +368,7 @@ def test_an_unfunded_operator_wallet_is_not_activated(external):
     b = external
     coordinator_until_hand_off(b)
     b["chain"].account(b["host"].operator)["balance"] = 0
-    with pytest.raises(lib.TestnetError, match="has not sent its fee money yet"):
+    with pytest.raises(lib.OpsError, match="has not sent its fee money yet"):
         operator(b)
     assert not any("wallet activate" in c for c in b["host"].commands)
 
@@ -378,7 +378,7 @@ def test_a_pool_of_another_operator_wallet_is_refused_on_the_host(external):
     coordinator_until_hand_off(b)
     b["host"].operator = HOST_WALLET
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="validator role"):
+    with pytest.raises(lib.OpsError, match="validator role"):
         operator(b)
     assert b["host"].config == {"pools": {}, "bindings": {}}
     assert b["chain"].sent == sent
@@ -387,7 +387,7 @@ def test_a_pool_of_another_operator_wallet_is_refused_on_the_host(external):
 def test_a_pool_with_another_owner_is_refused_on_the_host(external):
     b = external
     coordinator_until_hand_off(b)
-    with pytest.raises(lib.TestnetError, match="the pool's owner is"):
+    with pytest.raises(lib.OpsError, match="the pool's owner is"):
         operator(b, owner=HOST_WALLET)
     assert b["host"].config == {"pools": {}, "bindings": {}}
 
@@ -396,7 +396,7 @@ def test_elections_are_enabled_only_once_the_node_signs_for_the_pool(external):
     b = external
     coordinator_until_hand_off(b)
     b["host"].bound = "cd" * 32
-    with pytest.raises(lib.TestnetError, match="signs stake authorizations for cdcd"):
+    with pytest.raises(lib.OpsError, match="signs stake authorizations for cdcd"):
         operator(b)
     assert not any("enable-elections" in c for c in b["host"].commands)
     b["host"].bound = b["pool"].split(":")[1]
@@ -414,7 +414,7 @@ def test_elections_are_enabled_only_once_the_node_signs_for_the_pool(external):
 )
 def test_the_operator_script_checks_its_arguments(external, extra, message):
     b = external
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         operator(b, **extra)
     assert b["host"].commands == []
 
@@ -436,7 +436,7 @@ def test_the_operator_command_writes_its_summary_once(external, monkeypatch, tmp
     operator_tool.cmd_onboard(args, host=b["host"], reader=reader)
     summary = json.loads(out.read_text())
     assert summary["pool"] == b["pool"] and summary["operator_wallet"] == b["host"].operator
-    with pytest.raises(lib.TestnetError, match="never overwritten"):
+    with pytest.raises(lib.OpsError, match="never overwritten"):
         operator_tool.cmd_onboard(args, host=b["host"], reader=reader)
 
 
@@ -459,7 +459,7 @@ def test_local_host_reports_a_failed_command():
     def run(argv, **kwargs):
         return elections.subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom")
 
-    with pytest.raises(lib.TestnetError, match="boom"):
+    with pytest.raises(lib.OpsError, match="boom"):
         elections.vh.LocalHost(run).run("false")
 
 
@@ -478,10 +478,10 @@ def test_a_pool_with_other_code_is_refused_on_the_host(external, tmp_path):
     (other / operator_tool.SINGLE_NOMINATOR_CODE).write_text(
         lib.serialize_boc(lib.cell_from_bits("1")).hex()
     )
-    with pytest.raises(lib.TestnetError, match="not the pinned single-nominator code"):
+    with pytest.raises(lib.OpsError, match="not the pinned single-nominator code"):
         operator(b, tos_root=other)
     assert b["host"].config == {"pools": {}, "bindings": {}}
-    with pytest.raises(lib.TestnetError, match="cannot read the pinned pool code"):
+    with pytest.raises(lib.OpsError, match="cannot read the pinned pool code"):
         operator(b, tos_root=tmp_path / "missing")
 
 
@@ -513,7 +513,7 @@ def test_elections_must_be_active_at_the_end(external, monkeypatch, already_runn
         assert operator(b)["elections_unit"] == "active"
         assert not any("enable-elections.sh" in c for c in host.commands)
         return
-    with pytest.raises(lib.TestnetError, match="is failed after enable-elections.sh"):
+    with pytest.raises(lib.OpsError, match="is failed after enable-elections.sh"):
         operator(b)
     assert sum("enable-elections.sh" in c for c in host.commands) == 1
 
@@ -529,7 +529,7 @@ def flaky_pool_reads(monkeypatch, b, failures):
     def verify(operations, tos_root, pool, owner, operator, validator=None):
         if failures[0] > 0 and b["chain"].account(pool)["state"] == "active":
             failures[0] -= 1
-            raise lib.TestnetError("http://a getAddressInformation: HTTP 502")
+            raise lib.OpsError("http://a getAddressInformation: HTTP 502")
         return real(operations, tos_root, pool, owner, operator, validator)
 
     monkeypatch.setattr(elections, "verify_pool_both", verify)
@@ -551,11 +551,11 @@ def test_a_read_error_that_outlasts_the_watch_stays_open_and_is_recorded_later(
     b = external
     failures = [10**6]
     flaky_pool_reads(monkeypatch, b, failures)
-    with pytest.raises(lib.TestnetError, match="broadcast but not settled"):
+    with pytest.raises(lib.OpsError, match="broadcast but not settled"):
         coordinator(b)
     record = b["ops"].journal.record("deploy-pool-node-1")
     assert record["state"] == "broadcast"
-    with pytest.raises(lib.TestnetError, match="not settled: pending"):
+    with pytest.raises(lib.OpsError, match="not settled: pending"):
         evidence = b["ops"].settle(record, elections.expect_for(b["args"], record))[1]
         b["ops"].record_settled(
             "deploy-pool-node-1", "00" * 32, elections.expect_for(b["args"], record)
@@ -575,7 +575,7 @@ def test_a_definite_mismatch_after_delivery_still_fails(external, monkeypatch):
         return HOST_WALLET, HOST_WALLET
 
     monkeypatch.setattr(elections.Chain, "pool_roles", wrong_roles)
-    with pytest.raises(lib.TestnetError, match="failed"):
+    with pytest.raises(lib.OpsError, match="failed"):
         coordinator(b)
     record = b["ops"].journal.record("deploy-pool-node-1")
     assert record["state"] == "failed" and record["evidence"]["form"] == "b"
@@ -586,8 +586,8 @@ def test_the_outcome_separates_read_errors_from_mismatches(monkeypatch):
     evidence = {"wallet_tx": "ab"}
     for error, outcome in (
         (elections.ops.Unknown("the validators disagree"), "pending"),
-        (lib.TestnetError("HTTP 502"), "pending"),
-        (lib.TestnetError("-1:5c is uninitialized, not active"), "pending"),
+        (lib.OpsError("HTTP 502"), "pending"),
+        (lib.OpsError("-1:5c is uninitialized, not active"), "pending"),
         (elections.PoolMismatch("reports roles"), "failed"),
     ):
 
@@ -666,7 +666,7 @@ def test_a_failed_team_host_deployment_is_succeeded_by_the_owner(external):
 def test_an_unfinished_team_host_deployment_still_refuses(external, states, message):
     b = external
     ssh_deploy_record(b, *states)
-    with pytest.raises(lib.TestnetError, match=re.escape(message)):
+    with pytest.raises(lib.OpsError, match=re.escape(message)):
         coordinator(b)
     assert b["ops"].journal.newest("deploy-pool-node-1") == "deploy-pool-node-1"
     assert b["chain"].account(b["pool"])["state"] != "active"
@@ -675,16 +675,16 @@ def test_an_unfinished_team_host_deployment_still_refuses(external, states, mess
 def test_a_successor_needs_a_failed_attempt_of_the_named_kind(external):
     b = external
     ops_ = b["ops"]
-    with pytest.raises(lib.TestnetError, match="has no attempt"):
+    with pytest.raises(lib.OpsError, match="has no attempt"):
         ops_.successor_with(
             "deploy-pool-node-1", {"kind": "owner-deploy-pool"}, "r", ("deploy-pool",)
         )
     ssh_deploy_record(b, "signed")
-    with pytest.raises(lib.TestnetError, match="only a failed"):
+    with pytest.raises(lib.OpsError, match="only a failed"):
         ops_.successor_with(
             "deploy-pool-node-1", {"kind": "owner-deploy-pool"}, "r", ("deploy-pool",)
         )
-    with pytest.raises(lib.TestnetError, match="needs a reason"):
+    with pytest.raises(lib.OpsError, match="needs a reason"):
         ops_.successor_with(
             "deploy-pool-node-1", {"kind": "owner-deploy-pool"}, " ", ("deploy-pool",)
         )
@@ -762,7 +762,7 @@ def test_an_external_pool_outside_the_genesis_set_onboards_without_a_host(extern
 def test_a_team_pool_is_not_onboarded_without_its_host(external):
     b = external
     name_in_genesis_set(b)
-    with pytest.raises(lib.TestnetError, match="is in the genesis set"):
+    with pytest.raises(lib.OpsError, match="is in the genesis set"):
         elections.onboard_external(no_host_args(b), b["ops"], 2, planned_profile(4))
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
@@ -794,14 +794,14 @@ def test_a_team_pool_is_onboarded_without_its_host_only_when_asked(external):
 def test_the_team_pool_without_its_host_needs_the_plan(external):
     b = external
     name_in_genesis_set(b)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.onboard_external(team_operator_run_args(b), b["ops"], 2, unplanned_profile())
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
 
 def test_team_operator_run_is_refused_for_an_external_pool(external):
     b = external
-    with pytest.raises(lib.TestnetError, match="is for the team pool only"):
+    with pytest.raises(lib.OpsError, match="is for the team pool only"):
         elections.onboard_external(team_operator_run_args(b), b["ops"], 2, unplanned_profile())
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
@@ -811,7 +811,7 @@ def test_team_operator_run_needs_equal_max_factors(external):
     name_in_genesis_set(b)
     profile = planned_profile(4)
     profile["elections"]["external_max_factor"] = "2.0"
-    with pytest.raises(lib.TestnetError, match="to equal"):
+    with pytest.raises(lib.OpsError, match="to equal"):
         elections.onboard_external(team_operator_run_args(b), b["ops"], 2, profile)
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
@@ -846,7 +846,7 @@ def test_a_team_pool_stakes_one_unit_like_an_external_pool(boarding):  # noqa: F
 def test_a_team_pool_needs_the_ceremony_plan(boarding):  # noqa: F811
     b = boarding
     name_in_genesis_set(b)
-    with pytest.raises(lib.TestnetError, match="external_validators is not set"):
+    with pytest.raises(lib.OpsError, match="external_validators is not set"):
         onboard(b)
     assert b["chain"].sent == []
 
@@ -862,10 +862,10 @@ def test_an_external_pool_over_ssh_stakes_one_unit(boarding):  # noqa: F811
 def test_a_genesis_set_outside_the_records_is_refused(boarding):  # noqa: F811
     b = boarding
     (b["ceremony"] / "genesis-set.json").write_text(json.dumps([{"validator_id": "cd" * 32}]))
-    with pytest.raises(lib.TestnetError, match="does not register"):
+    with pytest.raises(lib.OpsError, match="does not register"):
         onboard(b)
     (b["ceremony"] / "genesis-set.json").unlink()
-    with pytest.raises(lib.TestnetError, match="genesis-set.json is missing"):
+    with pytest.raises(lib.OpsError, match="genesis-set.json is missing"):
         onboard(b)
 
 
@@ -880,7 +880,7 @@ def test_a_team_pool_is_refused_on_a_tosctl_that_rejects_its_max_factor(boarding
     b = boarding
     name_in_genesis_set(b)
     b["host"].tweak.update(tweak)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.onboard(b["args"], b["ops"], 2, planned_profile(4))
     # Refused before any value moved or the election task was touched.
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
@@ -894,7 +894,7 @@ def test_the_probe_reads_a_throwaway_copy_of_the_configuration():
     # Every tosctl call runs as its own user, never as root.
     assert command.count("runuser -u tos-ctl -- tosctl") == 2
     assert subprocess.run(["bash", "-n"], input=command, text=True).returncode == 0
-    with pytest.raises(lib.TestnetError, match="not a max factor"):
+    with pytest.raises(lib.OpsError, match="not a max factor"):
         elections.vh.max_factor_probe_command("10; rm -rf /", 1)
 
 
@@ -936,7 +936,7 @@ def test_without_moved_the_same_pool_is_refused(external):
     b = external
     principal_at_the_elector(b)
     elector_credit(b, E["stake_tos"] * NANO)
-    with pytest.raises(lib.TestnetError, match="has not sent the principal yet"):
+    with pytest.raises(lib.OpsError, match="has not sent the principal yet"):
         operator(b)
     assert not any("enable-elections" in c for c in b["host"].commands)
 
@@ -945,7 +945,7 @@ def test_a_moved_seat_with_a_stake_still_frozen_is_refused(external):
     b = external
     principal_at_the_elector(b)
     elector_credit(b, E["stake_tos"] * NANO - 1)
-    with pytest.raises(lib.TestnetError, match="still frozen"):
+    with pytest.raises(lib.OpsError, match="still frozen"):
         operator(b, moved=True)
     assert not any("enable-elections" in c for c in b["host"].commands)
     assert not any(c.startswith("tosctl config pool") for c in b["host"].commands)
@@ -953,7 +953,7 @@ def test_a_moved_seat_with_a_stake_still_frozen_is_refused(external):
 
 def test_moved_and_standby_exclude_each_other(external):
     b = external
-    with pytest.raises(lib.TestnetError, match="exclude each other"):
+    with pytest.raises(lib.OpsError, match="exclude each other"):
         operator(b, moved=True, standby=True)
     assert b["host"].commands == []
 
@@ -1105,7 +1105,7 @@ def test_a_repair_interrupted_under_a_restarted_task_ends_with_elections_enabled
     assert host.elections_on
     assert host.config["bindings"].get("node-1", {}).get("enable") is not True
     if stop_after == "config bind add":
-        with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+        with pytest.raises(lib.OpsError, match="--reenable-elections"):
             operator(b, moved=True)
     result = operator(b, moved=True, reenable_elections=stop_after == "config bind add")
     assert result["elections_unit"] == "active"
@@ -1126,7 +1126,7 @@ def test_existing_disable_requires_explicit_reenable(external, active):
     host.config["bindings"]["node-1"]["enable"] = False
     host.elections_on = active
     done = len(host.commands)
-    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+    with pytest.raises(lib.OpsError, match="--reenable-elections"):
         operator(b)
     assert configuration_commands(host, done) == []
     assert host.config["bindings"]["node-1"]["enable"] is False
@@ -1150,7 +1150,7 @@ def test_onboarding_fails_while_the_binding_stays_disabled(external, monkeypatch
         return out
 
     monkeypatch.setattr(host, "run", run)
-    with pytest.raises(lib.TestnetError, match="has elections disabled for node-1"):
+    with pytest.raises(lib.OpsError, match="has elections disabled for node-1"):
         operator(b)
 
 
@@ -1164,13 +1164,13 @@ def test_a_binding_tosctl_does_not_remove_is_reported(external, monkeypatch):
     def refuses(arguments, timeout=240):
         if arguments.startswith("config bind rm"):
             host.commands.append("tosctl " + arguments)
-            raise lib.TestnetError("Cannot remove binding for node 'node-1': status is 'draining'")
+            raise lib.OpsError("Cannot remove binding for node 'node-1': status is 'draining'")
         return real(arguments, timeout)
 
     monkeypatch.setattr(host, "tosctl", refuses)
     config = json.loads(json.dumps(host.config))
     with pytest.raises(
-        lib.TestnetError, match="tosctl does not remove the binding of node-1.*draining"
+        lib.OpsError, match="tosctl does not remove the binding of node-1.*draining"
     ):
         operator(b, moved=True)
     assert host.config == config
@@ -1205,7 +1205,7 @@ def refused_unchanged(b, message, **extra):
     config = json.loads(json.dumps(host.config))
     state = (host.elections_on, host.restarting)
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         operator(b, **extra)
     assert host.config == config
     assert (host.elections_on, host.restarting) == state
@@ -1343,7 +1343,7 @@ def test_the_elector_credit_read_names_the_pool_account():
 )
 def test_an_unreadable_elector_credit_is_refused(answer, message):
     reader = operator_tool.NodeReader("http://local", AnswerRpc(answer))
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         reader.elector_credit("-1:" + "ab" * 32)
 
 
@@ -1367,7 +1367,7 @@ def test_moved_repair_preserves_enabled_binding(external):
 def test_moved_repair_refusal_never_falls_back_to_delete(external):
     host = left_by_the_earlier_version(external)
     host.repair_moved = "refuse"
-    with pytest.raises(lib.TestnetError, match="binding changed"):
+    with pytest.raises(lib.OpsError, match="binding changed"):
         operator(external, moved=True)
     assert not any(" rm " in c for c in configuration_commands(host))
     assert host.config["pools"]["pool-node-1"]["owner"] == external["owner"]
@@ -1435,7 +1435,7 @@ def test_direct_binding_checked_before_pool_write(external, monkeypatch, refuse)
             calls.append(arguments)
             assert not host.config["pools"]
             if refuse:
-                raise lib.TestnetError("outstanding stake")
+                raise lib.OpsError("outstanding stake")
             host.config["pools"]["pool-node-1"] = {
                 "address": external["pool"],
                 "owner": external["owner"],
@@ -1467,7 +1467,7 @@ def test_disable_during_custody_check_survives_onboarding(external, monkeypatch)
         host.config["bindings"]["node-1"]["enable"] = False
 
     monkeypatch.setattr(operator_tool.vh, "check_custody", disable)
-    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+    with pytest.raises(lib.OpsError, match="--reenable-elections"):
         operator(external)
     assert host.config["bindings"]["node-1"]["enable"] is False
 
@@ -1505,6 +1505,6 @@ def test_registration_changed_during_custody_refuses_activation(external, monkey
             host.config["bindings"]["node-1"] = dict(BINDING)
 
     monkeypatch.setattr(operator_tool.vh, "check_custody", edit)
-    with pytest.raises(lib.TestnetError, match="changed during onboarding"):
+    with pytest.raises(lib.OpsError, match="changed during onboarding"):
         operator(external)
     assert not any("enable-elections.sh" in c for c in host.commands)

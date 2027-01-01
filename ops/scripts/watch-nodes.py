@@ -460,7 +460,7 @@ def append_rows(path: Path, rows: list[dict]) -> None:
     if not new:
         with path.open() as previous:
             if previous.readline().rstrip("\n") != "\t".join(COLUMNS):
-                raise lib.TestnetError("TSV header differs; use a new observation file")
+                raise lib.OpsError("TSV header differs; use a new observation file")
     with path.open("a") as out:
         if new:
             out.write("\t".join(COLUMNS) + "\n")
@@ -472,13 +472,13 @@ def select_hosts(inventory: list[preflight.Host], names: str | None) -> list[pre
     validators = [h for h in inventory if "validator" in h.roles]
     if not names:
         if not validators:
-            raise lib.TestnetError("the inventory names no validator host")
+            raise lib.OpsError("the inventory names no validator host")
         return validators
     wanted = [n.strip() for n in names.split(",") if n.strip()]
     by_name = {h.name: h for h in validators}
     unknown = [n for n in wanted if n not in by_name]
     if unknown or not wanted:
-        raise lib.TestnetError(f"not validator hosts in the inventory: {unknown or names}")
+        raise lib.OpsError(f"not validator hosts in the inventory: {unknown or names}")
     return [by_name[n] for n in wanted]
 
 
@@ -517,7 +517,7 @@ def watch(
 ) -> int:
     hosts = select_hosts(preflight.load_inventory(args.inventory), args.hosts)
     if args.until_current and args.until_current not in {h.name for h in hosts}:
-        raise lib.TestnetError(f"--until-current {args.until_current} is not a watched host")
+        raise lib.OpsError(f"--until-current {args.until_current} is not a watched host")
     judge = Judge(args)
     strict = getattr(args, "require_load_metrics", False)
     missing_alerts = MissingAlerts(getattr(args, "missing_alert_after", 600.0))
@@ -628,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("thresholds must be positive")
     try:
         return watch(args, emit=lambda line: print(line, flush=True))
-    except (lib.TestnetError, OSError, KeyError, ValueError) as exc:
+    except (lib.OpsError, OSError, KeyError, ValueError) as exc:
         print(f"REFUSED {exc}", file=sys.stderr)
         return 1
 

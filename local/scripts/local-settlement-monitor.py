@@ -29,7 +29,7 @@ def load(name, path):
 
 asset = load("local_usdt_monitor", HERE / "local-pq-usdt.py")
 u = asset.u
-source = load("local_source_monitor", u.TESTNET_SCRIPTS / "collect-settlement-evm.py")
+source = load("local_source_monitor", u.OPS_SCRIPTS / "collect-settlement-evm.py")
 a = asset.archive
 
 
@@ -264,7 +264,7 @@ def tick(args):
     result = subprocess.run(
         [
             sys.executable,
-            str(u.TESTNET_SCRIPTS / "check-settlement.py"),
+            str(u.OPS_SCRIPTS / "check-settlement.py"),
             "--policy",
             str(directory / "policy.json"),
             "--snapshot",
@@ -337,7 +337,7 @@ def main():
 # - OSError: file, socket, timeout and connection failures;
 # - ValueError: malformed JSON and other refused parses of external data;
 # - a node's RPC refusal (rate limit, RPC error), which arrives as a
-#   tos_lib.TestnetError subclass (RpcError, or tos_ops.Unknown wrapping it);
+#   tos_lib.OpsError subclass (RpcError, or tos_ops.Unknown wrapping it);
 # - the driver's and collector's own refusals, HTTP protocol errors and the
 #   checker's timeout.
 # Programming errors (TypeError, KeyError, RecursionError, ...) are not caught:
@@ -347,7 +347,7 @@ STALE_ERRORS = (
     OSError,
     ValueError,
     u.Refused,
-    u.lib.TestnetError,
+    u.lib.OpsError,
     source.http.client.HTTPException,
     subprocess.TimeoutExpired,
 )

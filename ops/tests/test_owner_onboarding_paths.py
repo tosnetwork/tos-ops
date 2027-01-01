@@ -155,7 +155,7 @@ def test_a_wrong_entry_at_any_path_the_command_writes_is_not_now(seat, scenario,
         rows += 1
         assert not st.answer(s, case), row
         calls, sent = s.calls(), list(s.chain.sent)
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             st.run(s, case)
         assert not any(path_trace.moves_value(argv) for argv in s.calls()[len(calls) :]), row
         assert s.chain.sent == sent, row
@@ -172,7 +172,7 @@ def test_the_record_of_earlier_epochs_is_validated_by_a_run_that_adds_nothing(se
     (s.ceremony / f".{st.elections.HISTORY_FILE}.tmp").mkdir()
     now = st.standing(s, case)
     assert "is not a regular file" in str(now.refusal)
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         st.run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not st.goes_on(s, case)

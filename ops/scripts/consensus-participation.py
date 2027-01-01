@@ -730,7 +730,7 @@ def creator_from_proof(proof: bytes, root_hash: bytes) -> str:
         if not (_proof_hash(block)[0] == top.data[1:33] == root_hash):
             raise Unusable("the proof does not hash to the block")
         return extra.data[36:68].hex()
-    except (lib.TestnetError, IndexError, RecursionError) as exc:
+    except (lib.OpsError, IndexError, RecursionError) as exc:
         raise Unusable(f"unreadable block proof ({exc})") from exc
 
 

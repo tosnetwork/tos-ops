@@ -1,6 +1,6 @@
 """The setup port admission must refuse a live node port and accept a TIME-WAIT.
 
-The loop is taken verbatim from setup-testnet.sh; only its port list is replaced.
+The loop is taken verbatim from setup-local.sh; only its port list is replaced.
 """
 
 import re
@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-SETUP = Path(__file__).resolve().parents[1] / "scripts" / "setup-testnet.sh"
+SETUP = Path(__file__).resolve().parents[1] / "scripts" / "setup-local.sh"
 
 
 def admission(port: int):
     text = SETUP.read_text()
     match = re.search(r"^for port in \[.*?\]:\n(?:    .*\n)+", text, re.M)
-    assert match, "port admission loop not found in setup-testnet.sh"
+    assert match, "port admission loop not found in setup-local.sh"
     loop = re.sub(r"\[.*?\]", f"[{port}]", match.group(0), count=1)
     exec(loop, {"socket": socket})
 

@@ -542,7 +542,7 @@ def test_rpc_config_writes_a_new_file_through_the_cli(tmp_path):
 
 def test_rpc_config_refuses_the_placeholder_config():
     profile = lib.load_profile()
-    with pytest.raises(lib.TestnetError, match="placeholder"):
+    with pytest.raises(lib.OpsError, match="placeholder"):
         operator.rpc_liteserver_config(lib.pregenesis_config(profile), liteserver_pub(), 30003)
 
 
@@ -551,13 +551,13 @@ def test_rpc_config_refuses_the_placeholder_config():
     [bytes(range(32)), b"\x00\x00\x00\x00" + bytes(32), liteserver_pub() + b"x"],
 )
 def test_rpc_config_refuses_a_key_that_is_not_an_ed25519_public_key(key):
-    with pytest.raises(lib.TestnetError, match="not a generate-random-id Ed25519 public key"):
+    with pytest.raises(lib.OpsError, match="not a generate-random-id Ed25519 public key"):
         operator.rpc_liteserver_config(published_config(), key, 30003)
 
 
 @pytest.mark.parametrize("port", [0, 65536])
 def test_rpc_config_refuses_a_port_out_of_range(port):
-    with pytest.raises(lib.TestnetError, match="out of range"):
+    with pytest.raises(lib.OpsError, match="out of range"):
         operator.rpc_liteserver_config(published_config(), liteserver_pub(), port)
 
 
