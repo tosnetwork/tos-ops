@@ -98,6 +98,7 @@ Real inventories and ceremony directories stay outside the tree.
 | Entry | Purpose |
 | --- | --- |
 | [OPERATOR.md](ops/OPERATOR.md) | Operator tasks, custody, maintenance and incident response. |
+| [MAINNET-OPERATOR.md](ops/MAINNET-OPERATOR.md) | Mainnet partner validators: install, synchronize, join, daily checks, upgrades, leaving. Draft until after genesis. |
 | [CEREMONY.md](ops/CEREMONY.md) | Authoritative bring-up, onboarding, value-operation and reset procedures. |
 | [README.md](ops/README.md) | Roles, monitoring, alert setup and verification guidance. |
 | [preflight.py](ops/scripts/preflight.py) / [setup-time.sh](ops/scripts/setup-time.sh) | Check host resources, UDP reachability and time synchronization: over SSH for team hosts, `--local` by an operator on their own host. |
