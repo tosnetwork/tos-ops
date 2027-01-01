@@ -3689,7 +3689,7 @@ M += [
         EL,
         "    step = steps[0]\n    if operations.settled_as(op_id, [owner_funded_plan(owner, value)]) "
         "is not None:\n",
-        "    step = steps[0]\n    if steps[1](op_id):\n",
+        "    step = steps[0]\n    if ops.state_of(operations.journal.record(op_id)) == \"settled\":\n",
     ),
     (
         "EX5 a payment seen on chain needs no named owner as its wallet",
