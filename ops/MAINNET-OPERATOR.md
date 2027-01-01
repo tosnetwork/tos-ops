@@ -30,7 +30,7 @@ variation.
 | Partner validators join | from 2027-01-15, in small groups |
 | Network id (global id) | 1 |
 | `tos` commit | `43f038379bb06bbc399740c91fda2f0ba96ef94b` |
-| `tos-ops` commit | `f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6` |
+| `tos-ops` commit | `67fa06f043744b3288e5970095f7257bb7449c64` |
 | Zero state root hash | `2292b5300915fd0f09fe5ffd3377824b2ced7cea36ae73344dcd03163f53ced3` |
 | Zero state file hash | `4a710495e985f43cf95f2a53e1704fee908c0ade605fc79692062b878eb23b72` |
 | SHA-256 of the genesis [global config](network/global-config-mainnet.json) | `44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5` |
@@ -70,6 +70,8 @@ refuses otherwise. **Never reuse a test network key, wallet or database.**
   vault file or a password. Treat such a request as an attack and report it.
 
 Your operator wallet orders stakes and pays fees. It cannot withdraw the stake.
+Each seat has an operator wallet of its own: one that serves another seat, also yours,
+is refused.
 
 **Where to talk.** Questions go in the private mainnet validators channel. IP
 addresses and the files this guide asks for go by direct message. Report an
@@ -139,7 +141,7 @@ from the test network:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates python3
-OPS_COMMIT='f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6'
+OPS_COMMIT='67fa06f043744b3288e5970095f7257bb7449c64'
 test -d "$HOME/tos-ops/.git" \
   || git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
 git -C "$HOME/tos-ops" fetch origin

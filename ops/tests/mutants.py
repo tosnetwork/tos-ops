@@ -4003,8 +4003,8 @@ M += [
     (
         "EX58 a first unit's request is handed out in an open election",
         EL,
-        '        if not joined or step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):\n            return\n',
-        "        return\n",
+        "        if second or group:\n            joined_seat_may_be_funded(",
+        "        return\n        if second or group:\n            joined_seat_may_be_funded(",
     ),
     (
         "EX59 a resumed recovery is signed without anything due",
@@ -4063,14 +4063,38 @@ M += [
     (
         "EX68 a seat is registered with another seat's operator wallet",
         EL,
-        '        if label != f"op-{name}" and identity == lib',
-        '        if not label.startswith("op-") and identity == lib',
+        'recorded_wallets(ceremony).items() if k != f"op-{name}"]',
+        'recorded_wallets(ceremony).items() if not k.startswith("op-")]',
     ),
     (
         "EX69 a takeover is sent again over an exception",
         EL,
         "                takeover_may_be_sent_again(args, operations, record)\n",
         "                pass\n",
+    ),
+    (
+        "EX70 an operator that came by a change of role is registered for another seat",
+        EL,
+        '        if change["name"] != name:\n            label =',
+        "        if False:\n            label =",
+    ),
+    (
+        "EX71 a second unit's request is handed out into an election that is too small",
+        EL,
+        "        if second or group:\n            joined_seat_may_be_funded(",
+        "        if second or group:\n            return\n            joined_seat_may_be_funded(",
+    ),
+    (
+        "EX72 the return of the only validator waits for an election",
+        EL,
+        "            return  # the only validator, as in joined_seat_may_be_funded\n",
+        "            pass\n",
+    ),
+    (
+        "EX73 a lapsed vacancy forgets whose the role was",
+        EL,
+        '            record["displaced"] = lapsed["displaced"]\n',
+        "            pass\n",
     ),
     (
         "EX49 a roster records owners in another network's ceremony",
