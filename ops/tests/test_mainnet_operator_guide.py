@@ -1,5 +1,6 @@
 """MAINNET-OPERATOR.md states the mainnet profile's values and real tool options."""
 
+import base64
 import json
 import os
 import re
@@ -22,6 +23,16 @@ def test_every_tos_commit_is_the_pinned_one():
     commits = re.findall(r"\| `tos` commit \| `([^`]*)` \||^TOS_COMMIT='([^']*)'$", GUIDE, re.M)
     assert len(commits) == 3
     assert {a or b for a, b in commits} == {PROFILE["genesis"]["tos_revision"]["value"]}
+
+
+def test_the_chain_values_agree():
+    row = dict(re.findall(r"^\| ([^|]+?) \| `([0-9a-f]{40,64})` \|$", GUIDE, re.M))
+    assert f"OPS_COMMIT='{row['`tos-ops` commit']}'" in GUIDE
+    assert len(row["SHA-256 of the genesis `global-config.json`"]) == 64
+    for name in ("root", "file"):
+        shown = re.search(rf"^- `{name}_hash`: `([^`]+)`$", GUIDE, re.M).group(1)
+        assert base64.b64decode(shown).hex() == row[f"Zero state {name} hash"]
+    assert f"(`{PROFILE['genesis']['source_date_epoch']}`)" in GUIDE
 
 
 def test_the_election_clock_is_the_profiles():
@@ -122,7 +133,9 @@ def test_the_tools_are_installed_only_at_the_asked_commit(tmp_path, case):
     script = script.replace("sudo ", "").replace(
         "https://github.com/tosnetwork/tos-ops.git", str(origin)
     )
-    script = script.replace("/opt/tos", str(opt)).replace("<TOS_OPS_COMMIT>", commit)
+    script = script.replace("/opt/tos", str(opt))
+    script, pinned = re.subn(r"OPS_COMMIT='[0-9a-f]{40}'", f"OPS_COMMIT='{commit}'", script)
+    assert pinned == 1
     done = subprocess.run(
         ["bash", "-c", script],
         env={**os.environ, "HOME": str(home)},

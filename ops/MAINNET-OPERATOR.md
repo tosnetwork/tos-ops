@@ -1,8 +1,8 @@
 # Mainnet validator operator guide
 
-**Status: draft of 2026-12-30.** Do not install a mainnet validator from this
-draft. It becomes final after genesis, when the values marked *after genesis*
-are filled in.
+**Status: draft of 2027-01-01.** Mainnet is running and its values are filled in
+below. Do not install from this draft yet: we still have to run the guide on a
+clean server. We announce the final version before the first partners join.
 
 This guide is for a partner validator on TOS mainnet. It is complete for the
 normal path: prepare a server, follow the chain, join the elections, keep the
@@ -24,13 +24,14 @@ variation.
 
 | | Mainnet |
 | --- | --- |
-| Genesis | 2027-01-01 00:00 UTC |
+| Genesis | 2027-01-01 00:00:00 UTC (`1798761600`) |
 | Partner validators join | from 2027-01-15, in small groups |
 | Network id (global id) | 1 |
 | `tos` commit | `e03a7fc1b1cdbf620e2fadc93314a0d35a3cbb07` |
-| `tos-ops` commit | *after genesis* |
-| Zero state root hash and file hash | *after genesis* |
-| Global config and its SHA-256 | *after genesis* |
+| `tos-ops` commit | `f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6` |
+| Zero state root hash | `2292b5300915fd0f09fe5ffd3377824b2ced7cea36ae73344dcd03163f53ced3` |
+| Zero state file hash | `4a710495e985f43cf95f2a53e1704fee908c0ade605fc79692062b878eb23b72` |
+| SHA-256 of the genesis `global-config.json` | `44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5` |
 | Install directory | `/opt/tos` |
 | Services | `tos-validator`, `tos-elections` |
 | Term | 65,536 s, about 18 h 12 min |
@@ -38,7 +39,9 @@ variation.
 | Public ports | UDP 30001 and 31001, nothing else |
 
 Take a commit or a checksum from this table or from our announcement, never from
-another operator. If the two differ, stop and ask.
+another operator. If the two differ, stop and ask. The one exception is a newer
+global config, which names a recent starting block: it has its own SHA-256, in the
+announcement that brings the file. Its zero state is always the one above.
 
 ### What differs from the test network
 
@@ -134,7 +137,7 @@ from the test network:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates python3
-OPS_COMMIT='<TOS_OPS_COMMIT>'
+OPS_COMMIT='f20016e5cd0fc306cebfa9c4f70357a91d3d2dc6'
 test -d "$HOME/tos-ops/.git" \
   || git clone https://github.com/tosnetwork/tos-ops.git "$HOME/tos-ops"
 git -C "$HOME/tos-ops" fetch origin
@@ -341,7 +344,10 @@ curl -fsS --max-time 5 http://127.0.0.1:8081/ -H 'Content-Type: application/json
   | python3 -m json.tool
 ```
 
-`result.init` shows the published zero state (root hash and file hash).
+`result.init` shows the zero state, in base64:
+
+- `root_hash`: `IpK1MAkV/Q8J/l/9M3eCSyztfOo2rnM0Tc0DFj9TztM=`
+- `file_hash`: `SnEElemF9Dz5XypT4XBP7pCMCt5gX8eWkgYrh46yO3I=`
 
 ## 7. Join the elections
 
