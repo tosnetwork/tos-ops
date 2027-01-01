@@ -171,6 +171,11 @@ def test_an_ordinary_change_of_operator_runs_and_records_what_it_always_did(
     trace = ordinary_trace(b, commands, capsys, first)
     trace["sent"] = trace["sent"][sent:]
     assert list(trace["journal"]) == ["p1-to-probe", "p1-restore"]
+    # Since that tree a role change also keeps where the wallet's history stood at its
+    # plan. Nothing else of the trace may differ.
+    for lines in trace["journal"].values():
+        heads = [line.pop("plan_head") for line in lines if "plan_head" in line]
+        assert heads and all(heads)
     assert len(trace["sent"]) == 2 and len(trace["fift"]) == 4
     assert digest(trace) == ORDINARY_CHANGE_TRACE
 
