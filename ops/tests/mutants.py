@@ -4061,6 +4061,18 @@ M += [
         "                pass\n",
     ),
     (
+        "EX68 a seat is registered with another seat's operator wallet",
+        EL,
+        '        if label != f"op-{name}" and identity == lib',
+        '        if not label.startswith("op-") and identity == lib',
+    ),
+    (
+        "EX69 a takeover is sent again over an exception",
+        EL,
+        "                takeover_may_be_sent_again(args, operations, record)\n",
+        "                pass\n",
+    ),
+    (
         "EX49 a roster records owners in another network's ceremony",
         CO,
         "                elections.ceremony_is_of_network(\n                    Path(args.ceremony), global_id, \"no pool owner is recorded\"\n                )\n",
@@ -7775,8 +7787,8 @@ M += [
     (
         "SR31 the second unit that waits is released by the state of a record alone",
         EL,
-        '    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]\n',
-        '    return 0 if unsent or ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))) == "settled" else funded["value"]\n',
+        "    deposited = state(name, SECOND_PRINCIPAL_STEP)\n",
+        '    deposited = ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}")))\n',
     ),
     (
         "SR32 the funding of the second unit is read by its state alone",

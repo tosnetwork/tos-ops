@@ -676,11 +676,12 @@ def owner_is_reserved_for_no_other(ceremony: Path, name: str, owner: str) -> Non
 
 
 def operator_is_no_wallet_of_ours(ceremony: Path, name: str, operator: str) -> None:
-    """Refuse an operator wallet that wallets.json holds as anything but an operator's:
-    the fee wallet, for one, serves no seat once it is a pool's operator, and a pool's
+    """Refuse an operator wallet that wallets.json holds as anything but seat NAME's: the
+    fee wallet serves no seat once it is a pool's operator, and the messages of a wallet
+    that operates two pools cannot be told apart (Operations.election_message). A pool's
     record never changes. Called with the records lock held."""
     for label, identity in recorded_wallets(ceremony).items():
-        if not label.startswith("op-") and identity == lib.wallet_identity(operator):
+        if label != f"op-{name}" and identity == lib.wallet_identity(operator):
             raise lib.OpsError(
                 f"{name}'s operator wallet {operator} is recorded as {label} in this ceremony: an "
                 "operator has a wallet of its own"
@@ -7225,14 +7226,15 @@ def reserved_second_unit(args: argparse.Namespace, operations: ops.Operations, n
     seat's complete vacancy when no such deposit is out: none is prepared after it."""
     journal = operations.journal
     state = step_states(args, operations)
-    if state(name, SECOND_PRINCIPAL_STEP) in (None, *ops.UNSENT_STATES):
+    deposited = state(name, SECOND_PRINCIPAL_STEP)
+    if deposited in (None, *ops.UNSENT_STATES):
         pool = read_pools(Path(args.ceremony)).get(name, {}).get("pool", "")
         if pool.split(":")[-1].lower() in vacated_validator_ids(Path(args.ceremony)):
             return 0
     funded = journal.record(journal.newest(f"{SECOND_FUND_STEP}-{name}"))
     # A signed funding may have arrived before the journal knows it.
     unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")
-    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]
+    return 0 if unsent or deposited == "settled" else funded["value"]
 
 
 # A payout that takes longer leaves the pool with a unit too much, not a loss: the owner
@@ -7834,6 +7836,21 @@ def owner_has_no_other_order(journal: ops.Journal, owner: str) -> None:
             )
 
 
+def takeover_may_be_sent_again(
+    args: argparse.Namespace, operations: ops.Operations, record: dict
+) -> None:
+    """A signed takeover of a vacancy (vacate-validator-NAME-ELECTION) is sent again only
+    while vacate would still send it: no exception, and no stake in a later election."""
+    name, pool = record["name"], record["destination"]
+    election = int(record["id"].removeprefix(f"vacate-validator-{name}-").split(".")[0])
+    later = pool_staked_after(operations, pool.split(":")[1].lower(), election)
+    if excused(Path(args.ceremony), name, election) is not None or later is not None:
+        raise lib.OpsError(
+            f"{name} keeps its seat (a recorded exception, or a stake in a later election): "
+            f"{record['id']} is not sent again, and expires"
+        )
+
+
 def recovery_may_be_sent_again(operations: ops.Operations, record: dict) -> None:
     """What held when a RECOVER_STAKE was signed must hold when it is sent again: its
     wallet has the pool's validator role, and the Elector has something to give."""
@@ -8285,10 +8302,10 @@ def vacate(
                     recover_prerequisites,
                 )
             done.append(op_id)
-    latest = _latest_step(operations.journal, f"vacate-recover-{name}")
-    if latest and recovery_given_up(operations.journal, latest) and not done:
-        # A recovery sent by somebody else made it needless. Its payout may be on the
-        # way, and is then in neither account: let it arrive.
+    empty = not frozen and not holdings["open_nanotos"] and holdings["credit_nanotos"] == 0
+    if offline and empty and not done:
+        # Before this is called finished: a payout of a recovery that another run sent may
+        # be on its way, and is then in neither account. Let it arrive.
         operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
         holdings = _elector_holdings(operations, pool)
         frozen = holdings["frozen"]
@@ -11114,6 +11131,11 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
 
             def prerequisites():
                 refuse_joined_pool(Path(args.ceremony), record["destination"])
+
+        if record["id"].startswith(f"vacate-validator-{record.get('name')}-"):
+
+            def prerequisites():
+                takeover_may_be_sent_again(args, operations, record)
 
         if record["kind"] == "recover-stake":
 

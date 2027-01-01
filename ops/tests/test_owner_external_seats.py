@@ -43,6 +43,8 @@ class ExternalSeat(Payer):
         self.join()
         # The wallets of an earlier epoch, without which the seat is not counted.
         self.earlier(True)
+        # This chain makes no blocks by itself to wait for.
+        self.ops.wait_blocks = lambda count: None
         # The pool is not deployed and the owner holds nothing yet.
         self.chain.accounts.pop(self.pool, None)
         self.chain.account(OWNER).update(state="uninitialized", balance=0)
@@ -985,10 +987,6 @@ def test_a_payout_on_its_way_is_waited_for(external, monkeypatch):
     s = external
     vacant_seat(s)
     s.finish(lambda: s.vacate(ELECTION_1 - 9000))
-    step = f"vacate-recover-{SEAT}-1"
-    given_up = {"kind": "recover-stake", "wallet": MASTER, "destination": s.pool, "name": SEAT}
-    s.journal.append(step, dict(given_up, state="planned"))
-    s.journal.append(step, {"state": "failed"})
     waited = []
 
     def arrives(count) -> None:
@@ -1020,13 +1018,31 @@ def test_a_recovery_is_sent_again_only_while_its_conditions_hold(external, monke
     assert asked == [None]
 
 
+def test_a_takeover_is_not_sent_again_over_an_exception(external):
+    s = external
+    record = {"id": f"vacate-validator-{SEAT}-{ELECTION_1}.attempt-2", "name": SEAT}
+    record["destination"] = s.pool
+    elect(s)
+    elections.takeover_may_be_sent_again(s.args, s.ops, record)
+    excuse(s)
+    asked = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(ops.Journal, "record", lambda self, op: dict(record, kind="change-validator"))
+        m.setattr(s.ops, "resubmit", lambda op, check, expect: asked.append(check()) or {})
+        with pytest.raises(lib.OpsError, match="keeps its seat"):
+            elections.manual(s.namespace(command="resubmit", id=record["id"]), s.ops)
+    assert asked == []
+
+
 def test_the_fee_wallet_is_no_seats_operator(external):
     s = external
     (s.ceremony / "pools.json").unlink()
     (s.ceremony / lib.WALLETS_FILE).unlink()
-    lib.record_wallets(s.ceremony, {elections.FEE_WALLET_LABEL: s.operator})
-    with pytest.raises(lib.OpsError, match="an operator has a wallet of its own"):
-        registration(s)
+    for label in (elections.FEE_WALLET_LABEL, "op-ext-55"):
+        (s.ceremony / lib.WALLETS_FILE).unlink(missing_ok=True)
+        lib.record_wallets(s.ceremony, {label: s.operator})
+        with pytest.raises(lib.OpsError, match=f"{label} .* an operator has a wallet of its own"):
+            registration(s)
     assert elections.read_pools(s.ceremony) == {}
 
 
@@ -1048,7 +1064,6 @@ def test_a_recovery_that_was_given_up_keeps_no_vacancy_waiting(external):
         s.vacate(ELECTION_1 + 9000)
     s.chain.tick()
     s.ops.record_abandoned(step)
-    s.ops.wait_blocks = lambda count: None
     s.finish(lambda: s.vacate(ELECTION_1 + 9000))
     assert s.vacate(ELECTION_1 + 9000)["principal_recovered"] is True
     assert s.balance(s.pool) == NANO and s.journal.record(f"vacate-recover-{SEAT}-2") is None
