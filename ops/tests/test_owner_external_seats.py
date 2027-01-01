@@ -530,8 +530,7 @@ def test_no_takeover_is_handed_out_for_a_seat_that_staked_later(external, capsys
 
 
 def tool_time(s, monkeypatch) -> int:
-    """The time of the owner's tool, now also this side's. The chain's own advances with
-    every wait for a process, so the margins here would depend on the machine."""
+    """The time of the owner's tool, now also this side's: the margins here are exact."""
     now = s.state()["now"]
     monkeypatch.setattr(s.ops, "clock", lambda: now)
     return now
@@ -1339,3 +1338,76 @@ def test_a_roster_records_no_owner_in_the_ceremony_of_another_network(tmp_path):
     (ceremony / lib.GENESIS_FILE).write_text(json.dumps(genesis))
     coordinator_tool.cmd_roster(args)
     assert "pool-owner-ext-01" in (ceremony / lib.WALLETS_FILE).read_text()
+
+
+def test_an_operator_that_came_by_a_change_of_role_is_no_other_seats(external):
+    s = external
+    (s.ceremony / "pools.json").unlink()
+    (s.ceremony / lib.WALLETS_FILE).unlink()
+    change = dict(name="ext-55", pool=f"-1:{'7a' * 32}", previous=MASTER, validator=s.operator)
+    change.update(id="change-1", utc=1)
+    (s.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(change) + "\n")
+    with pytest.raises(lib.OpsError, match="an operator of ext-55 .* a wallet of its own"):
+        registration(s)
+    # Not recorded yet: signed here, or an order of an offline owner.
+    (s.ceremony / lib.VALIDATOR_CHANGES_FILE).unlink()
+    base = dict(kind="change-validator", name="ext-55", wallet=MASTER, state="planned")
+    args = {"new_operator": s.operator}
+    for op_id, more in (("c-1", {"validator": s.operator}), ("c-2", {"order_args": args})):
+        s.journal.append(op_id, dict(base, **more))
+        with pytest.raises(lib.OpsError, match=f"the operator that {op_id} gives ext-55"):
+            registration(s)
+        s.journal.append(op_id, {"state": "failed"})
+    assert elections.read_pools(s.ceremony) == {}
+    assert registration(s)["operator"] == s.operator
+
+
+def handed_out(s, step, intent=None, deadline=None) -> None:
+    plan = {"destination": s.pool, "intent": intent}
+    seat = elections.seat_owner(s.ceremony, SEAT)
+    until = deadline or s.ops.clock() + 600
+    elections.deposit_may_be_handed_out(s.namespace(), s.ops, seat, plan, step, until)
+
+
+def test_a_second_unit_is_handed_out_only_into_an_election_it_may_join(external):
+    s = external
+    onboarded(s)
+    s.join()
+    elect(s, [PEER])
+    with pytest.raises(elections.WaitingForSeats, match="with 1 other seats"):
+        handed_out(s, f"principal2-{SEAT}")
+    elect(s, [PEER, TEAM])
+    handed_out(s, f"principal2-{SEAT}")
+
+
+def test_the_return_of_the_only_validator_waits_for_no_election(external, monkeypatch):
+    s = external
+    onboarded(s)
+    monkeypatch.setattr(elections, "joined_validator_ids", lambda ceremony: set())
+    now, step = tool_time(s, monkeypatch), f"return-{SEAT}-1"
+    opens = {"gap": 32_768, "closes": now + 90_000, "opens": now + 300}
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens))
+    monkeypatch.setattr(elections, "other_funded_seats", lambda *a: set())
+    set_elector({"chain": s.chain})
+    handed_out(s, step, f"return with {SEAT}")
+    monkeypatch.setattr(elections, "other_funded_seats", lambda *a: {PEER})
+    with pytest.raises(elections.WaitingForSeats, match="into the next election"):
+        handed_out(s, step, f"return with {SEAT}")
+
+
+def test_a_later_vacancy_knows_whose_role_a_lapsed_one_took(external, monkeypatch):
+    s = external
+    fee = vacant_seat(s)
+    monkeypatch.setattr(elections, "pool_staked_in", lambda *a: elect(s, [], LATER))
+    with pytest.raises(lib.OpsError, match=f"lapsed, its validator role stays with {fee}"):
+        s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert s.roles() == (OWNER, fee)
+
+    def excused_now(*a) -> None:
+        fields = dict(election_id=LATER, exception="X1", reason="the team's own failure")
+        elections.excuse(s.namespace(**fields))
+        elect(s, [], LATER + 1000)
+
+    monkeypatch.setattr(elections, "pool_staked_in", excused_now)
+    result = s.finish(lambda: s.vacate(LATER - 9000))
+    assert result["state"] == "cancelled" and s.roles() == (OWNER, s.operator)

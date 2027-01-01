@@ -28,7 +28,7 @@ from test_elections import (  # noqa: F401 (the fixtures)
     pinned_tos,
     withdraw_args,
 )
-from test_join import UNIT, give_back, taken_back  # noqa: F401 (taken_back is a fixture)
+from test_join import UNIT, give_back, set_ends, taken_back  # noqa: F401 (taken_back is a fixture)
 from test_operator_onboarding import external  # noqa: F401 (a fixture)
 from test_staged_funding import set_elector
 
@@ -1740,6 +1740,7 @@ def test_a_return_keeps_the_seats_that_go_back_with_it(seat, monkeypatch):
     pools["ext-02"] = {"pool": "-1:" + "bb" * 32}
     (s.ceremony / "pools.json").write_text(json.dumps(pools))
     groups = []
+    set_ends({"chain": s.chain}, s.ops.clock() + 100_000)
     monkeypatch.setattr(
         elections,
         "joined_seat_may_be_funded",
@@ -1803,6 +1804,7 @@ def test_a_failed_return_does_not_count_for_another_seats_group_before_a_persons
     emptied(s)
     # A seat counts only with a deployed wallet that can pay for its stake order.
     s.chain.wallet(s.operator, 10 * NANO)
+    set_ends({"chain": s.chain}, s.ops.clock() + 100_000)
     other = "-1:" + "bb" * 32
     group = sorted([SEAT, "ext-02"])
     pools = json.loads(pools_file(s))

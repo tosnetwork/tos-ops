@@ -680,8 +680,22 @@ def operator_is_no_wallet_of_ours(ceremony: Path, name: str, operator: str) -> N
     fee wallet serves no seat once it is a pool's operator, and the messages of a wallet
     that operates two pools cannot be told apart (Operations.election_message). A pool's
     record never changes. Called with the records lock held."""
-    for label, identity in recorded_wallets(ceremony).items():
-        if label != f"op-{name}" and identity == lib.wallet_identity(operator):
+    taken = [(k, v) for k, v in recorded_wallets(ceremony).items() if k != f"op-{name}"]
+    # A wallet that came by a change of role is in no other record.
+    for change in lib.validator_changes(ceremony):
+        if change["name"] != name:
+            label = f"an operator of {change['name']}"
+            taken += [(label, lib.wallet_identity(change[k])) for k in ("previous", "validator")]
+    # That file is written last: a change on its way is only in the journal.
+    for order in ops.Journal(ceremony).all():
+        if not order or order["kind"] != "change-validator" or order.get("name") == name:
+            continue
+        wallet = order.get("validator") or order.get("order_args", {}).get("new_operator")
+        if wallet and ops.state_of(order) != "failed":
+            label = f"the operator that {order['id']} gives {order.get('name')}"
+            taken.append((label, lib.wallet_identity(wallet)))
+    for label, identity in taken:
+        if identity == lib.wallet_identity(operator):
             raise lib.OpsError(
                 f"{name}'s operator wallet {operator} is recorded as {label} in this ceremony: an "
                 "operator has a wallet of its own"
@@ -5336,18 +5350,27 @@ def deposit_may_be_handed_out(
 ) -> None:
     """Whether the owner gets an unsigned deposit: the deadline that the tool gave it
     comes before the next election may open. joined_seat_may_be_funded asked that with
-    an estimate, before the tool ran. In an open election it leaves a second unit and a
-    pool of the genesis set to that check, which is asked again before anything is sent."""
+    an estimate, before the tool ran; in an open election it decides again itself."""
     ceremony, pool = Path(args.ceremony), plan["destination"]
     account = pool.split(":")[1].lower()
     joined = account in joined_validator_ids(ceremony)
-    others = registered_validator_ids(ceremony) - vacated_validator_ids(ceremony) - {account}
-    if not joined and not (step.startswith(f"return-{seat.name}-") and others):
+    returns = RETURN_INTENT.match(str(plan.get("intent")))
+    group = returns.group(1).split(",") if returns else []
+    if not joined and not group:
         return
     state = elector_state(operations)
     election = state["open"]
-    if election is not None and not election["finished"]:
-        if not joined or step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):
+    is_open = election is not None and not election["finished"]
+    others = set(election["participants"]) - {account} if is_open else set()
+    if not joined and len(group) <= 1 and not others:
+        if not other_funded_seats(operations, ceremony, account, seat_unit(args)):
+            return  # the only validator, as in joined_seat_may_be_funded
+    if is_open:
+        second = step == f"{SECOND_PRINCIPAL_STEP}-{seat.name}"
+        if second or group:
+            joined_seat_may_be_funded(
+                args, operations, pool, second=second, signing=True, returning=group
+            )
             return
         raise WaitingForSeats(
             f"election {election['election_id']} is open until {election['elect_close']}: the "
@@ -7988,6 +8011,7 @@ def vacate(
     election = state["open"]
     record = latest_states(ceremony, VACANCIES_FILE).get(account)
     if record is None or record.get("state") in ("cancelled", "lapsed"):
+        lapsed = record if record and record["state"] == "lapsed" else None
         if election is None or election["finished"]:
             raise lib.OpsError(
                 "no election is open: a vacancy is decided at the check in an election window"
@@ -8021,6 +8045,8 @@ def vacate(
             "utc": int(clock()),
             "reason": getattr(args, "reason", None) or "no stake at the vacancy check",
         }
+        if lapsed and lapsed.get("displaced"):
+            record["displaced"] = lapsed["displaced"]
         with operations.journal.lock(owner):
             if offline:
                 owner_has_no_other_order(operations.journal, owner)
@@ -8090,16 +8116,22 @@ def vacate(
 
             take_step = f"{'vacate-take' if offline else 'vacate-validator'}-{name}-{intent}"
 
-            def taken_from() -> str:
-                """The wallet this intent took the role from: its own change's
-                `previous` (in the journal), else the wallet holding it now."""
+            def known_previous() -> str | None:
+                """The wallet this intent took the role from, by its own change in the
+                journal, else the one that an intent which lapsed before it had taken
+                it from."""
                 taken = operations.journal.record(operations.journal.newest(take_step))
                 if taken is not None and taken.get("previous"):
                     return taken["previous"]
                 replaced = REPLACES_INTENT.match(str((taken or {}).get("intent")))
-                if replaced:
-                    return replaced.group(1)
+                return replaced.group(1) if replaced else record.get("displaced")
+
+            def taken_from() -> str:
+                """known_previous, or the wallet that holds the role now."""
                 holder = role_holder(operations, pool)
+                previous = known_previous()
+                if previous:
+                    return previous
                 if holder == taker:
                     raise lib.OpsError(
                         f"{pool}'s validator role is {taker}'s already, but no {take_step} records "
@@ -8166,18 +8198,19 @@ def vacate(
                 current = elector_state(operations)["open"]
                 if current is not None and current["election_id"] != intent:
                     # The intent's election produced no result (it failed): nothing
-                    # to verify against. The role stays with the owner; the next
-                    # election's check decides afresh.
+                    # to verify against. The role stays with its taker; the next
+                    # election's check decides afresh, and knows whose the role was.
                     with lib.wallet_records_lock(ceremony):  # as for a complete one
                         exempt = excused(ceremony, name, intent) is not None
                         if not exempt:
                             record = dict(record, state="lapsed", utc=int(clock()))
+                            record["displaced"] = known_previous()
                             _append_jsonl(ceremony, VACANCIES_FILE, record)
                     if exempt:
                         return give_back()
                     raise lib.OpsError(
                         f"election {intent} has no result (it failed): the vacancy of {name} "
-                        f"lapsed, its validator role stays with the owner. Run participants "
+                        f"lapsed, its validator role stays with {taker}. Run participants "
                         f"and vacate again at election {current['election_id']}'s check"
                     )
                 raise lib.OpsError(

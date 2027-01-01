@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import fakechain
@@ -972,6 +973,18 @@ class BoardingHost:
         raise AssertionError(arguments)
 
 
+class ChainTime:
+    """The time module for the coordinator's script alone, with a sleep that advances the
+    chain. Set on the module itself, that sleep is also the one of a wait for a process,
+    which asks again at once: a slow machine's chain then ran hours ahead."""
+
+    def __init__(self, chain):
+        self.sleep = lambda seconds: chain.tick()
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 @pytest.fixture
 def boarding(tmp_path, pinned_tos, monkeypatch):
     chain = fakechain.Chain()
@@ -1048,7 +1061,7 @@ def boarding(tmp_path, pinned_tos, monkeypatch):
     monkeypatch.setattr(elections, "Host", lambda h, k: host)
     monkeypatch.setattr(elections, "ensure_pool_owner", ensure_owner)
     monkeypatch.setattr(elections, "sign_wallet_v3", sign)
-    monkeypatch.setattr(elections.time, "sleep", lambda s: chain.tick())
+    monkeypatch.setattr(elections, "time", ChainTime(chain))
     monkeypatch.setattr(elections.ops, "SETTLE_SECONDS", 60)
     monkeypatch.setattr(elections.ops.time, "time", lambda: chain.now)
     operations = elections.ops.Operations(
