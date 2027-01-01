@@ -2682,6 +2682,7 @@ def test_only_these_operations_are_available_through_the_library():
             "change-validator",
             "owner-fund",
             "top-up",
+            "vacate",
         }
     )
     assert sorted(elections.OFFLINE_ORDER_READINGS) == [

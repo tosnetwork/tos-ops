@@ -414,6 +414,7 @@ def test_only_these_operations_are_enabled_for_an_offline_owner():
             "change-validator",
             "owner-fund",
             "top-up",
+            "vacate",
         }
     )
 
@@ -512,20 +513,26 @@ def test_the_pool_of_an_offline_owner_is_refilled_without_a_key_held_here(offlin
 
 def test_an_offline_owner_is_refused_before_genesis_too(offline):
     (offline["ceremony"] / "genesis-records.json").unlink()
-    refused(offline, not_yet("vacate"), owner_commands(offline)["vacate"])
+    refused(offline, not_yet("promote"), owner_commands(offline)["promote"])
 
 
-@pytest.mark.parametrize("role", ["external", "standby"])
-def test_only_the_team_pool_may_have_an_offline_owner(offline, role):
-    set_role(offline, role)
-    article = "an" if role == "external" else "a"
+def test_a_standby_pool_has_no_offline_owner(offline):
+    set_role(offline, "standby")
     for operation, command in owner_commands(offline).items():
         refused(
             offline,
-            f"^{SEAT} has an offline owner but is {article} {role} pool: only the team's own "
-            f"pool may have one, so {re.escape(operation)} is refused$",
+            f"^{SEAT} has an offline owner but is a standby pool: only a seat may have one, "
+            f"so {re.escape(operation)} is refused$",
             command,
         )
+
+
+def test_an_external_seat_has_an_offline_owner_as_the_team_pool_has(offline):
+    set_role(offline, "external")
+    commands = owner_commands(offline)
+    for operation in ("withdraw", "return-principal"):
+        refused(offline, "first principal|principal of .* is not settled", commands[operation])
+    refused(offline, not_yet("promote"), commands["promote"])
 
 
 def test_a_pool_the_genesis_records_do_not_name_has_no_offline_owner(offline):
@@ -708,21 +715,23 @@ def test_a_seat_has_one_kind_of_owner(tmp_path, boarding):  # noqa: F811
 # ---------------------------------------------------------------- the entries for other seats
 
 
-def test_a_bundle_names_no_workchain_0_owner(code):  # noqa: F811
-    with pytest.raises(
-        lib.OpsError, match=f"the pool owner {WALK_OWNER} is not in the masterchain"
-    ):
-        make_bundle(code, owner=WALK_OWNER)
+def test_a_bundle_names_an_owner_in_workchain_0_and_in_no_other(code):  # noqa: F811
+    make_bundle(code, owner=WALK_OWNER)
+    for workchain in ("1", "-2"):
+        elsewhere = f"{workchain}:{WALK_OWNER.split(':')[1]}"
+        with pytest.raises(lib.OpsError, match="pool owner .* neither in the masterchain nor"):
+            make_bundle(code, owner=elsewhere)
 
 
-def test_intake_refuses_a_roster_seat_with_a_workchain_0_owner(code, tmp_path):  # noqa: F811
+def test_intake_checks_a_bundle_against_a_roster_owner_in_workchain_0(code, tmp_path):  # noqa: F811
     nodes = roster("ext-01", owners={"ext-01": WALK_OWNER})
-    rows = intake(tmp_path, code, {"ext-01": ok_bundle(code, "ext-01")}, nodes)
-    assert rows["ext-01"]["status"] == "failed"
-    assert any(
-        f"the roster's pool owner {WALK_OWNER} is not in the masterchain" in str(problem)
-        for problem in rows["ext-01"]["problems"]
-    )
+    bundle = ok_bundle(code, "ext-01", owner=WALK_OWNER)
+    for folder in ("same", "other"):
+        (tmp_path / folder).mkdir()
+    rows = intake(tmp_path / "same", code, {"ext-01": bundle}, nodes)
+    assert rows["ext-01"]["status"] == "accepted", rows
+    other = intake(tmp_path / "other", code, {"ext-01": ok_bundle(code, "ext-01")}, nodes)
+    assert other["ext-01"]["status"] == "failed"
 
 
 def get_roles_answer(owner: str, validator: str) -> dict:
@@ -1130,24 +1139,26 @@ def test_who_signs_for_a_seats_owner_never_changes(boarding, pinned_tos):  # noq
     )
 
 
-def test_after_genesis_only_the_team_pool_is_recorded_with_an_offline_owner(
+@pytest.mark.parametrize("registered", ["team", "external", "not yet"])
+def test_after_genesis_a_seat_is_recorded_with_an_offline_owner_and_a_standby_is_not(
     ceremony,
     pinned_tos,  # noqa: F811
+    registered,
 ):
-    account = WALK_POOL.split(":")[1]
-    (ceremony / "genesis-records.json").write_text(json.dumps([{"validator_id": account}]))
+    record = json.dumps([{"validator_id": WALK_POOL.split(":")[1]}])
+    (ceremony / "genesis-records.json").write_text(record)
     (ceremony / "genesis-set.json").write_text("[]")
-    (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
+    (ceremony / elections.STANDBY_SET_FILE).write_text(record)
     refused_pool(
         ceremony,
         pinned_tos,
-        f"{SEAT} has an offline owner but is an external pool: only the team's own pool may "
-        "have one, so recording it is refused",
+        f"{SEAT} has an offline owner but is a standby pool: only a seat may have one, so "
+        "recording it is refused",
     )
-    (ceremony / "genesis-records.json").write_text("[]")
-    refused_pool(ceremony, pinned_tos, "is not a validator id in the genesis records")
-    (ceremony / "genesis-records.json").write_text(json.dumps([{"validator_id": account}]))
-    (ceremony / "genesis-set.json").write_text(json.dumps([{"validator_id": account}]))
+    (ceremony / elections.STANDBY_SET_FILE).write_text("[]")
+    (ceremony / "genesis-set.json").write_text(record if registered == "team" else "[]")
+    # A seat that is to join the running network is recorded before `join` registers it.
+    (ceremony / "genesis-records.json").write_text("[]" if registered == "not yet" else record)
     assert elections.stake_pool(pool_args(ceremony, pinned_tos), 2)["pool"] == WALK_POOL
 
 

@@ -103,8 +103,8 @@ def certificate_digest(value: dict) -> str:
 # caller's expect check). owner-deploy-pool is the pool deployment of an
 # operator-run host, sent with the pool's StateInit from the offline owner; like
 # the host's deploy-pool it settles only when the pool reads deployed with its
-# pinned code and roles. recover-stake is a vacated seat's owner, holding the
-# pool's validator role, asking the Elector for its unfrozen stake
+# pinned code and roles. recover-stake is a vacated seat's owner, or the fee wallet
+# for an offline owner, holding the pool's validator role, asking the Elector for its unfrozen stake
 # (tos-elections.py vacate); it settles when the pool takes the message.
 COORDINATOR_KINDS = (
     "fund",
@@ -194,6 +194,10 @@ OWNER_KIND_COORDINATOR = "ed25519-coordinator"
 OWNER_KIND_OFFLINE = "quantum-offline"
 OWNER_KINDS = (OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE)
 OFFLINE_SIGNER = "tosctl"
+# A funding of an offline owner that another wallet paid and that was read on chain
+# (tos-elections.py, --owner-funded). Nothing is signed for it, so it is no kind that
+# run() takes.
+OWNER_FUNDED_KIND = "owner-funded"
 
 
 def offline_owner_seats(ceremony: Path) -> dict[str, str]:
@@ -314,8 +318,9 @@ def first_payment(ceremony: Path, seat: dict) -> dict | None:
     write a record under it. What counts is a record that is this payment: the
     newest attempt of the seat's funding step, settled, of the kind `fund`, paid by
     the bootstrap wallet to the seat's owner as it is recorded now, with the two
-    transactions of its settlement, and signed on the strength of a check of the
-    owner's identity that was made on the terms of a first payment (the signed
+    transactions of its settlement, or a payment of another wallet that was read on
+    chain (OWNER_FUNDED_KIND); and made on the strength of a check of the
+    owner's identity that was made on the terms of a first payment (the
     line names that check, Operations.run; the check is a line of
     OWNER_IDENTITY_CHECKS_FILE for this seat and this owner). A record that lacks
     any of these, a journal that cannot be read and a name no step can carry leave
@@ -328,16 +333,20 @@ def first_payment(ceremony: Path, seat: dict) -> dict | None:
         return None
     if (
         state_of(record) != "settled"
-        or record.get("kind") != "fund"
-        or record.get("wallet") != BOOTSTRAP_WALLET
         or not isinstance(record.get("destination"), str)
         or record["destination"].lower() != seat["owner"].lower()
     ):
         return None
+    payer = (record.get("kind"), record.get("wallet"))
+    if payer == ("fund", BOOTSTRAP_WALLET):
+        needed = ("wallet_tx", "destination_tx")
+    elif payer == (OWNER_FUNDED_KIND, record["destination"]):
+        needed = ("wallet_tx",)
+    else:
+        return None
     evidence = record.get("evidence")
     if not isinstance(evidence, dict) or not all(
-        isinstance(evidence.get(key), str) and evidence[key]
-        for key in ("wallet_tx", "destination_tx")
+        isinstance(evidence.get(key), str) and evidence[key] for key in needed
     ):
         return None
     signed_on = record.get(OWNER_IDENTITY_CHECK_FIELD)

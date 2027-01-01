@@ -591,6 +591,32 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}: {len(seated)} seats, {len(standby)} standby (public values only)")
 
 
+def offline_pool_owners(path: Path, nodes: dict) -> dict[str, str]:
+    """roster --pool-owners: node name -> the workchain-0 address of the offline owner
+    wallet made for that node. Each node has a wallet of its own, and an owner that
+    the roster names already never changes: the operator derives its pool from it."""
+    given = json.loads(Path(path).read_text())
+    if not isinstance(given, dict):
+        raise lib.OpsError(f"{path}: --pool-owners is a JSON object, node name -> 0:<64 hex>")
+    unknown = sorted(set(given) - set(nodes))
+    if unknown:
+        raise lib.OpsError(f"{path}: {', '.join(unknown)} is no node of the roster")
+    owners = {}
+    for node, address in sorted(given.items()):
+        owner = lib.check_raw_address(address) if isinstance(address, str) else ""
+        if not owner.startswith("0:"):
+            raise lib.OpsError(f"{path}: {node}'s owner {address!r} is not in workchain 0")
+        recorded = nodes[node].get("pool_owner")
+        if recorded not in (None, owner):
+            raise lib.OpsError(f"{node}'s pool owner is {recorded} in the roster; it never changes")
+        owners[node] = owner
+    everyone = [owners.get(n, e.get("pool_owner")) for n, e in nodes.items()]
+    repeated = sorted({o for o in owners.values() if everyone.count(o) > 1})
+    if repeated:
+        raise lib.OpsError(f"{path}: {', '.join(repeated)} owns more than one node's pool")
+    return owners
+
+
 def cmd_roster(args: argparse.Namespace) -> None:
     """Node names, labels and pool owners for the seats; the owners exist before any bundle."""
     profile = lib.load_profile(args.profile)
@@ -714,6 +740,9 @@ def cmd_roster(args: argparse.Namespace) -> None:
         for group in ("seats", "standby", "waiting_list")
         for applicant in seats.get(group, [])
     }
+    pool_owners = getattr(args, "pool_owners", None)
+    for node, owner in (offline_pool_owners(pool_owners, nodes) if pool_owners else {}).items():
+        nodes[node]["pool_owner"] = owner
     for node, entry in sorted(nodes.items()):
         application = applications.get(entry["applicant"], {})
         if "public_ipv4" in application:
@@ -1309,7 +1338,15 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
             raise lib.OpsError(f"--register needs --{flag}")
     elections = elections_module()
     global_id = lib.confirmed_global_id(profile)
+    offline = [entry["node"] for entry in accepted if entry["owner"].startswith("0:")]
+    if offline and not getattr(args, "owner_tosctl", None):
+        raise lib.OpsError(
+            f"--register needs --owner-tosctl for the offline owner of {', '.join(offline)}"
+        )
     for entry in accepted:
+        # An offline owner's public files are in owner-wallets/NODE/, placed by a person
+        # after the bundle named the operator wallet that the identity file must name.
+        owner = entry["owner"] if entry["node"] in offline else None
         result = elections.stake_pool(
             argparse.Namespace(
                 name=entry["node"],
@@ -1318,6 +1355,10 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
                 tos_root=str(args.tos_root),
                 fift=str(args.fift),
                 previous_ceremony=args.previous_ceremony,
+                profile=args.profile,
+                quantum_owner=owner,
+                owner_wallet=entry["node"] if owner else None,
+                owner_tosctl=args.owner_tosctl if owner else None,
             ),
             global_id,
         )
@@ -1907,6 +1948,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="JSON: applicant name -> node name, for every seat; only when the roster is created",
     )
+    p.add_argument(
+        "--pool-owners",
+        type=Path,
+        help="JSON: node name -> address of its offline owner wallet (0:<64 hex>), one wallet "
+        "for each node; no owner key is made here for these nodes",
+    )
     p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
     p.add_argument(
         "--promote",
@@ -1991,6 +2038,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ceremony", type=Path)
     p.add_argument("--fift", type=Path)
     p.add_argument("--previous-ceremony", action="append", default=[])
+    p.add_argument(
+        "--owner-tosctl",
+        metavar="PATH",
+        help="--register, for nodes with an offline owner: the owner wallet's own tool, which "
+        "derives the address from owner-wallets/NODE/wallet-identity.json",
+    )
     p.add_argument("--final", action="store_true", help="final bundles")
     p.add_argument("--accepted", type=Path, help="--final: the intake.json of the first bundles")
     p.add_argument("--prep-revision")

@@ -1186,6 +1186,7 @@ REVIEWED = {
     ("tos-elections.py", "LoadDriver.send", "send_boc()"): (1, LOAD),
     ("tos-elections.py", "derive_fee_wallet", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
     ("tos-elections.py", "ensure_pool_owner", "new-wallet-v3.fif"): (1, SELF_DEPLOYMENT),
+    ("tos-elections.py", "fee_wallet_recovers.sign", "sign_wallet_v3()"): (1, HANDED),
     ("tos-elections.py", "fee_wallet_top_up.sign", "sign_wallet_v3()"): (1, HANDED),
     ("tos-elections.py", "fund", "sign()"): (1, GUARDED),
     ("tos-elections.py", "fund.sign", "sign_wallet_v3()"): (1, HANDED),
@@ -1264,7 +1265,7 @@ def test_every_place_that_signs_or_sends_was_looked_at():
     )
     # A signing function that is handed over is called by run() and nowhere else.
     handed = [site for site, (_, why) in REVIEWED.items() if why is HANDED]
-    assert len(handed) == 5 and all(site[1].endswith(".sign") for site in handed)
+    assert len(handed) == 6 and all(site[1].endswith(".sign") for site in handed)
 
 
 def test_a_new_place_that_signs_or_sends_fails_the_review(tmp_path):

@@ -54,6 +54,7 @@ it with the script, so it cannot stay behind.
 | `change-validator` | 5 | yes |
 | `owner-fund` | 6 | yes |
 | `top-up` | 6 | yes |
+| `vacate` | 5 | yes |
 
 <!-- /enabled-operations -->
 
@@ -61,8 +62,10 @@ An owner operation that is not in the table is refused with `... is not
 available yet for a seat with an offline owner ...; nothing was signed, sent or
 recorded`.
 
-`vacate` and `promote` are not available for such a seat at all, and only the
-team's own pool may have an offline owner: see [Limits](#9-limits).
+The team's own pool and the pool of an external seat may have an offline owner.
+A standby pool may not, and `promote` is not available: see [Limits](#9-limits).
+On the main network a pool that is made after genesis always has an offline
+owner: the commands make no new owner key on the coordinator there.
 
 ## 1. What is where, and who is trusted with what
 
@@ -407,7 +410,9 @@ without delay and keep the signing machine's clock right.
 
 ## 3. Register the seat
 
-Before genesis.
+Before genesis for the genesis validator's seat; for a seat that joins the
+running network see also
+[A seat that joins after genesis](#a-seat-that-joins-after-genesis).
 
 **Owner, on the rescue machine: create the wallet.** The wallet is not made on
 the machine that will sign the seat's orders. Both keys follow from the 24
@@ -727,7 +732,9 @@ It makes no key and moves no value. It refuses unless:
   wallet owns one seat's pool);
 - the seat has no owner key on the coordinator (who signs for a seat's owner
   never changes);
-- once the genesis records exist, the pool is the team's own.
+- once the genesis records exist, the pool is not a standby's. A pool they do
+  not name yet is recorded: its seat is registered by `tos-coordinator.py join`
+  afterwards, and nothing is paid to it before that.
 
 It prints, and writes to `pools.json`:
 
@@ -753,6 +760,40 @@ refuses when they changed since. Both steps also refuse a seat whose owner
 address is not established for the identity file as it is (below). The files
 are public. They are placed by a person and are not copied or rewritten by any
 command here.
+
+### A seat that joins after genesis
+
+The team holds the owner wallets of the external seats' pools, **one wallet and
+one set of 24 words for each seat**. Each is made and split as described above.
+Then, in this order:
+
+1. **Addresses into the roster.** One JSON file names the owner of every node:
+
+   ```bash
+   cat > owners.json <<'EOF'
+   {"ext-01": "0:<64 hex digits>", "ext-02": "0:<64 hex digits>"}
+   EOF
+   python3 tos-coordinator.py --profile PROFILE roster ... --pool-owners owners.json
+   ```
+
+   No owner key is made for these nodes. An address is used for one node only and
+   never changes afterwards.
+2. **The operator makes the bundle** with that address as `--pool-owner`.
+3. **Check the bundles** with `intake`, without `--register`. It prints each
+   seat's operator wallet.
+4. **The pool into the identity file**, in every copy of it: the node's name and
+   that operator wallet as `initial_operator`. Place `wallet-identity.json` and
+   `owner-online.json` in `owner-wallets/<NODE>/`: here `<WALLET>` is the node's
+   name.
+5. **Record and register the seats:**
+
+   ```bash
+   python3 tos-coordinator.py --profile PROFILE intake <bundles> --register ... \
+     --owner-tosctl "$OWNER_TOSCTL"
+   python3 tos-coordinator.py --profile PROFILE join --ceremony DIR --intake OUT/intake.json
+   ```
+6. Go on with `onboard --no-host` (section 4), **one seat after the other**: a seat
+   whose principal is signed but not settled does not count for the others.
 
 ### The address must follow from the identity's keys
 
@@ -917,6 +958,27 @@ checkout is not at `/var/lib/tos-build/tos` the operator adds `--tos-root DIR`;
 without it the command stops with `cannot read the pinned pool code ...: pass
 --tos-root, the tos checkout ...`.
 
+### Money that another wallet pays: `--owner-funded`
+
+`fund-owner-<name>` and `fund-second-<name>` come from the bootstrap wallet, whose
+key is an Ed25519 key. When the team's money is in a post-quantum wallet (the
+treasury, [section 6](#move-the-teams-money-to-post-quantum-wallets)), pay the
+seat's owner from there and add `--owner-funded` to `onboard --no-host` or
+`second-unit`:
+
+1. Run the seat's command with `--owner-funded` before paying. It refuses with the
+   amount it needs: `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS,
+   less than the <AMOUNT> of fund-owner-node-1`. Nothing was recorded.
+2. Pay that amount from the treasury **by the seat's identity file**
+   (`owner-fund --to-wallet`, or the tool's `transfer --to-identity`): a wallet
+   that was never used accepts no other check of its address.
+3. Run the command again. Once both validators show the amount, the step is
+   recorded as settled with the kind `owner-funded`, and nothing is signed for it
+   here. Later runs need the option no more.
+
+The bootstrap wallet still pays the operator's fee money (`fund-op-<name>`).
+The record says that the owner held the amount, not who paid it.
+
 ### The second unit
 
 After election 1's result is final, on the schedule of every seat:
@@ -980,7 +1042,8 @@ owner's tool, and everything that cannot be known that way counts as "not now":
   counts the seat for another seat reads that record and nothing else. Give
   `--previous-ceremony` once for every earlier epoch at the seat's first
   `onboard`. Where no earlier epoch exists there is nothing to record, and the
-  seat counts for the others only once its first principal has settled;
+  seat counts for the others only once its first principal has settled. The main
+  network has no earlier epoch, and there this condition does not apply;
 - a wallet of the seat that a recorded earlier epoch used: `onboard` refuses
   it, whether this run is told that epoch again or not;
 - an owner address that is not established for the identity file as it is
@@ -1248,6 +1311,33 @@ keeps the operator the pool's address derives from, and the `initial_operator`
 of the wallet's identity file is not changed either: both only fix the pool's
 address. Never edit either to follow a change.
 
+### Take a seat back from an operator that is gone: `vacate`
+
+For an external seat without a stake in the open election, as for every seat
+([CEREMONY.md](CEREMONY.md)); what differs is who signs. Only a masterchain wallet
+can ask the Elector for a stake, and the owner is in workchain 0. So the **fee
+wallet** takes the pool's validator role. That role can stake and recover; it can
+never take money out of the pool, which pays its owner alone.
+
+```bash
+python3 "$S" vacate "${C[@]}" --name ext-01 "${O[@]}"
+```
+
+Before it, the fee wallet must be active (`fee-wallet --activate`, section 6) and
+the owner needs about 1 TOS for its two orders. Run the command again until it says
+`"principal_recovered": true`:
+
+| Step | Signed by |
+| --- | --- |
+| `vacate-validator-<name>-<election>`: the role goes to the fee wallet | the owner: one signing trip |
+| `vacate-restore-<name>-<election>`: only when the seat staked after all | the owner: one signing trip |
+| `vacate-withdraw-<name>-<k>`: what is free in the pool | the owner: one signing trip |
+| `vacate-recover-<name>-<k>`: a stake the Elector released | the fee wallet, here |
+
+Every stake that was still frozen takes one recovery and one more withdrawal. A
+`deploy-pool` or any other order of the same wallet that is open must be finished
+first.
+
 ## 6. Owner transfers, the fee wallet and top-ups
 
 Money leaves the owner wallet in one way only: a `transfer` order that the owner
@@ -1489,6 +1579,40 @@ python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-
 Refused unless the fee wallet is active with the code, key and subwallet of the
 key held on the coordinator, and stays within its cap; both are asked again
 before the signed order is sent.
+
+### Move the team's money to post-quantum wallets
+
+Two kinds of money are held by Ed25519 keys after genesis: the bootstrap wallet,
+and the genesis pool with its owner. Neither key can be exchanged, so the money is
+moved to new wallets. Nothing here is done while another operation of the same
+wallet is open.
+
+**The treasury.** One more post-quantum wallet, made and split as in section 3,
+with no pool.
+
+1. Prove that it can pay: send 10 TOS with `fund --to=<TREASURY>`, then send 1 TOS back
+   to the bootstrap wallet, signed on the offline machine (the tool's `prepare`,
+   `sign`, `submit` with the order `transfer`).
+2. Only then move the balance with `fund`. Leave what the operators' fee money
+   still needs: `fund-op-<name>` comes from the bootstrap wallet.
+
+**The team's pool.** A pool's owner never changes, and two nodes never share a pool
+or a consensus key. So the team's new pool is a new seat on a second host:
+
+1. Register it with an offline owner together with the first external seats, and
+   bring it in with them. The old pool stays in the set meanwhile.
+2. When the new pool is **in office** and the set would keep at least 3 validators
+   without the old one, stop the elections on the old host
+   (`disable-elections.sh`). The node itself runs on until its last term ends.
+3. When the Elector has released the old pool's last stake and the pool has it
+   back, take it out with `withdraw --all`.
+4. Send the old owner's balance to the treasury: `owner-fund --to=<TREASURY>`.
+5. Keep the old keys until both old wallets and the old pool are empty and no
+   stake of the pool is left at the Elector.
+
+The operator wallets and the fee wallet stay Ed25519 wallets: the Elector takes
+orders from the masterchain only, and the post-quantum owner wallet exists in
+workchain 0. They hold fee money, and no right to a pool's money.
 
 ### Top-up
 
@@ -2186,12 +2310,8 @@ and work in the copy while a tool is alive.
 
 ### What is not available
 
-- **Only the team's own pool** may have an offline owner. External seats have no
-  entry that accepts a workchain-0 owner. Before the genesis records exist only
-  those entries enforce this; afterwards every owner operation checks it.
-- **`vacate` and `promote` are refused** for such a seat: both need the owner in
-  the masterchain. A seat that could not be taken back from an operator that is
-  gone is the reason for the rule above.
+- **A standby pool has no offline owner, and `promote` is refused** where either
+  seat has one: a promotion is signed with keys held on the coordinator.
 - **One owner wallet owns one seat's pool.**
 - A pause, a lock, a migration and every use of the rescue key are the owner's,
   with the tool directly.

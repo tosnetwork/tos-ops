@@ -1087,7 +1087,11 @@ class OwnerOrders:
         return View(op_id, plan, state, closed, current, lines[-1])
 
     def records(self, wallet: str) -> list[dict]:
-        return self.journal.for_wallet(wallet)
+        """The wallet's operations: a record of money that arrived from another wallet
+        is none of them, it used nothing of the wallet's sequence."""
+        return [
+            r for r in self.journal.for_wallet(wallet) if r.get("kind") != ops.OWNER_FUNDED_KIND
+        ]
 
     def open_generations(self, wallet: str) -> list[dict]:
         """Every operation of the wallet that is not finished: what must be finished,

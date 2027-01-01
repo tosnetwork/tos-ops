@@ -3667,10 +3667,52 @@ M += [
         "kind = seat_owner_kind(ceremony, name)",
     ),
     (
-        "OW8 vacate runs for an offline owner",
+        "EX1 a seat's own request that is out keeps it from being counted",
         EL,
-        '    owner_operation(ceremony, name, "vacate")\n',
-        "",
+        "    if own:\n        return standing.refusal is None and standing.step",
+        "    if False:\n        return standing.refusal is None and standing.step",
+    ),
+    (
+        "EX2 money that is not there is recorded as a funding",
+        EL,
+        "        if head is None or balance < value:\n",
+        "        if head is None:\n",
+    ),
+    (
+        "EX3 another wallet's payment counts as an operation of the owner",
+        OW,
+        'if r.get("kind") != ops.OWNER_FUNDED_KIND',
+        "if True",
+    ),
+    (
+        "EX4 a recorded funding of another amount is taken as this one",
+        EL,
+        "operations.settled_as(op_id, [owner_funded_plan(owner, value)]) is not None",
+        "steps[1](op_id)",
+    ),
+    (
+        "EX5 a payment seen on chain needs no named owner as its wallet",
+        OPS,
+        '    elif payer == (OWNER_FUNDED_KIND, record["destination"]):\n',
+        "    elif payer[0] == OWNER_FUNDED_KIND:\n",
+    ),
+    (
+        "EX6 a new owner key is made on the running main network",
+        EL,
+        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n",
+        "            pass\n",
+    ),
+    (
+        "EX7 the validator role moves to a fee wallet that is not active",
+        EL,
+        "        fee_wallet_is_active(operations, ceremony, taker)\n    state",
+        "        pass\n    state",
+    ),
+    (
+        "OW8 vacate looks after an offline owner's orders of no other kind",
+        EL,
+        "== ops.OWNER_KIND_OFFLINE\n    )\n    pool, owner, _ = recorded_staking",
+        "== ops.OWNER_KIND_COORDINATOR\n    )\n    pool, owner, _ = recorded_staking",
     ),
     (
         "OW9 promote does not check the standby's owner",
@@ -3717,26 +3759,26 @@ M += [
     (
         "OW16 the enabled table holds an operation without its path",
         EL,
-        '        "change-validator",\n    }\n)\n',
-        '        "change-validator",\n        "vacate",\n    }\n)\n',
+        '        "vacate",\n    }\n)\n',
+        '        "vacate",\n        "promote",\n    }\n)\n',
     ),
     (
-        "OW17 the dispatch does not keep an offline owner to the team pool",
+        "OW17 the dispatch lets a standby pool have an offline owner",
         EL,
-        "    team_pool_only(ceremony, name, pool, operation)\n",
+        "    offline_owner_allowed(ceremony, name, pool, operation)\n",
         "",
     ),
     (
-        "OW18 an external pool may have an offline owner",
+        "OW18 an external seat may not have an offline owner",
         EL,
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role != "team":',
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role == "standby":',
+        '    if genesis_staking_account(ceremony, pool) == "standby":\n        raise lib.OpsError(\n            f"{name} has an offline',
+        '    if genesis_staking_account(ceremony, pool) != "team":\n        raise lib.OpsError(\n            f"{name} has an offline',
     ),
     (
-        "OW19 a standby pool may have an offline owner",
+        "OW19 a pool that is not registered may be paid as an offline owner's",
         EL,
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role != "team":',
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role == "external":',
+        '    if registering and pool.split(":")[1].lower() not in registered_validator_ids(ceremony):\n',
+        '    if pool.split(":")[1].lower() not in registered_validator_ids(ceremony):\n',
     ),
     (
         "OW20 an owner key is made for a seat with an offline owner",
@@ -3913,9 +3955,9 @@ M += [
         "        elif False:\n",
     ),
     (
-        "OW50 an offline owner is recorded for a pool that is not the team's",
+        "OW50 an offline owner is recorded for a standby pool",
         EL,
-        '        team_pool_only(ceremony, name, pool, "recording it")\n',
+        '        offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)\n',
         "",
     ),
     (
@@ -3997,15 +4039,15 @@ M += [
         "            if False:\n",
     ),
     (
-        "OW64 a bundle names a pool owner outside the masterchain",
+        "OW64 a bundle names a pool owner of any workchain",
         BUNDLE,
-        '    owner = masterchain(owner, "the pool owner")\n',
+        '    owner = pool_owner_address(owner, "the pool owner")\n',
         "    owner = lib.check_raw_address(owner)\n",
     ),
     (
-        "OW65 intake takes a roster owner outside the masterchain",
+        "OW65 intake takes a roster owner of any workchain",
         BUNDLE,
-        'owner = masterchain(seat["pool_owner"], "the roster\'s pool owner")',
+        'owner = pool_owner_address(seat["pool_owner"], "the roster\'s pool owner")',
         'owner = lib.check_raw_address(seat["pool_owner"])',
     ),
     (
@@ -4035,8 +4077,8 @@ M += [
     (
         "OW70 an owner key is made beside another owner's reservation",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        smartcont =",
-        "        smartcont =",
+        "        owner_reservation_is_this_key(ceremony, name)\n        if not paths",
+        "        if not paths",
     ),
     (
         "OW71 the reservation check never refuses",
@@ -4738,8 +4780,8 @@ M += [
     (
         "OO83 an operation is available to an offline owner",
         EL,
-        '        "change-validator",\n    }\n)\n',
-        '        "change-validator",\n        "deposit",\n    }\n)\n',
+        '        "vacate",\n    }\n)\n',
+        '        "vacate",\n        "deposit",\n    }\n)\n',
     ),
     (
         "OO84 a planned operation does not keep the wallet from being idle",
@@ -5545,7 +5587,7 @@ M += [
     (
         "OS1 an offline seat's first principal is counted without asking its onboarding",
         EL,
-        "                if seat_owner_kind(\n                    ceremony, name\n                ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(\n                    args, operations, name\n                ):\n                    continue\n",
+        "                if seat_owner_kind(\n                    ceremony, name\n                ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(\n                    args, operations, name, own=account == own\n                ):\n                    continue\n",
         "",
     ),
     (
@@ -5603,9 +5645,9 @@ M += [
         '            if False:\n                raise lib.OpsError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
     ),
     (
-        "OS12 a pool that is not the team's has an offline owner's standing",
+        "OS12 a standby pool has an offline owner's standing",
         EL,
-        '            team_pool_only(ceremony, name, pool, "its onboarding")\n',
+        '            offline_owner_allowed(ceremony, name, pool, "its onboarding")\n',
         "",
     ),
     (
@@ -7111,20 +7153,20 @@ M += [
     (
         "OI59 a step of that name that is not settled counts as the first payment",
         OPS,
-        '        state_of(record) != "settled"\n        or record.get("kind") != "fund"\n',
-        '        record.get("kind") != "fund"\n',
+        '        state_of(record) != "settled"\n        or not isinstance(record.get("destination"), str)\n',
+        '        not isinstance((record or {}).get("destination"), str)\n',
     ),
     (
         "OI60 a settled record of another kind counts as the first payment",
         OPS,
-        '        or record.get("kind") != "fund"\n',
-        "",
+        '    payer = (record.get("kind"), record.get("wallet"))\n',
+        '    payer = ("fund", record.get("wallet"))\n',
     ),
     (
         "OI61 a payment by another wallet counts as the first payment",
         OPS,
-        '        or record.get("wallet") != BOOTSTRAP_WALLET\n',
-        "",
+        '    if payer == ("fund", BOOTSTRAP_WALLET):\n',
+        '    if payer[0] == "fund":\n',
     ),
     (
         "OI62 a settled payment to another account counts as the first payment",
@@ -7135,8 +7177,8 @@ M += [
     (
         "OI63 a record without the transactions of its settlement counts as the first payment",
         OPS,
-        '        for key in ("wallet_tx", "destination_tx")\n',
-        "        for key in ()\n",
+        "        isinstance(evidence.get(key), str) and evidence[key] for key in needed\n",
+        "        True for key in needed\n",
     ),
     (
         "OI64 the first payment need not be signed on the check it names",

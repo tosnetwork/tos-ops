@@ -1741,7 +1741,11 @@ to pay a joined pool directly, and `participants` lists such a seat under
 `seats_waiting_for_principal`: it is not a vacancy, do not vacate it.
 
 1. Make each seat's pool owner and send its address to the operator (`roster`, as
-   before genesis). The operator installs a validator **without**
+   before genesis). On the main network the owner is a post-quantum wallet that
+   signs offline, and `onboard` and `second-unit` below take the options of the
+   owner's tool: follow
+   [OWNER-WALLET.md](OWNER-WALLET.md#a-seat-that-joins-after-genesis) beside this
+   list. The operator installs a validator **without**
    `--genesis-ceremony`, lets it synchronize, and sends the bundle.
 2. Check the bundles and register the seats. This reads and writes the ceremony
    directory only:
