@@ -35,7 +35,7 @@ class Checks:
     def business(self) -> None:
         self.asked.append("business")
         if self.refuse_business:
-            raise lib.TestnetError(self.refuse_business)
+            raise lib.OpsError(self.refuse_business)
 
     def reading(self, args, operations, plan):
         def settles(line):
@@ -84,7 +84,7 @@ def untouched(s, call, message):
     """`call` is refused with `message`; the tool was not run and nothing was
     journaled."""
     calls, files = s.calls(), s.journal_files()
-    with pytest.raises(lib.TestnetError, match=message) as caught:
+    with pytest.raises(lib.OpsError, match=message) as caught:
         call()
     assert not isinstance(caught.value, towner.OwnerWaiting)
     assert s.calls() == calls and s.journal_files() == files
@@ -245,14 +245,14 @@ def test_a_pool_the_tool_derives_otherwise_is_never_handed_to_the_owner(enabled,
     s = enabled
     other = "-1:" + "5e" * 32
     s.edit(lambda state: state.update(prepare={"pool": other}))
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent") as caught:
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent") as caught:
         order(s)
     assert f"the tool computed the pool ['{SEAT} {other}']" in str(caught.value)
     assert s.view(STEP).current.line["withheld"]
     assert "The owner carries" not in capsys.readouterr().out
     # Also not when its signed order turns up.
     s.sign(STEP)
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         order(s)
     assert s.sent() == []
 
@@ -260,7 +260,7 @@ def test_a_pool_the_tool_derives_otherwise_is_never_handed_to_the_owner(enabled,
 def test_a_seat_whose_key_is_held_here_never_reaches_the_tool(boarding, monkeypatch):  # noqa: F811
     b = boarding
     monkeypatch.setattr(elections, "OFFLINE_OWNER_OPERATIONS", frozenset({OPERATION}))
-    with pytest.raises(lib.TestnetError, match="owner key is held on this machine"):
+    with pytest.raises(lib.OpsError, match="owner key is held on this machine"):
         elections.offline_owner_order(
             b["args"],
             b["ops"],
@@ -291,7 +291,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 ):
     b = boarding
     args = elections.argparse.Namespace(**dict(vars(b["args"]), **{option: value}))
-    with pytest.raises(lib.TestnetError, match=f"take no option of the owner's tool \\({option}"):
+    with pytest.raises(lib.OpsError, match=f"take no option of the owner's tool \\({option}"):
         elections.offline_owner_look(args, b["ops"], "node-1", "onboard", [])
     assert elections.offline_owner_look(b["args"], b["ops"], "node-1", "onboard", []) == (
         ops.OWNER_KIND_COORDINATOR
@@ -414,7 +414,7 @@ def test_a_look_records_a_request_the_tool_wrote_before_the_run_stopped(enabled)
     s.checks.refuse_business = "not now"
     # Recorded by the look alone, whatever the command's conditions say now; the
     # tool's statement of the pool was lost, so it is never signed.
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         look(s)
     assert s.states() == {STEP: "prepared"} and s.checks.asked == ["business"]
 
@@ -441,7 +441,7 @@ def test_nothing_is_sent_that_the_check_no_longer_allows(enabled):
     s.sign(STEP)
     s.checks.refuse_business = "the pool does not lack this any more"
     files = s.journal_files()
-    with pytest.raises(lib.TestnetError) as caught:
+    with pytest.raises(lib.OpsError) as caught:
         order(s)
     text = str(caught.value)
     assert text.startswith("the pool does not lack this any more. Nothing was sent: ")
@@ -456,7 +456,7 @@ def test_nothing_is_sent_that_the_check_no_longer_allows(enabled):
     s.fate(STEP, "expired")
     with pytest.raises(towner.OwnerWaiting, match="expired unused"):
         order(s)
-    with pytest.raises(lib.TestnetError, match="^the pool does not lack this any more$"):
+    with pytest.raises(lib.OpsError, match="^the pool does not lack this any more$"):
         order(s)
     assert [a for a in s.actions() if a.startswith("prepare")] == [f"prepare {STEP}"]
     s.checks.refuse_business = None
@@ -510,11 +510,11 @@ def test_a_confirmation_this_side_does_not_read_as_done_never_settles(enabled):
     waits(s)
     s.sign(STEP)
     s.checks.unsettled = "the pool was credited 4 nanotos, not the planned 5"
-    with pytest.raises(lib.TestnetError, match="stays as it is: the pool was credited 4"):
+    with pytest.raises(lib.OpsError, match="stays as it is: the pool was credited 4"):
         order(s)
     assert s.states() == {STEP: "broadcast"} and s.sent() == [STEP]
     # Running again looks, reads the same, and sends nothing more.
-    with pytest.raises(lib.TestnetError, match="stays as it is: the pool was credited 4"):
+    with pytest.raises(lib.OpsError, match="stays as it is: the pool was credited 4"):
         order(s)
     assert s.states() == {STEP: "broadcast"} and s.sent() == [STEP]
     assert "observe" not in s.checks.asked
@@ -528,14 +528,14 @@ def test_a_failed_order_is_never_tried_again_by_itself(enabled):
     s.edit(lambda state: state.update(on_send="failed"))
     waits(s)
     s.sign(STEP)
-    with pytest.raises(lib.TestnetError, match=f"operation {STEP} failed"):
+    with pytest.raises(lib.OpsError, match=f"operation {STEP} failed"):
         order(s)
     assert s.states() == {STEP: "failed"}
     calls = s.calls()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="A person may start another attempt"):
+        with pytest.raises(lib.OpsError, match="A person may start another attempt"):
             order(s)
-        with pytest.raises(lib.TestnetError, match="A person may start another attempt"):
+        with pytest.raises(lib.OpsError, match="A person may start another attempt"):
             order(s, business=lambda: None)
     look(s)
     assert s.calls() == calls and s.sent() == [STEP]
@@ -600,7 +600,7 @@ def failed(s, step=STEP):
     s.edit(lambda state: state.update(on_send="failed"))
     waits(s, step=step)
     s.sign(step)
-    with pytest.raises(lib.TestnetError, match="failed"):
+    with pytest.raises(lib.OpsError, match="failed"):
         order(s, step=step)
     s.edit(lambda state: state.update(on_send="confirmed"))
 

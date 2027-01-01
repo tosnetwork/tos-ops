@@ -177,7 +177,7 @@ PRIVATE_WORDS = re.compile(
 SEED_PHRASE = re.compile(r"(?<![\w-])(?:[a-z]{3,8}[ \t,\n]+){11,}[a-z]{3,8}(?![\w-])")
 
 
-class BundleRefused(lib.TestnetError):
+class BundleRefused(lib.OpsError):
     """The bundle would hold, or holds, something it must not."""
 
 
@@ -206,10 +206,10 @@ def pinned_pool_code(tos_root: Path, profile: dict) -> lib.Cell:
     try:
         code = lib.parse_boc(bytes.fromhex(path.read_text().strip()))
     except (OSError, ValueError) as exc:
-        raise lib.TestnetError(f"cannot read the pinned pool code {path}: {exc}") from exc
+        raise lib.OpsError(f"cannot read the pinned pool code {path}: {exc}") from exc
     expected = profile_pool_code_hash(profile)
     if code.hash().hex() != expected:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{path} has code hash {code.hash().hex()}, not the profile's pool_code_hash "
             f"{expected}: use the tos checkout at the pinned commit"
         )
@@ -219,14 +219,14 @@ def pinned_pool_code(tos_root: Path, profile: dict) -> lib.Cell:
 def profile_pool_code_hash(profile: dict) -> str:
     value = profile.get("elections", {}).get("pool_code_hash")
     if not isinstance(value, str) or not HEX64.fullmatch(value):
-        raise lib.TestnetError("the profile has no elections.pool_code_hash")
+        raise lib.OpsError("the profile has no elections.pool_code_hash")
     return value
 
 
 def masterchain(address: str, what: str) -> str:
     address = lib.check_raw_address(address)
     if not address.startswith("-1:"):
-        raise lib.TestnetError(f"{what} {address} is not in the masterchain")
+        raise lib.OpsError(f"{what} {address} is not in the masterchain")
     return address
 
 
@@ -238,12 +238,12 @@ def parse_sums(text: str) -> dict[str, str]:
     for line in text.splitlines():
         found = SUMS_LINE.fullmatch(line)
         if not found:
-            raise lib.TestnetError(f"{SUMS}: not a `<sha256>  <file>` line: {line[:80]!r}")
+            raise lib.OpsError(f"{SUMS}: not a `<sha256>  <file>` line: {line[:80]!r}")
         if found.group(2) in sums:
-            raise lib.TestnetError(f"{SUMS} names {found.group(2)} twice")
+            raise lib.OpsError(f"{SUMS} names {found.group(2)} twice")
         sums[found.group(2)] = found.group(1)
     if not sums:
-        raise lib.TestnetError(f"{SUMS} is empty")
+        raise lib.OpsError(f"{SUMS} is empty")
     return sums
 
 
@@ -253,7 +253,7 @@ def parse_info(text: str, what: str) -> dict[str, str]:
     for line in text.splitlines():
         key, _, value = line.partition(" ")
         if not re.fullmatch(r"[a-z_0-9]+", key) or key in info:
-            raise lib.TestnetError(f"{what}: unexpected line {line[:80]!r}")
+            raise lib.OpsError(f"{what}: unexpected line {line[:80]!r}")
         info[key] = value.strip()
     return info
 
@@ -261,9 +261,7 @@ def parse_info(text: str, what: str) -> dict[str, str]:
 def ubuntu_release(build_info: dict[str, str]) -> str:
     found = UBUNTU_RELEASE.search(build_info.get("build_os", ""))
     if not found:
-        raise lib.TestnetError(
-            f"{BUILD_INFO} names no Ubuntu release: {build_info.get('build_os')!r}"
-        )
+        raise lib.OpsError(f"{BUILD_INFO} names no Ubuntu release: {build_info.get('build_os')!r}")
     return found.group(1)
 
 
@@ -529,7 +527,7 @@ def unpack(data: bytes) -> tuple[str, dict[str, bytes]]:
 
 def check_node(node: str) -> str:
     if not isinstance(node, str) or not NODE_NAME.fullmatch(node):
-        raise lib.TestnetError("--name must be lower-case letters, digits and dashes")
+        raise lib.OpsError("--name must be lower-case letters, digits and dashes")
     return node
 
 
@@ -540,7 +538,7 @@ def wallet_line(node: str, wallet: str) -> bytes:
 def parse_wallet_line(data: bytes, node: str) -> str:
     words = data.decode().split()
     if len(words) != 2 or words[0] != f"op-{node}":
-        raise lib.TestnetError(f"{WALLET} is not `op-{node} <address>`")
+        raise lib.OpsError(f"{WALLET} is not `op-{node} <address>`")
     return masterchain(words[1], "the operator wallet")
 
 
@@ -566,11 +564,11 @@ def build_preparation(
     A standby host (`standby`) must bring a preflight run against the archive floor."""
     check_node(node)
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise lib.TestnetError("--rev must be the full 40-character tos commit")
+        raise lib.OpsError("--rev must be the full 40-character tos commit")
     try:
         report = json.loads(preflight)
     except ValueError as exc:
-        raise lib.TestnetError(f"the preflight report is not JSON: {exc}") from exc
+        raise lib.OpsError(f"the preflight report is not JSON: {exc}") from exc
     problems = preflight_problems(report, node, profile, standby=standby)
     problems += clock_problems(clock.decode("utf-8", "replace"))
     sums_map = parse_sums(sums.decode())
@@ -599,7 +597,7 @@ def build_preparation(
             f"{report.get('public_ip')}"
         )
     if problems:
-        raise lib.TestnetError("not packaged:\n  - " + "\n  - ".join(problems))
+        raise lib.OpsError("not packaged:\n  - " + "\n  - ".join(problems))
     files = {
         PREFLIGHT: preflight,
         CLOCK: clock,
@@ -643,7 +641,7 @@ def final_change_problems(changed: list[str]) -> list[str]:
 def refuse_main_network_final(profile: dict, host_kind: str = lib.KIND_TESTNET) -> None:
     """The final checks compare the test network's profile, which no mainnet host may install."""
     if lib.KIND_MAINNET in (lib.network_kind(profile), host_kind):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "bundle --final belongs to a test network's genesis round; a main network "
             "validator sends only the first bundle. Do not copy a profile; ask the coordinator"
         )
@@ -697,7 +695,7 @@ def build_final(
             f"{announced_global_config_sha256}: do not activate; tell the coordinator"
         )
     if problems:
-        raise lib.TestnetError("not packaged:\n  - " + "\n  - ".join(problems))
+        raise lib.OpsError("not packaged:\n  - " + "\n  - ".join(problems))
     files = {
         WALLET: wallet_line(node, wallet),
         FINAL: json_bytes(
@@ -770,17 +768,17 @@ FIX_DUPLICATE = (
 def load_roster(path: Path) -> dict[str, dict]:
     roster = json.loads(Path(path).read_text())
     if not isinstance(roster, dict) or roster.get("format") != ROSTER_FORMAT:
-        raise lib.TestnetError(f"{path} is not a {ROSTER_FORMAT} roster")
+        raise lib.OpsError(f"{path} is not a {ROSTER_FORMAT} roster")
     return roster["nodes"]
 
 
 def load_reference(path: Path) -> dict:
     ref = json.loads(Path(path).read_text())
     if not isinstance(ref, dict) or ref.get("format") != REFERENCE_FORMAT:
-        raise lib.TestnetError(f"{path} is not a {REFERENCE_FORMAT} reference build")
+        raise lib.OpsError(f"{path} is not a {REFERENCE_FORMAT} reference build")
     for key in ("tos_revision", "ubuntu", "sha256sums", "tosctl_sha256"):
         if key not in ref:
-            raise lib.TestnetError(f"{path} lacks {key}")
+            raise lib.OpsError(f"{path} lacks {key}")
     return ref
 
 
@@ -789,7 +787,7 @@ def reference_from_build(sums: bytes, build_info: bytes, tosctl_info: bytes) -> 
     info = parse_info(build_info.decode(), BUILD_INFO)
     ctl = parse_info(tosctl_info.decode(), TOSCTL_BUILD_INFO)
     if info.get("tos_revision") != ctl.get("tos_revision"):
-        raise lib.TestnetError("BUILD-INFO and TOSCTL-BUILD-INFO name different commits")
+        raise lib.OpsError("BUILD-INFO and TOSCTL-BUILD-INFO name different commits")
     return {
         "format": REFERENCE_FORMAT,
         "tos_revision": info.get("tos_revision"),
@@ -940,7 +938,7 @@ def check_preparation_bundle(
                         f"Build the pinned tos commit {tos_commit} (OPERATOR.md section 3).",
                     )
                 )
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         problems.append(Problem("build", str(exc), FIX_BUILD))
     try:
         wallet = parse_wallet_line(files[WALLET], node)
@@ -981,7 +979,7 @@ def check_preparation_bundle(
                     "Use the same public IPv4 for the preflight and the bundle.",
                 )
             )
-    except (lib.TestnetError, ValueError, KeyError) as exc:
+    except (lib.OpsError, ValueError, KeyError) as exc:
         problems.append(
             Problem("record", f"record.json or the wallet address: {exc}", FIX_REBUNDLE)
         )
@@ -997,12 +995,12 @@ def checksum_problems(entries: list[dict], references: list[dict], tos_commit: s
     by_release = {}
     for ref in references:
         if ref["tos_revision"] != tos_commit:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"the reference build for Ubuntu {ref['ubuntu']} is of {ref['tos_revision']}, "
                 f"not the pinned {tos_commit}"
             )
         if ref["ubuntu"] in by_release:
-            raise lib.TestnetError(f"two reference builds for Ubuntu {ref['ubuntu']}")
+            raise lib.OpsError(f"two reference builds for Ubuntu {ref['ubuntu']}")
         by_release[ref["ubuntu"]] = ref
     peers: dict[str, list[dict]] = {}
     for entry in entries:
@@ -1119,7 +1117,7 @@ def check_final_bundle(
                 )
             )
         final = json.loads(files[FINAL])
-    except (lib.TestnetError, ValueError) as exc:
+    except (lib.OpsError, ValueError) as exc:
         return problems + [Problem("final", str(exc), FIX_REBUNDLE)]
     step9 = "Follow OPERATOR.md#update-the-operations-bundle, then run tos-operator.py bundle --final again."
     if final.get("ops_revision") != expect["final"]:
@@ -1208,7 +1206,7 @@ def run_intake(
             continue
         named = BUNDLE_NAME.fullmatch(path.name)
         if not named or bool(named.group(2)) != final:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{path.name}: file each received bundle as bundle-<node>"
                 f"{'-final' if final else ''}.tar, named after the seat that sent it"
             )
@@ -1252,7 +1250,7 @@ def run_intake(
                 )
             )
         except (
-            lib.TestnetError,
+            lib.OpsError,
             ValueError,
             TypeError,
             AttributeError,

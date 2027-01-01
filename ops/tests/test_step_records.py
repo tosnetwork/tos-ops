@@ -110,7 +110,7 @@ def stop_before_the_owner_pays(monkeypatch):
     real = elections.verify_pool_both
 
     def refuse(*args, **kwargs):
-        raise lib.TestnetError("not now")
+        raise lib.OpsError("not now")
 
     monkeypatch.setattr(elections, "verify_pool_both", refuse)
     return lambda: monkeypatch.setattr(elections, "verify_pool_both", real)
@@ -138,7 +138,7 @@ def before_the_second_principal(b, monkeypatch):
     onboarded(b)
     election_one_is_final(b)
     go_on = stop_before_the_owner_pays(monkeypatch)
-    with pytest.raises(lib.TestnetError, match="^not now$"):
+    with pytest.raises(lib.OpsError, match="^not now$"):
         second(b)
     go_on()
     assert b["ops"].journal.record("fund-second-node-1")["state"] == "settled"
@@ -245,7 +245,7 @@ def test_the_steps_as_their_commands_journal_them_count(external, monkeypatch): 
         assert state("node-1", step) == "settled"
     assert state("node-1", "fund-promote") is None
     assert journal.record("fund-owner-node-1")["value"] == AMOUNTS["owner_funding"]
-    with pytest.raises(lib.TestnetError, match="fund-extra-node-1 is no step of a seat's"):
+    with pytest.raises(lib.OpsError, match="fund-extra-node-1 is no step of a seat's"):
         elections.onboarding_step_plans(b["ceremony"], PROFILE, "node-1", "fund-extra")
     # A seat that never was a standby has no promotion funding: a settled record
     # of that name is nothing of its onboarding.
@@ -266,7 +266,7 @@ def test_a_step_of_another_seat_is_not_asked_of_this_one(external):  # noqa: F81
     b = external
     _, settled, require = elections.journal_steps(b["args"], b["ops"], "node-1", PROFILE)
     for ask in (settled, require):
-        with pytest.raises(lib.TestnetError, match="^fund-op-node-2 is not a step of node-1$"):
+        with pytest.raises(lib.OpsError, match="^fund-op-node-2 is not a step of node-1$"):
             ask("fund-op-node-2")
     assert settled("fund-op-node-1") is False
 

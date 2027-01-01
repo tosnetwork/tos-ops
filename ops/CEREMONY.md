@@ -2060,7 +2060,7 @@ key is generated at run time, stays on the host that runs the step, and is test-
 `local/scripts/local-pq-usdc.py` runs every step on the local PQ network
 ([local/OPERATIONS.md](../local/OPERATIONS.md#test-usdc-through-the-token-bridge)).
 It was run on tos `b9a5a0406` (the node, `tosctl`, the token bridge and
-`Bridge.sol`), after `setup-testnet.sh --clean --rotate` with that build. Each step
+`Bridge.sol`), after `setup-local.sh --clean --rotate` with that build. Each step
 records its evidence under `/data/usdc/evidence/`; the keys under
 `/data/usdc/keys/` (0700) are private.
 

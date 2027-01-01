@@ -16,7 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-import local_pq_testnet as local
+import local_pq_network as local
 from pytosiq_core import (
     Address,
     Cell,

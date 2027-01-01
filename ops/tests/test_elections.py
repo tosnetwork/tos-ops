@@ -55,12 +55,12 @@ def test_pool_deploy_reads_the_result_object_only():
     ],
 )
 def test_pool_deploy_failures_are_refused(fields, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.parse_pool_deploy(deploy_output(**fields))
 
 
 def test_pool_deploy_without_a_result_is_refused():
-    with pytest.raises(lib.TestnetError, match="no deploy result"):
+    with pytest.raises(lib.OpsError, match="no deploy result"):
         elections.parse_pool_deploy("Deploy wallet ...\nerror: no route\n")
 
 
@@ -76,14 +76,14 @@ def test_friendly_address_converts_to_raw():
         elections.raw_from_friendly(friendly(0, account).replace("-", "+").replace("_", "/"))
         == "0:" + account.hex()
     )
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.raw_from_friendly(base64.urlsafe_b64encode(b"short").decode())
 
 
 def test_raw_address_check():
     assert elections.check_raw_address("-1:" + "AB" * 32) == "-1:" + "ab" * 32
     for bad in ("-1:" + "ab" * 31, "EQabc", "-1:" + "zz" * 32):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             elections.check_raw_address(bad)
 
 
@@ -171,7 +171,7 @@ def test_query_ids_skip_the_missing_bit_and_wrap():
     assert elections.next_query_id((5 << 10) | 1022) == 6 << 10
     last = elections.HIGHLOAD_QUERY_ID_LIMIT - 2  # low ten bits 1022
     assert elections.next_query_id(last) == 0
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.next_query_id(elections.HIGHLOAD_QUERY_ID_LIMIT)
 
 
@@ -202,13 +202,13 @@ def test_rate_follows_target_gas_and_block_interval():
     [(0, 840_000, 0.4), (10_000_000, 0, 0.4), (10_000_000, 840_000, 0), (20_000_001, 1, 1)],
 )
 def test_rate_refuses_impossible_inputs(target, gas, interval):
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.batch_rate(target, gas, interval)
 
 
 def test_batch_size_is_bounded():
     for bad in (0, 255):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             elections.batch_gas(bad)
     assert elections.batch_gas(1) > 0
 
@@ -218,7 +218,7 @@ def test_pack_size_keeps_external_messages_near_two_per_second():
     assert elections.pack_size(2) == 1
     assert elections.pack_size(5) == 3
     assert elections.pack_size(40) == elections.SUBMISSIONS_PER_EXTERNAL
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.pack_size(0)
 
 
@@ -235,7 +235,7 @@ def test_block_interval_from_shard_heads():
     assert elections.block_interval({"s": 100}, {"s": 125}, 10.0) == pytest.approx(0.4)
     two = elections.block_interval({"a": 1, "b": 1}, {"a": 11, "b": 21}, 10.0)
     assert two == pytest.approx(10.0 * 2 / 30)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.block_interval({"s": 100}, {"s": 100}, 10.0)
 
 
@@ -245,7 +245,7 @@ def test_block_interval_across_a_shard_merge_and_split():
     assert merged == pytest.approx(10.0 / 25)
     split = elections.block_interval({"8000": 529800}, {"4000": 529825, "c000": 529824}, 10.0)
     assert split == pytest.approx(10.0 / 25)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.block_interval({"4000": 532007}, {"8000": 532007}, 10.0)
 
 
@@ -283,7 +283,7 @@ def test_request_program_refuses_bad_arguments(kwargs):
         requests=[(1, 1)],
     )
     args.update(kwargs)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.request_program(**args)
 
 
@@ -319,7 +319,7 @@ def test_external_body_refuses_bad_arguments(kwargs):
         out_name="ext.boc",
     )
     args.update(kwargs)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.external_body(**args)
 
 
@@ -354,13 +354,13 @@ def test_gas_ignores_what_is_not_an_executed_submission():
     price, lump = elections.price_and_lump(QUOTE_ONE, QUOTE_TWO)
     assert elections.gas_from_transaction(submission_tx(success=False), price, lump) is None
     assert elections.gas_from_transaction({"in_msg": None, "out_msgs": []}, price, lump) is None
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.price_and_lump(QUOTE_TWO, QUOTE_ONE)
 
 
 def test_submission_value_covers_the_quote():
     assert elections.submission_value(10_000_000) > 10_000_000
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.submission_value(0)
 
 
@@ -368,7 +368,7 @@ def test_tos_amounts_parse_exactly():
     assert elections.parse_tos("50", "x") == 50 * 10**9
     assert elections.parse_tos("0.000000001", "x") == 1
     for bad in ("0", "-1", "1e3", "1.0000000001", "abc"):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             elections.parse_tos(bad, "x")
 
 
@@ -553,7 +553,7 @@ def test_a_refill_read_refused_for_now_stops_only_after_the_unanswered_window(
     "error",
     [
         lib.RpcError("http://fake", "m", -32004, "BLOCK_UNAVAILABLE", NOT_APPLIED.message, False),
-        lib.TestnetError("http://fake getAddressInformation: HTTP 502"),
+        lib.OpsError("http://fake getAddressInformation: HTTP 502"),
     ],
 )
 def test_other_refill_read_errors_stop_at_once(tmp_path, monkeypatch, error):
@@ -588,7 +588,7 @@ def test_refill_threshold_must_precede_safety_stop(tmp_path, target):
         relayer_amount=target,
         relayer_floor="2",
     )
-    with pytest.raises(lib.TestnetError, match="refill threshold.*must exceed"):
+    with pytest.raises(lib.OpsError, match="refill threshold.*must exceed"):
         elections.check_load_args(args)
 
 
@@ -625,7 +625,7 @@ def test_load_arguments_are_checked():
     ):
         bad = elections.argparse.Namespace(**vars(good))
         setattr(bad, field, value)
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             elections.check_load_args(bad)
 
 
@@ -699,7 +699,7 @@ def test_host_put_writes_the_file_as_the_owner_with_mode_0600(monkeypatch, tmp_p
 def test_host_put_failure_is_reported(monkeypatch, tmp_path):
     monkeypatch.setattr(elections.subprocess, "run", Captured(returncode=1))
     (tmp_path / "f").write_bytes(b"x")
-    with pytest.raises(lib.TestnetError, match="as tos-ctl failed"):
+    with pytest.raises(lib.OpsError, match="as tos-ctl failed"):
         elections.Host("192.0.2.1", "key").put(tmp_path / "f", "/var/lib/tos-ctl/f", "tos-ctl")
 
 
@@ -854,13 +854,13 @@ class BoardingHost:
             entry = self.config["pools"].get("pool-node-1") or {}
             if "node-1" not in self.config["bindings"]:
                 # `tosctl config elections enable`, before the unit is touched.
-                raise lib.TestnetError("Binding for node 'node-1' not found")
+                raise lib.OpsError("Binding for node 'node-1' not found")
             self.config["bindings"]["node-1"]["enable"] = True
             if entry.get("owner") and self.pool_derived_from not in (None, self.operator):
                 # tosctl recomputes the address of a pool configured with its owner
                 # from the owner and this host's wallet (open_nominator_pool).
                 self.restarting = True
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     "node [node-1] open nominator pool error: calculated pool address does "
                     "not match the defined address\nenable-elections: the election task did "
                     "not report a pool or an election within 60 s"
@@ -884,7 +884,7 @@ class BoardingHost:
         self.commands.append("tosctl " + arguments)
         if arguments.startswith("config pool repair-moved "):
             if self.repair_moved == "refuse":
-                raise lib.TestnetError("binding changed")
+                raise lib.OpsError("binding changed")
             del self.config["pools"]["pool-node-1"]["owner"]
             return ""
         words = arguments.split()
@@ -945,7 +945,7 @@ class BoardingHost:
         if arguments.startswith("config pool rm"):
             users = [n for n, b in self.config["bindings"].items() if b["pool"] == flag("--name")]
             if users:
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     f"Cannot remove pool '{flag('--name')}': referenced by binding for node "
                     f"'{users[0]}'"
                 )
@@ -954,7 +954,7 @@ class BoardingHost:
         if arguments.startswith("config bind rm"):
             status = self.config["bindings"][flag("--node")].get("status", "idle")
             if status != "idle":
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     f"Cannot remove binding for node '{flag('--node')}': status is '{status}', "
                     "must be 'idle'"
                 )
@@ -1135,7 +1135,7 @@ def test_ssh_onboard_preserves_disabled_binding(boarding):
     host.config["bindings"]["node-1"]["enable"] = False
     done = len(host.commands)
     sent = list(boarding["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+    with pytest.raises(lib.OpsError, match="--reenable-elections"):
         onboard(boarding)
     assert not any("enable-elections.sh" in c for c in host.commands[done:])
     assert host.config["bindings"]["node-1"]["enable"] is False
@@ -1156,13 +1156,13 @@ def test_onboard_rerun_sends_nothing(boarding):
 def test_the_node_must_sign_for_the_pool_before_elections_are_enabled(boarding):
     b = boarding
     b["host"].bound = "cd" * 32
-    with pytest.raises(lib.TestnetError, match="signs stake authorizations for cdcd"):
+    with pytest.raises(lib.OpsError, match="signs stake authorizations for cdcd"):
         onboard(b)
     assert "principal-node-1" in settled_ids(b)
     assert not any("enable-elections" in c for c in b["host"].commands)
     b["args"].reenable_elections = True
     b["host"].bound = None
-    with pytest.raises(lib.TestnetError, match="no post-quantum consensus custody line"):
+    with pytest.raises(lib.OpsError, match="no post-quantum consensus custody line"):
         onboard(b)
     b["host"].bound = b["pool"].split(":")[1]
     onboard(b)
@@ -1175,7 +1175,7 @@ def test_a_pool_short_of_its_first_stake_is_not_ready(boarding, monkeypatch):
     # Above everything the pool holds: the principal and what is left of its deployment.
     e = profile["elections"]
     e["stake_tos"] = e["pool_tos"] + e["pool_deploy_tos"] + 1
-    with pytest.raises(lib.TestnetError, match="less than a stake"):
+    with pytest.raises(lib.OpsError, match="less than a stake"):
         elections.onboard(b["args"], b["ops"], 2, profile)
     assert not any("enable-elections" in c for c in b["host"].commands)
 
@@ -1183,7 +1183,7 @@ def test_a_pool_short_of_its_first_stake_is_not_ready(boarding, monkeypatch):
 def test_a_host_wallet_other_than_the_recorded_operator_is_refused(boarding):
     b = boarding
     b["host"].operator = HOST_WALLET
-    with pytest.raises(lib.TestnetError, match="not the recorded operator wallet"):
+    with pytest.raises(lib.OpsError, match="not the recorded operator wallet"):
         onboard(b)
     assert b["chain"].sent == [] and b["ops"].journal.all() == []
 
@@ -1192,10 +1192,10 @@ def test_onboarding_needs_the_pool_recorded_and_named_by_genesis(boarding):
     b = boarding
     records = b["ceremony"] / "genesis-records.json"
     records.write_text(json.dumps([{"validator_id": "cd" * 32}]))
-    with pytest.raises(lib.TestnetError, match="not a validator id in the genesis records"):
+    with pytest.raises(lib.OpsError, match="not a validator id in the genesis records"):
         onboard(b)
     (b["ceremony"] / "pools.json").unlink()
-    with pytest.raises(lib.TestnetError, match="records no staking pool for node-1"):
+    with pytest.raises(lib.OpsError, match="records no staking pool for node-1"):
         onboard(b)
     assert b["chain"].sent == [] and b["host"].commands == []
 
@@ -1207,7 +1207,7 @@ def test_a_recorded_pool_that_does_not_derive_is_refused(boarding):
     pools["node-1"]["pool"] = "-1:" + "cd" * 32
     path.write_text(json.dumps(pools))
     (b["ceremony"] / "genesis-records.json").write_text(json.dumps([{"validator_id": "cd" * 32}]))
-    with pytest.raises(lib.TestnetError, match="but its owner and operator derive"):
+    with pytest.raises(lib.OpsError, match="but its owner and operator derive"):
         onboard(b)
     assert b["chain"].sent == []
 
@@ -1224,12 +1224,12 @@ def test_stake_pool_records_the_roles_and_refuses_reused_or_basechain_wallets(bo
     }
     wallets = json.loads((b["ceremony"] / "wallets.json").read_text())
     assert wallets["op-node-1"] == b["host"].operator
-    with pytest.raises(lib.TestnetError, match="never changed"):
+    with pytest.raises(lib.OpsError, match="never changed"):
         elections.stake_pool(
             elections.argparse.Namespace(**dict(vars(args), operator=HOST_WALLET)), 2
         )
     basechain = elections.argparse.Namespace(**dict(vars(args), name="node-2", operator=WALLET))
-    with pytest.raises(lib.TestnetError, match="not in the masterchain"):
+    with pytest.raises(lib.OpsError, match="not in the masterchain"):
         elections.stake_pool(basechain, 2)
     previous = b["ceremony"].parent / "previous"
     previous.mkdir()
@@ -1237,7 +1237,7 @@ def test_stake_pool_records_the_roles_and_refuses_reused_or_basechain_wallets(bo
     reused = elections.argparse.Namespace(
         **dict(vars(args), name="node-3", operator=OPERATOR, previous_ceremony=[str(previous)])
     )
-    with pytest.raises(lib.TestnetError, match="reuses"):
+    with pytest.raises(lib.OpsError, match="reuses"):
         elections.stake_pool(reused, 2)
 
 
@@ -1260,7 +1260,7 @@ def test_an_interrupted_onboarding_never_sends_value_twice(boarding, monkeypatch
     b["args"].reenable_elections = True
     b["chain"].settle_all()
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="open"):
+    with pytest.raises(lib.OpsError, match="open"):
         onboard(b)
     assert b["chain"].sent == sent
     # A person resolves it, and the rerun completes without a second message.
@@ -1308,7 +1308,7 @@ def test_an_interrupted_onboarding_never_sends_value_twice(boarding, monkeypatch
 def test_a_host_built_message_other_than_intended_is_never_sent(boarding, tweak, message):
     b = boarding
     b["host"].tweak = tweak
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         onboard(b)
     # Only what is built here went out before the first host-built message (the pool
     # deployment): both bootstrap fundings and the two wallets' self-deployments.
@@ -1323,7 +1323,7 @@ def test_the_principal_waits_for_the_owner_credit(boarding, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         onboard(b)
     monkeypatch.setattr(elections.ops, "crash_point", lambda i, p: None)
-    with pytest.raises(lib.TestnetError, match="open"):
+    with pytest.raises(lib.OpsError, match="open"):
         onboard(b)
     assert b["ops"].journal.record("principal-node-1") is None
 
@@ -1337,7 +1337,7 @@ def test_a_principal_that_never_left_the_owner_is_failed_not_sent(boarding, monk
         return real(*args, **kwargs)
 
     monkeypatch.setattr(elections, "owner_transfer", drain)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         onboard(b)
     # Refused before signing: the owner's balance is checked right before the signature.
     record = b["ops"].journal.record("principal-node-1")
@@ -1372,7 +1372,7 @@ def test_a_pool_configured_otherwise_on_the_host_is_refused(boarding):
         "address": HOST_WALLET,
         "owner": HOST_WALLET,
     }
-    with pytest.raises(lib.TestnetError, match="configured on the host"):
+    with pytest.raises(lib.OpsError, match="configured on the host"):
         onboard(b)
 
 
@@ -1483,7 +1483,7 @@ def test_withdraw_by_explicit_id(boarding, withdraw_body_stub):
 def test_withdraw_ids_carry_intent(boarding, withdraw_body_stub, extra, message):
     boarded(boarding)
     elector_idle(boarding["chain"])
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.withdraw(withdraw_args(boarding, **extra), boarding["ops"], 2)
 
 
@@ -1493,7 +1493,7 @@ def test_withdraw_new_on_an_existing_id_and_changed_parameters_are_refused(
     boarded(boarding)
     elector_idle(boarding["chain"])
     elections.withdraw(withdraw_args(boarding), boarding["ops"], 2)
-    with pytest.raises(lib.TestnetError, match="exists"):
+    with pytest.raises(lib.OpsError, match="exists"):
         elections.withdraw(withdraw_args(boarding), boarding["ops"], 2)
 
 
@@ -1525,7 +1525,7 @@ def test_withdraw_refuses_a_pool_with_another_owner_or_code(boarding, withdraw_b
     else:
         chain.account(pool)["code"] = lib.cell_from_bits("1")
     sent = list(chain.sent)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.withdraw(withdraw_args(boarding), boarding["ops"], 2)
     assert chain.sent == sent
 
@@ -1534,7 +1534,7 @@ def test_withdraw_refuses_while_an_election_is_open(boarding, withdraw_body_stub
     boarded(boarding)
     elector = boarding["chain"].account(elections.ELECTOR)
     elector["getters"] = {"active_election_id": lambda: {"exit_code": 0, "stack": [num(7)]}}
-    with pytest.raises(lib.TestnetError, match="election 7 is open"):
+    with pytest.raises(lib.OpsError, match="election 7 is open"):
         elections.withdraw(withdraw_args(boarding), boarding["ops"], 2)
 
 
@@ -1630,7 +1630,7 @@ def test_change_validator_and_restore(boarding, change_body_stub):
 def test_change_validator_refuses_bad_requests(boarding, change_body_stub, extra, message):
     changeable(boarding)
     sent = list(boarding["chain"].sent)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.change_validator(change_args(boarding, **extra), boarding["ops"], 2)
     assert boarding["chain"].sent == sent
 
@@ -1642,9 +1642,9 @@ def test_change_validator_refuses_the_pool_its_owner_and_the_current_validator(
     operator = elections.pool_roles_both(boarding["ops"], pool)[1]
     sent = list(boarding["chain"].sent)
     for to in (pool, boarding["owner"]):
-        with pytest.raises(lib.TestnetError, match="not a validator wallet"):
+        with pytest.raises(lib.OpsError, match="not a validator wallet"):
             elections.change_validator(change_args(boarding, to=to), boarding["ops"], 2)
-    with pytest.raises(lib.TestnetError, match="already holds"):
+    with pytest.raises(lib.OpsError, match="already holds"):
         elections.change_validator(change_args(boarding, to=operator), boarding["ops"], 2)
     assert boarding["chain"].sent == sent
 
@@ -1652,9 +1652,9 @@ def test_change_validator_refuses_the_pool_its_owner_and_the_current_validator(
 def test_change_validator_id_keeps_its_target(boarding, change_body_stub):
     changeable(boarding)
     elections.change_validator(change_args(boarding), boarding["ops"], 2)
-    with pytest.raises(lib.TestnetError, match="exists"):
+    with pytest.raises(lib.OpsError, match="exists"):
         elections.change_validator(change_args(boarding), boarding["ops"], 2)
-    with pytest.raises(lib.TestnetError, match="names"):
+    with pytest.raises(lib.OpsError, match="names"):
         elections.change_validator(
             change_args(boarding, new=False, to="-1:" + "9d" * 32), boarding["ops"], 2
         )
@@ -1665,7 +1665,7 @@ def test_change_validator_refuses_while_an_election_is_open(boarding, change_bod
     elector = boarding["chain"].account(elections.ELECTOR)
     elector["getters"] = {"active_election_id": lambda: {"exit_code": 0, "stack": [num(7)]}}
     sent = list(boarding["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="election 7 is open"):
+    with pytest.raises(lib.OpsError, match="election 7 is open"):
         elections.change_validator(change_args(boarding), boarding["ops"], 2)
     assert boarding["chain"].sent == sent
 
@@ -1708,7 +1708,7 @@ def test_a_principal_resubmit_after_the_pool_roles_changed_is_refused(boarding, 
     args = elections.argparse.Namespace(
         **dict(vars(b["args"]), command="resubmit", id="principal-node-1")
     )
-    with pytest.raises(lib.TestnetError, match="reports roles"):
+    with pytest.raises(lib.OpsError, match="reports roles"):
         elections.manual(args, b["ops"])
     assert b["ops"].journal.record("principal-node-1")["state"] == "signed"
 
@@ -1722,12 +1722,12 @@ def test_pool_record_never_changes_its_roles(tmp_path):
     owner = "-1:" + "0e" * 32
     elections.record_pool(ceremony, "node-1", "-1:" + "50" * 32, owner, OPERATOR)
     assert elections.record_pool(ceremony, "node-1", principal_sent=True)["principal_sent"]
-    with pytest.raises(lib.TestnetError, match="owner"):
+    with pytest.raises(lib.OpsError, match="owner"):
         elections.record_pool(ceremony, "node-1", owner=OPERATOR)
 
 
 def test_owner_names_are_checked():
-    with pytest.raises(lib.TestnetError, match="not a node name"):
+    with pytest.raises(lib.OpsError, match="not a node name"):
         elections.pool_owner_paths(Path("/c"), "../x")
 
 
@@ -1767,12 +1767,12 @@ def test_malformed_getter_stacks_are_testnet_errors():
     chain = elections.Chain(
         "u", lambda url, m, **p: {"exit_code": 0, "stack": [["slice", "x"]] * 2}
     )
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         chain.pool_roles("-1:" + "50" * 32)
     three = elections.Chain(
         "u", lambda url, m, **p: {"exit_code": 0, "stack": [["slice", {"bytes": ""}]] * 3}
     )
-    with pytest.raises(lib.TestnetError, match="get_roles"):
+    with pytest.raises(lib.OpsError, match="get_roles"):
         three.pool_roles("-1:" + "50" * 32)
 
 
@@ -1803,7 +1803,7 @@ def test_real_owner_wallet_key_stays_in_secret_and_the_address_is_stable(tmp_pat
     assert elections.ensure_pool_owner(args, "node-1", 2, []) == first
     paths["addr"].unlink()
     assert elections.ensure_pool_owner(args, "node-1", 2, []) == first
-    with pytest.raises(lib.TestnetError, match="reuses"):
+    with pytest.raises(lib.OpsError, match="reuses"):
         elections.ensure_pool_owner(args, "node-1", 2, [{"pool-owner-x": first}])
 
 
@@ -1815,11 +1815,11 @@ def test_real_owner_without_its_key_is_refused_before_funding(tmp_path):
     elections.ensure_pool_owner(args, "node-1", 2, [])
     paths = elections.pool_owner_paths(ceremony, "node-1")
     paths["key"].unlink()
-    with pytest.raises(lib.TestnetError, match="its key .* does not"):
+    with pytest.raises(lib.OpsError, match="its key .* does not"):
         elections.ensure_pool_owner(args, "node-1", 2, [])
     # A key that is not the recorded owner's is refused too.
     paths["key"].write_bytes(os.urandom(32))
-    with pytest.raises(lib.TestnetError, match="does not belong to the recorded pool owner"):
+    with pytest.raises(lib.OpsError, match="does not belong to the recorded pool owner"):
         elections.ensure_pool_owner(args, "node-1", 2, [])
 
 
@@ -1903,7 +1903,7 @@ def test_the_pool_is_checked_again_right_before_the_principal(boarding, monkeypa
         owner_bits + elections.address_bits(HOST_WALLET)
     )
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="reports roles"):
+    with pytest.raises(lib.OpsError, match="reports roles"):
         onboard(b)
     assert b["chain"].sent == sent
 
@@ -1916,7 +1916,7 @@ def test_a_settled_withdrawal_id_with_other_parameters_is_refused(boarding, with
     elector_idle(boarding["chain"])
     elections.withdraw(withdraw_args(boarding), boarding["ops"], 2)
     sent = list(boarding["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="other parameters"):
+    with pytest.raises(lib.OpsError, match="other parameters"):
         elections.withdraw(withdraw_args(boarding, new=False, amount="500"), boarding["ops"], 2)
     assert boarding["chain"].sent == sent
 
@@ -2047,7 +2047,7 @@ def test_withdrawal_resubmit_refuses_an_open_election(boarding, withdraw_body_st
         "stack": [num(7)],
     }
     sent = list(chain.sent)
-    with pytest.raises(lib.TestnetError, match="election 7 is open"):
+    with pytest.raises(lib.OpsError, match="election 7 is open"):
         elections.manual(args, boarding["ops"])
     assert chain.sent == sent
     assert boarding["ops"].journal.record("withdraw-1")["state"] == "signed"
@@ -2067,10 +2067,10 @@ def test_every_withdrawal_send_uses_shared_preflight(
 
     def refuse(operations, tos_root, pool, owner, requested_nanotos):
         calls.append((pool, owner, requested_nanotos))
-        raise lib.TestnetError("shared withdrawal preflight refused")
+        raise lib.OpsError("shared withdrawal preflight refused")
 
     monkeypatch.setattr(elections, "withdrawal_preflight", refuse)
-    with pytest.raises(lib.TestnetError, match="shared withdrawal preflight refused"):
+    with pytest.raises(lib.OpsError, match="shared withdrawal preflight refused"):
         if resubmit:
             elections.manual(args, boarding["ops"])
         else:
@@ -2227,7 +2227,7 @@ def test_disable_during_ssh_readiness_survives_onboarding(boarding, monkeypatch)
         host.config["bindings"]["node-1"]["enable"] = False
 
     monkeypatch.setattr(elections, "staking_readiness", disable)
-    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+    with pytest.raises(lib.OpsError, match="--reenable-elections"):
         onboard(boarding)
     assert host.config["bindings"]["node-1"]["enable"] is False
 

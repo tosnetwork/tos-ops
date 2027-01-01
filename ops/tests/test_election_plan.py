@@ -102,9 +102,9 @@ def test_the_repository_profile_is_the_decided_configuration():
     # Before a ceremony sets them, the plan and the genesis refuse.
     before = unplanned_profile()
     assert lib.election_plan(before, required=False) is None
-    with pytest.raises(lib.TestnetError, match="external_validators is not set"):
+    with pytest.raises(lib.OpsError, match="external_validators is not set"):
         lib.election_plan(before)
-    with pytest.raises(lib.TestnetError, match="positive whole number"):
+    with pytest.raises(lib.OpsError, match="positive whole number"):
         lib.genesis_supply_targets(before)
     note = p["status_note"]
     assert "two validator hosts" not in note and "half of the weight" not in note
@@ -126,7 +126,7 @@ def test_the_production_timing_profile_differs_only_in_its_schedule():
 def test_a_profile_with_the_team_multiple_model_is_refused(key, value):
     p = profile()
     p["elections"][key] = value
-    with pytest.raises(lib.TestnetError, match="earlier team-multiple model"):
+    with pytest.raises(lib.OpsError, match="earlier team-multiple model"):
         lib.election_plan(p, required=False)
 
 
@@ -197,7 +197,7 @@ def test_twenty_external_validators_fill_the_set():
 
 
 def test_e_above_twenty_is_refused():
-    with pytest.raises(lib.TestnetError, match="exceed the 20 seats beside the genesis set's 1"):
+    with pytest.raises(lib.OpsError, match="exceed the 20 seats beside the genesis set's 1"):
         lib.election_plan(profile(), external=21)
 
 
@@ -219,7 +219,7 @@ def test_every_e_is_planned(external):
 def test_external_pools_keep_the_tosctl_default():
     p = profile()
     p["elections"]["external_max_factor"] = "10.0"
-    with pytest.raises(lib.TestnetError, match="external pools keep it"):
+    with pytest.raises(lib.OpsError, match="external pools keep it"):
         lib.election_plan(p, external=0)
 
 
@@ -309,7 +309,7 @@ def test_election_one_funding_covers_one_pool_per_owner():
 def test_staged_funding_amounts_are_checked(key, value, match):
     p = profile()
     p["elections"][key] = value
-    with pytest.raises(lib.TestnetError, match=match):
+    with pytest.raises(lib.OpsError, match=match):
         lib.election_plan(p, required=False)
 
 
@@ -337,7 +337,7 @@ def test_pooled_owners_are_bounded_by_their_seat_count(cartel):
 def test_a_max_stake_other_than_one_credited_unit_is_refused(cap):
     p = profile()
     p["genesis"]["stake_limits"]["max_stake_tos"] = cap
-    with pytest.raises(lib.TestnetError, match="max_stake_tos .* must be 10003"):
+    with pytest.raises(lib.OpsError, match="max_stake_tos .* must be 10003"):
         lib.election_plan(p, required=False)
 
 
@@ -392,7 +392,7 @@ def test_the_simulation_reproduces_the_rehearsed_weights():
 def test_a_stake_order_that_does_not_cover_the_fees_is_refused():
     p = profile()
     p["elections"]["pool_new_stake_cost_nanotos"] = 300_000_000
-    with pytest.raises(lib.TestnetError, match="does not cover"):
+    with pytest.raises(lib.OpsError, match="does not cover"):
         lib.election_plan(p, external=0)
 
 
@@ -403,20 +403,20 @@ def test_the_template_min_total_stake_would_stall_a_team_only_election():
     p = profile()
     p["genesis"]["stake_limits"]["min_total_stake_tos"] = 40000
     # One unit stake credited as 10,002.1788215 TOS: below 40,000.
-    with pytest.raises(lib.TestnetError, match="team pool.* alone .* below min_total_stake"):
+    with pytest.raises(lib.OpsError, match="team pool.* alone .* below min_total_stake"):
         lib.election_plan(p, required=False)
     # 10,002 is the most a floor may be with E = 0.
     p["genesis"]["stake_limits"]["min_total_stake_tos"] = 10002
     lib.election_plan(p, external=0)
     p["genesis"]["stake_limits"]["min_total_stake_tos"] = 10003
-    with pytest.raises(lib.TestnetError, match="below min_total_stake"):
+    with pytest.raises(lib.OpsError, match="below min_total_stake"):
         lib.election_plan(p, external=0)
 
 
 def test_min_validators_above_the_genesis_set_is_refused():
     p = profile()
     p["genesis"]["validator_num"]["min_validators"] = 2
-    with pytest.raises(lib.TestnetError, match="concludes an election"):
+    with pytest.raises(lib.OpsError, match="concludes an election"):
         lib.genesis_limits(p)
 
 
@@ -437,7 +437,7 @@ def test_a_stake_cut_by_a_max_factor_is_refused(monkeypatch):
         return real(heavier, limits)
 
     monkeypatch.setattr(lib, "simulate_election", heavier_team)
-    with pytest.raises(lib.TestnetError, match="stake of team-0 is cut by a max factor of 1.0"):
+    with pytest.raises(lib.OpsError, match="stake of team-0 is cut by a max factor of 1.0"):
         lib.election_plan(profile(), external=3)
 
 
@@ -445,14 +445,14 @@ def test_a_tosctl_max_factor_outside_its_range_is_refused():
     p = profile()
     for value in ("101.0", "0.5", "three", 3):
         p["elections"]["max_factor"] = value
-        with pytest.raises(lib.TestnetError, match="tosctl's election task refuses"):
+        with pytest.raises(lib.OpsError, match="tosctl's election task refuses"):
             lib.election_plan(p, external=0)
 
 
 def test_max_external_validators_is_the_seats_beside_the_genesis_set():
     p = profile()
     p["elections"]["max_external_validators"] = 19
-    with pytest.raises(lib.TestnetError, match="less the genesis set's 1"):
+    with pytest.raises(lib.OpsError, match="less the genesis set's 1"):
         lib.election_plan(p, external=0)
 
 
@@ -482,14 +482,14 @@ def test_a_planned_profile_loads_and_any_wrong_value_refuses():
     ):
         wrong = copy.deepcopy(p)
         wrong[section][key] = value
-        with pytest.raises(lib.TestnetError, match="is not"):
+        with pytest.raises(lib.OpsError, match="is not"):
             lib.election_plan(wrong)
 
 
 def test_ceremony_values_are_set_together():
     p = profile()
     p["elections"]["bootstrap_wallet_tos"] = 20041
-    with pytest.raises(lib.TestnetError, match="sets them together"):
+    with pytest.raises(lib.OpsError, match="sets them together"):
         lib.election_plan(p, required=False)
 
 
@@ -498,7 +498,7 @@ def test_load_profile_refuses_a_wrong_bootstrap_total(tmp_path):
     p["elections"]["bootstrap_wallet_tos"] += 1
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(p))
-    with pytest.raises(lib.TestnetError, match="bootstrap_wallet_tos"):
+    with pytest.raises(lib.OpsError, match="bootstrap_wallet_tos"):
         lib.load_profile(path)
 
 
@@ -513,7 +513,7 @@ def test_pool_amounts_are_the_same_for_team_and_external_pools():
     assert team["max_factor"] == "3.0" and other["max_factor"] == "3.0"
     # An external pool needs no plan; a team pool does.
     assert lib.pool_amounts(profile(), False) == other
-    with pytest.raises(lib.TestnetError, match="external_validators is not set"):
+    with pytest.raises(lib.OpsError, match="external_validators is not set"):
         lib.pool_amounts(profile(), True)
 
 
@@ -631,7 +631,7 @@ def test_the_patch_replaces_exactly_the_genesis_set_lines():
 )
 def test_the_patch_refuses_an_unreviewed_template(change, message):
     limits = lib.genesis_limits(lib.load_profile())
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.patch_genesis_set("\n".join(change(list(TEMPLATE_LINES))), limits, 40105)
 
 

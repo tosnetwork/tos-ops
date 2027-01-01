@@ -1649,7 +1649,7 @@ def main(argv=None):
                 raise u.Refused(f"{args.step} is not implemented in this revision")
             print(json.dumps(result, indent=1, sort_keys=True))
         return 0
-    except (OSError, ValueError, KeyError, u.Refused, lib.TestnetError) as error:
+    except (OSError, ValueError, KeyError, u.Refused, lib.OpsError) as error:
         print("stablecoin acceptance refused: " + str(error))
         return 2
 

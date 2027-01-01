@@ -71,7 +71,7 @@ def test_an_ordinary_setup_needs_two_wins():
 
 def test_a_storage_period_below_the_minimum_is_refused():
     setup = gov.parse_vote_setup(cell("cp11.boc"), critical=True)
-    with pytest.raises(lib.TestnetError, match="at least 5000000"):
+    with pytest.raises(lib.OpsError, match="at least 5000000"):
         gov.proposal_price(cell("new-cp15.boc"), setup, 4_999_999)
 
 
@@ -96,12 +96,12 @@ def test_a_console_vote_is_parsed_and_bound_to_its_proposal():
     raw = (DATA / "vote-idx0.boc").read_bytes()
     idx, vote = gov.parse_vote(raw, PROPOSAL)
     assert idx == 0 and len(vote.refs) == 1
-    with pytest.raises(lib.TestnetError, match="another proposal"):
+    with pytest.raises(lib.OpsError, match="another proposal"):
         gov.parse_vote(raw, "00" * 32)
 
 
 def test_a_body_that_is_not_a_vote_is_refused():
-    with pytest.raises(lib.TestnetError, match="not a configuration vote"):
+    with pytest.raises(lib.OpsError, match="not a configuration vote"):
         gov.parse_vote((DATA / "register-body.boc").read_bytes(), PROPOSAL)
 
 
@@ -119,5 +119,5 @@ def test_votes_signed_under_another_set_are_not_sent(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(gov, "current_set_hash", lambda url: "bb" * 32)
     args = type("A", (), {"proposal": PROPOSAL, "rpc": "http://x", "ceremony": str(tmp_path)})()
-    with pytest.raises(lib.TestnetError, match="no votes signed under the current set"):
+    with pytest.raises(lib.OpsError, match="no votes signed under the current set"):
         gov.cmd_vote(args)

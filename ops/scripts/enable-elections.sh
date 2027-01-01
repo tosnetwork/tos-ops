@@ -29,8 +29,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TESTNET="$(dirname "$HERE")"
-PROFILE="$TESTNET/network/profile.json"
+OPS="$(dirname "$HERE")"
+PROFILE="$OPS/network/profile.json"
 USER_NAME=tos-ctl
 DIR=/var/lib/tos-ctl
 NAME=""
@@ -80,7 +80,7 @@ fi
 # A validator stakes only with an NTP-disciplined clock: consensus reads it.
 python3 "$HERE/check-clock.py" \
   || die "the clock is not NTP-disciplined (above); run setup-time.sh and check again before enabling elections"
-UNIT_SOURCE=$(naming_unit_dir "$TESTNET/systemd")
+UNIT_SOURCE=$(naming_unit_dir "$OPS/systemd")
 naming_check_file "$UNIT_SOURCE/$UNIT"
 # The task runs as tos-ctl (see the unit); so does every tosctl call here, so
 # nothing it writes in /var/lib/tos-ctl becomes root-owned.

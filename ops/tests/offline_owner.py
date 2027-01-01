@@ -324,7 +324,7 @@ class Seat:
                     self.sign(text.split()[0])
                 elif "expired unused" not in text:
                     raise
-            except lib.TestnetError as exc:
+            except lib.OpsError as exc:
                 match = re.search(r"generation \d+ of (\S+) is not to be signed or sent", str(exc))
                 if not match:
                     raise

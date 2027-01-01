@@ -382,7 +382,7 @@ def refused(s, command, message) -> str:
     """`command` is refused with `message`, and is not waiting; the tool was asked
     for nothing new to sign or send and the journal is as it was."""
     asked, files = s.actions(), s.journal_files()
-    with pytest.raises(lib.TestnetError, match=message) as caught:
+    with pytest.raises(lib.OpsError, match=message) as caught:
         command()
     assert not isinstance(caught.value, towner.OwnerWaiting)
     assert [a for a in s.actions()[len(asked) :] if a != "look"] == []
@@ -826,7 +826,7 @@ def test_the_recorded_results_of_the_owners_tool_read_as_what_they_were(seat):
 def test_a_confirmation_whose_amounts_do_not_fit_the_plan_never_settles(seat, line, plan, message):
     s = seat
     line, plan = result_line(**line), plan_of(s, **plan)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.withdrawal_amounts(line, plan)
     settles, _ = elections.withdrawal_reading(s.args, s.ops, plan)
     assert message in settles(line).replace("'", "'")
@@ -891,10 +891,10 @@ def test_a_confirmed_withdrawal_stays_open_until_this_side_reads_the_pool_as_its
     waits(lambda: take(s))
     s.sign("w-1")
     after_the_send(s, monkeypatch, other_owner)
-    with pytest.raises(lib.TestnetError, match="stays as it is: the confirmed withdrawal is not"):
+    with pytest.raises(lib.OpsError, match="stays as it is: the confirmed withdrawal is not"):
         take(s)
     assert s.states()["w-1"] == "broadcast" and s.file("withdrawals.jsonl") == []
-    with pytest.raises(lib.TestnetError, match="stays as it is: the confirmed withdrawal is not"):
+    with pytest.raises(lib.OpsError, match="stays as it is: the confirmed withdrawal is not"):
         take(s)
     assert s.states()["w-1"] == "broadcast" and s.sent() == ["w-1"]
     s.chain.account(s.pool)["data"] = data
@@ -962,7 +962,7 @@ def test_a_pool_that_paid_less_than_the_amount_is_not_recorded_as_having_paid_it
     # A stake left the pool between the check and the pool's own transaction.
     s.pool_pays("w-1", 3 * NANO)
     capsys.readouterr()
-    with pytest.raises(lib.TestnetError, match=SHORT):
+    with pytest.raises(lib.OpsError, match=SHORT):
         take(s)
     shown = json.loads(capsys.readouterr().out)
     assert (shown["requested_nanotos"], shown["pool_paid_nanotos"]) == (5 * NANO, 3 * NANO)
@@ -976,11 +976,11 @@ def test_a_pool_that_paid_less_than_the_amount_is_not_recorded_as_having_paid_it
     assert s.states()["w-1"] == "settled" and s.sent() == ["w-1"]
     calls, files = s.calls(), s.journal_files()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match=SHORT):
+        with pytest.raises(lib.OpsError, match=SHORT):
             take(s)
     assert s.calls() == calls and s.journal_files() == files
     assert s.file("withdrawals.jsonl") == [shown]
-    with pytest.raises(lib.TestnetError, match="the newest attempt w-1 is settled; only a failed"):
+    with pytest.raises(lib.OpsError, match="the newest attempt w-1 is settled; only a failed"):
         retry(s, "w-1")
     # The rest is another withdrawal, under its own name.
     s.finish(lambda: take(s, id="w-2", amount="2"))
@@ -1038,7 +1038,7 @@ def fails(s, command, step) -> None:
     s.edit(lambda state: state.update(on_send="failed"))
     waits(command)
     s.sign(step)
-    with pytest.raises(lib.TestnetError, match=f"operation {step} failed"):
+    with pytest.raises(lib.OpsError, match=f"operation {step} failed"):
         command()
     s.edit(lambda state: state.update(on_send="confirmed"))
     assert s.states()[step] == "failed"
@@ -1049,7 +1049,7 @@ def test_a_failed_withdrawal_is_tried_again_only_by_a_person_under_a_new_name(se
     fails(s, lambda: take(s), "w-1")
     calls, files = s.calls(), s.journal_files()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="A person may start another attempt"):
+        with pytest.raises(lib.OpsError, match="A person may start another attempt"):
             take(s)
     assert s.calls() == calls and s.journal_files() == files
     assert s.file("withdrawals.jsonl") == [] and s.sent() == ["w-1"]
@@ -1295,7 +1295,7 @@ def test_a_confirmed_change_the_pool_does_not_show_changes_no_record(seat, monke
 
     after_the_send(s, monkeypatch, changed_again)
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="stays as it is: the confirmed change of") as e:
+        with pytest.raises(lib.OpsError, match="stays as it is: the confirmed change of") as e:
             change(s)
         assert f"get_roles does not show ({OWNER}, {PROBE}) on both validators" in str(e.value)
         assert s.states()["c-1"] == "broadcast" and s.sent() == ["c-1"]
@@ -1394,7 +1394,7 @@ def test_a_change_closed_by_the_owner_enters_the_records_only_when_the_pool_show
     closed_as_executed(s, "c-1")
     calls = s.calls()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="the seat's records were not changed") as e:
+        with pytest.raises(lib.OpsError, match="the seat's records were not changed") as e:
             change(s)
         assert f"roles are ['{OWNER}', '{s.operator}'], not the owner" in str(e.value)
         assert s.file("validator-changes.jsonl") == []
@@ -1415,10 +1415,10 @@ def test_no_record_is_made_of_a_change_this_side_did_not_see(seat):
         "intent": f"replaces {s.operator}",
         "observed": {"roles": [OWNER, "-1:" + "9d" * 32]},
     }
-    with pytest.raises(lib.TestnetError, match="the seat's records were not changed"):
+    with pytest.raises(lib.OpsError, match="the seat's records were not changed"):
         elections.record_operator_change(s.ceremony, s.ops, record)
     for changes in ({"state": "broadcast"}, {"intent": "all"}, {"intent": None}):
-        with pytest.raises(lib.TestnetError, match="is not a settled change of operator"):
+        with pytest.raises(lib.OpsError, match="is not a settled change of operator"):
             elections.record_operator_change(s.ceremony, s.ops, dict(record, **changes))
     assert s.file("validator-changes.jsonl") == []
     # What this side read when it settled is enough, whatever the pool shows later.
@@ -1432,7 +1432,7 @@ def test_a_failed_change_is_tried_again_only_by_a_person_under_a_new_name(seat):
     fails(s, lambda: change(s), "c-1")
     calls = s.calls()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError, match="A person may start another attempt"):
+        with pytest.raises(lib.OpsError, match="A person may start another attempt"):
             change(s)
     assert s.calls() == calls and s.sent() == ["c-1"]
     assert s.file("validator-changes.jsonl") == [] and s.roles() == (OWNER, s.operator)
@@ -1911,7 +1911,7 @@ def test_a_confirmed_return_the_pool_does_not_show_as_recorded_stays_open(seat, 
     waits(lambda: back(s))
     s.sign(RETURN)
     after_the_send(s, monkeypatch, unknown_operator)
-    with pytest.raises(lib.TestnetError, match="stays as it is: the tool confirmed the deposit"):
+    with pytest.raises(lib.OpsError, match="stays as it is: the tool confirmed the deposit"):
         back(s)
     assert s.states()[RETURN] == "broadcast"
     s.chain.account(s.pool)["data"] = data
@@ -1960,7 +1960,7 @@ def drive(s, command, step, expire_first=False):
             return command()
         except towner.OwnerWaiting:
             pass
-        except lib.TestnetError as exc:
+        except lib.OpsError as exc:
             if "is not to be signed or sent" not in str(exc):
                 raise
             s.fate(step, "expired")
@@ -2034,7 +2034,7 @@ def test_a_command_stopped_at_any_point_is_finished_by_running_it_again(
     asked = s.calls()
     try:
         command(s)
-    except lib.TestnetError:
+    except lib.OpsError:
         raise AssertionError("a finished command refused") from None
     assert s.sent() == [*already, step] and s.calls() == asked
     done(s, step)
@@ -2110,12 +2110,12 @@ def test_a_request_that_is_not_the_planned_order_is_never_signed_or_sent(
     s = seat
     s.edit(lambda state: state.update(prepare={"order": order}))
     capsys.readouterr()
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent: its order is"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent: its order is"):
         command(s)
     assert "The owner carries" not in capsys.readouterr().out
     # Also not when a signed order for it turns up.
     s.sign(step)
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         command(s)
     assert s.sent() == []
 
@@ -2123,10 +2123,10 @@ def test_a_request_that_is_not_the_planned_order_is_never_signed_or_sent(
 def test_a_pool_the_tool_derives_otherwise_is_never_handed_to_the_owner(seat):
     s = seat
     s.edit(lambda state: state.update(prepare={"pool": "-1:" + "5e" * 32}))
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent: the tool computed"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent: the tool computed"):
         take(s)
     s.sign("w-1")
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         take(s)
     assert s.sent() == []
 
@@ -2212,7 +2212,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 ):
     b = boarding
     sent = list(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="take no option of the owner's tool"):
+    with pytest.raises(lib.OpsError, match="take no option of the owner's tool"):
         command(b)
     assert b["chain"].sent == sent and b["ops"].journal.all() == []
 
@@ -2222,7 +2222,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 
 @pytest.mark.parametrize("operation", ["vacate", "promote"])
 def test_the_operations_that_have_no_path_stay_refused(seat, operation):
-    with pytest.raises(lib.TestnetError, match="is not available yet for a seat with an offline"):
+    with pytest.raises(lib.OpsError, match="is not available yet for a seat with an offline"):
         elections.owner_operation(seat.ceremony, SEAT, operation)
 
 
@@ -2230,7 +2230,7 @@ def test_an_order_without_a_reading_of_its_result_is_never_prepared(seat, monkey
     s = seat
     args = {"to": "0:" + "a1" * 32, "amount_nanotos": NANO}
     monkeypatch.delitem(elections.OFFLINE_ORDER_READINGS, "transfer")
-    with pytest.raises(lib.TestnetError, match="the order transfer is not available yet"):
+    with pytest.raises(lib.OpsError, match="the order transfer is not available yet"):
         elections.offline_owner_order(
             s.args, s.ops, SEAT, "withdraw", "x-1", "transfer", args, args["to"], lambda: None
         )
@@ -2276,7 +2276,7 @@ def signed_order_here(s, monkeypatch):
 
 def withheld(s, monkeypatch):
     stopped("request")(s, monkeypatch)
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         back(s)
 
 
@@ -2392,7 +2392,7 @@ def goes_on(s, command) -> bool:
     before = len(s.calls())
     try:
         command()
-    except lib.TestnetError:
+    except lib.OpsError:
         pass
     return any(
         "prepare" in argv or ("submit" in argv and "--no-broadcast" not in argv)
@@ -2471,7 +2471,7 @@ def test_a_return_journaled_with_any_other_field_is_refused_as_by_its_command(
     now = elections.offline_return_standing(s.args, s.ops, SEAT, [SEAT])
     assert now.refusal is not None or now.held_back is not None
     assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         back(s)
     assert not goes_on(s, lambda: back(s))
     if "another plan" in str(refused.value):
@@ -2501,7 +2501,7 @@ def test_a_return_is_not_counted_where_its_request_directory_is_not_private(seat
     assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
     # The command plans the return, then refuses the directory: nothing is asked.
     asked = s.calls()
-    with pytest.raises(lib.TestnetError, match="is accessible to group or others"):
+    with pytest.raises(lib.OpsError, match="is accessible to group or others"):
         back(s)
     assert s.calls() == asked and not goes_on(s, lambda: back(s))
 
@@ -2530,7 +2530,7 @@ def test_the_returns_answer_validates_every_path_its_command_writes(seat, tmp_pa
         assert not ask().proceeds, row
         assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT]), row
         calls = s.calls()
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             back(s)
         assert not any(path_trace.moves_value(argv) for argv in s.calls()[len(calls) :]), row
     assert rows >= 3 * len(ran.under(s.ceremony))
@@ -2573,7 +2573,7 @@ def test_only_the_teams_own_pool_is_one_an_offline_owner_refills(seat):
     emptied(s)
     assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
     (s.ceremony / "genesis-set.json").write_text("[]")
-    with pytest.raises(lib.TestnetError, match="only the team's own pool may have one"):
+    with pytest.raises(lib.OpsError, match="only the team's own pool may have one"):
         elections.pool_to_refill(s.args, s.ops, SEAT)
     assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
     assert not goes_on(s, lambda: back(s))

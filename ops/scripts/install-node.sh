@@ -122,8 +122,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TESTNET="$(dirname "$HERE")"
-PROFILE="$TESTNET/network/profile.json"
+OPS="$(dirname "$HERE")"
+PROFILE="$OPS/network/profile.json"
 # TOS_INSTALL_PREFIX roots every host path under a directory, for the tests
 # that run this script unprivileged on a fake host. A run whose effective uid
 # is 0 refuses it. The uid comes from the absolute /usr/bin/id: bash takes an
@@ -161,7 +161,7 @@ install_needrestart_override() {
   # writing a file somewhere else. Refuse before any write to it.
   [ ! -d "$NEEDRESTART_DIR/50-tos-jobs.conf" ] \
     || die "$NEEDRESTART_DIR/50-tos-jobs.conf is a directory or a link to one, not a file; remove it and run this step again"
-  install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+  install -m 0644 -o root -g root "$OPS/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
 # Whether the override file on this host is the shipped one, byte for byte.
@@ -171,7 +171,7 @@ install_needrestart_override() {
 # can tell without running it. Those files are named, not judged.
 needrestart_override_installed() {
   [ -f "$NEEDRESTART_DIR/50-tos-jobs.conf" ] \
-    && cmp -s "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+    && cmp -s "$OPS/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 }
 
 needrestart_not_examined() {
@@ -294,7 +294,7 @@ fi
 DB="$DB_ROOT/$ROLE"
 LOG="$LOG_ROOT/$ROLE"
 UNIT="$TOS_UNIT_PREFIX$ROLE.service"
-UNIT_SOURCE=$(naming_unit_dir "$TESTNET/systemd")
+UNIT_SOURCE=$(naming_unit_dir "$OPS/systemd")
 # The rpc role's services read the co-hosted full node; they own no node DB.
 SOURCE_DB="$DB_ROOT/fullnode"
 RPC_UNITS=("${TOS_UNIT_PREFIX}wallet-index.service" "${TOS_UNIT_PREFIX}rpc.service")
@@ -433,7 +433,7 @@ binaries() {
 # is the operator's to edit and is never replaced.
 install_network_marker() {
   [ "$TOS_NETWORK_KIND" = mainnet ] || return 0
-  local tmp firewall=$TESTNET/firewall/$TOS_NFT_TABLE.nft
+  local tmp firewall=$OPS/firewall/$TOS_NFT_TABLE.nft
   if [ ! -e "$ETC/$TOS_NFT_TABLE.nft" ]; then naming_check_file "$firewall"; fi
   install -d -m 0755 -o root -g root "$ETC"
   tmp=$(mktemp)
@@ -594,7 +594,7 @@ check_resources() {
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import tos_lib as l
 try:
     l.write_validator_resources(*sys.argv[2:])
-except l.TestnetError as exc:
+except l.OpsError as exc:
     sys.exit(f"install-node: {exc}")' \
     "$HERE" "$RES_TMP" "$CACHE_BYTES" "$MEMORY_MAX" "$MEMORY_HIGH" /proc/meminfo || exit 1
   if [ -e "$RES_DROP_IN" ] && ! cmp -s "$RES_TMP/50-resources.conf" "$RES_DROP_IN"; then

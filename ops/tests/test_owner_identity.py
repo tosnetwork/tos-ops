@@ -324,7 +324,7 @@ def nothing_done(s, call, message) -> str:
     the journal is as it was, and nothing more counts as established."""
     before = (list(s.chain.sent), s.journal_files(), s.identity_checks(), list(s.signatures))
     orders = s.calls()
-    with pytest.raises(lib.TestnetError, match=message) as caught:
+    with pytest.raises(lib.OpsError, match=message) as caught:
         call()
     assert not isinstance(caught.value, towner.OwnerWaiting), caught.value
     assert (list(s.chain.sent), s.journal_files(), s.identity_checks(), s.signatures) == before
@@ -342,7 +342,7 @@ def test_registration_refuses_an_identity_the_tool_does_not_derive(ceremony, pin
     told = answer(told, seats.SEAT, seats.WALK_OPERATOR, seats.WALK_POOL)
     tool = seats.owner_tool(ceremony, pinned_tos, **told)
     files = seats.files_of(ceremony)
-    with pytest.raises(lib.TestnetError, match=message) as caught:
+    with pytest.raises(lib.OpsError, match=message) as caught:
         elections.stake_pool(seats.pool_args(ceremony, pinned_tos, owner_tosctl=tool), 2)
     assert "nothing was signed, sent or recorded" in str(caught.value)
     # No seat, no wallet record, and nothing that counts as established.
@@ -378,7 +378,7 @@ def test_registration_is_held_to_a_first_payments_terms_whatever_a_step_is_named
     told, message = NEVER_USED[case]
     tool = seats.owner_tool(ceremony, pinned_tos, **told)
     files = seats.files_of(ceremony)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.stake_pool(seats.pool_args(ceremony, pinned_tos, owner_tosctl=tool), 2)
     assert seats.files_of(ceremony) == files and seats.CHECKS not in files
 
@@ -390,7 +390,7 @@ def test_registration_needs_the_tool_and_runs_the_one_it_is_given(ceremony, pinn
         ("", "needs the owner's tool, which derives"),
         (str(ceremony.parent / "no-tool"), "is not a file"),
     ):
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.stake_pool(seats.pool_args(ceremony, pinned_tos, owner_tosctl=tool), 2)
         assert seats.files_of(ceremony) == files
     assert seats.tool_checks(ceremony) == 0
@@ -405,7 +405,7 @@ def test_a_rerun_of_a_registration_asks_the_tool_again_and_records_once(ceremony
     # what was established for the unchanged file stays.
     files = seats.files_of(ceremony)
     tool = seats.owner_tool(ceremony, pinned_tos, derived=OTHER)
-    with pytest.raises(lib.TestnetError, match="exit status 3"):
+    with pytest.raises(lib.OpsError, match="exit status 3"):
         elections.stake_pool(seats.pool_args(ceremony, pinned_tos, owner_tosctl=tool), 2)
     assert seats.files_of(ceremony) == files
 
@@ -656,7 +656,7 @@ def test_a_look_at_what_is_out_is_not_held_up(s):
     s.land(DEPLOY)
     rewritten(s.identity, wallet_id=43)
     tell(s, {"derived": OTHER})
-    with pytest.raises(lib.TestnetError, match="exit status 3"):
+    with pytest.raises(lib.OpsError, match="exit status 3"):
         no_host(s)
     assert s.states()[DEPLOY] == "settled"
 
@@ -968,7 +968,7 @@ def test_a_tool_that_was_replaced_derives_the_address_again(s):
     s.executable.write_text(s.executable.read_text() + "# another build\n")
     asked = s.tool_checks()
     for _ in range(2):
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             owner_order(s)
         assert s.tool_checks() == asked + 1
     assert [line["tool_sha256"] == this for line in s.identity_checks()] == [True, False]
@@ -1394,11 +1394,11 @@ def test_the_real_tool_derives_the_address_and_the_pool_of_a_sample_identity(
     # Another wallet id behind the same stated address: the tool derives another.
     path = directory / "wallet-identity.json"
     rewritten(path, wallet_id=identity["wallet_id"] + 1)
-    with pytest.raises(lib.TestnetError, match=r"\(check-identity, exit status 3\)"):
+    with pytest.raises(lib.OpsError, match=r"\(check-identity, exit status 3\)"):
         derived()
     # A file cut short is the tool's refusal of another kind.
     path.write_bytes(content[: len(content) // 2])
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         derived()
     path.write_bytes(content)
     assert derived() == entry

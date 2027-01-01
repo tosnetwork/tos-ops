@@ -8,7 +8,7 @@ One implementation, two callers:
   the operator logs in.
 
 A `host` here is anything with run(command, timeout) -> stdout and
-tosctl(arguments, timeout) -> output that raises lib.TestnetError on failure:
+tosctl(arguments, timeout) -> output that raises lib.OpsError on failure:
 the SSH Host in tos-elections.py, or LocalHost below. Nothing here moves
 value or reads a key.
 """
@@ -80,7 +80,7 @@ class LocalHost:
             try:
                 self._naming = host_naming.load()
             except host_naming.NamingError as exc:
-                raise lib.TestnetError(str(exc)) from exc
+                raise lib.OpsError(str(exc)) from exc
         return self._naming
 
     def run(self, command: str, timeout: int = 300) -> str:
@@ -89,11 +89,9 @@ class LocalHost:
                 ["bash", "-c", command], capture_output=True, text=True, timeout=timeout
             )
         except subprocess.TimeoutExpired as exc:
-            raise lib.TestnetError(f"{command[:80]!r} did not finish within {timeout} s") from exc
+            raise lib.OpsError(f"{command[:80]!r} did not finish within {timeout} s") from exc
         if result.returncode != 0:
-            raise lib.TestnetError(
-                f"{command[:80]!r} failed: {(result.stdout + result.stderr)[-800:]}"
-            )
+            raise lib.OpsError(f"{command[:80]!r} failed: {(result.stdout + result.stderr)[-800:]}")
         return result.stdout
 
     def tosctl(self, arguments: str, timeout: int = 240) -> str:
@@ -109,7 +107,7 @@ def raw_from_friendly(friendly: str) -> str:
         friendly.replace("+", "-").replace("/", "_") + "=" * (-len(friendly) % 4)
     )
     if len(data) != 36:
-        raise lib.TestnetError(f"not a user-friendly address: {friendly!r}")
+        raise lib.OpsError(f"not a user-friendly address: {friendly!r}")
     workchain = int.from_bytes(data[1:2], "big", signed=True)
     return f"{workchain}:{data[2:34].hex()}"
 
@@ -118,12 +116,12 @@ def std_address(cell: lib.Cell) -> str:
     """A MsgAddressInt cell holding addr_std without anycast, as workchain:hex."""
     s = lib.Slice(cell)
     if s.bits(3) != 0b100:
-        raise lib.TestnetError("not an addr_std without anycast")
+        raise lib.OpsError("not an addr_std without anycast")
     workchain = s.bits(8)
     workchain -= 256 if workchain > 127 else 0
     address = f"{workchain}:{s.bytes(32).hex()}"
     if not s.end():
-        raise lib.TestnetError("trailing data after an address")
+        raise lib.OpsError("trailing data after an address")
     return address
 
 
@@ -134,7 +132,7 @@ def decode_pool_roles(result: dict, address: str) -> tuple[str, str]:
     validator, owner."""
     stack = result.get("stack") or []
     if result.get("exit_code") != 0 or len(stack) != 2:
-        raise lib.TestnetError(f"get_roles of {address} failed: {result}")
+        raise lib.OpsError(f"get_roles of {address} failed: {result}")
     roles = []
     for entry in stack:
         if (
@@ -144,7 +142,7 @@ def decode_pool_roles(result: dict, address: str) -> tuple[str, str]:
             or not isinstance(entry[1], dict)
             or not isinstance(entry[1].get("bytes"), str)
         ):
-            raise lib.TestnetError(f"get_roles of {address}: not an address slice: {entry}")
+            raise lib.OpsError(f"get_roles of {address}: not an address slice: {entry}")
         roles.append(std_address(lib.parse_boc(base64.b64decode(entry[1]["bytes"]))))
     validator, owner = roles
     return owner, validator
@@ -158,7 +156,7 @@ def operator_wallet(init_output: str, name: str) -> str:
     lines = init_output.strip().splitlines()
     words = lines[-1].split() if lines else []
     if len(words) != 2 or words[0] != f"op-{name}":
-        raise lib.TestnetError(f"init-operator.sh printed no operator wallet: {init_output[-300:]}")
+        raise lib.OpsError(f"init-operator.sh printed no operator wallet: {init_output[-300:]}")
     return raw_from_friendly(words[1])
 
 
@@ -166,7 +164,7 @@ def node_staking_account(host) -> str:
     """The validator id the node on the host last reported holding its key for."""
     found = CUSTODY_LINE.search(host.run(custody_command(names(host))))
     if not found:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "the node reports no post-quantum consensus custody line; check that it is bound "
             "(install-node.sh activate --validator-id) and running"
         )
@@ -181,7 +179,7 @@ MAX_FACTOR_MARKER = "MAX-FACTOR-PROBE"
 
 def max_factor_probe_command(factor: str, stake_tos: int) -> str:
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", factor) or not isinstance(stake_tos, int):
-        raise lib.TestnetError(f"not a max factor and stake: {factor!r} {stake_tos!r}")
+        raise lib.OpsError(f"not a max factor and stake: {factor!r} {stake_tos!r}")
     as_ctl = f"runuser -u {TOSCTL_USER} --"
     read = (
         "import json,sys; c=json.load(open(sys.argv[1])); "
@@ -211,7 +209,7 @@ def check_tosctl_max_factor(host, factor: str, stake_tos: int) -> None:
     except (IndexError, ValueError):
         accepted = False
     if not accepted:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the host's tosctl does not accept max factor {factor} (a team pool's); install a "
             f"tosctl release that accepts 1.0..100.0 before onboarding: {output.strip()[-300:]}"
         )
@@ -221,7 +219,7 @@ def check_custody(host, pool: str) -> None:
     """The node must sign stake authorizations for the pool: the Elector refuses others."""
     bound = node_staking_account(host)
     if bound != pool.split(":")[1]:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the node signs stake authorizations for {bound}, not the pool {pool}; the Elector "
             "refuses a stake signed for another account"
         )
@@ -233,7 +231,7 @@ def require_stopped_elections(host) -> None:
     unit = host.run(f"systemctl is-active {task} || true").strip()
     if unit not in {"inactive", "failed"}:
         state = "running" if unit == "active" else f"not confirmed stopped ({unit or 'unknown'})"
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{task} is {state}. Stop the task (systemctl stop {task}) "
             "before changing pool registration, then rerun (nothing was changed)"
         )
@@ -273,10 +271,10 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
             or original["enable"] is not False
             or original["status"] != "idle"
         ):
-            raise lib.TestnetError(f"{name} needs a disabled, idle direct binding to op-{name}")
+            raise lib.OpsError(f"{name} needs a disabled, idle direct binding to op-{name}")
         require_stopped_elections(host)
         if "attach-pool" not in host.tosctl("config bind --help").split():
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 "upgrade tosctl to verify the direct binding with config bind attach-pool"
             )
         step(f"verify direct stake and attach pool-{name}")
@@ -291,13 +289,13 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
         if (entry.get("address"), entry.get("owner")) != registered or (
             normalized_binding(saved.get("bindings", {}).get(name)) != expected
         ):
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 "direct binding conversion did not save the expected pool and binding"
             )
         return False
     if entry is not None and (entry.get("address"), entry.get("owner")) != registered:
         if not moved or (entry.get("address"), entry.get("owner")) != (pool, owner):
-            raise lib.TestnetError(f"pool-{name} is configured on the host as {entry}")
+            raise lib.OpsError(f"pool-{name} is configured on the host as {entry}")
         # Exactly what an onboard without the address-only rule wrote for this seat.
         if remove_owner_derived_pool(host, name, current, step):
             repaired = config()
@@ -305,7 +303,7 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
             if (entry.get("address"), entry.get("owner")) != registered or (
                 normalized_binding(repaired.get("bindings", {}).get(name)) != original
             ):
-                raise lib.TestnetError("moved pool repair did not preserve the expected binding")
+                raise lib.OpsError("moved pool repair did not preserve the expected binding")
         else:
             entry = None
     if entry is None:
@@ -320,7 +318,7 @@ def configure_pool(host, name, pool, owner, step, moved=False) -> bool:
 
 def check_binding(binding, name):
     if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
-        raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+        raise lib.OpsError(f"node {name} is bound on the host as {binding}")
 
 
 def finish_binding(host, name, pool, owner, step, pending, moved=False) -> bool:
@@ -330,12 +328,12 @@ def finish_binding(host, name, pool, owner, step, pending, moved=False) -> bool:
         current = json.loads(host.run(f"cat {TOSCTL_DIR}/tosctl-config.json"))
         entry = current.get("pools", {}).get(f"pool-{name}") or {}
         if (entry.get("address"), entry.get("owner")) != (pool, None if moved else owner):
-            raise lib.TestnetError(f"pool-{name} changed during onboarding")
+            raise lib.OpsError(f"pool-{name} changed during onboarding")
         return current.get("bindings", {}).get(name)
 
     binding = read()
     if (binding is None) != pending:
-        raise lib.TestnetError(f"binding for {name} changed during onboarding")
+        raise lib.OpsError(f"binding for {name} changed during onboarding")
     if pending:
         step(f"config bind add {name}")
         host.tosctl(f"config bind add --node {name} --wallet op-{name} --pool pool-{name}")
@@ -358,7 +356,7 @@ def check_onboard_permission(host, name, args) -> None:
     binding = config.get("bindings", {}).get(name)
     if binding is not None and binding.get("enable") is not True:
         if not getattr(args, "reenable_elections", False):
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"{name} already has a disabled binding. Leave it disabled after an exit. "
                 "Only to resume bidding or finish an interrupted setup, verify the binding "
                 "and rerun onboard with --reenable-elections"
@@ -384,9 +382,9 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> bool:
     binding = current.get("bindings", {}).get(name)
     if binding is not None:
         if (binding.get("wallet"), binding.get("pool")) != (f"op-{name}", f"pool-{name}"):
-            raise lib.TestnetError(f"node {name} is bound on the host as {binding}")
+            raise lib.OpsError(f"node {name} is bound on the host as {binding}")
         if binding.get("status", "idle") != "idle":
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"pool-{name} is registered with its owner, which a moved seat's election task "
                 f"cannot open, but the binding of {name} is {binding.get('status')}, not idle: "
                 "tosctl does not delete a binding in a staking lifecycle (in the set, in an "
@@ -406,8 +404,8 @@ def remove_owner_derived_pool(host, name, current: dict, step) -> bool:
     if binding is not None:
         try:
             host.tosctl(f"config bind rm --node {name}")
-        except lib.TestnetError as exc:
-            raise lib.TestnetError(
+        except lib.OpsError as exc:
+            raise lib.OpsError(
                 f"tosctl does not remove the binding of {name}, so pool-{name} stays registered "
                 "with its owner: tosctl deletes only a binding whose staking-lifecycle status "
                 "is idle. Check `tosctl config bind ls` and tell the coordinator (nothing was "

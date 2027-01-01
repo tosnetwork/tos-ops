@@ -67,25 +67,25 @@ def test_agreeing_nodes_pass_at_the_common_head(tmp_path):
 
 
 def test_one_node_is_not_enough(tmp_path):
-    with pytest.raises(lib.TestnetError, match="at least two"):
+    with pytest.raises(lib.OpsError, match="at least two"):
         run(tmp_path, {"a": {"head": 50}})
 
 
 def test_same_height_different_block_is_a_disagreement(tmp_path):
     nodes = {"a": {"head": 50}, "b": {"head": 50, "blocks": {50: block(50, root=b"\x0c")}}}
-    with pytest.raises(lib.TestnetError, match="disagree"):
+    with pytest.raises(lib.OpsError, match="disagree"):
         run(tmp_path, nodes)
 
 
 def test_foreign_zero_state_is_refused(tmp_path):
     foreign = {**lib.zero_state_entry(b"\x09" * 32, b"\x02" * 32), "shard": SHARD}
-    with pytest.raises(lib.TestnetError, match="another network"):
+    with pytest.raises(lib.OpsError, match="another network"):
         run(tmp_path, {"a": {"head": 5}, "b": {"head": 5, "init": foreign}})
 
 
 def test_wrong_global_id_is_refused(tmp_path):
     nodes = {"a": {"head": 5, "global_id": 1}, "b": {"head": 5, "global_id": 1}}
-    with pytest.raises(lib.TestnetError, match="global id"):
+    with pytest.raises(lib.OpsError, match="global id"):
         run(tmp_path, nodes)
 
 
@@ -100,19 +100,19 @@ def run_recorded(tmp_path, recorded, live_global_id):
 def test_the_recorded_kind_decides_which_global_id_a_genesis_record_may_name(tmp_path):
     assert run_recorded(tmp_path, {"kind": "mainnet", "global_id": 1}, 1)["global_id"] == 1
     assert run_recorded(tmp_path, {"kind": "testnet", "global_id": 2}, 2)["global_id"] == 2
-    with pytest.raises(lib.TestnetError, match="not mainnet's replay domain"):
+    with pytest.raises(lib.OpsError, match="not mainnet's replay domain"):
         run_recorded(tmp_path, {"kind": "mainnet", "global_id": 2}, 2)
     # A record that names no kind is a testnet's, as before the kind was recorded.
     for recorded in ({"global_id": 1}, {"kind": "testnet", "global_id": 1}):
-        with pytest.raises(lib.TestnetError, match="global id 1 is mainnet's replay domain"):
+        with pytest.raises(lib.OpsError, match="global id 1 is mainnet's replay domain"):
             run_recorded(tmp_path, recorded, 1)
-    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+    with pytest.raises(lib.OpsError, match="network kind must be one of"):
         run_recorded(tmp_path, {"kind": "devnet", "global_id": 2}, 2)
 
 
 def test_stale_head_is_refused(tmp_path):
     nodes = {"a": {"head": 5, "gen_utime": NOW - 600}, "b": {"head": 5, "gen_utime": NOW - 600}}
-    with pytest.raises(lib.TestnetError, match="stalled"):
+    with pytest.raises(lib.OpsError, match="stalled"):
         run(tmp_path, nodes)
 
 
@@ -123,7 +123,7 @@ def test_one_node_behind_is_named_not_called_a_stall(tmp_path):
         "b": {"head": 2000, "gen_utime": NOW - 3},
         "lagging": {"head": 1340, "times": {1340: NOW - 660}, "gen_utime": NOW - 3},
     }
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(tmp_path, nodes)
     message = str(refused.value)
     assert "stalled" not in message
@@ -142,7 +142,7 @@ def test_a_fresh_node_slightly_behind_passes(tmp_path):
 
 
 def test_no_block_after_zero_state_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="no masterchain block"):
+    with pytest.raises(lib.OpsError, match="no masterchain block"):
         run(tmp_path, {"a": {"head": 0}, "b": {"head": 3}})
 
 
@@ -198,19 +198,19 @@ def test_elected_set_with_the_records_validator_ids_passes_and_reports_its_term(
 def test_elected_set_missing_a_validator_is_refused(tmp_path):
     recs = records()
     validator_ids = [r["validator_id"] for r in recs[:3]] + ["ab" * 32]
-    with pytest.raises(lib.TestnetError, match="validator ids differ"):
+    with pytest.raises(lib.OpsError, match="validator ids differ"):
         run_elected(tmp_path, decoded_set(validator_ids), recs)
 
 
 def test_elected_set_of_three_is_refused(tmp_path):
     recs = records()
-    with pytest.raises(lib.TestnetError, match="has 3 members"):
+    with pytest.raises(lib.OpsError, match="has 3 members"):
         run_elected(tmp_path, decoded_set([r["validator_id"] for r in recs[:3]]), recs)
 
 
 def test_elected_set_with_a_non_main_member_is_refused(tmp_path):
     recs = records()
-    with pytest.raises(lib.TestnetError, match="3 main"):
+    with pytest.raises(lib.OpsError, match="3 main"):
         run_elected(tmp_path, decoded_set([r["validator_id"] for r in recs], main=3), recs)
 
 
@@ -302,13 +302,13 @@ def test_live_auth_policy_with_another_tag_is_refused(tmp_path):
     data = bytearray(cell.data)
     data[1] ^= 0x01  # inside the network tag
     other = lib.Cell(bytes(data), cell.bits, list(cell.refs))
-    with pytest.raises(lib.TestnetError, match="carries tag"):
+    with pytest.raises(lib.OpsError, match="carries tag"):
         run_auth(tmp_path, {**ZERO_STATE_PARAMS, 48: other})
 
 
 @pytest.mark.parametrize("number,name", [(9, "mandatory"), (10, "critical")])
 def test_live_auth_policy_outside_a_list_is_refused(tmp_path, number, name):
-    with pytest.raises(lib.TestnetError, match=f"not {name}"):
+    with pytest.raises(lib.OpsError, match=f"not {name}"):
         run_auth(tmp_path, {**ZERO_STATE_PARAMS, number: one_key_list(47)})
 
 
@@ -316,7 +316,7 @@ def test_live_version_below_the_genesis_is_refused(tmp_path):
     cell = ZERO_STATE_PARAMS[8]
     data = bytearray(cell.data)
     data[4] ^= 0x10  # version 16 -> 0
-    with pytest.raises(lib.TestnetError, match="version 0"):
+    with pytest.raises(lib.OpsError, match="version 0"):
         run_auth(tmp_path, {**ZERO_STATE_PARAMS, 8: lib.Cell(bytes(data), cell.bits, [])})
 
 
@@ -327,7 +327,7 @@ def test_a_version_16_genesis_without_auth_policy_is_refused(tmp_path):
     genesis["global_version"] = 16
     a.genesis.write_text(json.dumps(genesis))
     nodes = FakeNodesWithParams({"a": {"head": 50}, "b": {"head": 50}}, ZERO_STATE_PARAMS)
-    with pytest.raises(lib.TestnetError, match="records no auth_policy"):
+    with pytest.raises(lib.OpsError, match="records no auth_policy"):
         check_testnet.check(a, rpc=nodes, now=lambda: NOW)
     assert nodes.asked == []
 
@@ -415,18 +415,18 @@ def test_a_changed_live_mask_is_reported_not_refused(tmp_path):
 
 
 def test_a_recorded_policy_absent_live_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="49 is absent, but genesis.json records"):
+    with pytest.raises(lib.OpsError, match="49 is absent, but genesis.json records"):
         run_policy(tmp_path, {10: critical_with_49()}, RECORDED_1)
 
 
 def test_a_recorded_policy_not_critical_live_is_refused(tmp_path):
     # The fixture's ConfigParam 10 lists 48 but not 49.
-    with pytest.raises(lib.TestnetError, match="49 is not critical"):
+    with pytest.raises(lib.OpsError, match="49 is not critical"):
         run_policy(tmp_path, {49: POLICY_1}, RECORDED_1)
 
 
 def test_a_malformed_live_policy_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="pq_consensus_policy_v1"):
+    with pytest.raises(lib.OpsError, match="pq_consensus_policy_v1"):
         run_policy(
             tmp_path,
             {49: lib.cell_from_bits("10100010000000010"), 10: critical_with_49()},
@@ -435,12 +435,12 @@ def test_a_malformed_live_policy_is_refused(tmp_path):
 
 
 def test_a_live_policy_genesis_did_not_write_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="49 is present, but genesis.json records no"):
+    with pytest.raises(lib.OpsError, match="49 is present, but genesis.json records no"):
         run_policy(tmp_path, {49: POLICY_1}, None)
 
 
 def test_49_critical_without_a_genesis_policy_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="49 is critical .ConfigParam 10., but"):
+    with pytest.raises(lib.OpsError, match="49 is critical .ConfigParam 10., but"):
         run_policy(tmp_path, {10: critical_with_49()}, None)
 
 
@@ -515,13 +515,13 @@ def test_live_gas_credits_equal_to_the_genesis_ones(tmp_path):
 
 def test_a_live_basechain_credit_of_the_template_is_refused(tmp_path):
     with pytest.raises(
-        lib.TestnetError, match="live ConfigParam 21 gas_credit is 20000, below the genesis 32000"
+        lib.OpsError, match="live ConfigParam 21 gas_credit is 20000, below the genesis 32000"
     ):
         run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(20000)}, RECORDED_GAS)
 
 
 def test_a_live_masterchain_credit_below_the_genesis_one_is_refused(tmp_path):
-    with pytest.raises(lib.TestnetError, match="live ConfigParam 20 gas_credit is 9999, below"):
+    with pytest.raises(lib.OpsError, match="live ConfigParam 20 gas_credit is 9999, below"):
         run_gas(tmp_path, {20: gas_cell(9999), 21: gas_cell(32000)}, RECORDED_GAS)
 
 
@@ -537,13 +537,13 @@ def test_a_raised_live_credit_is_reported_not_refused(tmp_path):
 def test_a_malformed_live_gas_price_record_is_refused(tmp_path):
     cell = gas_cell(32000)
     short = lib.Cell(cell.data[:-8], cell.bits - 64, [])
-    with pytest.raises(lib.TestnetError, match="ConfigParam 21 is malformed"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 is malformed"):
         run_gas(tmp_path, {20: gas_cell(10000), 21: short}, RECORDED_GAS)
 
 
 @pytest.mark.parametrize("recorded", [{}, {"masterchain": 10000}, {"basechain": "32000"}, []])
 def test_an_incomplete_gas_credit_record_is_refused(tmp_path, recorded):
-    with pytest.raises(lib.TestnetError, match="gas_credits names no"):
+    with pytest.raises(lib.OpsError, match="gas_credits names no"):
         run_gas(tmp_path, {20: gas_cell(10000), 21: gas_cell(32000)}, recorded)
 
 

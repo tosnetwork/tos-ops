@@ -34,7 +34,7 @@ TOS_REPO_URL=${TOS_REPO_URL:-https://github.com/tosnetwork/tos.git}
 WORK=/var/lib/tos-build
 REV="" ROLE="" JOBS="" WITH_DHT=0
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TESTNET="$(dirname "$HERE")"
+OPS="$(dirname "$HERE")"
 # TOS_INSTALL_PREFIX roots the needrestart directory under a directory, for the
 # test that runs this script unprivileged; as in install-node.sh, a run whose
 # effective uid (from the absolute /usr/bin/id) is 0 refuses it.
@@ -76,7 +76,7 @@ fi
 # package hook would restart a running tos- unit on an updated library
 # (section 7). The same file install-node.sh prepare and binaries install.
 install -d -m 0755 -o root -g root "$NEEDRESTART_DIR"
-install -m 0644 -o root -g root "$TESTNET/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
+install -m 0644 -o root -g root "$OPS/needrestart/50-tos-jobs.conf" "$NEEDRESTART_DIR/50-tos-jobs.conf"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

@@ -254,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
             KeyError,
             TypeError,
             RecursionError,
-            ops.lib.TestnetError,
+            ops.lib.OpsError,
         ):
             status = 503
             body = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"archive transport refused"}}'

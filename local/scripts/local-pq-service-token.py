@@ -1651,5 +1651,5 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (usdc.Refused, usdc.lib.TestnetError, archive.Refused) as e:
+    except (usdc.Refused, usdc.lib.OpsError, archive.Refused) as e:
         raise SystemExit(str(e)) from e

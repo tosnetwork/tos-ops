@@ -32,7 +32,7 @@ def test_config_lock_held_by_another_process_is_refused(tmp_path):
     )
     try:
         assert holder.stdout.readline().strip() == "held"
-        with pytest.raises(lib.TestnetError, match="is held"):
+        with pytest.raises(lib.OpsError, match="is held"):
             operator.hold_config_lock(tmp_path)
     finally:
         holder.kill()
@@ -47,7 +47,7 @@ def test_validator_adnl_id_is_the_single_category_zero_key():
     config = {"adnl": [{"id": first, "category": 0}, {"id": second, "category": 1}]}
     assert lib.validator_adnl_id(config) == b"\x01" * 32
     config["adnl"].append({"id": second, "category": 0})
-    with pytest.raises(lib.TestnetError, match="exactly one"):
+    with pytest.raises(lib.OpsError, match="exactly one"):
         lib.validator_adnl_id(config)
 
 
@@ -295,7 +295,7 @@ def test_bundle_as_root_switches_to_the_real_seed_owner(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("bad", ["ab" * 31, "00" * 32, "0:" + "ab" * 32])
 def test_record_refuses_a_malformed_validator_id(tmp_path, monkeypatch, bad):
-    with pytest.raises(lib.TestnetError, match="validator_id"):
+    with pytest.raises(lib.OpsError, match="validator_id"):
         operator.cmd_record(record_args(tmp_path, monkeypatch, bad))
     assert not (tmp_path / "record.json").exists()
 
@@ -324,7 +324,7 @@ def test_configure_adds_a_console_and_keys(tmp_path, monkeypatch):
     assert server_key.stat().st_mode & 0o777 == 0o600
     client_pub = (tmp_path / "client" / "client.pub").read_bytes()
     assert lib.b64(lib.adnl_short_id(client_pub[4:])) == server["allowed"][0]["id"]
-    with pytest.raises(lib.TestnetError, match="already has a console"):
+    with pytest.raises(lib.OpsError, match="already has a console"):
         operator.cmd_configure(args)
 
 
@@ -461,7 +461,7 @@ def test_submission_priority_changes_only_the_local_priority():
 
 @pytest.mark.parametrize("bad", [-1, 1001])
 def test_submission_priority_refuses_a_value_out_of_range(bad):
-    with pytest.raises(lib.TestnetError, match="outside"):
+    with pytest.raises(lib.OpsError, match="outside"):
         operator.submission_priority_options(bad)
 
 
@@ -502,7 +502,7 @@ def test_submission_priority_refuses_when_the_console_never_accepts(tmp_path, mo
         lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "connection refused"),
     )
     monkeypatch.setattr(operator.time, "sleep", lambda seconds: None)
-    with pytest.raises(lib.TestnetError, match="did not accept"):
+    with pytest.raises(lib.OpsError, match="did not accept"):
         operator.cmd_submission_priority(priority_args(tmp_path, wait=0))
 
 
@@ -513,5 +513,5 @@ def test_submission_priority_treats_a_hung_console_as_a_failed_attempt(tmp_path,
     monkeypatch.setattr(operator, "tool", lambda name: name)
     monkeypatch.setattr(operator.subprocess, "run", hung)
     monkeypatch.setattr(operator.time, "sleep", lambda seconds: None)
-    with pytest.raises(lib.TestnetError, match="did not answer within 30 s"):
+    with pytest.raises(lib.OpsError, match="did not answer within 30 s"):
         operator.cmd_submission_priority(priority_args(tmp_path, wait=0))

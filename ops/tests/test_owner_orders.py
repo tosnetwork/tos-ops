@@ -1715,7 +1715,7 @@ def test_owner_abandon_is_for_an_offline_owners_record(world):
         parsed = elections.argparse.Namespace(
             ceremony=str(world.ceremony), id=op_id, decided_by="x", reason="y"
         )
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.owner_abandon(parsed, confirm=confirmed)
     assert world.journal.record("fund-a")["state"] == "planned"
 
@@ -2634,9 +2634,7 @@ def test_owner_close_takes_one_judgement_with_its_own_evidence(world):
         dict(executed=True, not_executed=False),
         dict(executed=True, not_executed=False, tx="ab" * 32, lt=5),
     ):
-        with pytest.raises(
-            lib.TestnetError, match="owner-close takes --executed with --tx and --lt"
-        ):
+        with pytest.raises(lib.OpsError, match="owner-close takes --executed with --tx and --lt"):
             elections.owner_close(close_namespace(world, **changes), confirm=confirmed)
     assert world.view().state == "prepared" and world.actions() == ["prepare"]
     executed = close_namespace(
@@ -2655,20 +2653,20 @@ def test_owner_close_takes_one_judgement_with_its_own_evidence(world):
 def test_owner_close_is_for_the_seats_registered_offline_owner(world):
     register(world)
     undecidable(world)
-    with pytest.raises(lib.TestnetError, match="no operation w-9"):
+    with pytest.raises(lib.OpsError, match="no operation w-9"):
         elections.owner_close(close_namespace(world, id="w-9"), confirm=confirmed)
-    with pytest.raises(lib.TestnetError, match="needs the owner's tool: --owner-tosctl"):
+    with pytest.raises(lib.OpsError, match="needs the owner's tool: --owner-tosctl"):
         elections.owner_close(close_namespace(world, owner_tosctl=None), confirm=confirmed)
     world.journal.append(
         "fund-a", {"kind": "fund", "wallet": "-1:" + "11" * 32, "state": "planned"}
     )
-    with pytest.raises(lib.TestnetError, match="is not an offline owner's order"):
+    with pytest.raises(lib.OpsError, match="is not an offline owner's order"):
         elections.owner_close(close_namespace(world, id="fund-a"), confirm=confirmed)
     # The record's wallet is no longer the seat's registered owner.
     pools = json.loads((world.ceremony / "pools.json").read_text())
     pools[SEAT]["owner"] = RECIPIENT
     (world.ceremony / "pools.json").write_text(json.dumps(pools))
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.owner_close(close_namespace(world), confirm=confirmed)
     assert world.view().state == "prepared"
 

@@ -45,7 +45,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TESTNET="$(dirname "$HERE")"
+OPS="$(dirname "$HERE")"
 ROLE=""
 die() { echo "migrate-nonroot: $*" >&2; exit 1; }
 say() { echo "== $*"; }
@@ -83,7 +83,7 @@ case "$ROLE" in
   *) die "--role must be validator or dht" ;;
 esac
 INSTALLED=/etc/systemd/system/$UNIT
-NEW=$(naming_unit_dir "$TESTNET/systemd")/$UNIT
+NEW=$(naming_unit_dir "$OPS/systemd")/$UNIT
 
 # ---------------------------------------------------------------- 1 preconditions
 [ -f "$NEW" ] || die "$NEW is missing; install the updated ops/ tree first"

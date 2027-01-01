@@ -165,7 +165,7 @@ def test_a_budget_is_parsed(text, expect):
     ],
 )
 def test_a_bad_budget_is_refused(text):
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.parse_request_budget(text)
 
 
@@ -195,7 +195,7 @@ def test_the_demand_in_a_node_window_is_what_a_budget_can_admit(requests, second
     if demand <= lib.LOAD_SHARE_REQUESTS:
         assert lib.parse_request_budget(text) == (requests, float(seconds))
     else:
-        with pytest.raises(lib.TestnetError, match=f"up to {demand} requests"):
+        with pytest.raises(lib.OpsError, match=f"up to {demand} requests"):
             lib.parse_request_budget(text)
 
 
@@ -296,7 +296,7 @@ def test_a_read_refused_past_the_bound_raises_the_last_error():
         lib.RpcError("u", "m", -32004, "BLOCK_UNAVAILABLE", "gone", False),
         lib.RpcError("u", "m", -32602, "INVALID_ARGUMENT", "bad", False),
         lib.RpcError("u", "m", -32603, "UPSTREAM_UNAVAILABLE", "not retryable", False),
-        lib.TestnetError("u m: HTTP 502"),
+        lib.OpsError("u m: HTTP 502"),
     ],
 )
 def test_other_read_errors_are_not_retried(error):
@@ -320,7 +320,7 @@ def test_a_funding_broadcast_is_never_retried(error, monkeypatch):
     monkeypatch.setattr(lib.RequestBudget, "take", lambda self, url: None)
     rpc = FlakyRpc(*[error] * 5, answer={})
     call = elections.load_rpc(argparse.Namespace(rpc_budget="200/10"), rpc)
-    with pytest.raises((lib.TestnetError, OSError)):
+    with pytest.raises((lib.OpsError, OSError)):
         elections.Chain("http://a", call).send_boc(b"x")
     assert rpc.calls == ["sendBoc"]
     args = argparse.Namespace(ceremony="c", rpc="http://a", confirm_rpc="http://b")
@@ -1119,7 +1119,7 @@ def test_the_poll_interval_grows_with_the_relayers(relayers, interval):
 
 
 def test_the_poll_interval_needs_a_relayer():
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.seqno_poll_interval(0)
 
 

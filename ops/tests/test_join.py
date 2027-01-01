@@ -355,7 +355,7 @@ def test_resubmit_keeps_the_rule(external, monkeypatch):  # noqa: F811
     record = dict(b["ops"].journal.record("fund-owner-node-1"), destination=b["pool"])
     monkeypatch.setattr(b["ops"].journal, "record", lambda op_id: record)
     elections.manual(args, b["ops"])
-    with pytest.raises(lib.TestnetError, match="joined after genesis"):
+    with pytest.raises(lib.OpsError, match="joined after genesis"):
         ran[1]()
 
 
@@ -452,9 +452,9 @@ def test_fund_and_ssh_do_not_go_around_the_rule(external):  # noqa: F811
     args = argparse.Namespace(
         **dict(vars(b["args"]), to=b["pool"], amount="10008", label="x", dry_run=True)
     )
-    with pytest.raises(lib.TestnetError, match="joined after genesis"):
+    with pytest.raises(lib.OpsError, match="joined after genesis"):
         elections.fund(args, b["ops"], 2)
-    with pytest.raises(lib.TestnetError, match="onboard it with --no-host"):
+    with pytest.raises(lib.OpsError, match="onboard it with --no-host"):
         elections.onboard(b["args"], b["ops"], 2, PROFILE)
     assert b["chain"].sent == []
 
@@ -649,7 +649,7 @@ def test_a_returned_principal_is_refused(taken_back, monkeypatch):
     own = b["pool"].split(":")[1]
     journal = b["ops"].journal
 
-    def no(message, error=lib.TestnetError, **kw):
+    def no(message, error=lib.OpsError, **kw):
         with pytest.raises(error, match=message):
             give_back(b, **dict({"group": ["ext-02"]}, **kw))
         assert journal.record("return-node-1-1") is None
@@ -697,7 +697,7 @@ def test_an_unsigned_return_can_be_closed_and_a_signed_one_keeps_the_rules(taken
     pools = elections.read_pools(b["ceremony"])
     pools["other"] = {"pool": "-1:" + "ee" * 32}
     (b["ceremony"] / "pools.json").write_text(json.dumps(pools))
-    with pytest.raises(lib.TestnetError, match="is open with the group"):
+    with pytest.raises(lib.OpsError, match="is open with the group"):
         give_back(b, group=["other"])
     # Closed, the next run plans afresh and may name another group.
     assert b["ops"].record_abandoned("return-node-1-1")["state"] == "failed"
@@ -713,7 +713,7 @@ def test_an_unsigned_return_can_be_closed_and_a_signed_one_keeps_the_rules(taken
         **dict(vars(b["args"]), command="resubmit", id="return-node-1-2", block_boc=None)
     )
     elections.manual(args, b["ops"])
-    with pytest.raises(lib.TestnetError, match="lacks 0.0"):
+    with pytest.raises(lib.OpsError, match="lacks 0.0"):
         ran[0]()  # the pool has it again
 
 
@@ -727,13 +727,13 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
 
     pool["balance"] = UNIT + 31 * NANO
     take(29)
-    with pytest.raises(lib.TestnetError, match="at most 29.0"):  # 1 TOS stays for storage
+    with pytest.raises(lib.OpsError, match="at most 29.0"):  # 1 TOS stays for storage
         take(30)
     # The unit is with the Elector: what the pool holds are rewards.
     set_elector(b, past_members={own: (UNIT, False)})
     take(30)
     settled_step(b, "principal2")
-    with pytest.raises(lib.TestnetError, match="use --all"):
+    with pytest.raises(lib.OpsError, match="use --all"):
         take(31)
     # The command itself refuses it, before anything is signed.
     args = dict(name="node-1", id="out-1", new=True, all=False, amount="31", dry_run=False)
@@ -742,7 +742,7 @@ def test_a_reward_withdrawal_leaves_the_next_stakes(taken_back, monkeypatch):
     monkeypatch.setattr(elections, "withdraw_body", lambda *a: None)
     monkeypatch.setattr(elections, "withdrawal_preflight", lambda *a: None)
     sent = len(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match="use --all"):
+    with pytest.raises(lib.OpsError, match="use --all"):
         elections.withdraw(argparse.Namespace(**dict(vars(b["args"]), **args)), b["ops"], 2)
     assert len(b["chain"].sent) == sent and b["ops"].journal.record("out-1") is None
 
@@ -770,7 +770,7 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
 
         def refuse_roles(args, operations, name):
             if name == "ext-02":
-                raise lib.TestnetError("the pool's validator is another")
+                raise lib.OpsError("the pool's validator is another")
             return passes(args, operations, name)
 
         m.setattr(elections, "pool_to_refill", refuse_roles)
@@ -822,7 +822,7 @@ def test_a_peer_counts_only_if_its_own_return_would_go(taken_back, monkeypatch):
 
         def refuse(wallet, op_id):
             if wallet == owner:
-                raise lib.TestnetError("not explained")
+                raise lib.OpsError("not explained")
 
         m.setattr(b["ops"], "gate", refuse)
         assert counts() == enough - 1
@@ -942,7 +942,7 @@ def test_a_stake_that_moves_while_it_is_read_is_not_counted_twice(taken_back, mo
     staked = {"credits": {own: UNIT}}
     # Submitted: the balance still shows it, the Elector already has it.
     moving(UNIT + 2 * NANO, 2 * NANO, {}, staked)
-    with pytest.raises(lib.TestnetError, match="are rewards"):
+    with pytest.raises(lib.OpsError, match="are rewards"):
         elections.keeps_its_principal(*ask, UNIT // 2)
     # Released: the balance does not show it yet, the Elector has it no more.
     moving(2 * NANO, UNIT + 2 * NANO, staked, {})
@@ -971,7 +971,7 @@ def test_a_payout_on_its_way_to_the_pool_is_waited_for(taken_back, monkeypatch):
         elections, "joined_seat_may_be_funded", lambda *a, **k: waited.append("group")
     )
     ask = (b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"])
-    with pytest.raises(lib.TestnetError, match="close this plan"):
+    with pytest.raises(lib.OpsError, match="close this plan"):
         elections.return_prerequisites(*ask, True)
     assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS, "group"]
 
@@ -985,7 +985,7 @@ def test_the_amount_is_checked_again_after_the_group(taken_back, monkeypatch):
         b["chain"].account(b["pool"])["balance"] += 5 * NANO
 
     monkeypatch.setattr(elections, "joined_seat_may_be_funded", reward_arrives)
-    with pytest.raises(lib.TestnetError, match="close this plan"):
+    with pytest.raises(lib.OpsError, match="close this plan"):
         elections.return_prerequisites(
             b["args"], b["ops"], "node-1", UNIT + NANO, ["ext-02", "node-1"], True
         )
@@ -999,5 +999,5 @@ def test_the_amount_returned_is_what_the_pool_lacks_now(taken_back):
     pool["balance"] -= NANO // 100  # storage
     elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)
     pool["balance"] += 5 * NANO  # a reward
-    with pytest.raises(lib.TestnetError, match="close this plan"):
+    with pytest.raises(lib.OpsError, match="close this plan"):
         elections.return_prerequisites(b["args"], b["ops"], "node-1", UNIT + NANO, *named)

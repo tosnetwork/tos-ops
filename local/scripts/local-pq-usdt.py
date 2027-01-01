@@ -945,7 +945,7 @@ def main(argv=None):
             )
             print(json.dumps(report, sort_keys=True))
         return 0
-    except (OSError, ValueError, KeyError, u.Refused, u.lib.TestnetError) as error:
+    except (OSError, ValueError, KeyError, u.Refused, u.lib.OpsError) as error:
         print("local USDT preparation refused: " + str(error))
         return 2
 

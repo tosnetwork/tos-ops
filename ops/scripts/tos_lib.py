@@ -194,7 +194,7 @@ ELECTION_PARAM_NAMES = (
 MIN_FIRST_ELECTION_LEAD_SECONDS = 3600
 
 
-class TestnetError(Exception):
+class OpsError(Exception):
     """A refusal: the input is not what the ceremony or the operator expects."""
 
 
@@ -243,7 +243,7 @@ def cli_argv(argv: list[str] | None) -> list[str]:
 def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     profile = json.loads(Path(path).read_text())
     if profile.get("schema_version") != 1:
-        raise TestnetError(f"{path}: unsupported schema_version")
+        raise OpsError(f"{path}: unsupported schema_version")
     kind = network_kind(profile)
     global_id = profile.get("global_id", {}).get("value")
     check_global_id(global_id, kind)
@@ -271,10 +271,10 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     for name in required:
         value = ports.get(name)
         if not isinstance(value, int) or not 0 < value < 65536:
-            raise TestnetError(f"profile port {name} is missing or out of range: {value!r}")
+            raise OpsError(f"profile port {name} is missing or out of range: {value!r}")
     public = [ports["adnl_udp"], ports["adnl_udp"] + ports["quic_udp_offset"], ports["dht_udp"]]
     if ports["adnl_udp"] + ports["quic_udp_offset"] > 65535 or len(set(public)) != len(public):
-        raise TestnetError("profile UDP ports collide or the derived QUIC port is out of range")
+        raise OpsError("profile UDP ports collide or the derived QUIC port is out of range")
     shielded_pool_record(profile)
     return profile
 
@@ -282,7 +282,7 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
 def check_network_kind(value: Any) -> str:
     """A network kind as a profile or a genesis record names it."""
     if not isinstance(value, str) or value not in NETWORK_KINDS:
-        raise TestnetError(f"network kind must be one of {NETWORK_KINDS}, got {value!r}")
+        raise OpsError(f"network kind must be one of {NETWORK_KINDS}, got {value!r}")
     return value
 
 
@@ -308,43 +308,41 @@ def check_mainnet_profile(profile: dict[str, Any]) -> None:
     """
     entry = profile.get("global_id", {})
     if entry.get("status") != "CONFIRMED":
-        raise TestnetError(
+        raise OpsError(
             f"a mainnet profile's global id status must be CONFIRMED, got {entry.get('status')!r}"
         )
     if profile_tos_revision(profile) is None:
-        raise TestnetError(
-            "a mainnet profile must pin genesis.tos_revision to a full 40-digit commit"
-        )
+        raise OpsError("a mainnet profile must pin genesis.tos_revision to a full 40-digit commit")
     features = profile.get("features")
     if not isinstance(features, dict):
-        raise TestnetError("a mainnet profile must record its features block")
+        raise OpsError("a mainnet profile must record its features block")
     if features.get("shielded_pool") != SHIELDED_POOL_DISABLED:
-        raise TestnetError(
+        raise OpsError(
             "a mainnet profile must have features.shielded_pool disabled, got "
             f"{features.get('shielded_pool')!r}"
         )
     if features.get("energy") != "disabled":
-        raise TestnetError(
+        raise OpsError(
             f"a mainnet profile must have features.energy disabled, got {features.get('energy')!r}"
         )
     elections = profile.get("elections", {})
     # An unset count is the pre-ceremony form and means no standby pool.
     standby = elections.get("standby_validators")
     if standby is not None and (standby != 0 or isinstance(standby, bool)):
-        raise TestnetError(
+        raise OpsError(
             f"a mainnet profile must have elections.standby_validators 0, got {standby!r}"
         )
     cap = elections.get("max_standby")
     if cap != 0 or isinstance(cap, bool):
-        raise TestnetError(f"a mainnet profile must have elections.max_standby 0, got {cap!r}")
+        raise OpsError(f"a mainnet profile must have elections.max_standby 0, got {cap!r}")
     tag = profile.get("genesis", {}).get("auth_network_tag")
     epoch = tag.get("campaign_epoch") if isinstance(tag, dict) else None
     if epoch != 1 or isinstance(epoch, bool):
-        raise TestnetError(
+        raise OpsError(
             f"a mainnet profile's genesis.auth_network_tag.campaign_epoch must be 1, got {epoch!r}"
         )
     if REHEARSAL_ENV in os.environ:
-        raise TestnetError(
+        raise OpsError(
             f"{REHEARSAL_ENV} is set: a mainnet profile is never loaded in a loopback rehearsal "
             "environment"
         )
@@ -365,29 +363,29 @@ def _hex(n: int):
 
     def check(value: Any, where: str) -> None:
         if not isinstance(value, str) or not pattern.fullmatch(value):
-            raise TestnetError(f"shielded pool record: {where} must be {n} lowercase hex digits")
+            raise OpsError(f"shielded pool record: {where} must be {n} lowercase hex digits")
 
     return check
 
 
 def _text(value: Any, where: str) -> None:
     if not isinstance(value, str) or not value.strip():
-        raise TestnetError(f"shielded pool record: {where} must be a non-empty string")
+        raise OpsError(f"shielded pool record: {where} must be a non-empty string")
 
 
 def _positive(value: Any, where: str) -> None:
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise TestnetError(f"shielded pool record: {where} must be a positive integer")
+        raise OpsError(f"shielded pool record: {where} must be a positive integer")
 
 
 def _date(value: Any, where: str) -> None:
     if not isinstance(value, str) or not re.fullmatch(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]", value):
-        raise TestnetError(f"shielded pool record: {where} must be a YYYY-MM-DD date")
+        raise OpsError(f"shielded pool record: {where} must be a YYYY-MM-DD date")
 
 
 def _address(value: Any, where: str) -> None:
     if not isinstance(value, str) or not re.fullmatch(r"0:[0-9a-f]{64}", value):
-        raise TestnetError(f"shielded pool record: {where} must be a workchain-0 raw address")
+        raise OpsError(f"shielded pool record: {where} must be a workchain-0 raw address")
 
 
 def _denominations(value: Any, where: str) -> None:
@@ -397,7 +395,7 @@ def _denominations(value: Any, where: str) -> None:
         or any(not isinstance(v, int) or isinstance(v, bool) or v <= 0 for v in value)
         or value != sorted(set(value))
     ):
-        raise TestnetError(f"shielded pool record: {where} must be increasing positive integers")
+        raise OpsError(f"shielded pool record: {where} must be increasing positive integers")
 
 
 _HEX64, _HEX40 = _hex(64), _hex(40)
@@ -461,10 +459,10 @@ def _check_shape(value: Any, schema: Any, where: str) -> None:
     """Exactly the schema's keys, each of its type and format; lists of one shape."""
     if isinstance(schema, dict):
         if not isinstance(value, dict):
-            raise TestnetError(f"shielded pool record: {where} must be an object")
+            raise OpsError(f"shielded pool record: {where} must be an object")
         missing, unknown = set(schema) - set(value), set(value) - set(schema)
         if missing or unknown:
-            raise TestnetError(
+            raise OpsError(
                 f"shielded pool record: {where} has missing keys {sorted(missing)} "
                 f"and unknown keys {sorted(unknown)}"
             )
@@ -472,7 +470,7 @@ def _check_shape(value: Any, schema: Any, where: str) -> None:
             _check_shape(value[key], sub, f"{where}.{key}")
     elif isinstance(schema, list):
         if not isinstance(value, list) or not value:
-            raise TestnetError(f"shielded pool record: {where} must be a non-empty list")
+            raise OpsError(f"shielded pool record: {where} must be a non-empty list")
         for i, item in enumerate(value):
             _check_shape(item, schema[0], f"{where}[{i}]")
     else:
@@ -490,21 +488,19 @@ def shielded_pool_record(profile: dict[str, Any]) -> dict[str, Any] | None:
     """
     features = profile.get("features", {})
     if not isinstance(features, dict) or set(features) - FEATURE_KEYS:
-        raise TestnetError(
-            f"profile features has unknown keys {sorted(set(features) - FEATURE_KEYS)}"
-        )
+        raise OpsError(f"profile features has unknown keys {sorted(set(features) - FEATURE_KEYS)}")
     if features.get("energy") != "disabled":
-        raise TestnetError(f"unknown energy status {features.get('energy')!r}")
+        raise OpsError(f"unknown energy status {features.get('energy')!r}")
     status = features.get("shielded_pool")
     record = features.get("shielded_pool_record")
     if status == SHIELDED_POOL_DISABLED:
         if "shielded_pool_record" in features:
-            raise TestnetError("shielded pool record present while the feature is disabled")
+            raise OpsError("shielded pool record present while the feature is disabled")
         return None
     if status != SHIELDED_POOL_RESTRICTED:
-        raise TestnetError(f"unknown shielded pool status {status!r}")
+        raise OpsError(f"unknown shielded pool status {status!r}")
     if not isinstance(record, dict) or record.get("status") != status:
-        raise TestnetError("a restricted shielded pool needs a record with the same status")
+        raise OpsError("a restricted shielded pool needs a record with the same status")
     _check_shape(record, SHIELDED_POOL_SCHEMA, "record")
     network, pool = record["network"], record["pool"]
     genesis = profile.get("genesis", {})
@@ -518,22 +514,20 @@ def shielded_pool_record(profile: dict[str, Any]) -> dict[str, Any] | None:
     )
     for what, ours, theirs in bindings:
         if ours != theirs:
-            raise TestnetError(
+            raise OpsError(
                 f"shielded pool record: {what} {ours!r} differs from the profile's {theirs!r}"
             )
     if network["epoch"] != SHIELDED_POOL_EPOCH:
-        raise TestnetError("shielded pool record: the restricted test is for epoch 6 only")
+        raise OpsError("shielded pool record: the restricted test is for epoch 6 only")
     if pool["address"] != "0:" + pool["state_init_hash"]:
-        raise TestnetError("shielded pool record: the address is not 0:<StateInit hash>")
+        raise OpsError("shielded pool record: the address is not 0:<StateInit hash>")
     if not 0 < pool["immutable_reserve_floor_tos"] <= pool["initial_endowment_tos"]:
-        raise TestnetError("shielded pool record: the reserve floor exceeds the endowment")
+        raise OpsError("shielded pool record: the reserve floor exceeds the endowment")
     if record["groth16"]["vk_bytes"] != SHIELDED_POOL_VK_BYTES:
-        raise TestnetError(
-            f"shielded pool record: groth16.vk_bytes must be {SHIELDED_POOL_VK_BYTES}"
-        )
+        raise OpsError(f"shielded pool record: groth16.vk_bytes must be {SHIELDED_POOL_VK_BYTES}")
     slot = record["profile"]["recovery_payload_slot"]
     if slot != SHIELDED_POOL_RECOVERY_SLOT or isinstance(slot, bool):
-        raise TestnetError(
+        raise OpsError(
             f"shielded pool record: profile.recovery_payload_slot must be {SHIELDED_POOL_RECOVERY_SLOT}"
         )
     return record
@@ -559,24 +553,24 @@ def resource_size(value: str, what: str, suffixes: bool = True) -> int:
     match = re.fullmatch(pattern, value) if isinstance(value, str) else None
     if match is None:
         form = "bytes or a K/M/G size" if suffixes else "a positive byte count"
-        raise TestnetError(f"{what} must be {form}, not {value!r}")
+        raise OpsError(f"{what} must be {form}, not {value!r}")
     return int(match.group(1)) * _SIZE_UNITS[match.group(2)]
 
 
 def mem_total_bytes(meminfo: str) -> int:
     match = re.search(r"(?m)^MemTotal:\s+([0-9]+) kB$", meminfo)
     if match is None:
-        raise TestnetError("MemTotal not found in /proc/meminfo")
+        raise OpsError("MemTotal not found in /proc/meminfo")
     return int(match.group(1)) * 1024
 
 
 def validator_resources(
     cache_bytes: str, memory_max: str, memory_high: str | None, mem_total: int
 ) -> dict[str, Any]:
-    """The checked values of a validator resources drop-in, or TestnetError."""
+    """The checked values of a validator resources drop-in, or OpsError."""
     cache = resource_size(cache_bytes, "--cache-bytes", suffixes=False)
     if not RESOURCE_CACHE_MIN <= cache <= RESOURCE_CACHE_MAX:
-        raise TestnetError(
+        raise OpsError(
             f"--cache-bytes {cache} is outside {RESOURCE_CACHE_MIN}..{RESOURCE_CACHE_MAX} "
             "(64 MiB up to the 1 GiB cap)"
         )
@@ -585,14 +579,14 @@ def validator_resources(
     top = resource_size(memory_max, "--memory-max")
     for what, value in (("--memory-max", top), ("--memory-high", high)):
         if value is not None and value < floor:
-            raise TestnetError(
+            raise OpsError(
                 f"{what} {value} leaves less than 1 GiB beside two caches of {cache} "
                 f"(at least {floor})"
             )
     if high is not None and high >= top:
-        raise TestnetError(f"--memory-high {high} must be below --memory-max {top}")
+        raise OpsError(f"--memory-high {high} must be below --memory-max {top}")
     if top > mem_total:
-        raise TestnetError(f"--memory-max {top} exceeds this host's MemTotal {mem_total}")
+        raise OpsError(f"--memory-max {top} exceeds this host's MemTotal {mem_total}")
     return {"cache_bytes": cache, "memory_max_bytes": top, "memory_high_bytes": high}
 
 
@@ -622,7 +616,7 @@ def write_validator_resources(
     try:
         unit = host_naming.load().validator_unit
     except host_naming.NamingError as exc:
-        raise TestnetError(str(exc)) from exc
+        raise OpsError(str(exc)) from exc
     resources = validator_resources(
         cache_bytes,
         memory_max,
@@ -652,23 +646,23 @@ def validator_schedule(profile: dict[str, Any]) -> dict[str, int]:
     genesis = profile.get("genesis", {})
     params = genesis.get("election_params", {})
     if not isinstance(params, dict) or set(params) != set(ELECTION_PARAM_NAMES):
-        raise TestnetError(f"genesis election_params must name exactly {ELECTION_PARAM_NAMES}")
+        raise OpsError(f"genesis election_params must name exactly {ELECTION_PARAM_NAMES}")
     values = {"initial_set_valid_for": genesis.get("initial_set_valid_for_seconds")}
     values.update({name: params[name] for name in ELECTION_PARAM_NAMES})
     for name, value in values.items():
         if not isinstance(value, int) or isinstance(value, bool) or not 0 < value < 2**32:
-            raise TestnetError(f"genesis schedule {name} is missing or out of range: {value!r}")
+            raise OpsError(f"genesis schedule {name} is missing or out of range: {value!r}")
     if (
         not values["elections_end_before"]
         < values["elections_start_before"]
         < values["elected_for"]
     ):
-        raise TestnetError(
+        raise OpsError(
             "election params need elections_end_before < elections_start_before < elected_for"
         )
     lead = values["initial_set_valid_for"] - values["elections_start_before"]
     if lead < MIN_FIRST_ELECTION_LEAD_SECONDS:
-        raise TestnetError(
+        raise OpsError(
             f"the first election would open {lead} s after genesis; operators need at least "
             f"{MIN_FIRST_ELECTION_LEAD_SECONDS} s to fund and deposit their stakes"
         )
@@ -680,7 +674,7 @@ def validator_schedule(profile: dict[str, Any]) -> dict[str, int]:
     # start + 2 x elected_for - elections_start_before. The first stake must be back
     # by then, or a third would be needed.
     if values["stake_held_for"] + values["elections_start_before"] > values["elected_for"]:
-        raise TestnetError(
+        raise OpsError(
             "stake_held_for + elections_start_before exceeds elected_for: a pool's first "
             "stake would still be frozen when the election after next opens, and two stakes "
             "per pool would not suffice"
@@ -728,9 +722,7 @@ REMOVED_ELECTION_KEYS = ("team_stake_multiple", "team_weight_percent")
 
 def _whole(value: Any, where: str, minimum: int = 0) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-        raise TestnetError(
-            f"profile {where} must be a whole number of at least {minimum}: {value!r}"
-        )
+        raise OpsError(f"profile {where} must be a whole number of at least {minimum}: {value!r}")
     return value
 
 
@@ -751,26 +743,26 @@ def genesis_limits(profile: dict[str, Any]) -> dict[str, int]:
     ):
         block = genesis.get(section)
         if not isinstance(block, dict) or set(block) != set(fields):
-            raise TestnetError(f"profile genesis.{section} must name exactly {fields}")
+            raise OpsError(f"profile genesis.{section} must name exactly {fields}")
         for name in fields:
             values[name] = _whole(block[name], f"genesis.{section}.{name}", 1)
     if values["max_validators"] >= 1 << 16:
-        raise TestnetError("genesis.validator_num.max_validators does not fit 16 bits")
+        raise OpsError("genesis.validator_num.max_validators does not fit 16 bits")
     if (
         not values["min_validators"]
         <= count
         <= values["max_main_validators"]
         <= values["max_validators"]
     ):
-        raise TestnetError(
+        raise OpsError(
             "genesis.validator_num needs min_validators <= genesis.validators <= "
             "max_main_validators <= max_validators, so that the genesis set alone "
             f"concludes an election: {values}"
         )
     if values["min_stake_tos"] > values["max_stake_tos"]:
-        raise TestnetError("genesis.stake_limits.min_stake_tos is above max_stake_tos")
+        raise OpsError("genesis.stake_limits.min_stake_tos is above max_stake_tos")
     if values["max_factor"] * MAX_FACTOR_ONE >= 1 << 32:
-        raise TestnetError("genesis.stake_limits.max_factor does not fit ConfigParam 17")
+        raise OpsError("genesis.stake_limits.max_factor does not fit ConfigParam 17")
     return values
 
 
@@ -783,7 +775,7 @@ def tosctl_max_factor(profile: dict[str, Any], key: str = "max_factor") -> Fract
     except (ValueError, ZeroDivisionError):
         value = None
     if value is None or not 1 <= value <= TOSCTL_MAX_FACTOR:
-        raise TestnetError(
+        raise OpsError(
             f"profile elections.{key} {text!r} must be a decimal string from 1.0 to "
             f"{float(TOSCTL_MAX_FACTOR)}: tosctl's election task refuses any other"
         )
@@ -815,14 +807,14 @@ def credit_surplus(profile: dict[str, Any]) -> int:
     e = profile.get("elections", {})
     order = _whole(e.get("stake_order_nanotos"), "elections.stake_order_nanotos", 1)
     if order < POOL_MIN_STAKE_ORDER_NANOTOS:
-        raise TestnetError(
+        raise OpsError(
             f"elections.stake_order_nanotos {order} is below the {POOL_MIN_STAKE_ORDER_NANOTOS} "
             "nanotos the single-nominator pool requires of a NEW_STAKE order"
         )
     cost = _whole(e.get("pool_new_stake_cost_nanotos"), "elections.pool_new_stake_cost_nanotos")
     surplus = order - cost - ELECTOR_CONFIRMATION_NANOTOS
     if surplus < 0:
-        raise TestnetError(
+        raise OpsError(
             "elections.stake_order_nanotos does not cover the pool's cost and the Elector's 1 TOS"
         )
     return surplus
@@ -908,7 +900,7 @@ def election_plan(
     e = profile.get("elections", {})
     stale = [key for key in REMOVED_ELECTION_KEYS if key in e]
     if stale:
-        raise TestnetError(
+        raise OpsError(
             f"profile elections {stale} belong to the earlier team-multiple model; every "
             "pool now stakes elections.stake_tos (remove them)"
         )
@@ -918,13 +910,13 @@ def election_plan(
     # unit and the pool's headroom); the second unit goes out only once election
     # 1's result is final, so no owner can field a second pool in election 1.
     if not unit <= pool_tos < 2 * unit:
-        raise TestnetError(
+        raise OpsError(
             "elections.pool_tos must hold one stake of elections.stake_tos and less than "
             "two: the second unit is funded only after election 1 (second_unit_tos)"
         )
     second = _whole(e.get("second_unit_tos"), "elections.second_unit_tos", 1)
     if second != unit:
-        raise TestnetError(
+        raise OpsError(
             f"elections.second_unit_tos {second} must be elections.stake_tos {unit}: the "
             "second unit is the stake for the overlapping second election"
         )
@@ -944,14 +936,14 @@ def election_plan(
         credit_surplus(profile),
     )
     if factor[1] != TOSCTL_DEFAULT_MAX_FACTOR:
-        raise TestnetError(
+        raise OpsError(
             f"profile elections.external_max_factor must be tosctl's default "
             f"{max_factor_text(TOSCTL_DEFAULT_MAX_FACTOR)}: external pools keep it"
         )
     team = limits["validators"]
     max_external = _whole(e.get("max_external_validators"), "elections.max_external_validators")
     if max_external != limits["max_validators"] - team:
-        raise TestnetError(
+        raise OpsError(
             f"elections.max_external_validators {max_external} is not max_validators "
             f"{limits['max_validators']} less the genesis set's {team}"
         )
@@ -960,13 +952,13 @@ def election_plan(
     if from_profile:
         if given["external_validators"] is None:
             if e.get("standby_validators") is not None:
-                raise TestnetError(
+                raise OpsError(
                     "profile elections.standby_validators is set but "
                     "elections.external_validators is not; the ceremony sets them together"
                 )
             standby_terms(profile, limits, unit, factor)
             if any(value is not None for value in given.values()):
-                raise TestnetError(
+                raise OpsError(
                     f"profile {[k for k, v in given.items() if v is not None]} are set but "
                     "elections.external_validators is not; the ceremony sets them together"
                 )
@@ -975,7 +967,7 @@ def election_plan(
                 limits, unit, pool_tos, reserve, deploy, operator, margin, transfer_fee, factor, 0
             )
             if required:
-                raise TestnetError(
+                raise OpsError(
                     "profile elections.external_validators is not set: the ceremony sets it, "
                     "with the values `tos-coordinator.py plan` derives, once external "
                     "registration closes"
@@ -984,7 +976,7 @@ def election_plan(
         external = given["external_validators"]
     external = _whole(external, "elections.external_validators")
     if external > max_external:
-        raise TestnetError(
+        raise OpsError(
             f"{external} external validators exceed the {max_external} seats beside the "
             f"genesis set's {team}"
         )
@@ -999,7 +991,7 @@ def election_plan(
     terms = standby_terms(profile, limits, unit, factor)
     standby = _whole(0 if standby is None else standby, "elections.standby_validators")
     if standby > terms["max_standby"]:
-        raise TestnetError(
+        raise OpsError(
             f"{standby} standby pools exceed elections.max_standby {terms['max_standby']}"
         )
     plan = _add_standby(
@@ -1012,7 +1004,7 @@ def election_plan(
     if from_profile:
         for section, key in PLAN_INPUTS[1:]:
             if given[key] != plan[key]:
-                raise TestnetError(
+                raise OpsError(
                     f"profile {section}.{key} {given[key]!r} is not {plan[key]}, what "
                     f"{external} external validators need (tos-coordinator.py plan)"
                 )
@@ -1030,7 +1022,7 @@ def bootstrap_reserve_tos(profile: dict[str, Any]) -> int:
     entry = profile.get("elections", {}).get("bootstrap_reserve_tos")
     held = _whole(0 if entry is None else entry, "elections.bootstrap_reserve_tos")
     if held and network_kind(profile) != KIND_MAINNET:
-        raise TestnetError("elections.bootstrap_reserve_tos is for a mainnet profile only")
+        raise OpsError("elections.bootstrap_reserve_tos is for a mainnet profile only")
     return held
 
 
@@ -1056,19 +1048,19 @@ def standby_terms(profile: dict[str, Any], limits: dict, unit: int, factor) -> d
     e = profile.get("elections", {})
     stale = [key for key in REMOVED_STANDBY_KEYS if key in e]
     if stale:
-        raise TestnetError(
+        raise OpsError(
             f"profile elections {stale} belong to the earlier standby-stake design; a "
             "standby pool now holds no principal until promotion (remove them)"
         )
     cap = _whole(e.get("max_standby"), "elections.max_standby")
     if limits["max_validators"] + cap > ELECTOR_PARTICIPANT_LIMIT:
-        raise TestnetError(
+        raise OpsError(
             f"elections.max_standby {cap} with {limits['max_validators']} seats exceeds the "
             f"Elector's {ELECTOR_PARTICIPANT_LIMIT} registrations per election"
         )
     # No participant can fund a stake: the Elector refuses anything below min_stake.
     if limits["min_stake_tos"] <= int(e["operator_funding_tos"]):
-        raise TestnetError(
+        raise OpsError(
             "an operator wallet's funding reaches ConfigParam 17's min_stake: an unfunded "
             "standby pool would no longer be unable to stake"
         )
@@ -1117,14 +1109,14 @@ def _add_standby(
         short = seats[:-1]
         absent, why = simulate_election(short, limits)
         if absent is None or len(absent) != len(short):
-            raise TestnetError(f"an election with one seat absent fails ({why})")
+            raise OpsError(f"an election with one seat absent fails ({why})")
         promoted = (f"standby-{0:02d}", unit_credit, external_f16)
         elected, why = simulate_election(short + [promoted], limits)
         if elected is None or promoted[0] not in [m["label"] for m in elected]:
-            raise TestnetError(f"a promoted standby pool would not be elected ({why})")
+            raise OpsError(f"a promoted standby pool would not be elected ({why})")
         weights = {m["weight"] for m in elected}
         if len(weights) != 1:
-            raise TestnetError("a promoted standby pool and the seats would not weigh the same")
+            raise OpsError("a promoted standby pool and the seats would not weigh the same")
         promotion = {
             "without_promotion_elected": len(absent),
             "with_promotion_elected": len(elected),
@@ -1190,7 +1182,7 @@ def _plan_for(
     # unit, so any pool counts at most one unit and takes exactly one equal seat.
     unit_cap = -(-unit_credit // NANOTOS)
     if limits["max_stake_tos"] != unit_cap:
-        raise TestnetError(
+        raise OpsError(
             f"genesis.stake_limits.max_stake_tos {limits['max_stake_tos']} must be {unit_cap}, "
             f"the smallest whole TOS above one credited unit ({unit_credit / NANOTOS} TOS): "
             "a larger cap lets pooled stakes outweigh the rest and be elected alone"
@@ -1199,21 +1191,21 @@ def _plan_for(
     external_members = [(f"external-{i}", unit_credit, external_f16) for i in range(external)]
     alone, why = simulate_election(team_members, limits)
     if alone is None or len(alone) != team:
-        raise TestnetError(
+        raise OpsError(
             f"an election of the {team} team pool(s) alone at {unit} TOS each would fail "
             f"({why or 'not every team pool elected'}); check genesis.validator_num and "
             "genesis.stake_limits (min_total_stake_tos)"
         )
     elected, why = simulate_election(team_members + external_members, limits)
     if elected is None or len(elected) != pools:
-        raise TestnetError(
+        raise OpsError(
             f"an election of {team} team and {external} external pools would not elect them all "
             f"({why or 'some left out'})"
         )
     for member in elected:
         if member["true_stake_nanotos"] != member["stake_nanotos"]:
             limit = min(Fraction(limits["max_factor"]), team_factor, external_factor)
-            raise TestnetError(
+            raise OpsError(
                 f"with {external} external validators the stake of {member['label']} is cut "
                 f"by a max factor of {float(limit)} (ConfigParam 17 allows "
                 f"{limits['max_factor']}); every pool's stake must count in full"
@@ -1324,7 +1316,7 @@ def pool_amounts(profile: dict[str, Any], team: bool, standby: bool = False) -> 
     with tosctl's default and without a plan."""
     e = profile["elections"]
     if team and standby:
-        raise TestnetError("a team pool is never a standby pool")
+        raise OpsError("a team pool is never a standby pool")
     stake, principal = int(e["stake_tos"]), int(e["pool_tos"])
     second = int(e["second_unit_tos"])
     if team:
@@ -1355,7 +1347,7 @@ def confirmed_global_id(profile: dict[str, Any]) -> int:
     """
     entry = profile.get("global_id", {})
     if entry.get("status") != "CONFIRMED":
-        raise TestnetError(
+        raise OpsError(
             f"global id {entry.get('value')!r} is {entry.get('status')!r}, not CONFIRMED; "
             "the owner decides it (decision D03) before any genesis"
         )
@@ -1367,22 +1359,22 @@ def check_global_id(value: Any, kind: str = KIND_TESTNET) -> int:
     a mainnet global id is exactly MAINNET_GLOBAL_ID."""
     kind = check_network_kind(kind)
     if not isinstance(value, int) or isinstance(value, bool):
-        raise TestnetError(f"global id must be an integer, got {value!r}")
+        raise OpsError(f"global id must be an integer, got {value!r}")
     if not -(2**31) <= value < 2**31:
-        raise TestnetError(f"global id {value} is not a signed 32-bit integer")
+        raise OpsError(f"global id {value} is not a signed 32-bit integer")
     if kind == KIND_MAINNET:
         if value != MAINNET_GLOBAL_ID:
-            raise TestnetError(
+            raise OpsError(
                 f"global id {value} is not mainnet's replay domain; the main network's "
                 f"global id is {MAINNET_GLOBAL_ID}"
             )
         return value
     if value == MAINNET_GLOBAL_ID:
-        raise TestnetError("global id 1 is mainnet's replay domain")
+        raise OpsError("global id 1 is mainnet's replay domain")
     if value == LOCAL_GLOBAL_ID:
-        raise TestnetError("global id 3 is the local development network's replay domain")
+        raise OpsError("global id 3 is the local development network's replay domain")
     if value == 0:
-        raise TestnetError("global id 0 is unset")
+        raise OpsError("global id 0 is unset")
     return value
 
 
@@ -1391,24 +1383,24 @@ def check_global_id(value: Any, kind: str = KIND_TESTNET) -> int:
 
 def parse_hex(value: Any, size: int, what: str) -> bytes:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]+", value):
-        raise TestnetError(f"{what} must be hexadecimal")
+        raise OpsError(f"{what} must be hexadecimal")
     data = bytes.fromhex(value)
     if len(data) != size:
-        raise TestnetError(f"{what} must be {size} bytes, got {len(data)}")
+        raise OpsError(f"{what} must be {size} bytes, got {len(data)}")
     if not any(data):
-        raise TestnetError(f"{what} must not be zero")
+        raise OpsError(f"{what} must not be zero")
     return data
 
 
 def parse_b64(value: Any, size: int, what: str) -> bytes:
     if not isinstance(value, str):
-        raise TestnetError(f"{what} must be a base64 string")
+        raise OpsError(f"{what} must be a base64 string")
     try:
         data = base64.b64decode(value, validate=True)
     except binascii.Error as exc:
-        raise TestnetError(f"{what} is not standard base64: {exc}") from exc
+        raise OpsError(f"{what} is not standard base64: {exc}") from exc
     if len(data) != size:
-        raise TestnetError(f"{what} must be {size} bytes, got {len(data)}")
+        raise OpsError(f"{what} must be {size} bytes, got {len(data)}")
     return data
 
 
@@ -1421,9 +1413,9 @@ def pq_key_id(public_key: bytes, algorithm_id: int = PQ_ALGORITHM_MLDSA44) -> by
     """The consensus key id the genesis generator and the node derive from a public key."""
     lengths = PQ_CONSENSUS_LENGTHS.get(algorithm_id) if type(algorithm_id) is int else None
     if lengths is None:
-        raise TestnetError("unsupported PQ algorithm")
+        raise OpsError("unsupported PQ algorithm")
     if len(public_key) != lengths[0]:
-        raise TestnetError(f"PQ algorithm {algorithm_id} public key must be {lengths[0]} bytes")
+        raise OpsError(f"PQ algorithm {algorithm_id} public key must be {lengths[0]} bytes")
     algorithm = algorithm_id.to_bytes(2, "little")
     return hashlib.sha256(PQ_KEY_DOMAIN + algorithm + public_key).digest()
 
@@ -1431,7 +1423,7 @@ def pq_key_id(public_key: bytes, algorithm_id: int = PQ_ALGORITHM_MLDSA44) -> by
 def adnl_short_id(ed25519_public: bytes) -> bytes:
     """The ADNL short id of an Ed25519 transport key: SHA-256 of its pub.ed25519 TL object."""
     if len(ed25519_public) != 32:
-        raise TestnetError("an Ed25519 public key is 32 bytes")
+        raise OpsError("an Ed25519 public key is 32 bytes")
     return hashlib.sha256(ED25519_PUBLIC_TL_PREFIX + ed25519_public).digest()
 
 
@@ -1454,7 +1446,7 @@ def require_public_ipv4(ip: str) -> str:
     address = ipaddress.IPv4Address(ip)
     if not address.is_global or address.is_multicast:
         if os.environ.get(REHEARSAL_ENV) != "1":
-            raise TestnetError(f"{ip} is not a public IPv4 address")
+            raise OpsError(f"{ip} is not a public IPv4 address")
     return ip
 
 
@@ -1468,9 +1460,7 @@ def write_new(path: Path, data: bytes, mode: int = 0o644) -> None:
     try:
         fd = os.open(path, flags, mode)
     except FileExistsError as exc:
-        raise TestnetError(
-            f"{path} already exists; ceremony outputs are never overwritten"
-        ) from exc
+        raise OpsError(f"{path} already exists; ceremony outputs are never overwritten") from exc
     try:
         os.fchmod(fd, mode)
         view = memoryview(data)
@@ -1501,11 +1491,11 @@ def check_private_dir(path: Path) -> None:
     its owner can enter. It reads the path's own entry and changes nothing."""
     info = Path(path).lstat()
     if not stat.S_ISDIR(info.st_mode):
-        raise TestnetError(f"{path} is not a directory")
+        raise OpsError(f"{path} is not a directory")
     if info.st_uid != os.geteuid():
-        raise TestnetError(f"{path} is owned by another user")
+        raise OpsError(f"{path} is owned by another user")
     if info.st_mode & 0o077:
-        raise TestnetError(f"{path} is accessible to group or others")
+        raise OpsError(f"{path} is accessible to group or others")
 
 
 def check_entry(path: Path, kind: str) -> bool:
@@ -1516,16 +1506,16 @@ def check_entry(path: Path, kind: str) -> bool:
     it. It reads the path's own entry and changes nothing. Whether something is
     there."""
     if kind not in ENTRY_KINDS:
-        raise TestnetError(f"not a kind of path a ceremony command writes: {kind!r}")
+        raise OpsError(f"not a kind of path a ceremony command writes: {kind!r}")
     path = Path(path)
     if path.is_symlink():
-        raise TestnetError(f"{path} is a symlink")
+        raise OpsError(f"{path} is a symlink")
     if not os.path.lexists(path):
         return False
     if kind == PRIVATE_DIR:
         check_private_dir(path)
     elif not stat.S_ISREG(path.lstat().st_mode):
-        raise TestnetError(f"{path} is not a regular file: it is {kind}")
+        raise OpsError(f"{path} is not a regular file: it is {kind}")
     return True
 
 
@@ -1542,7 +1532,7 @@ def empty_dir(path: Path) -> Path:
     """Create a new, empty, private directory; refuse one that already has content."""
     path = Path(path)
     if path.exists() and any(path.iterdir()):
-        raise TestnetError(f"{path} is not empty; use a new directory")
+        raise OpsError(f"{path} is not empty; use a new directory")
     return private_dir(path)
 
 
@@ -1558,7 +1548,7 @@ def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
     """Run a tool and refuse on failure, keeping its stderr in the error."""
     result = subprocess.run(argv, capture_output=True, text=True, **kwargs)
     if result.returncode != 0:
-        raise TestnetError(
+        raise OpsError(
             f"{Path(argv[0]).name} exited {result.returncode}: {result.stderr.strip() or result.stdout.strip()}"
         )
     return result
@@ -1583,13 +1573,13 @@ def parse_consensus_key_report(
             fields[parts[0]] = parts[1]
     name = PQ_CONSENSUS_NAMES.get(algorithm_id) if type(algorithm_id) is int else None
     if name is None:
-        raise TestnetError("unsupported PQ algorithm")
+        raise OpsError("unsupported PQ algorithm")
     if fields.get("algorithm") != name:
-        raise TestnetError(f"consensus key report does not name algorithm {name}")
+        raise OpsError(f"consensus key report does not name algorithm {name}")
     key_id = parse_hex(fields.get("key_id"), HASH_BYTES, "key_id")
     public = parse_hex(fields.get("public"), PQ_CONSENSUS_LENGTHS[algorithm_id][0], "public key")
     if pq_key_id(public, algorithm_id) != key_id:
-        raise TestnetError("consensus key report: key_id does not match the public key")
+        raise OpsError("consensus key report: key_id does not match the public key")
     return key_id, public
 
 
@@ -1615,7 +1605,7 @@ def validator_adnl_id(config: dict[str, Any]) -> bytes:
     """
     ids = engine_adnl_ids(config, 0)
     if len(ids) != 1:
-        raise TestnetError(
+        raise OpsError(
             f"expected exactly one category-0 ADNL id in config.json, found {len(ids)}; "
             "was the database created by a fresh first start?"
         )
@@ -1646,11 +1636,11 @@ def validator_changes(ceremony: Path) -> list[dict[str, Any]]:
         try:
             entry = json.loads(line)
         except ValueError as exc:
-            raise TestnetError(f"{path}:{number} is not JSON") from exc
+            raise OpsError(f"{path}:{number} is not JSON") from exc
         if not isinstance(entry, dict) or not all(
             isinstance(entry.get(k), str) and entry[k] for k in _CHANGE_FIELDS
         ):
-            raise TestnetError(f"{path}:{number}: a change needs {', '.join(_CHANGE_FIELDS)}")
+            raise OpsError(f"{path}:{number}: a change needs {', '.join(_CHANGE_FIELDS)}")
         changes.append(entry)
     return changes
 
@@ -1666,7 +1656,7 @@ def change_wallets(ceremony: Path, name: str, pool: str) -> list[str]:
         if entry["name"] != name:
             continue
         if entry["pool"] != pool:
-            raise TestnetError(
+            raise OpsError(
                 f"{VALIDATOR_CHANGES_FILE}: change {entry.get('id', '?')} of {name} names pool "
                 f"{entry['pool']}, not {pool}"
             )
@@ -1679,29 +1669,29 @@ def change_wallets(ceremony: Path, name: str, pool: str) -> list[str]:
 def check_operator_record(record: dict[str, Any]) -> dict[str, Any]:
     """Validate one operator's public submission. Returns it normalized to lower-case hex."""
     if not isinstance(record, dict):
-        raise TestnetError("an operator record is a JSON object")
+        raise OpsError("an operator record is a JSON object")
     missing = [name for name in RECORD_FIELDS if name not in record]
     if missing:
-        raise TestnetError(f"operator record lacks {missing}")
+        raise OpsError(f"operator record lacks {missing}")
     extra = sorted(set(record) - set(RECORD_FIELDS))
     if extra:
-        raise TestnetError(f"operator record has unexpected fields {extra}")
+        raise OpsError(f"operator record has unexpected fields {extra}")
     operator = record["operator"]
     if not isinstance(operator, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}", operator):
-        raise TestnetError("operator must be a short lower-case name (letters, digits, dashes)")
+        raise OpsError("operator must be a short lower-case name (letters, digits, dashes)")
     validator = parse_hex(record["validator_id"], HASH_BYTES, "validator_id")
     adnl = parse_hex(record["adnl_id"], HASH_BYTES, "adnl_id")
     public = parse_hex(record["public_key"], PQ_PUBLIC_KEY_BYTES, "public_key")
     key_id = parse_hex(record["key_id"], HASH_BYTES, "key_id")
     if pq_key_id(public) != key_id:
-        raise TestnetError(f"{operator}: key_id does not match public_key")
+        raise OpsError(f"{operator}: key_id does not match public_key")
     address = record["address"]
     if not isinstance(address, str) or ":" not in address:
-        raise TestnetError(f"{operator}: address must be <public-ipv4>:<udp-port>")
+        raise OpsError(f"{operator}: address must be <public-ipv4>:<udp-port>")
     host, _, port = address.rpartition(":")
     require_public_ipv4(host)
     if not port.isdigit() or not 0 < int(port) < 65536:
-        raise TestnetError(f"{operator}: bad port in address {address}")
+        raise OpsError(f"{operator}: bad port in address {address}")
     return {
         "operator": operator,
         "validator_id": validator.hex(),
@@ -1718,19 +1708,17 @@ def check_operator_set(records: list[Any], count: int | None = None) -> list[dic
     `count`, when given, is the exact number of records (the genesis set is
     genesis.validators); otherwise any nonempty list is accepted."""
     if not isinstance(records, list) or not records:
-        raise TestnetError("an operator record set is a nonempty JSON list")
+        raise OpsError("an operator record set is a nonempty JSON list")
     if count is not None and len(records) != count:
-        raise TestnetError(
-            f"the genesis set is exactly {count} operator records, not {len(records)}"
-        )
+        raise OpsError(f"the genesis set is exactly {count} operator records, not {len(records)}")
     checked = [check_operator_record(r) for r in records]
     for field in ("operator", "validator_id", "adnl_id", "key_id", "address"):
         values = [r[field] for r in checked]
         if len(set(values)) != len(values):
-            raise TestnetError(f"two genesis records share the same {field}")
+            raise OpsError(f"two genesis records share the same {field}")
     hosts = [r["address"].rpartition(":")[0] for r in checked]
     if len(set(hosts)) != len(hosts) and os.environ.get(REHEARSAL_ENV) != "1":
-        raise TestnetError(
+        raise OpsError(
             "two genesis validators share one host; the testnet runs one validator per host"
         )
     return checked
@@ -1752,10 +1740,10 @@ def check_fresh_identities(records: list[dict[str, Any]], previous: list[list[An
     seen: dict[str, set[str]] = {field: set() for field in REUSE_FIELDS}
     for epoch in previous:
         if not isinstance(epoch, list):
-            raise TestnetError("a previous-epoch file is a JSON list of operator records")
+            raise OpsError("a previous-epoch file is a JSON list of operator records")
         for record in epoch:
             if not isinstance(record, dict):
-                raise TestnetError("a previous-epoch record is a JSON object")
+                raise OpsError("a previous-epoch record is a JSON object")
             for field in REUSE_FIELDS:
                 value = record.get(field)
                 if isinstance(value, str):
@@ -1763,7 +1751,7 @@ def check_fresh_identities(records: list[dict[str, Any]], previous: list[list[An
     for record in records:
         for field in REUSE_FIELDS:
             if record[field] in seen[field]:
-                raise TestnetError(
+                raise OpsError(
                     f"{record['operator']} reuses {field} {record[field]} from an earlier testnet "
                     "epoch; a reset genesis needs fresh staking accounts and consensus keys"
                 )
@@ -1794,7 +1782,7 @@ def check_raw_address(address: str) -> str:
     address = str(address).lower()
     # fullmatch: `$` would also accept a trailing newline.
     if not RAW_ADDRESS.fullmatch(address):
-        raise TestnetError(f"not a raw workchain:hex address: {address!r}")
+        raise OpsError(f"not a raw workchain:hex address: {address!r}")
     return address
 
 
@@ -1808,7 +1796,7 @@ def wallet_identity(value: Any) -> str:
     one account spelled two ways compares equal.
     """
     if not isinstance(value, str):
-        raise TestnetError(f"a wallet identity is a string, got {value!r}")
+        raise OpsError(f"a wallet identity is a string, got {value!r}")
     if value[: len(WALLET_PUBKEY_PREFIX)].lower() == WALLET_PUBKEY_PREFIX:
         key = parse_hex(value[len(WALLET_PUBKEY_PREFIX) :], 32, "wallet public key")
         return WALLET_PUBKEY_PREFIX + key.hex()
@@ -1819,11 +1807,11 @@ def wallet_identity(value: Any) -> str:
 def check_wallet_map(value: Any, what: str) -> dict[str, str]:
     """A label -> identity map, each identity normalized."""
     if not isinstance(value, dict):
-        raise TestnetError(f"{what} is a JSON object of wallet label -> identity")
+        raise OpsError(f"{what} is a JSON object of wallet label -> identity")
     out = {}
     for label, identity in value.items():
         if not isinstance(label, str) or not label:
-            raise TestnetError(f"{what} has an empty or non-string wallet label")
+            raise OpsError(f"{what} has an empty or non-string wallet label")
         out[label] = wallet_identity(identity)
     return out
 
@@ -1843,7 +1831,7 @@ def check_fresh_wallets(wallets: dict[str, str], previous: list[dict[str, str]])
     for index, epoch in enumerate(previous):
         checked = check_wallet_map(epoch, "a previous epoch's wallet record")
         if not checked:
-            raise TestnetError(
+            raise OpsError(
                 f"previous epoch {index + 1} names no wallet identity; refusing to pass a check "
                 "that saw nothing"
             )
@@ -1852,7 +1840,7 @@ def check_fresh_wallets(wallets: dict[str, str], previous: list[dict[str, str]])
     fresh = check_wallet_map(wallets, "the wallet record")
     for label, identity in fresh.items():
         if identity in seen:
-            raise TestnetError(
+            raise OpsError(
                 f"wallet {label} reuses {identity} (wallet {seen[identity]} of an earlier testnet "
                 "epoch); a reset needs fresh wallet keys"
             )
@@ -1863,7 +1851,7 @@ def parse_fift_public_key(text: str) -> bytes:
     """The public key FIFT_PUBLIC_PROGRAM prints: exactly one marker line with 32 bytes."""
     lines = [line.split() for line in text.splitlines() if line.startswith(FIFT_PUBLIC_MARKER)]
     if len(lines) != 1 or len(lines[0]) != 2:
-        raise TestnetError("fift did not print exactly one wallet public key")
+        raise OpsError("fift did not print exactly one wallet public key")
     return parse_hex(lines[0][1], 32, "wallet public key")
 
 
@@ -1874,9 +1862,9 @@ def wallet_public_key(fift: Path, fift_lib: Path, key: Path, runner: Any = None)
     """
     key = Path(key)
     if key.is_symlink() or not key.is_file():
-        raise TestnetError(f"{key} is not a regular file")
+        raise OpsError(f"{key} is not a regular file")
     if key.stat().st_size != 32:
-        raise TestnetError(f"{key} is not a 32-byte private key")
+        raise OpsError(f"{key} is not a 32-byte private key")
     runner = runner or run
     with tempfile.TemporaryDirectory(prefix="wallet-pub-") as work:
         script = Path(work) / "wallet-public.fif"
@@ -1898,7 +1886,7 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
     """
     ceremony = Path(ceremony)
     if not ceremony.is_dir():
-        raise TestnetError(f"previous ceremony {ceremony} is not a directory")
+        raise OpsError(f"previous ceremony {ceremony} is not a directory")
     wallets: dict[str, str] = {}
     path = ceremony / WALLETS_FILE
     if path.is_file():
@@ -1906,7 +1894,7 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
     genesis_path = ceremony / GENESIS_FILE
     genesis = json.loads(genesis_path.read_text()) if genesis_path.is_file() else {}
     if not isinstance(genesis, dict):
-        raise TestnetError(f"{genesis_path} is not a JSON object")
+        raise OpsError(f"{genesis_path} is not a JSON object")
     bootstrap = None
     if "main_wallet_public_key" in genesis:
         key = parse_hex(genesis["main_wallet_public_key"], 32, f"{genesis_path} main wallet key")
@@ -1915,17 +1903,17 @@ def previous_wallets(ceremony: Path, derive_public: Any = None) -> dict[str, str
         secret = ceremony / "secret" / "main-wallet.pk"
         if secret.exists():
             if derive_public is None:
-                raise TestnetError(f"{secret} needs fift to derive its public key")
+                raise OpsError(f"{secret} needs fift to derive its public key")
             bootstrap = WALLET_PUBKEY_PREFIX + bytes(derive_public(secret)).hex()
     if bootstrap is not None:
         if wallets.get(BOOTSTRAP_WALLET_LABEL, bootstrap) != bootstrap:
-            raise TestnetError(
+            raise OpsError(
                 f"previous ceremony {ceremony}: {WALLETS_FILE} and {GENESIS_FILE} disagree "
                 "on the bootstrap wallet key"
             )
         wallets[BOOTSTRAP_WALLET_LABEL] = bootstrap
     if not wallets:
-        raise TestnetError(
+        raise OpsError(
             f"previous ceremony {ceremony} records no wallet identity (no {WALLETS_FILE}, "
             f"no main_wallet_public_key in {GENESIS_FILE}, no secret/main-wallet.pk); "
             "refusing to pass a check that saw nothing"
@@ -1958,7 +1946,7 @@ def wallet_records_lock(ceremony: Path):
     try:
         lock = os.open(lock_path, flags, 0o644)
     except OSError as exc:
-        raise TestnetError(f"cannot lock {lock_path}: {exc}") from exc
+        raise OpsError(f"cannot lock {lock_path}: {exc}") from exc
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         held.add(key)
@@ -2007,7 +1995,7 @@ def record_wallets(ceremony: Path, wallets: dict[str, str]) -> dict[str, str]:
         merged = dict(existing)
         for label, identity in fresh.items():
             if label in existing and existing[label] != identity:
-                raise TestnetError(
+                raise OpsError(
                     f"{path} records wallet {label} as {existing[label]}, not {identity}; "
                     "a recorded wallet identity is never changed"
                 )
@@ -2036,12 +2024,12 @@ def pack_manifest(records: list[dict[str, Any]]) -> bytes:
     """validator-pq.pub, one 1,376-byte record per genesis validator in index order,
     computed independently of the tos packer."""
     if not records:
-        raise TestnetError("a manifest needs at least one genesis validator")
+        raise OpsError("a manifest needs at least one genesis validator")
     # The tos packer's field rules: every field nonzero and unique.
     for name in ("validator_id", "adnl_id", "public_key"):
         values = [bytes.fromhex(r[name]) for r in records]
         if not all(any(v) for v in values) or len(set(values)) != len(values):
-            raise TestnetError(f"manifest {name} values must be nonzero and unique")
+            raise OpsError(f"manifest {name} values must be nonzero and unique")
     out = b"".join(
         bytes.fromhex(r["validator_id"])
         + bytes.fromhex(r["adnl_id"])
@@ -2049,7 +2037,7 @@ def pack_manifest(records: list[dict[str, Any]]) -> bytes:
         for r in records
     )
     if len(out) != len(records) * MANIFEST_RECORD_BYTES:
-        raise TestnetError("manifest has the wrong size")
+        raise OpsError("manifest has the wrong size")
     return out
 
 
@@ -2059,7 +2047,7 @@ def pack_manifest(records: list[dict[str, Any]]) -> bytes:
 def check_genesis_global_version(version: Any) -> int:
     """A ConfigParam 8 version this tooling writes at genesis, or a refusal."""
     if type(version) is not int or version not in GENESIS_GLOBAL_VERSIONS:
-        raise TestnetError(
+        raise OpsError(
             f"genesis global version {version!r} is not one of {list(GENESIS_GLOBAL_VERSIONS)}"
         )
     return version
@@ -2075,17 +2063,17 @@ def check_pq_consensus_suites(suites: Any, global_version: int) -> int | None:
     if suites is None:
         return None
     if type(suites) is not int or suites <= 0 or suites & ~KNOWN_CONSENSUS_SUITES:
-        raise TestnetError(
+        raise OpsError(
             f"the consensus suite mask must be a positive value of the known bits "
             f"{KNOWN_CONSENSUS_SUITES:#x}: {suites!r}"
         )
     if global_version < PQ_CONSENSUS_POLICY_MIN_VERSION:
-        raise TestnetError(
+        raise OpsError(
             f"a consensus suite policy (ConfigParam 49) needs global version "
             f"{PQ_CONSENSUS_POLICY_MIN_VERSION}, not {global_version}"
         )
     if not suites & MLDSA44_SUITE:
-        raise TestnetError(
+        raise OpsError(
             f"the consensus suite mask {suites:#x} does not admit ML-DSA-44, the algorithm "
             "of every genesis validator"
         )
@@ -2109,7 +2097,7 @@ def check_basechain_gas_credit(credit: Any) -> int:
     if credit is None:
         return TEMPLATE_GAS_CREDIT
     if type(credit) is not int or not TEMPLATE_GAS_CREDIT <= credit <= TEMPLATE_GAS_LIMIT:
-        raise TestnetError(
+        raise OpsError(
             f"the basechain gas credit must be an integer from {TEMPLATE_GAS_CREDIT} to "
             f"{TEMPLATE_GAS_LIMIT}: {credit!r}"
         )
@@ -2129,7 +2117,7 @@ def profile_tos_revision(profile: dict[str, Any]) -> str | None:
         return None
     value = entry.get("value") if isinstance(entry, dict) else None
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise TestnetError(
+        raise OpsError(
             f"genesis.tos_revision.value must be a full 40-digit lowercase commit: {value!r}"
         )
     return value
@@ -2182,11 +2170,11 @@ def patch_template(
     gas_credit = check_basechain_gas_credit(basechain_gas_credit)
     tag = check_auth_network_tag(auth_tag.hex() if isinstance(auth_tag, bytes) else auth_tag)
     if text.count(TEMPLATE_AUTH_GUARD_LINE) != 1:
-        raise TestnetError("the template's AUTH network tag guard is not there exactly once")
+        raise OpsError("the template's AUTH network tag guard is not there exactly once")
     if f"constant {AUTH_TAG_CONSTANT}" in text or "constant quantum-admission-candidate" in text:
-        raise TestnetError("the template already defines an AUTH tag or the admission candidate")
+        raise OpsError("the template already defines an AUTH tag or the admission candidate")
     if not isinstance(epoch, int) or epoch <= 1789434000:
-        raise TestnetError(
+        raise OpsError(
             "the genesis epoch must be later than the template's pinned one"
             if is_mainnet
             else "the testnet genesis epoch must be later than the mainnet template's"
@@ -2211,46 +2199,46 @@ def patch_template(
     def only(line: str) -> int:
         hits = [i for i, candidate in enumerate(lines) if candidate == line]
         if len(hits) != 1:
-            raise TestnetError(f"template line not found exactly once: {line!r}")
+            raise OpsError(f"template line not found exactly once: {line!r}")
         return hits[0]
 
     guard = only(TEMPLATE_SCHEDULE_GUARD_LINE)
     if only(TEMPLATE_ELECTION_PARAMS_LINE) < guard:
-        raise TestnetError("the template writes ConfigParam 15 before its schedule guard")
+        raise OpsError("the template writes ConfigParam 15 before its schedule guard")
     for old, new in pins:
         lines[only(old)] = new
     for key, name, mainnet in TEMPLATE_SCHEDULE_CONSTANTS:
         value = schedule[key]
         if not isinstance(value, int) or isinstance(value, bool) or not 0 < value < 2**32:
-            raise TestnetError(f"schedule {key} is out of range: {value!r}")
+            raise OpsError(f"schedule {key} is out of range: {value!r}")
         index = only(f"{mainnet} constant {name}")
         # The guard must check the ceremony's value, and nothing may rebind it after.
         if index > guard:
-            raise TestnetError(f"the template defines {name} after its schedule guard")
+            raise OpsError(f"the template defines {name} after its schedule guard")
         binding = re.compile(rf"(constant|=:)\s+{re.escape(name)}\b")
         if any(binding.search(line) for i, line in enumerate(lines) if i != index):
-            raise TestnetError(f"the template binds {name} more than once")
+            raise OpsError(f"the template binds {name} more than once")
         lines[index] = f"{value} constant {name}"
     # ConfigParam 8 is written once, by this line; nothing else may write it.
     writers = [line for line in lines if "config.version!" in line]
     if writers != [TEMPLATE_VERSION_LINE]:
-        raise TestnetError(
+        raise OpsError(
             f"the template writes ConfigParam 8 other than on {TEMPLATE_VERSION_LINE!r}: {writers}"
         )
     version_index = only(TEMPLATE_VERSION_LINE)
     lines[version_index] = f"{version} {TEMPLATE_VERSION_CAPABILITIES}"
     if suites is not None:
         if any(re.search(r"\b49\s+config!", line) for line in lines):
-            raise TestnetError("the template already writes ConfigParam 49")
+            raise OpsError("the template already writes ConfigParam 49")
         if [line for line in lines if " 16 u, genesis-key-id" in line] != [
             TEMPLATE_GENESIS_DESCRIPTOR_LINE
         ]:
-            raise TestnetError(
+            raise OpsError(
                 "the template's genesis set loader does not write ML-DSA-44 descriptors only"
             )
         critical = [line for line in lines if "config.critical_params!" in line]
         if any(re.search(r"(\(|\s)49(\s|\))", line) for line in critical):
-            raise TestnetError("the template already lists ConfigParam 49 as critical")
+            raise OpsError("the template already lists ConfigParam 49 as critical")
         lines[only(TEMPLATE_CRITICAL_PARAMS_LINE)] = TEMPLATE_CRITICAL_PARAMS_WITH_POLICY
         lines.insert(version_index + 1, f"<b x{{a2}} s, {suites} 8 u, b> 49 config!")
     # ConfigParam 21 and 20 are each written once, by the reviewed lines; only the
@@ -2261,12 +2249,12 @@ def patch_template(
     ):
         writers = [line for line in lines if word in line]
         if writers != [reviewed]:
-            raise TestnetError(f"the template's {word} line is not exactly {reviewed!r}: {writers}")
+            raise OpsError(f"the template's {word} line is not exactly {reviewed!r}: {writers}")
     lines[only(TEMPLATE_GAS_PRICES_LINE)] = (
         f"{TEMPLATE_GAS_PRICES_BEFORE_CREDIT} {gas_credit} {TEMPLATE_GAS_PRICES_AFTER_CREDIT}"
     )
     if lines[0] != TEMPLATE_FIRST_LINE:
-        raise TestnetError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
+        raise OpsError(f"the template's first line is not {TEMPLATE_FIRST_LINE!r}")
     lines.insert(
         1,
         f"0x{tag.hex()} constant {AUTH_TAG_CONSTANT}   // TOS "
@@ -2305,7 +2293,7 @@ def patch_genesis_set(text: str, limits: dict[str, int], bootstrap_tos: int) -> 
     lines, so nothing in the template overrides them."""
     count = limits["validators"]
     if not isinstance(bootstrap_tos, int) or isinstance(bootstrap_tos, bool) or bootstrap_tos <= 0:
-        raise TestnetError(
+        raise OpsError(
             f"the bootstrap wallet balance must be positive whole TOS: {bootstrap_tos!r}"
         )
     lines = text.split("\n")
@@ -2313,7 +2301,7 @@ def patch_genesis_set(text: str, limits: dict[str, int], bootstrap_tos: int) -> 
     def only(line: str) -> int:
         hits = [i for i, candidate in enumerate(lines) if candidate == line]
         if len(hits) != 1:
-            raise TestnetError(f"template line not found exactly once: {line!r}")
+            raise OpsError(f"template line not found exactly once: {line!r}")
         return hits[0]
 
     for word, line in (
@@ -2324,11 +2312,11 @@ def patch_genesis_set(text: str, limits: dict[str, int], bootstrap_tos: int) -> 
     ):
         uses = [candidate for candidate in lines if word in candidate]
         if uses != [line]:
-            raise TestnetError(f"the template uses {word!r} other than on {line!r}: {uses}")
+            raise OpsError(f"the template uses {word!r} other than on {line!r}: {uses}")
     loop = only(TEMPLATE_MANIFEST_LOOP_LINE)
     size = only(TEMPLATE_MANIFEST_SIZE_LINE)
     if not size < loop or lines[loop + 1] != TEMPLATE_MANIFEST_END_LINE:
-        raise TestnetError("the template's manifest loader is not the reviewed one")
+        raise OpsError("the template's manifest loader is not the reviewed one")
     replacements = (
         (
             TEMPLATE_VALIDATOR_NUM_LINE,
@@ -2366,11 +2354,11 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
     params = zero_state_config(boc)[2]
     for number in (16, 17, 34):
         if number not in params:
-            raise TestnetError(f"the zero state has no ConfigParam {number}")
+            raise OpsError(f"the zero state has no ConfigParam {number}")
     s = Slice(params[16])
     num = dict(zip(VALIDATOR_NUM_FIELDS, (s.bits(16), s.bits(16), s.bits(16)), strict=True))
     if not s.end():
-        raise TestnetError("ConfigParam 16 has data after its three counts")
+        raise OpsError("ConfigParam 16 has data after its three counts")
     s = Slice(params[17])
     stake = {
         "min_stake_nanotos": read_grams(s),
@@ -2379,10 +2367,10 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
         "max_factor": s.bits(32),
     }
     if not s.end():
-        raise TestnetError("ConfigParam 17 has data after its four values")
+        raise OpsError("ConfigParam 17 has data after its four values")
     s = Slice(params[34])
     if s.bits(8) != VALIDATORS_EXT_TAG:
-        raise TestnetError("ConfigParam 34 is not a validators_ext set")
+        raise OpsError("ConfigParam 34 is not a validators_ext set")
     s.bits(64)  # utime_since, utime_until
     total, main, total_weight = s.bits(16), s.bits(16), s.bits(64)
     validators = []
@@ -2390,7 +2378,7 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
     for index in sorted(entries):
         v = entries[index]
         if v.bits(8) != VALIDATOR_PQ_TAG:
-            raise TestnetError(f"validator {index} is not a post-quantum descriptor")
+            raise OpsError(f"validator {index} is not a post-quantum descriptor")
         validator_id = v.bits(256)
         algorithm = v.bits(16)
         key_id = v.bits(256)
@@ -2406,9 +2394,9 @@ def zero_state_genesis_set(boc: bytes) -> dict[str, Any]:
             }
         )
     if total != len(validators):
-        raise TestnetError(f"ConfigParam 34 says {total} validators and holds {len(validators)}")
+        raise OpsError(f"ConfigParam 34 says {total} validators and holds {len(validators)}")
     if total_weight != sum(v["weight"] for v in validators):
-        raise TestnetError(
+        raise OpsError(
             f"ConfigParam 34 says total weight {total_weight}, but its validators weigh "
             f"{sum(v['weight'] for v in validators)}"
         )
@@ -2430,7 +2418,7 @@ def check_zero_state_genesis_set(
     found = zero_state_genesis_set(boc)
     num = {name: limits[name] for name in VALIDATOR_NUM_FIELDS}
     if found["validator_num"] != num:
-        raise TestnetError(f"ConfigParam 16 is {found['validator_num']}, expected {num}")
+        raise OpsError(f"ConfigParam 16 is {found['validator_num']}, expected {num}")
     stake = {
         "min_stake_nanotos": limits["min_stake_tos"] * NANOTOS,
         "max_stake_nanotos": limits["max_stake_tos"] * NANOTOS,
@@ -2438,16 +2426,16 @@ def check_zero_state_genesis_set(
         "max_factor": limits["max_factor"] * MAX_FACTOR_ONE,
     }
     if found["stake_limits"] != stake:
-        raise TestnetError(f"ConfigParam 17 is {found['stake_limits']}, expected {stake}")
+        raise OpsError(f"ConfigParam 17 is {found['stake_limits']}, expected {stake}")
     expected = [(r["validator_id"], r["key_id"], r["adnl_id"]) for r in records]
     actual = [(v["validator_id"], v["key_id"], v["adnl_id"]) for v in found["validators"]]
     if actual != expected:
-        raise TestnetError(
+        raise OpsError(
             f"the zero state's validator set is {len(actual)} validators other than the "
             f"{len(expected)} genesis records"
         )
     if found["main"] != len(records) or len({v["weight"] for v in found["validators"]}) != 1:
-        raise TestnetError("the genesis validators are not all main validators of equal weight")
+        raise OpsError("the genesis validators are not all main validators of equal weight")
     return {
         "config_param_16": found["validator_num"],
         "config_param_17": found["stake_limits"],
@@ -2492,10 +2480,10 @@ def derive_auth_network_tag(network: str, global_id: int, campaign_epoch: int) -
 def check_auth_network_tag(value: Any) -> bytes:
     """A tag as tos takes it: exactly 64 hexadecimal digits, and not a reserved value."""
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
-        raise TestnetError("the AUTH network tag must be exactly 64 hexadecimal digits")
+        raise OpsError("the AUTH network tag must be exactly 64 hexadecimal digits")
     tag = bytes.fromhex(value)
     if tag in RESERVED_AUTH_TAGS:
-        raise TestnetError(
+        raise OpsError(
             "the AUTH network tag is a reserved value (the mainnet admission candidate's "
             "or a tos test namespace)"
         )
@@ -2506,12 +2494,12 @@ def profile_auth_network_tag(profile: dict[str, Any]) -> dict[str, Any]:
     """The profile's AUTH network tag entry, checked against its derivation rule."""
     entry = profile.get("genesis", {}).get("auth_network_tag")
     if not isinstance(entry, dict):
-        raise TestnetError("the profile has no genesis.auth_network_tag")
+        raise OpsError("the profile has no genesis.auth_network_tag")
     epoch = entry.get("campaign_epoch")
     if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
-        raise TestnetError(f"genesis.auth_network_tag.campaign_epoch is invalid: {epoch!r}")
+        raise OpsError(f"genesis.auth_network_tag.campaign_epoch is invalid: {epoch!r}")
     if entry.get("status") not in AUTH_TAG_STATUSES:
-        raise TestnetError(
+        raise OpsError(
             f"genesis.auth_network_tag.status is {entry.get('status')!r}, not one of "
             f"{AUTH_TAG_STATUSES}"
         )
@@ -2520,7 +2508,7 @@ def profile_auth_network_tag(profile: dict[str, Any]) -> dict[str, Any]:
     network = profile.get("network", "")
     rule = auth_network_tag_rule(network, global_id, epoch)
     if entry.get("rule") != rule or tag != derive_auth_network_tag(network, global_id, epoch):
-        raise TestnetError(f"genesis.auth_network_tag is not SHA-256 of {rule!r}")
+        raise OpsError(f"genesis.auth_network_tag is not SHA-256 of {rule!r}")
     return {"tag": tag, "rule": rule, "campaign_epoch": epoch, "status": entry["status"]}
 
 
@@ -2534,13 +2522,13 @@ def supplied_auth_network_tag(profile: dict[str, Any], environ: Any) -> bytes:
     expected = profile_auth_network_tag(profile)
     value = environ.get(AUTH_NETWORK_TAG_ENV)
     if value is None:
-        raise TestnetError(
+        raise OpsError(
             f"{AUTH_NETWORK_TAG_ENV} is not set; export the profile's genesis.auth_network_tag "
             f"value ({expected['tag'].hex()})"
         )
     tag = check_auth_network_tag(value)
     if tag != expected["tag"]:
-        raise TestnetError(
+        raise OpsError(
             f"{AUTH_NETWORK_TAG_ENV} is {value.lower()}, but the profile announces "
             f"{expected['tag'].hex()} ({expected['rule']})"
         )
@@ -2574,7 +2562,7 @@ class Cell:
     def hash(self) -> bytes:
         """The representation hash (level 0), as the node's get_hash() computes it."""
         if self.exotic:
-            raise TestnetError("the hash of an exotic cell is not computed here")
+            raise OpsError("the hash of an exotic cell is not computed here")
         if self._hash is None:
             full, rem = divmod(self.bits, 8)
             descriptor = bytes([len(self.refs), full * 2 + (1 if rem else 0)])
@@ -2594,7 +2582,7 @@ class Cell:
 def cell_from_bits(bits: str, refs: Any = ()) -> Cell:
     """An ordinary cell from a string of 0/1 and its references."""
     if len(bits) > 1023 or set(bits) - {"0", "1"} or len(refs) > 4:
-        raise TestnetError("not a cell: at most 1023 bits and 4 references")
+        raise OpsError("not a cell: at most 1023 bits and 4 references")
     padded = bits + "0" * (-len(bits) % 8)
     data = int(padded, 2).to_bytes(len(padded) // 8, "big") if bits else b""
     return Cell(data, len(bits), list(refs))
@@ -2611,7 +2599,7 @@ class Slice:
 
     def bits(self, n: int) -> int:
         if n < 0 or self.pos + n > self.cell.bits:
-            raise TestnetError("cell underflow")
+            raise OpsError("cell underflow")
         value = 0
         for i in range(self.pos, self.pos + n):
             value = (value << 1) | ((self.cell.data[i // 8] >> (7 - i % 8)) & 1)
@@ -2623,7 +2611,7 @@ class Slice:
 
     def take_ref(self) -> Cell:
         if self.ref >= len(self.cell.refs):
-            raise TestnetError("cell has no more references")
+            raise OpsError("cell has no more references")
         self.ref += 1
         return self.cell.refs[self.ref - 1]
 
@@ -2679,21 +2667,21 @@ def parse_boc_cells(boc: bytes, exotic: bool = False) -> tuple[list[Cell], int]:
     def take(size: int) -> int:
         nonlocal pos
         if pos + size > len(boc):
-            raise TestnetError("the bag of cells is truncated")
+            raise OpsError("the bag of cells is truncated")
         value = int.from_bytes(boc[pos : pos + size], "big")
         pos += size
         return value
 
     if boc[:4] != BOC_MAGIC or len(boc) < 6:
-        raise TestnetError("not a bag of cells")
+        raise OpsError("not a bag of cells")
     pos = 4
     flags = take(1)
     ref_size, off_size = flags & 7, take(1)
     if not 1 <= ref_size <= 4 or not 1 <= off_size <= 8:
-        raise TestnetError("the bag of cells has a malformed header")
+        raise OpsError("the bag of cells has a malformed header")
     count, roots, _absent, _total = take(ref_size), take(ref_size), take(ref_size), take(off_size)
     if roots != 1:
-        raise TestnetError(f"the bag of cells has {roots} roots, expected one")
+        raise OpsError(f"the bag of cells has {roots} roots, expected one")
     root = take(ref_size)
     if flags & 0x80:
         take(count * off_size)
@@ -2702,31 +2690,31 @@ def parse_boc_cells(boc: bytes, exotic: bool = False) -> tuple[list[Cell], int]:
         d1, d2 = take(1), take(1)
         special = bool(d1 & 8 or d1 >> 5)
         if special and not exotic:
-            raise TestnetError("the bag of cells holds an exotic or higher-level cell")
+            raise OpsError("the bag of cells holds an exotic or higher-level cell")
         if d1 & 16:
             take((bin(d1 >> 5).count("1") + 1) * (32 + 2))
         refs = d1 & 7
         if refs > 4:
-            raise TestnetError("a cell has more than four references")
+            raise OpsError("a cell has more than four references")
         size = (d2 + 1) // 2
         data = boc[pos : pos + size]
         if len(data) != size:
-            raise TestnetError("the bag of cells is truncated")
+            raise OpsError("the bag of cells is truncated")
         pos += size
         bits = 8 * size
         if d2 & 1:
             last = data[-1]
             if not last:
-                raise TestnetError("a cell's completion tag is missing")
+                raise OpsError("a cell's completion tag is missing")
             bits = 8 * size - (last & -last).bit_length()
         raw.append((data, bits, [take(ref_size) for _ in range(refs)], special))
     if root >= count:
-        raise TestnetError("the bag of cells names a root it does not hold")
+        raise OpsError("the bag of cells names a root it does not hold")
     cells: list[Cell | None] = [None] * count
     for index in range(count - 1, -1, -1):
         data, bits, refs, special = raw[index]
         if any(r <= index or r >= count for r in refs):
-            raise TestnetError("a cell refers backwards or outside the bag")
+            raise OpsError("a cell refers backwards or outside the bag")
         cells[index] = Cell(data, bits, [cells[r] for r in refs], special)  # type: ignore[misc]
     return cells, root  # type: ignore[return-value]
 
@@ -2751,7 +2739,7 @@ def hashmap_items(cell: Cell, key_bits: int) -> dict[int, Slice]:
             length = s.bits(width)
             label = ((1 << length) - 1) if bit else 0
         if length > left:
-            raise TestnetError("a hashmap label is longer than its key")
+            raise OpsError("a hashmap label is longer than its key")
         prefix, left = (prefix << length) | label, left - length
         if left == 0:
             items[prefix] = s
@@ -2775,14 +2763,14 @@ def zero_state_config(boc: bytes) -> tuple[Cell, int, dict[int, Cell]]:
     root = parse_boc(boc)
     s = Slice(root)
     if s.bits(32) != SHARD_STATE_TAG:
-        raise TestnetError("the zero state is not a ShardStateUnsplit")
+        raise OpsError("the zero state is not a ShardStateUnsplit")
     global_id = s.bits(32)
     global_id -= (global_id >> 31) << 32
     if len(root.refs) != 4:
-        raise TestnetError("the zero state has no masterchain extra (McStateExtra)")
+        raise OpsError("the zero state has no masterchain extra (McStateExtra)")
     extra = Slice(root.refs[3])
     if extra.bits(16) != MC_STATE_EXTRA_TAG:
-        raise TestnetError("the zero state's McStateExtra has the wrong tag")
+        raise OpsError("the zero state's McStateExtra has the wrong tag")
     if extra.bits(1):
         extra.take_ref()  # shard_hashes
     extra.bits(256)  # config_addr
@@ -2796,7 +2784,7 @@ def config_version(cell: Cell) -> tuple[int, int]:
     """ConfigParam 8: (global version, capabilities)."""
     s = Slice(cell)
     if cell.bits != 104 or cell.refs or s.bits(8) != CONFIG_VERSION_TAG:
-        raise TestnetError("ConfigParam 8 is not capabilities#c4")
+        raise OpsError("ConfigParam 8 is not capabilities#c4")
     return s.bits(32), s.bits(64)
 
 
@@ -2804,22 +2792,22 @@ def auth_policy(cell: Cell) -> dict[str, Any]:
     """ConfigParam 48 decoded as tos unpack_auth_policy reads it, or a refusal."""
     s = Slice(cell)
     if cell.bits != 601 or s.bits(8) != AUTH_POLICY_TAG:
-        raise TestnetError("ConfigParam 48 is not an a1 AUTH policy record")
+        raise OpsError("ConfigParam 48 is not an a1 AUTH policy record")
     network = s.bytes(32)
     sequence, retired = s.bits(64), s.bits(16)
     if retired & ~2:
-        raise TestnetError(f"ConfigParam 48 retires an unknown suite ({retired:#x})")
+        raise OpsError(f"ConfigParam 48 retires an unknown suite ({retired:#x})")
     has_schedule = s.bits(1)
     if len(cell.refs) != has_schedule:
-        raise TestnetError("ConfigParam 48 schedule reference does not match its flag")
+        raise OpsError("ConfigParam 48 schedule reference does not match its flag")
     deadline = None
     if has_schedule:
         entries = hashmap_items(s.take_ref(), 8)
         if list(entries) != [1] or entries[1].remaining() != 32:
-            raise TestnetError("ConfigParam 48 schedule is not one suite-1 deadline")
+            raise OpsError("ConfigParam 48 schedule is not one suite-1 deadline")
         deadline = entries[1].bits(32)
     if s.bytes(32) != AUTH_POLICY_SPEC_HASH or not s.end():
-        raise TestnetError("ConfigParam 48 does not carry the v1 policy identity")
+        raise OpsError("ConfigParam 48 does not carry the v1 policy identity")
     return {"network": network, "sequence": sequence, "retired": retired, "deadline": deadline}
 
 
@@ -2839,19 +2827,19 @@ def gas_prices(cell: Cell, number: int) -> dict[str, int]:
             fields["flat_gas_price"] = prices.bits(64)
             tag = prices.bits(8)
         if tag not in (0xDD, 0xDE):
-            raise TestnetError(f"ConfigParam {number} has an unknown gas price tag")
+            raise OpsError(f"ConfigParam {number} has an unknown gas price tag")
         names = ["gas_price", "gas_limit"]
         if tag == 0xDE:
             names.append("special_gas_limit")
         names += ["gas_credit", "block_gas_limit", "freeze_due_limit", "delete_due_limit"]
         for name in names:
             fields[name] = prices.bits(64)
-    except TestnetError as error:
+    except OpsError as error:
         if "unknown gas price tag" in str(error):
             raise
-        raise TestnetError(f"ConfigParam {number} is malformed: {error}") from error
+        raise OpsError(f"ConfigParam {number} is malformed: {error}") from error
     if not prices.end():
-        raise TestnetError(f"ConfigParam {number} has data after its gas prices")
+        raise OpsError(f"ConfigParam {number} has data after its gas prices")
     return fields
 
 
@@ -2866,10 +2854,10 @@ def zero_state_gas_credits(boc: bytes, basechain_gas_credit: int | None = None) 
         (21, check_basechain_gas_credit(basechain_gas_credit)),
     ):
         if number not in params:
-            raise TestnetError(f"the zero state has no ConfigParam {number}")
+            raise OpsError(f"the zero state has no ConfigParam {number}")
         credits[number] = gas_prices(params[number], number)["gas_credit"]
         if credits[number] != expected:
-            raise TestnetError(
+            raise OpsError(
                 f"ConfigParam {number} gas_credit is {credits[number]}, expected {expected}"
             )
     return credits
@@ -2891,16 +2879,16 @@ def zero_state_retired_params(boc: bytes) -> None:
     params = zero_state_config(boc)[2]
     for number in (9, 10):
         if number not in params:
-            raise TestnetError(f"the zero state has no ConfigParam {number}")
+            raise OpsError(f"the zero state has no ConfigParam {number}")
     for retired in RETIRED_CONFIG_PARAMS:
         if retired in params:
-            raise TestnetError(
+            raise OpsError(
                 f"the zero state still defines retired ConfigParam {retired}; "
                 "build it from a tos tree that no longer has it"
             )
         for number, name in ((9, "mandatory"), (10, "critical")):
             if retired in hashmap_items(params[number], 32):
-                raise TestnetError(
+                raise OpsError(
                     f"retired ConfigParam {retired} is still {name} (ConfigParam {number})"
                 )
 
@@ -2910,10 +2898,10 @@ def pq_consensus_policy(cell: Cell) -> int:
     refusal for another tag, extra bits or references, or an unknown or empty mask."""
     s = Slice(cell)
     if cell.bits != 16 or cell.refs or s.bits(8) != PQ_CONSENSUS_POLICY_TAG:
-        raise TestnetError("ConfigParam 49 is not exactly a pq_consensus_policy_v1#a2 record")
+        raise OpsError("ConfigParam 49 is not exactly a pq_consensus_policy_v1#a2 record")
     suites = s.bits(8)
     if not suites or suites & ~KNOWN_CONSENSUS_SUITES:
-        raise TestnetError(f"ConfigParam 49 admits no known suite set ({suites:#x})")
+        raise OpsError(f"ConfigParam 49 admits no known suite set ({suites:#x})")
     return suites
 
 
@@ -2931,20 +2919,20 @@ def zero_state_consensus_policy(
     params = zero_state_config(boc)[2]
     if expected is None:
         if 49 in params:
-            raise TestnetError("the zero state defines ConfigParam 49, which the profile does not")
+            raise OpsError("the zero state defines ConfigParam 49, which the profile does not")
         admitted = MLDSA44_SUITE
     else:
         if 49 not in params:
-            raise TestnetError("the zero state has no ConfigParam 49")
+            raise OpsError("the zero state has no ConfigParam 49")
         actual = pq_consensus_policy(params[49])
         if actual != expected:
-            raise TestnetError(f"ConfigParam 49 admits {actual:#x}, expected {expected:#x}")
+            raise OpsError(f"ConfigParam 49 admits {actual:#x}, expected {expected:#x}")
         admitted = expected
     if 10 not in params:
-        raise TestnetError("the zero state has no ConfigParam 10")
+        raise OpsError("the zero state has no ConfigParam 10")
     critical = 49 in hashmap_items(params[10], 32)
     if critical != (expected is not None):
-        raise TestnetError(
+        raise OpsError(
             "ConfigParam 49 is critical (ConfigParam 10) without a consensus policy"
             if critical
             else "the consensus policy ConfigParam 49 is not critical (ConfigParam 10)"
@@ -2953,7 +2941,7 @@ def zero_state_consensus_policy(
     for index, validator in enumerate(zero_state_genesis_set(boc)["validators"]):
         bit = CONSENSUS_SUITE_BITS.get(validator["algorithm"])
         if bit is None or not bit & admitted:
-            raise TestnetError(
+            raise OpsError(
                 f"genesis validator {index} uses algorithm {validator['algorithm']}, "
                 f"which the consensus policy ({admitted:#x}) does not admit"
             )
@@ -2989,25 +2977,25 @@ def zero_state_auth_policy(
     """
     root, actual_global_id, params = zero_state_config(boc)
     if root.hash() != root_hash:
-        raise TestnetError("the zero state's root hash differs from create-state's .rhash")
+        raise OpsError("the zero state's root hash differs from create-state's .rhash")
     if actual_global_id != global_id:
-        raise TestnetError(f"the zero state carries global id {actual_global_id}")
+        raise OpsError(f"the zero state carries global id {actual_global_id}")
     for number in (8, 9, 10, 48):
         if number not in params:
-            raise TestnetError(f"the zero state has no ConfigParam {number}")
+            raise OpsError(f"the zero state has no ConfigParam {number}")
     version, capabilities = config_version(params[8])
     if version != global_version:
-        raise TestnetError(f"ConfigParam 8 is version {version}, expected {global_version}")
+        raise OpsError(f"ConfigParam 8 is version {version}, expected {global_version}")
     policy = auth_policy(params[48])
     if policy["network"] != tag:
-        raise TestnetError(
+        raise OpsError(
             f"ConfigParam 48 carries tag {policy['network'].hex()}, expected {tag.hex()}"
         )
     if policy["sequence"] or policy["retired"] or policy["deadline"] is not None:
-        raise TestnetError("an initial AUTH policy has sequence 0, nothing retired, no deadline")
+        raise OpsError("an initial AUTH policy has sequence 0, nothing retired, no deadline")
     for number, name in ((9, "mandatory"), (10, "critical")):
         if 48 not in hashmap_items(params[number], 32):
-            raise TestnetError(f"ConfigParam 48 is not {name} (ConfigParam {number})")
+            raise OpsError(f"ConfigParam 48 is not {name} (ConfigParam {number})")
     consensus = zero_state_consensus_policy(boc, global_version, pq_consensus_suites)
     return {
         "network_tag_hex": tag.hex(),
@@ -3055,7 +3043,7 @@ def read_currency_collection(s: Slice, allow_extra: bool = False) -> int:
     grams = read_grams(s)
     if s.bits(1):
         if not allow_extra:
-            raise TestnetError("extra currencies are not expected here")
+            raise OpsError("extra currencies are not expected here")
         s.take_ref()
     return grams
 
@@ -3068,16 +3056,16 @@ def hashmap_label(s: Slice, left: int) -> tuple[int, int]:
         while s.bits(1):
             length += 1
         if length > left:
-            raise TestnetError("a hashmap label is longer than its key")
+            raise OpsError("a hashmap label is longer than its key")
         return s.bits(length), length
     if s.bits(1) == 0:  # hml_long
         length = s.bits(width)
         if length > left:
-            raise TestnetError("a hashmap label is longer than its key")
+            raise OpsError("a hashmap label is longer than its key")
         return s.bits(length), length
     bit, length = s.bits(1), s.bits(width)  # hml_same
     if length > left:
-        raise TestnetError("a hashmap label is longer than its key")
+        raise OpsError("a hashmap label is longer than its key")
     return ((1 << length) - 1) if bit else 0, length
 
 
@@ -3092,7 +3080,7 @@ def hashmap_aug_items(root: Slice, key_bits: int) -> dict[int, Slice]:
         prefix, left = (prefix << length) | label, left - length
         if left == 0:
             if prefix in items:
-                raise TestnetError("a hashmap key occurs twice")
+                raise OpsError("a hashmap key occurs twice")
             items[prefix] = s
             return
         children = (s.take_ref(), s.take_ref())
@@ -3119,15 +3107,15 @@ def burning_config(cell: Cell) -> dict[str, Any]:
     s = Slice(cell)
     try:
         if s.bits(8) != BURNING_CONFIG_TAG:
-            raise TestnetError("ConfigParam 5 is not burning_config#01")
+            raise OpsError("ConfigParam 5 is not burning_config#01")
         blackhole = f"-1:{s.bytes(32).hex()}" if s.bits(1) else None
         num, denom = s.bits(32), s.bits(32)
-    except TestnetError as exc:
-        raise TestnetError(f"ConfigParam 5 is malformed: {exc}") from exc
+    except OpsError as exc:
+        raise OpsError(f"ConfigParam 5 is malformed: {exc}") from exc
     if not s.end():
-        raise TestnetError("ConfigParam 5 has data after its burning config")
+        raise OpsError("ConfigParam 5 has data after its burning config")
     if denom < 1 or num > denom:
-        raise TestnetError(f"ConfigParam 5 burns {num}/{denom}, which the TL-B refuses")
+        raise OpsError(f"ConfigParam 5 burns {num}/{denom}, which the TL-B refuses")
     return {"blackhole": blackhole, "fee_burn": (num, denom)}
 
 
@@ -3137,9 +3125,9 @@ def check_burning_config(cell: Cell) -> dict[str, Any]:
     account holding the value instead of destroying it."""
     config = burning_config(cell)
     if config["blackhole"] != BLACKHOLE:
-        raise TestnetError(f"ConfigParam 5 names blackhole {config['blackhole']}, not {BLACKHOLE}")
+        raise OpsError(f"ConfigParam 5 names blackhole {config['blackhole']}, not {BLACKHOLE}")
     if config["fee_burn"] != FEE_BURN:
-        raise TestnetError(
+        raise OpsError(
             f"ConfigParam 5 burns {config['fee_burn'][0]}/{config['fee_burn'][1]} of fees, not 0/1"
         )
     return config
@@ -3159,17 +3147,17 @@ def zero_state_supply(boc: bytes) -> dict[str, Any]:
     figure. All three must agree, or the state is refused."""
     root = parse_boc(boc)
     if Slice(root).bits(32) != SHARD_STATE_TAG or len(root.refs) != 4:
-        raise TestnetError("the zero state is not a masterchain ShardStateUnsplit")
+        raise OpsError("the zero state is not a masterchain ShardStateUnsplit")
     try:
         leaves, accounts_total = hashmap_aug_e_items(Slice(root.refs[1]), 256, depth_balance)
         balances = {f"{key:064x}": depth_balance(leaf) for key, leaf in leaves.items()}
         totals = Slice(root.refs[2])
         totals.bits(64 + 64)  # overload and underload history
         total_balance = read_currency_collection(totals)
-    except TestnetError as exc:
-        raise TestnetError(f"the zero state's accounts are malformed: {exc}") from exc
+    except OpsError as exc:
+        raise OpsError(f"the zero state's accounts are malformed: {exc}") from exc
     if sum(balances.values()) != accounts_total or accounts_total != total_balance:
-        raise TestnetError(
+        raise OpsError(
             f"the zero state's balances do not add up: accounts {sum(balances.values())}, "
             f"dictionary {accounts_total}, total_balance {total_balance}"
         )
@@ -3180,11 +3168,11 @@ def zero_state_election_params(boc: bytes) -> tuple[int, int, int, int]:
     """ConfigParam 15 of the zero state, in ELECTION_PARAM_NAMES order."""
     params = zero_state_config(boc)[2]
     if 15 not in params:
-        raise TestnetError("the zero state has no ConfigParam 15")
+        raise OpsError("the zero state has no ConfigParam 15")
     s = Slice(params[15])
     values = tuple(s.bits(32) for _ in ELECTION_PARAM_NAMES)
     if not s.end():
-        raise TestnetError("ConfigParam 15 has data after its four values")
+        raise OpsError("ConfigParam 15 has data after its four values")
     return values  # type: ignore[return-value]
 
 
@@ -3201,29 +3189,29 @@ def zero_state_bootstrap(
     schedule, read back from the state rather than from the template."""
     params = zero_state_config(boc)[2]
     if 5 not in params:
-        raise TestnetError(
+        raise OpsError(
             "the zero state has no ConfigParam 5: a transfer to the blackhole would "
             "create an ordinary account instead of burning; build it from a tos tree "
             "whose template sets it"
         )
     burning = check_burning_config(params[5])
     if 10 not in params or 5 not in hashmap_items(params[10], 32):
-        raise TestnetError("ConfigParam 5 is not critical (ConfigParam 10)")
+        raise OpsError("ConfigParam 5 is not critical (ConfigParam 10)")
     supply = zero_state_supply(boc)
     held = supply["balances"].get(BOOTSTRAP_ACCOUNT)
     if held != bootstrap_nanotos:
-        raise TestnetError(
+        raise OpsError(
             f"the bootstrap wallet -1:{BOOTSTRAP_ACCOUNT} holds {held} nanotos, "
             f"expected {bootstrap_nanotos}"
         )
     if supply["total_balance"] != total_nanotos:
-        raise TestnetError(
+        raise OpsError(
             f"the zero state holds {supply['total_balance']} nanotos, expected {total_nanotos}"
         )
     expected = tuple(schedule[name] for name in ELECTION_PARAM_NAMES)
     actual = zero_state_election_params(boc)
     if actual != expected:
-        raise TestnetError(f"ConfigParam 15 in the zero state is {actual}, expected {expected}")
+        raise OpsError(f"ConfigParam 15 in the zero state is {actual}, expected {expected}")
     return {
         "config_param_5_hash_hex": params[5].hash().hex(),
         "blackhole": burning["blackhole"],
@@ -3247,9 +3235,9 @@ def genesis_supply_targets(profile: dict[str, Any]) -> tuple[int, int]:
         ("genesis.total_supply_tos", total),
     ):
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-            raise TestnetError(f"profile {name} must be a positive whole number of TOS: {value!r}")
+            raise OpsError(f"profile {name} must be a positive whole number of TOS: {value!r}")
     if total != wallet + GENESIS_SYSTEM_ACCOUNTS_TOS:
-        raise TestnetError(
+        raise OpsError(
             f"genesis.total_supply_tos {total} is not the bootstrap wallet {wallet} plus "
             f"{GENESIS_SYSTEM_ACCOUNTS_TOS} TOS of system accounts"
         )
@@ -3269,7 +3257,7 @@ def value_flow(cell: Cell) -> dict[str, int]:
     try:
         tag = s.bits(32)
         if tag not in (VALUE_FLOW_TAG, VALUE_FLOW_V2_TAG):
-            raise TestnetError(f"not a ValueFlow ({tag:#x})")
+            raise OpsError(f"not a ValueFlow ({tag:#x})")
         first = Slice(s.take_ref())
         flow = {
             name: read_currency_collection(first)
@@ -3281,9 +3269,9 @@ def value_flow(cell: Cell) -> dict[str, int]:
         for name in ("fees_imported", "recovered", "created", "minted"):
             flow[name] = read_currency_collection(second)
         if not (first.end() and second.end() and s.end()):
-            raise TestnetError("data after its fields")
-    except TestnetError as exc:
-        raise TestnetError(f"the block's ValueFlow is malformed: {exc}") from exc
+            raise OpsError("data after its fields")
+    except OpsError as exc:
+        raise OpsError(f"the block's ValueFlow is malformed: {exc}") from exc
     flow["version"] = 2 if tag == VALUE_FLOW_V2_TAG else 1
     credit = sum(
         flow[k]
@@ -3291,7 +3279,7 @@ def value_flow(cell: Cell) -> dict[str, int]:
     )
     debit = sum(flow[k] for k in ("to_next_blk", "exported", "fees_collected", "burned"))
     if credit != debit:
-        raise TestnetError(f"the block's ValueFlow does not balance: {credit} in, {debit} out")
+        raise OpsError(f"the block's ValueFlow does not balance: {credit} in, {debit} out")
     return flow
 
 
@@ -3304,19 +3292,19 @@ def read_block(boc: bytes) -> dict[str, Any]:
     s = Slice(root)
     try:
         if s.bits(32) != BLOCK_TAG or len(root.refs) != 4:
-            raise TestnetError("not a block")
+            raise OpsError("not a block")
         global_id = s.bits(32)
         global_id -= (global_id >> 31) << 32
         info = Slice(root.refs[0])
         if info.bits(32) != BLOCK_INFO_TAG:
-            raise TestnetError("not a BlockInfo")
+            raise OpsError("not a BlockInfo")
         info.bits(32)  # version
         not_master = info.bits(1)
         info.bits(7 + 8)  # merge/split flags, key_block, vert_seqno_incr; flags
         seqno = info.bits(32)
         info.bits(32)  # vert_seq_no
         if info.bits(2) != 0:
-            raise TestnetError("not a ShardIdent")
+            raise OpsError("not a ShardIdent")
         info.bits(6)  # shard_pfx_bits
         workchain = info.bits(32)
         workchain -= (workchain >> 31) << 32
@@ -3324,7 +3312,7 @@ def read_block(boc: bytes) -> dict[str, Any]:
         gen_utime, start_lt, end_lt = info.bits(32), info.bits(64), info.bits(64)
         extra = Slice(root.refs[3])
         if extra.bits(32) != BLOCK_EXTRA_TAG:
-            raise TestnetError("not a BlockExtra")
+            raise OpsError("not a BlockExtra")
         extra.take_ref()  # in_msg_descr
         extra.take_ref()  # out_msg_descr
         account_blocks = Slice(extra.take_ref())
@@ -3335,17 +3323,17 @@ def read_block(boc: bytes) -> dict[str, Any]:
         for key, leaf in leaves.items():
             read_currency_collection(leaf, allow_extra=True)
             if leaf.bits(4) != 0x5:
-                raise TestnetError("not an AccountBlock")
+                raise OpsError("not an AccountBlock")
             account = leaf.bytes(32).hex()
             if int(account, 16) != key:
-                raise TestnetError("an AccountBlock under another account's key")
+                raise OpsError("an AccountBlock under another account's key")
             txs = {}
             for lt, tx in hashmap_aug_items(leaf, 64).items():
                 read_currency_collection(tx, allow_extra=True)
                 txs[lt] = tx.take_ref()
             transactions[account] = txs
-    except TestnetError as exc:
-        raise TestnetError(f"the block cannot be read: {exc}") from exc
+    except OpsError as exc:
+        raise OpsError(f"the block cannot be read: {exc}") from exc
     return {
         "global_id": global_id,
         "workchain": workchain,
@@ -3364,9 +3352,9 @@ def read_block(boc: bytes) -> dict[str, Any]:
 
 def zero_state_entry(root_hash: bytes, file_hash: bytes) -> dict[str, Any]:
     if len(root_hash) != HASH_BYTES or len(file_hash) != HASH_BYTES:
-        raise TestnetError("zero state hashes are 32 bytes each")
+        raise OpsError("zero state hashes are 32 bytes each")
     if not any(root_hash) or not any(file_hash):
-        raise TestnetError("zero state hashes must not be zero")
+        raise OpsError("zero state hashes must not be zero")
     return {
         "workchain": MASTERCHAIN,
         "shard": MASTERCHAIN_SHARD,
@@ -3390,15 +3378,15 @@ def address_list(ip: str, port: int) -> dict[str, Any]:
 def check_dht_node(node: dict[str, Any]) -> dict[str, Any]:
     """A signed dht.node as generate-random-id -m dht prints it."""
     if node.get("@type") != "dht.node":
-        raise TestnetError("DHT node record is not a dht.node")
+        raise OpsError("DHT node record is not a dht.node")
     node_id = node.get("id", {})
     if node_id.get("@type") != "pub.ed25519":
-        raise TestnetError("DHT node id is not pub.ed25519")
+        raise OpsError("DHT node id is not pub.ed25519")
     parse_b64(node_id.get("key"), 32, "DHT node public key")
     parse_b64(node.get("signature"), 64, "DHT node signature")
     addrs = node.get("addr_list", {}).get("addrs", [])
     if len(addrs) != 1 or addrs[0].get("@type") != "adnl.address.udp":
-        raise TestnetError("DHT node must publish exactly one UDP address")
+        raise OpsError("DHT node must publish exactly one UDP address")
     require_public_ipv4(str(ipaddress.IPv4Address(addrs[0]["ip"] % 2**32)))
     return node
 
@@ -3407,12 +3395,10 @@ def global_config(
     zero_state: dict[str, Any], dht_nodes: list[dict[str, Any]], profile: dict[str, Any]
 ) -> dict[str, Any]:
     if len(dht_nodes) < 2:
-        raise TestnetError(
-            "publish at least two DHT nodes; one DHT host is a single point of failure"
-        )
+        raise OpsError("publish at least two DHT nodes; one DHT host is a single point of failure")
     keys = [n["id"]["key"] for n in dht_nodes]
     if len(set(keys)) != len(keys):
-        raise TestnetError("two DHT node records carry the same key")
+        raise OpsError("two DHT node records carry the same key")
     dht = profile["dht"]
     return {
         "@type": "config.global",
@@ -3470,7 +3456,7 @@ RPC_REQUEST_ID = 1
 RPC_PRE_DISPATCH_STATUSES = (401, 404, 405, 415, 429)
 
 
-class RpcError(TestnetError):
+class RpcError(OpsError):
     """A node's JSON-RPC 2.0 error object (tos validator-engine/json-rpc-contract.h).
 
     `reason` is the stable machine-readable name a client branches on, `code` the
@@ -3495,13 +3481,13 @@ def rpc_result(answer: Any, url: str, method: str) -> Any:
     refused rather than read.
     """
     if not isinstance(answer, dict) or answer.get("jsonrpc") != "2.0":
-        raise TestnetError(f"{url} {method}: not a JSON-RPC 2.0 answer: {str(answer)[:200]}")
+        raise OpsError(f"{url} {method}: not a JSON-RPC 2.0 answer: {str(answer)[:200]}")
     # A refusal made before the request was read (rate limit, authentication) cannot
     # know the id and answers with id null; a result always echoes the id.
     if answer.get("id") != RPC_REQUEST_ID and not ("error" in answer and answer.get("id") is None):
-        raise TestnetError(f"{url} {method}: the answer is for request id {answer.get('id')!r}")
+        raise OpsError(f"{url} {method}: the answer is for request id {answer.get('id')!r}")
     if ("error" in answer) == ("result" in answer):
-        raise TestnetError(f"{url} {method}: the answer has both or neither of result and error")
+        raise OpsError(f"{url} {method}: the answer has both or neither of result and error")
     if "result" in answer:
         return answer["result"]
     error = answer["error"]
@@ -3511,7 +3497,7 @@ def rpc_result(answer: Any, url: str, method: str) -> Any:
         or isinstance(error.get("code"), bool)
         or not isinstance(error.get("message"), str)
     ):
-        raise TestnetError(f"{url} {method}: malformed JSON-RPC error {str(error)[:200]}")
+        raise OpsError(f"{url} {method}: malformed JSON-RPC error {str(error)[:200]}")
     data = error.get("data") if isinstance(error.get("data"), dict) else {}
     reason = data.get("reason") if isinstance(data.get("reason"), str) else ""
     raise RpcError(
@@ -3531,7 +3517,7 @@ def rpc(url: str, method: str, /, timeout: float = RPC_TIMEOUT_SECONDS, **params
     The node refuses positional (array) parameters; this sends none. A method
     error raises RpcError. A refusal made before the method runs (401, 404,
     405, 415, 429) carries the same error body and raises RpcError too; a
-    status without a JSON-RPC body raises TestnetError.
+    status without a JSON-RPC body raises OpsError.
     """
     body = json.dumps(
         {"jsonrpc": "2.0", "id": RPC_REQUEST_ID, "method": method, "params": params}
@@ -3543,15 +3529,15 @@ def rpc(url: str, method: str, /, timeout: float = RPC_TIMEOUT_SECONDS, **params
             answer = json.load(response)
     except urllib.error.HTTPError as exc:
         if exc.code not in RPC_PRE_DISPATCH_STATUSES:
-            raise TestnetError(f"{url} {method}: HTTP {exc.code}") from exc
+            raise OpsError(f"{url} {method}: HTTP {exc.code}") from exc
         try:
             answer = json.load(exc)
         except ValueError:
-            raise TestnetError(f"{url} {method}: HTTP {exc.code} without a JSON-RPC body") from exc
+            raise OpsError(f"{url} {method}: HTTP {exc.code} without a JSON-RPC body") from exc
         if not isinstance(answer, dict) or "error" not in answer:
-            raise TestnetError(f"{url} {method}: HTTP {exc.code}: {str(answer)[:200]}") from exc
+            raise OpsError(f"{url} {method}: HTTP {exc.code}: {str(answer)[:200]}") from exc
     except ValueError as exc:
-        raise TestnetError(f"{url} {method}: the answer is not JSON") from exc
+        raise OpsError(f"{url} {method}: the answer is not JSON") from exc
     return rpc_result(answer, url, method)
 
 
@@ -3642,7 +3628,7 @@ def transient_read_error(exc: BaseException) -> bool:
     return isinstance(exc, OSError)
 
 
-class ReadDeadline(TestnetError):
+class ReadDeadline(OpsError):
     """A read not started, or given up, because its caller's pass deadline came."""
 
 
@@ -3687,7 +3673,7 @@ class RequestBudget:
             or isinstance(seconds, bool)
             or not 0 < seconds < float("inf")
         ):
-            raise TestnetError(
+            raise OpsError(
                 f"a request budget needs a positive count and window: {requests}/{seconds}"
             )
         self.requests, self.seconds = requests, float(seconds)
@@ -3732,13 +3718,13 @@ def parse_request_budget(text: str) -> tuple[int, float]:
     within LOAD_SHARE_REQUESTS, whatever window the budget itself uses."""
     match = re.fullmatch(r"\s*([0-9]+)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*", str(text))
     if not match:
-        raise TestnetError(f"a request budget is REQUESTS/SECONDS, for example 200/10: {text!r}")
+        raise OpsError(f"a request budget is REQUESTS/SECONDS, for example 200/10: {text!r}")
     requests, seconds = int(match.group(1)), Fraction(match.group(2))
     if requests <= 0 or seconds <= 0:
-        raise TestnetError(f"a request budget needs a positive count and window: {text!r}")
+        raise OpsError(f"a request budget needs a positive count and window: {text!r}")
     demand = budget_window_demand(requests, seconds, NODE_PER_IP_WINDOW)
     if demand > LOAD_SHARE_REQUESTS:
-        raise TestnetError(
+        raise OpsError(
             f"{text} admits up to {demand} requests in {NODE_PER_IP_WINDOW} s; a load run "
             f"may take at most {LOAD_SHARE_REQUESTS} of the node's {NODE_PER_IP_REQUESTS} "
             f"per {NODE_PER_IP_WINDOW} s from one address"
@@ -3783,7 +3769,7 @@ def health_tracked(rpc, health: EndpointHealth):
             else:
                 health.answered(url)
             raise
-        except (TestnetError, OSError):
+        except (OpsError, OSError):
             health.failed(url)
             raise
         health.answered(url)
@@ -3874,7 +3860,7 @@ def retrying_transient_reads(rpc, bound=None, sleep=None, clock=None):
                 if last is not None:
                     raise last from None
                 raise
-            except (TestnetError, OSError) as exc:
+            except (OpsError, OSError) as exc:
                 if block_not_applied(exc):
                     deadline = start + NOT_APPLIED_RETRY_SECONDS
                 elif transient_read_error(exc):

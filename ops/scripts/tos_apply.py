@@ -254,24 +254,24 @@ def ask(ask_line: Callable[[str], str], say: Callable[[str], None]) -> dict:
 def check_answers(raw: Any) -> dict:
     """Answers from a file, held to the same checks as the interactive ones."""
     if not isinstance(raw, dict):
-        raise lib.TestnetError("the answers file is a JSON object")
+        raise lib.OpsError("the answers file is a JSON object")
     answers: dict = {}
     for q in QUESTIONS:
         if q.when and not q.when(answers):
             if q.key in raw:
-                raise lib.TestnetError(f"answers: {q.key} applies only to an organization")
+                raise lib.OpsError(f"answers: {q.key} applies only to an organization")
             continue
         if q.key not in raw:
-            raise lib.TestnetError(f"answers: {q.key} is missing")
+            raise lib.OpsError(f"answers: {q.key} is missing")
         value = raw[q.key]
         text = ("y" if value else "n") if isinstance(value, bool) else str(value)
         try:
             answers[q.key] = q.check(text)
         except ValueError as exc:
-            raise lib.TestnetError(f"answers: {q.key}: {exc}") from exc
+            raise lib.OpsError(f"answers: {q.key}: {exc}") from exc
     extra = sorted(set(raw) - set(ANSWER_KEYS))
     if extra:
-        raise lib.TestnetError(f"answers: unexpected keys {extra}")
+        raise lib.OpsError(f"answers: unexpected keys {extra}")
     return answers
 
 
@@ -452,7 +452,7 @@ def unpack(data: bytes, network: str | None = None) -> dict[str, Any]:
     parsed = {name: tb.load_json(files[name], name) for name in APPLY_FILES}
     try:
         parsed[ANSWERS] = check_answers(parsed[ANSWERS])
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         raise tb.BundleRefused(str(exc)) from exc
     parsed[HOST] = check_host(parsed[HOST])
     parsed[PREFLIGHT] = check_preflight(parsed[PREFLIGHT])
@@ -482,7 +482,7 @@ def build_revisions(tos_commit: str, ops_commit: str) -> str:
     but two full 40-character lower-case commits."""
     for flag, value in (("--tos-commit", tos_commit), ("--ops-commit", ops_commit)):
         if not FULL_COMMIT.fullmatch(str(value or "")):
-            raise lib.TestnetError(f"{flag} must be a full 40-character commit, not {value!r}")
+            raise lib.OpsError(f"{flag} must be a full 40-character commit, not {value!r}")
     return (
         "Build exactly these revisions (OPERATOR.md section 3):\n"
         f"  tos      {tos_commit}\n"

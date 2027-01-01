@@ -102,8 +102,8 @@ M = [
     (
         "S10 fund signs a dry run after the sweep",
         EL,
-        '    retired = operations.bootstrap_retired(BOOTSTRAP_WALLET)\n    if retired:\n        raise lib.TestnetError(\n            f"the bootstrap wallet has been swept ({retired}); it funds nothing',
-        '    retired = None\n    if retired:\n        raise lib.TestnetError(\n            f"the bootstrap wallet has been swept ({retired}); it funds nothing',
+        '    retired = operations.bootstrap_retired(BOOTSTRAP_WALLET)\n    if retired:\n        raise lib.OpsError(\n            f"the bootstrap wallet has been swept ({retired}); it funds nothing',
+        '    retired = None\n    if retired:\n        raise lib.OpsError(\n            f"the bootstrap wallet has been swept ({retired}); it funds nothing',
     ),
     (
         "S11 deleted wallet found on one validator only",
@@ -114,8 +114,8 @@ M = [
     (
         "S12 operator recovery floor ignored",
         EL,
-        '        if balance < floor:\n            raise lib.TestnetError(\n                f"op-{name} holds',
-        '        if False:\n            raise lib.TestnetError(\n                f"op-{name} holds',
+        '        if balance < floor:\n            raise lib.OpsError(\n                f"op-{name} holds',
+        '        if False:\n            raise lib.OpsError(\n                f"op-{name} holds',
     ),
     (
         "S13 frozen stake not checked",
@@ -168,8 +168,8 @@ M = [
     (
         "S20 genesis ConfigParam 15 not read back",
         LIB,
-        '    if actual != expected:\n        raise TestnetError(f"ConfigParam 15 in the zero state',
-        '    if False:\n        raise TestnetError(f"ConfigParam 15 in the zero state',
+        '    if actual != expected:\n        raise OpsError(f"ConfigParam 15 in the zero state',
+        '    if False:\n        raise OpsError(f"ConfigParam 15 in the zero state',
     ),
     ("S21 unbalanced ValueFlow accepted", LIB, "if credit != debit:", "if False:"),
     (
@@ -187,8 +187,8 @@ M = [
     (
         "S26 top-up to an undeployed account reported with code accepted",
         EL,
-        '        if has_code:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is reported uninitialized',
-        '        if False:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is reported uninitialized',
+        '        if has_code:\n            raise lib.OpsError(\n                f"the operator wallet {operator} is reported uninitialized',
+        '        if False:\n            raise lib.OpsError(\n                f"the operator wallet {operator} is reported uninitialized',
     ),
     (
         "S27 top-up reads the operator wallet's state on one validator",
@@ -199,8 +199,8 @@ M = [
     (
         "S28 top-up to an active account that is no wallet accepted",
         EL,
-        '        if operations.identity(operator) is None:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is active but',
-        '        if False:\n            raise lib.TestnetError(\n                f"the operator wallet {operator} is active but',
+        '        if operations.identity(operator) is None:\n            raise lib.OpsError(\n                f"the operator wallet {operator} is active but',
+        '        if False:\n            raise lib.OpsError(\n                f"the operator wallet {operator} is active but',
     ),
     (
         "S29 top-up does not check the operator wallet's state",
@@ -224,7 +224,7 @@ M = [
     (
         "OF3 a zero amount passes parse_tos",
         EL,
-        '    if nanotos <= 0:\n        raise lib.TestnetError(f"{what} must be positive: {value!r}")',
+        '    if nanotos <= 0:\n        raise lib.OpsError(f"{what} must be positive: {value!r}")',
         "    pass",
     ),
     (
@@ -966,14 +966,14 @@ M = [
     (
         "E6 withdraw during an election",
         EL,
-        "    if election:\n        raise lib.TestnetError(",
-        "    if False:\n        raise lib.TestnetError(",
+        "    if election:\n        raise lib.OpsError(",
+        "    if False:\n        raise lib.OpsError(",
     ),
     (
         "E7 --new on an existing id",
         EL,
-        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if args.new and record is not None:\n        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")',
-        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if False:\n        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")',
+        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if args.new and record is not None:\n        raise lib.OpsError(f"operation {args.id} exists; --new needs a new id")',
+        'def withdraw_id_record(operations: ops.Operations, args: argparse.Namespace) -> dict | None:\n    record = operations.journal.record(args.id)\n    if False:\n        raise lib.OpsError(f"operation {args.id} exists; --new needs a new id")',
     ),
     (
         "E10 readiness not checked",
@@ -1038,14 +1038,14 @@ M = [
     (
         "E19 a recorded pool that does not derive is trusted",
         EL,
-        '    if pool != expected:\n        raise lib.TestnetError(\n            f"{POOLS_FILE} records',
-        '    if False:\n        raise lib.TestnetError(\n            f"{POOLS_FILE} records',
+        '    if pool != expected:\n        raise lib.OpsError(\n            f"{POOLS_FILE} records',
+        '    if False:\n        raise lib.OpsError(\n            f"{POOLS_FILE} records',
     ),
     (
         "E20 a basechain operator wallet accepted for a pool",
         EL,
-        '    if not operator.startswith("-1:"):\n        raise lib.TestnetError(f"the operator wallet',
-        '    if False:\n        raise lib.TestnetError(f"the operator wallet',
+        '    if not operator.startswith("-1:"):\n        raise lib.OpsError(f"the operator wallet',
+        '    if False:\n        raise lib.OpsError(f"the operator wallet',
     ),
     (
         "ER12 stake order algorithm not checked",
@@ -1304,8 +1304,8 @@ M += [
     (
         "H4 a used ceremony directory accepted",
         CO,
-        '    if extra:\n        raise lib.TestnetError(\n            f"{path} holds {extra}; only',
-        '    if False:\n        raise lib.TestnetError(\n            f"{path} holds {extra}; only',
+        '    if extra:\n        raise lib.OpsError(\n            f"{path} holds {extra}; only',
+        '    if False:\n        raise lib.OpsError(\n            f"{path} holds {extra}; only',
     ),
 ]
 
@@ -1363,14 +1363,14 @@ M += [
     (
         "P7 a team pool is onboarded without its host",
         EL,
-        '    if team and not team_operator_run:\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
-        '    if False:\n        raise lib.TestnetError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
+        '    if team and not team_operator_run:\n        raise lib.OpsError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
+        '    if False:\n        raise lib.OpsError(\n            f"{name}\'s pool {pool} is in the genesis set: the team pool runs on a team host "',
     ),
     (
         "P8 the sweep accepts a pool no record registers",
         EL,
-        "        if account not in registered:\n            raise lib.TestnetError(\n",
-        "        if False:\n            raise lib.TestnetError(\n",
+        "        if account not in registered:\n            raise lib.OpsError(\n",
+        "        if False:\n            raise lib.OpsError(\n",
     ),
     (
         "P9 a team pool is onboarded before the ceremony plan is set",
@@ -1405,8 +1405,8 @@ M += [
     (
         "P14 a team pool can be excluded",
         EL,
-        "            if team:\n                raise lib.TestnetError(\n",
-        "            if False:\n                raise lib.TestnetError(\n",
+        "            if team:\n                raise lib.OpsError(",
+        "            if False:\n                raise lib.OpsError(",
     ),
     (
         "P15 a half-onboarded external is waited for silently",
@@ -2871,8 +2871,8 @@ M += [
     (
         "NH1 the owner deploys before it reads active",
         EL,
-        '        if operations.state(owner) != "active":\n            raise lib.TestnetError(f"the pool owner',
-        '        if False:\n            raise lib.TestnetError(f"the pool owner',
+        '        if operations.state(owner) != "active":\n            raise lib.OpsError(f"the pool owner',
+        '        if False:\n            raise lib.OpsError(f"the pool owner',
     ),
     (
         "NH2 the owner deploys without keeping the principal",
@@ -2889,8 +2889,8 @@ M += [
     (
         "NH4 done without a stake order's fee money",
         EL,
-        '    if balance < floor:\n        raise lib.TestnetError(\n            f"the operator wallet',
-        '    if False:\n        raise lib.TestnetError(\n            f"the operator wallet',
+        '    if balance < floor:\n        raise lib.OpsError(\n            f"the operator wallet',
+        '    if False:\n        raise lib.OpsError(\n            f"the operator wallet',
     ),
     (
         "NH5 hand-off before the pool holds its first stake",
@@ -3011,8 +3011,8 @@ M += [
     (
         "MV14 onboarding ends with elections disabled for the node",
         OPERATOR,
-        "    if not vh.elections_enabled(host, name):\n        raise lib.TestnetError(",
-        "    if False:\n        raise lib.TestnetError(",
+        "    if not vh.elections_enabled(host, name):\n        raise lib.OpsError(",
+        "    if False:\n        raise lib.OpsError(",
     ),
     (
         "MV15 any binding counts as enabled",
@@ -3023,9 +3023,9 @@ M += [
     (
         "MV11 a refused binding removal is reported as tosctl's bare error",
         VHOST,
-        "        except lib.TestnetError as exc:\n            raise lib.TestnetError(\n"
+        "        except lib.OpsError as exc:\n            raise lib.OpsError(\n"
         '                f"tosctl does not remove the binding',
-        "        except ValueError as exc:\n            raise lib.TestnetError(\n"
+        "        except ValueError as exc:\n            raise lib.OpsError(\n"
         '                f"tosctl does not remove the binding',
     ),
     (
@@ -3055,8 +3055,8 @@ M += [
     (
         "PL3 local mode runs without root",
         PREFLIGHT,
-        '    if os.geteuid() != 0:\n        raise lib.TestnetError("run --local as root',
-        '    if False:\n        raise lib.TestnetError("run --local as root',
+        '    if os.geteuid() != 0:\n        raise lib.OpsError("run --local as root',
+        '    if False:\n        raise lib.OpsError("run --local as root',
     ),
     (
         "SH1 preflight passes a validator without the SHA-256 flags",
@@ -3107,7 +3107,7 @@ M += [
         "RV4 wrong pool roles read as a read error",
         EL,
         '        raise PoolMismatch(f"{pool} reports roles',
-        '        raise lib.TestnetError(f"{pool} reports roles',
+        '        raise lib.OpsError(f"{pool} reports roles',
     ),
     (
         "RV5 the listener counts loopback probes",
@@ -3148,8 +3148,8 @@ M += [
     (
         "RV11 the operator script ends with the election unit inactive",
         OPERATOR,
-        '    if unit != "active":\n        raise lib.TestnetError(',
-        "    if False:\n        raise lib.TestnetError(",
+        '    if unit != "active":\n        raise lib.OpsError(',
+        "    if False:\n        raise lib.OpsError(",
     ),
     (
         "RV12 the operator script trusts the pool's code",
@@ -3245,8 +3245,8 @@ M += [
     (
         "K5 a mainnet global id need not be confirmed",
         LIB,
-        '    if entry.get("status") != "CONFIRMED":\n        raise TestnetError(\n            f"a mainnet profile',
-        '    if False:\n        raise TestnetError(\n            f"a mainnet profile',
+        '    if entry.get("status") != "CONFIRMED":\n        raise OpsError(\n            f"a mainnet profile',
+        '    if False:\n        raise OpsError(\n            f"a mainnet profile',
     ),
     (
         "K6 a mainnet profile without a pinned node commit",
@@ -3263,8 +3263,8 @@ M += [
     (
         "K8 a mainnet profile with energy on",
         LIB,
-        '    if features.get("energy") != "disabled":\n        raise TestnetError(\n',
-        "    if False:\n        raise TestnetError(\n",
+        '    if features.get("energy") != "disabled":\n        raise OpsError(\n',
+        "    if False:\n        raise OpsError(\n",
     ),
     (
         "K9 a mainnet profile with standby pools",
@@ -3801,8 +3801,8 @@ M += [
     (
         "OW31 an identity outside workchain 0 is not refused as one",
         EL,
-        '    if not address.startswith("0:"):\n        raise lib.TestnetError(f"the owner wallet',
-        '    if False:\n        raise lib.TestnetError(f"the owner wallet',
+        '    if not address.startswith("0:"):\n        raise lib.OpsError(f"the owner wallet',
+        '    if False:\n        raise lib.OpsError(f"the owner wallet',
     ),
     (
         "OW32 the identity of another wallet is accepted",
@@ -3861,8 +3861,8 @@ M += [
     (
         "OW41 an offline owner outside workchain 0 is not refused as one",
         EL,
-        '    if not owner.startswith("0:"):\n        raise lib.TestnetError(f"the offline owner',
-        '    if False:\n        raise lib.TestnetError(f"the offline owner',
+        '    if not owner.startswith("0:"):\n        raise lib.OpsError(f"the offline owner',
+        '    if False:\n        raise lib.OpsError(f"the offline owner',
     ),
     (
         "OW42 a seat with an owner key is recorded again with an offline owner",
@@ -4112,8 +4112,8 @@ M += [
     (
         "OM2 a directory no offline owner's seat names is admitted",
         CO,
-        '    if unnamed:\n        raise lib.TestnetError(\n            f"{root} holds',
-        '    if False:\n        raise lib.TestnetError(\n            f"{root} holds',
+        '    if unnamed:\n        raise lib.OpsError(\n            f"{root} holds',
+        '    if False:\n        raise lib.OpsError(\n            f"{root} holds',
     ),
     (
         "OM3 a marked seat without its directory is admitted",
@@ -4726,8 +4726,8 @@ M += [
     (
         "OO81 owner-close goes on for a record of a key held here",
         EL,
-        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not an offline owner\'s order; owner-close is',
-        "    if False:\n        raise lib.TestnetError(\n            f\"operation {args.id} is not an offline owner's order; owner-close is",
+        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.OpsError(\n            f"operation {args.id} is not an offline owner\'s order; owner-close is',
+        "    if False:\n        raise lib.OpsError(\n            f\"operation {args.id} is not an offline owner's order; owner-close is",
     ),
     (
         "OO82 owner-idle exits 0 with a request open",
@@ -4792,8 +4792,8 @@ M += [
     (
         "OO92 owner-abandon goes on for a record of a key held here",
         EL,
-        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.TestnetError(\n            f"operation {args.id} is not an offline owner\'s order; owner-abandon',
-        "    if False:\n        raise lib.TestnetError(\n            f\"operation {args.id} is not an offline owner's order; owner-abandon",
+        '    if record.get("signer") != ops.OFFLINE_SIGNER:\n        raise lib.OpsError(\n            f"operation {args.id} is not an offline owner\'s order; owner-abandon',
+        "    if False:\n        raise lib.OpsError(\n            f\"operation {args.id} is not an offline owner's order; owner-abandon",
     ),
     (
         "OO93 the tool does not inherit the journal lock",
@@ -4823,8 +4823,8 @@ M += [
     (
         "OD1 an operation that is not enabled reaches the owner's tool",
         EL,
-        "    if owner_operation(ceremony, name, operation) != ops.OWNER_KIND_OFFLINE:\n        raise lib.TestnetError(\n            f\"{name}'s owner key is held on this machine: {step}",
-        "    if seat_owner_kind(ceremony, name) != ops.OWNER_KIND_OFFLINE:\n        raise lib.TestnetError(\n            f\"{name}'s owner key is held on this machine: {step}",
+        "    if owner_operation(ceremony, name, operation) != ops.OWNER_KIND_OFFLINE:\n        raise lib.OpsError(\n            f\"{name}'s owner key is held on this machine: {step}",
+        "    if seat_owner_kind(ceremony, name) != ops.OWNER_KIND_OFFLINE:\n        raise lib.OpsError(\n            f\"{name}'s owner key is held on this machine: {step}",
     ),
     (
         "OD2 a look is made for an operation that is not enabled",
@@ -4835,8 +4835,8 @@ M += [
     (
         "OD3 an order without its reading is prepared",
         EL,
-        "    if reading is None:\n        raise lib.TestnetError(",
-        "    if reading is None:\n        reading = lambda *a: (None, None)  # noqa: E731\n    if False:\n        raise lib.TestnetError(",
+        "    if reading is None:\n        raise lib.OpsError(",
+        "    if reading is None:\n        reading = lambda *a: (None, None)  # noqa: E731\n    if False:\n        raise lib.OpsError(",
     ),
     (
         "OD4 a pool order goes to a pool the seat's record does not name",
@@ -4847,14 +4847,14 @@ M += [
     (
         "OD5 a seat whose key is held here is handed to the owner's tool",
         EL,
-        "    if owner_operation(ceremony, name, operation) != ops.OWNER_KIND_OFFLINE:\n        raise lib.TestnetError(\n            f\"{name}'s owner key is held on this machine: {step}",
-        "    if owner_operation(ceremony, name, operation) is None:\n        raise lib.TestnetError(\n            f\"{name}'s owner key is held on this machine: {step}",
+        "    if owner_operation(ceremony, name, operation) != ops.OWNER_KIND_OFFLINE:\n        raise lib.OpsError(\n            f\"{name}'s owner key is held on this machine: {step}",
+        "    if owner_operation(ceremony, name, operation) is None:\n        raise lib.OpsError(\n            f\"{name}'s owner key is held on this machine: {step}",
     ),
     (
         "OD6 an order is taken without its check of what it may spend",
         EL,
-        '    if business is None:\n        raise lib.TestnetError(f"{step} has no check',
-        '    if False:\n        raise lib.TestnetError(f"{step} has no check',
+        '    if business is None:\n        raise lib.OpsError(f"{step} has no check',
+        '    if False:\n        raise lib.OpsError(f"{step} has no check',
     ),
     (
         "OD7 a look goes on to prepare or to send",
@@ -4871,8 +4871,8 @@ M += [
     (
         "OD9 a check that waits before sending ends the command as failed",
         EL,
-        "            kind = type(exc) if isinstance(exc, waiting) else lib.TestnetError\n",
-        "            kind = lib.TestnetError\n",
+        "            kind = type(exc) if isinstance(exc, waiting) else lib.OpsError\n",
+        "            kind = lib.OpsError\n",
     ),
     (
         "OD10 a look acts on another wallet's order",
@@ -4901,8 +4901,8 @@ M += [
     (
         "OD14 a seat whose key is held here takes the owner's tool options",
         EL,
-        "        if given:\n            raise lib.TestnetError(\n                f\"{name}'s owner key is held on this machine: its orders",
-        "        if False:\n            raise lib.TestnetError(\n                f\"{name}'s owner key is held on this machine: its orders",
+        "        if given:\n            raise lib.OpsError(\n                f\"{name}'s owner key is held on this machine: its orders",
+        "        if False:\n            raise lib.OpsError(\n                f\"{name}'s owner key is held on this machine: its orders",
     ),
     (
         "OD15 retry of an offline owner's order is not routed to its own path",
@@ -5022,8 +5022,8 @@ M += [
     (
         "OA11 a deposit settles while the pool cannot be read",
         EL,
-        '        except lib.TestnetError as exc:\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
-        '        except lib.TestnetError as exc:\n            return None\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
+        '        except lib.OpsError as exc:\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
+        '        except lib.OpsError as exc:\n            return None\n            raise owner_orders.OwnerWaiting(\n                f"the tool confirmed the {order} of {name}, but the pool could not be read on "',
     ),
     (
         "OA12 an offline owner wallet of an earlier epoch is funded",
@@ -5179,8 +5179,8 @@ M += [
     (
         "OX8 a withdrawal settles with another requested amount than the plan's",
         EL,
-        '    if requested != asked:\n        raise lib.TestnetError(\n            f"the result is of a withdrawal',
-        '    if False:\n        raise lib.TestnetError(\n            f"the result is of a withdrawal',
+        '    if requested != asked:\n        raise lib.OpsError(\n            f"the result is of a withdrawal',
+        '    if False:\n        raise lib.OpsError(\n            f"the result is of a withdrawal',
     ),
     (
         "OX9 a withdrawal settles though the pool paid more than asked",
@@ -5227,26 +5227,26 @@ M += [
     (
         "OX16 a short payment ends the command as done",
         EL,
-        '    if amounts["short_nanotos"]:\n        raise lib.TestnetError(\n            f"withdrawal {record[\'id\']}: the pool paid',
-        "    if False:\n        raise lib.TestnetError(\n            f\"withdrawal {record['id']}: the pool paid",
+        '    if amounts["short_nanotos"]:\n        raise lib.OpsError(\n            f"withdrawal {record[\'id\']}: the pool paid',
+        "    if False:\n        raise lib.OpsError(\n            f\"withdrawal {record['id']}: the pool paid",
     ),
     (
         "OX17 an operation is continued with other parameters",
         EL,
-        "    if differing:\n        raise lib.TestnetError(\n            f\"operation {record['id']} exists with another plan",
-        "    if False:\n        raise lib.TestnetError(\n            f\"operation {record['id']} exists with another plan",
+        "    if differing:\n        raise lib.OpsError(\n            f\"operation {record['id']} exists with another plan",
+        "    if False:\n        raise lib.OpsError(\n            f\"operation {record['id']} exists with another plan",
     ),
     (
         "OX18 --new continues an offline owner's operation",
         EL,
-        '    if args.new and record is not None:\n        raise lib.TestnetError(\n            f"operation {args.id} exists; --new needs a new id. To go on with',
-        '    if False:\n        raise lib.TestnetError(\n            f"operation {args.id} exists; --new needs a new id. To go on with',
+        '    if args.new and record is not None:\n        raise lib.OpsError(\n            f"operation {args.id} exists; --new needs a new id. To go on with',
+        '    if False:\n        raise lib.OpsError(\n            f"operation {args.id} exists; --new needs a new id. To go on with',
     ),
     (
         "OX19 an offline owner's operation is made without --new",
         EL,
-        '    if not args.new and record is None:\n        raise lib.TestnetError(f"no operation {args.id}; create {what} with --new")',
-        '    if False:\n        raise lib.TestnetError(f"no operation {args.id}; create {what} with --new")',
+        '    if not args.new and record is None:\n        raise lib.OpsError(f"no operation {args.id}; create {what} with --new")',
+        '    if False:\n        raise lib.OpsError(f"no operation {args.id}; create {what} with --new")',
     ),
     (
         "OX20 a deposit settles with another requested amount than the plan's",
@@ -5299,14 +5299,14 @@ M += [
     (
         "OX30 an offline owner changes the operator while an election is open",
         EL,
-        '        if election:\n            raise lib.TestnetError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
-        '        if False:\n            raise lib.TestnetError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        if election:\n            raise lib.OpsError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        if False:\n            raise lib.OpsError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
     ),
     (
         "OX31 an offline owner's change to the wallet that holds the role is prepared",
         EL,
-        '        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
-        '        if False:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        if False:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
     ),
     (
         "OX32 a change is prepared for an owner that cannot pay what the tool attaches",
@@ -5323,8 +5323,8 @@ M += [
     (
         "OX34 an offline owner's change runs without the pool's owner read",
         EL,
-        '        operations.check_network()\n        owner_role_check(operations, args.tos_root, pool, owner)\n        election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())\n        if election:\n            raise lib.TestnetError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
-        '        operations.check_network()\n        election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())\n        if election:\n            raise lib.TestnetError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.TestnetError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        operations.check_network()\n        owner_role_check(operations, args.tos_root, pool, owner)\n        election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())\n        if election:\n            raise lib.OpsError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
+        '        operations.check_network()\n        election = operations.both(lambda node: Chain(node.url, node.rpc).active_election())\n        if election:\n            raise lib.OpsError(\n                f"election {election} is open: the election task stakes through this pool; "\n                "change the validator between elections"\n            )\n        if pool_roles_both(operations, pool)[1] == validator:\n            raise lib.OpsError(f"{validator} already holds {name}\'s validator role")\n        needed = owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10\n',
     ),
     (
         "OX35 a change is continued for another wallet than it names",
@@ -5335,8 +5335,8 @@ M += [
     (
         "OX36 an offline owner hands the role to the pool or to itself",
         EL,
-        '    if validator in (pool, owner):\n        raise lib.TestnetError(f"{validator} is the pool or its owner, not a validator wallet")\n    existing = operations.journal.record(op_id)\n    offline_new_or_known(args, existing, "a change")',
-        '    if False:\n        raise lib.TestnetError(f"{validator} is the pool or its owner, not a validator wallet")\n    existing = operations.journal.record(op_id)\n    offline_new_or_known(args, existing, "a change")',
+        '    if validator in (pool, owner):\n        raise lib.OpsError(f"{validator} is the pool or its owner, not a validator wallet")\n    existing = operations.journal.record(op_id)\n    offline_new_or_known(args, existing, "a change")',
+        '    if False:\n        raise lib.OpsError(f"{validator} is the pool or its owner, not a validator wallet")\n    existing = operations.journal.record(op_id)\n    offline_new_or_known(args, existing, "a change")',
     ),
     (
         "OX37 an offline owner hands the role to a wallet off the masterchain",
@@ -5377,8 +5377,8 @@ M += [
     (
         "OX43 an offline owner returns a principal the seat never had",
         EL,
-        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
-        '            if False:\n                raise lib.TestnetError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.OpsError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
+        '            if False:\n                raise lib.OpsError(f"{name} never had its first principal: onboard sends it")\n            if existing is not None:',
     ),
     (
         "OX44 a signed return is sent with the margin of a first check",
@@ -5593,14 +5593,14 @@ M += [
     (
         "OS10 a funding counts as going on from a bootstrap wallet that cannot pay it",
         EL,
-        '                if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n                    raise lib.TestnetError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")\n                return True',
+        '                if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n                    raise lib.OpsError(f"the bootstrap wallet holds {balance / NANO:.9f} TOS")\n                return True',
         "                return True",
     ),
     (
         "OS11 a seat whose key is held here gets an offline owner's standing",
         EL,
-        '            if seat.kind != ops.OWNER_KIND_OFFLINE:\n                raise lib.TestnetError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
-        '            if False:\n                raise lib.TestnetError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
+        '            if seat.kind != ops.OWNER_KIND_OFFLINE:\n                raise lib.OpsError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
+        '            if False:\n                raise lib.OpsError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
     ),
     (
         "OS12 a pool that is not the team's has an offline owner's standing",
@@ -5611,13 +5611,13 @@ M += [
     (
         "OS13 the second unit is next before the first has settled",
         EL,
-        '                if not settled(f"principal-{name}"):\n                    raise lib.TestnetError(f"operation principal-{name} is not settled")\n                if pool.split',
+        '                if not settled(f"principal-{name}"):\n                    raise lib.OpsError(f"operation principal-{name} is not settled")\n                if pool.split',
         "                if pool.split",
     ),
     (
         "OS14 a vacated seat has a second unit to come",
         EL,
-        '                if pool.split(":")[1].lower() in vacated_validator_ids(ceremony):\n                    raise lib.TestnetError(\n                        f"{name} was vacated: its principal is withdrawn, not topped up"\n                    )\n                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(',
+        '                if pool.split(":")[1].lower() in vacated_validator_ids(ceremony):\n                    raise lib.OpsError(\n                        f"{name} was vacated: its principal is withdrawn, not topped up"\n                    )\n                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(',
         '                if not settled(f"{SECOND_FUND_STEP}-{name}") and not first_election_final(',
     ),
     (
@@ -5653,8 +5653,8 @@ M += [
     (
         "OS20 an open deployment from the operator wallet is gone on with",
         EL,
-        "            if from_its_host and not settled(step):\n                raise lib.TestnetError(",
-        "            if False:\n                raise lib.TestnetError(",
+        "            if from_its_host and not settled(step):\n                raise lib.OpsError(",
+        "            if False:\n                raise lib.OpsError(",
     ),
     (
         "OS21 a pool found deployed is not read before its principal is next",
@@ -5701,8 +5701,8 @@ M += [
     (
         "OS28 a run prepares or sends another amount than the standing names",
         EL,
-        "    if now.value != value:\n        raise lib.TestnetError(",
-        "    if False:\n        raise lib.TestnetError(",
+        "    if now.value != value:\n        raise lib.OpsError(",
+        "    if False:\n        raise lib.OpsError(",
     ),
     (
         "OS29 the principal's run does not ask the standing",
@@ -5725,8 +5725,8 @@ M += [
     (
         "OS32 an offline principal goes to a pool with another validator role",
         EL,
-        '        if validator is not None:\n            raise lib.TestnetError(\n                f"principal-{name} of an offline owner',
-        '        if False:\n            raise lib.TestnetError(\n                f"principal-{name} of an offline owner',
+        '        if validator is not None:\n            raise lib.OpsError(\n                f"principal-{name} of an offline owner',
+        '        if False:\n            raise lib.OpsError(\n                f"principal-{name} of an offline owner',
     ),
     (
         "OS33 an offline principal is prepared or sent without the group's check",
@@ -5852,7 +5852,7 @@ M += [
         "OS72 a private directory is made without the validation the answer shares",
         LIB,
         "    check_entry(path, PRIVATE_DIR)\n    path.mkdir(mode=0o700, parents=False, exist_ok=True)",
-        '    if path.is_symlink():\n        raise TestnetError(f"{path} is a symlink")\n    path.mkdir(mode=0o700, parents=False, exist_ok=True)',
+        '    if path.is_symlink():\n        raise OpsError(f"{path} is a symlink")\n    path.mkdir(mode=0o700, parents=False, exist_ok=True)',
     ),
     (
         "OS73 the journal reads as a record what is no regular file",
@@ -5971,7 +5971,7 @@ M += [
     (
         "OS61 a symlink passes where a command writes",
         LIB,
-        '    path = Path(path)\n    if path.is_symlink():\n        raise TestnetError(f"{path} is a symlink")\n    if not os.path.lexists(path):',
+        '    path = Path(path)\n    if path.is_symlink():\n        raise OpsError(f"{path} is a symlink")\n    if not os.path.lexists(path):',
         "    path = Path(path)\n    if not os.path.lexists(path):",
     ),
     (
@@ -6223,7 +6223,7 @@ M += [
     (
         "OF142 an offline owner's typed address may be its own",
         EL,
-        '        if destination == seat.address:\n            raise lib.TestnetError(f"{destination} is the owner itself")\n',
+        '        if destination == seat.address:\n            raise lib.OpsError(f"{destination} is the owner itself")\n',
         "",
     ),
     (
@@ -6253,8 +6253,8 @@ M += [
     (
         "OF147 the owner's own identity file may be the recipient's",
         EL,
-        '    if destination == seat.address:\n        raise lib.TestnetError(f"{file} is the identity',
-        '    if False:\n        raise lib.TestnetError(f"{file} is the identity',
+        '    if destination == seat.address:\n        raise lib.OpsError(f"{file} is the identity',
+        '    if False:\n        raise lib.OpsError(f"{file} is the identity',
     ),
     (
         "OF148 an identity file of another network is given to the tool",
@@ -6319,14 +6319,14 @@ M += [
     (
         "OF160 the fee wallet is made before genesis",
         EL,
-        '    if not (ceremony / "genesis.json").is_file():\n        raise lib.TestnetError(\n            f"{ceremony} has no genesis.json: the fee wallet',
-        '    if False:\n        raise lib.TestnetError(\n            f"{ceremony} has no genesis.json: the fee wallet',
+        '    if not (ceremony / "genesis.json").is_file():\n        raise lib.OpsError(f"{ceremony} has no genesis.json: the fee wallet',
+        '    if False:\n        raise lib.OpsError(f"{ceremony} has no genesis.json: the fee wallet',
     ),
     (
         "OF161 a recorded fee wallet whose key is lost is taken as one that can sign",
         EL,
-        '            if "waiting" not in found:\n                raise lib.TestnetError(\n                    f"the fee wallet is recorded',
-        '            if False:\n                raise lib.TestnetError(\n                    f"the fee wallet is recorded',
+        '            if "waiting" not in found:\n                raise lib.OpsError(\n                    f"the fee wallet is recorded',
+        '            if False:\n                raise lib.OpsError(\n                    f"the fee wallet is recorded',
     ),
     (
         "OF162 a key that derives another address than the recorded file is used",
@@ -6361,7 +6361,7 @@ M += [
     (
         "OF167 the fee wallet may be outside the masterchain",
         EL,
-        '        if not address.startswith("-1:"):\n            raise lib.TestnetError(f"the fee wallet {address} is not in the masterchain")\n',
+        '        if not address.startswith("-1:"):\n            raise lib.OpsError(f"the fee wallet {address} is not in the masterchain")\n',
         "",
     ),
     (
@@ -6397,8 +6397,8 @@ M += [
     (
         "OF176 the fee wallet pays for a seat whose owner key is held here",
         EL,
-        '    if seat_owner_kind(ceremony, name) != ops.OWNER_KIND_OFFLINE:\n        raise lib.TestnetError(\n            f"{name}\'s owner key is held on this machine: its owner pays its fee money, the "\n',
-        '    if False:\n        raise lib.TestnetError(\n            f"{name}\'s owner key is held on this machine: its owner pays its fee money, the "\n',
+        '    if seat_owner_kind(ceremony, name) != ops.OWNER_KIND_OFFLINE:\n        raise lib.OpsError(\n            f"{name}\'s owner key is held on this machine: its owner pays its fee money, the "\n',
+        '    if False:\n        raise lib.OpsError(\n            f"{name}\'s owner key is held on this machine: its owner pays its fee money, the "\n',
     ),
     (
         "OF177 the fee wallet pays the owner of a vacated seat",
@@ -6428,8 +6428,8 @@ M += [
     (
         "OF182 the fee wallet pays more than it holds with its fee",
         EL,
-        '        if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n            raise lib.TestnetError(\n                f"the fee wallet {fee} holds',
-        '        if False:\n            raise lib.TestnetError(\n                f"the fee wallet {fee} holds',
+        '        if balance < value + ops.FEE_ALLOWANCE_NANOTOS:\n            raise lib.OpsError(\n                f"the fee wallet {fee} holds',
+        '        if False:\n            raise lib.OpsError(\n                f"the fee wallet {fee} holds',
     ),
     (
         "OF183 a top-up is signed by an account that is not the fee wallet",
@@ -6452,14 +6452,14 @@ M += [
     (
         "OF186 a top-up from the fee wallet is created without --new",
         EL,
-        '    if not args.new and existing is None:\n        raise lib.TestnetError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
+        '    if not args.new and existing is None:\n        raise lib.OpsError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
         "    paths = fee_wallet_paths(ceremony)\n",
     ),
     (
         "OF187 a top-up from the fee wallet takes --new for an operation that exists",
         EL,
-        '        raise lib.TestnetError(f"operation {args.id} exists; --new needs a new id")\n    if not args.new and existing is None:\n        raise lib.TestnetError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
-        '        pass\n    if not args.new and existing is None:\n        raise lib.TestnetError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
+        '        raise lib.OpsError(f"operation {args.id} exists; --new needs a new id")\n    if not args.new and existing is None:\n        raise lib.OpsError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
+        '        pass\n    if not args.new and existing is None:\n        raise lib.OpsError(f"no operation {args.id}; create a top-up with --new")\n    paths = fee_wallet_paths(ceremony)\n',
     ),
     (
         "OF188 a dry run of a top-up from the fee wallet signs",
@@ -6572,7 +6572,7 @@ M += [
     (
         "OF208 records of the fee wallet that cannot be read keep every payment waiting",
         OPS,
-        "        except (OSError, ValueError, lib.TestnetError):\n            pass\n        try:\n",
+        "        except (OSError, ValueError, lib.OpsError):\n            pass\n        try:\n",
         "        except OSError:\n            pass\n        try:\n",
     ),
 ]
@@ -7081,8 +7081,8 @@ M += [
     (
         "OI54 a journal that cannot be read counts as a settled first payment",
         OPS,
-        '    except lib.TestnetError:\n        return None\n    if (\n        state_of(record) != "settled"\n',
-        '    except lib.TestnetError:\n        return {}\n    if (\n        state_of(record) != "settled"\n',
+        '    except lib.OpsError:\n        return None\n    if (\n        state_of(record) != "settled"\n',
+        '    except lib.OpsError:\n        return {}\n    if (\n        state_of(record) != "settled"\n',
     ),
     (
         "OI55 a command with the tool never asks it again",
@@ -7333,8 +7333,8 @@ M += [
     (
         "SR24 a standby is ready by the state of its steps alone",
         EL,
-        '        if state(name, step) != "settled":\n            raise lib.TestnetError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
-        '        if ops.state_of(operations.journal.record(operations.journal.newest(f"{step}-{name}"))) != "settled":\n            raise lib.TestnetError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
+        '        if state(name, step) != "settled":\n            raise lib.OpsError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
+        '        if ops.state_of(operations.journal.record(operations.journal.newest(f"{step}-{name}"))) != "settled":\n            raise lib.OpsError(\n                f"standby {name} is not ready: {step}-{name} is not settled',
     ),
     (
         "SR25 a principal is returned on the state of the first principal alone",
@@ -7363,8 +7363,8 @@ M += [
     (
         "SR29 an offline return is prepared on the state of the first principal alone",
         EL,
-        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.TestnetError(f"{name} never had',
-        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.TestnetError(f"{name} never had',
+        '            if onboarding_state(args, operations, name, "principal") != "settled":\n                raise lib.OpsError(f"{name} never had',
+        '            if ops.state_of(journal.record(journal.newest(f"principal-{name}"))) != "settled":\n                raise lib.OpsError(f"{name} never had',
     ),
     (
         "SR30 a unit counts as given by the state of a principal's record alone",
@@ -7387,14 +7387,14 @@ M += [
     (
         "SR33 the sweep reads a standby's funding by its state alone",
         EL,
-        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
-        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"standby {name}: operation',
+        '                if step_state(name, step) != "settled":\n                    raise lib.OpsError(\n                        f"standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.OpsError(\n                        f"standby {name}: operation',
     ),
     (
         "SR34 the sweep reads a late promoted standby's steps by their state alone",
         EL,
-        '                if step_state(name, step) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
-        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.TestnetError(\n                        f"promoted standby {name}: operation',
+        '                if step_state(name, step) != "settled":\n                    raise lib.OpsError(\n                        f"promoted standby {name}: operation',
+        '                if ops.state_of(journal.record(journal.newest(f"{step}-{name}"))) != "settled":\n                    raise lib.OpsError(\n                        f"promoted standby {name}: operation',
     ),
     (
         "SR35 the sweep reads a pool's onboarding by the state of its records alone",
@@ -7430,8 +7430,11 @@ M += [
 
 
 def suite(env: dict) -> subprocess.CompletedProcess:
+    # The check of the patterns fails on every mutant: it would hide the survivors.
+    skipped = f"--ignore={W / 'tests/test_mutant_patterns.py'}"
+    options = ["-q", "-x", "-p", "no:cacheprovider", skipped]
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", str(W / "tests")],
+        [sys.executable, "-m", "pytest", *options, str(W / "tests")],
         capture_output=True,
         text=True,
         env=env,

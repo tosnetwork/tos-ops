@@ -308,7 +308,7 @@ def payer(boarding, tmp_path, monkeypatch):  # noqa: F811
 
 
 def refused(payer, message, call) -> str:
-    with pytest.raises(lib.TestnetError, match=message or None) as caught:
+    with pytest.raises(lib.OpsError, match=message or None) as caught:
         call()
     assert not isinstance(caught.value, towner.OwnerWaiting), caught.value
     return str(caught.value)
@@ -707,12 +707,12 @@ def test_a_seat_whose_key_is_held_here_takes_no_other_recipient(boarding):  # no
     ):
         args = namespace(b, id="transfer-1", new=True, amount="1", purpose="a test", dry_run=False)
         args = elections.argparse.Namespace(**dict(vars(args), **fields))
-        with pytest.raises(lib.TestnetError, match="takes --to ADDRESS, and neither"):
+        with pytest.raises(lib.OpsError, match="takes --to ADDRESS, and neither"):
             elections.owner_fund(args, b["ops"], 2)
     assert len(b["chain"].sent) == before
     assert sorted(p.name for p in b["ops"].journal.dir.glob("*.jsonl")) == files
     assert not (b["ceremony"] / "fee-wallet").exists()
-    with pytest.raises(lib.TestnetError, match="take no option of the owner's tool"):
+    with pytest.raises(lib.OpsError, match="take no option of the owner's tool"):
         elections.owner_fund(
             namespace(
                 b,
@@ -980,7 +980,7 @@ def test_a_result_is_recorded_before_any_condition_of_the_command(payer):
     file = open_payment(payer)
     # The message goes out and the run that sent it is lost before the answer.
     payer.edit(lambda state: state.update(silent_send=True))
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         payer.fund(to_wallet=file["path"], new=False)
     assert payer.sent() == ["transfer-1"]
     # Typed badly afterwards: the look still records what became of the request.
@@ -1267,7 +1267,7 @@ def test_a_fee_wallet_that_is_not_the_one_of_its_key_pays_and_receives_nothing(
     else:
         (payer.ceremony / "genesis.json").unlink()
     signed, files = list(payer.signed), payer.journal_files()
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         elections.ensure_fee_wallet(payer.args, 2, create=True)
     if damage not in ("a seat's operator", "before genesis"):
         refused(payer, message, lambda: payer.top_up())
@@ -1558,10 +1558,10 @@ def test_an_owner_whose_key_is_held_here_pays_the_fee_wallet_only_within_its_cap
             "state_init_hash": None,
             "subwallet": 0,
         }
-        with pytest.raises(lib.TestnetError, match="more than its cap"):
+        with pytest.raises(lib.OpsError, match="more than its cap"):
             payer.ops.run(f"held-here-{kind}", params, lambda seqno: b"", lambda decoded: None)
     assert payer.signed == signed and payer.journal_files() == files
-    with pytest.raises(lib.TestnetError, match="a sweep carries all"):
+    with pytest.raises(lib.OpsError, match="a sweep carries all"):
         payer.ops.fee_wallet_guard(
             "sweep-1", {"kind": "sweep", "wallet": elections.BOOTSTRAP_WALLET, "destination": fee}
         )
@@ -1607,7 +1607,7 @@ def test_the_fee_wallets_own_messages_are_not_payments_into_it(payer):
     payer.chain.account(fee)["balance"] = (CAP_TOS + 1) * NANO
     own = {"kind": "activate-owner", "wallet": fee, "destination": fee, "value": 0}
     assert payer.ops.fee_wallet_guard("activate-fee-wallet", own) is None
-    with pytest.raises(lib.TestnetError, match="more than its cap"):
+    with pytest.raises(lib.OpsError, match="more than its cap"):
         payer.ops.fee_wallet_guard("fund-1", dict(own, kind="fund", wallet=MASTER))
 
 
@@ -1850,9 +1850,9 @@ def test_the_fee_wallet_does_not_pay_for_a_seat_whose_owner_key_is_held_here(pay
         ("node-3", "owner key is held on this machine"),
         ("node-9", "records no pool"),
     ):
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.fee_wallet_payee(payer.ceremony, payer.ops, name, fee)
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             elections.fee_wallet_top_up(
                 payer.namespace(name=name, id="top-up-1", new=True, amount="1", dry_run=False),
                 payer.ops,

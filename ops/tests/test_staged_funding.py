@@ -72,7 +72,7 @@ def test_the_second_unit_waits_for_election_one(external):  # noqa: F811
     sent = len(b["chain"].sent)
     # Election 1 is open and not finished: nothing moves.
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {pool_id(b): 10_002 * NANO}})
-    with pytest.raises(lib.TestnetError, match="election 1's result is not final"):
+    with pytest.raises(lib.OpsError, match="election 1's result is not final"):
         second(b)
     assert len(b["chain"].sent) == sent
     assert b["ops"].journal.record("fund-second-node-1") is None
@@ -143,7 +143,7 @@ def test_a_standby_is_onboarded_with_no_principal(external, monkeypatch):  # noq
     assert len(enable) == 1 and enable[0].endswith("--standby")
     # No second unit for an unpromoted standby.
     set_elector(b, past_members={FOREIGN: (10_002 * NANO, False)})
-    with pytest.raises(lib.TestnetError, match="unpromoted standby"):
+    with pytest.raises(lib.OpsError, match="unpromoted standby"):
         second(b)
 
 
@@ -209,14 +209,14 @@ def test_promote_needs_a_recent_synced_probe(external, monkeypatch):  # noqa: F8
     add_seat(b, monkeypatch)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
     now = CLOSE - 3600
-    with pytest.raises(lib.TestnetError, match="--probes"):
+    with pytest.raises(lib.OpsError, match="--probes"):
         promote(b, summary, probes=None)
     # Synced 8 h and 1 s ago: too old. Behind 1 h ago: not synced.
     stale = write_probes(b, synced_at=now - 8 * 3600 - 1)
-    with pytest.raises(lib.TestnetError, match="no synced standby-probe row in the last 8 h"):
+    with pytest.raises(lib.OpsError, match="no synced standby-probe row in the last 8 h"):
         promote(b, summary, probes=stale)
     behind = write_probes(b, synced_at=now - 3600, status="behind")
-    with pytest.raises(lib.TestnetError, match="not ready"):
+    with pytest.raises(lib.OpsError, match="not ready"):
         promote(b, summary, probes=behind)
     assert elections._jsonl(Path(b["args"].ceremony), elections.PROMOTIONS_FILE) == []
     # Exactly 8 h ago is still alive.
@@ -254,7 +254,7 @@ def test_a_stuck_promotion_intent_can_be_cancelled(external, monkeypatch):  # no
     # Once the principal is under way, cancelling is refused.
     elections._append_jsonl(ceremony, elections.PROMOTIONS_FILE, dict(entry, utc=1))
     b["ops"].journal.append("principal-node-1", {"state": "planned", "kind": "principal"})
-    with pytest.raises(lib.TestnetError, match="finish the promotion"):
+    with pytest.raises(lib.OpsError, match="finish the promotion"):
         promote(b, summary, cancel=True)
 
 
@@ -266,16 +266,16 @@ def test_promote_funds_exactly_a_seat_and_makes_it_a_seat(external, monkeypatch)
     sent = len(b["chain"].sent)
     # Only an intent, not a complete vacancy: refused, nothing written or sent.
     add_seat(b, monkeypatch, state="intent")
-    with pytest.raises(lib.TestnetError, match="vacancy is not complete"):
+    with pytest.raises(lib.OpsError, match="vacancy is not complete"):
         promote(b, summary)
     add_seat(b, monkeypatch)
     # Too close to the close, or the election already closed: refused.
-    with pytest.raises(lib.TestnetError, match="promotion_min_seconds_before_close"):
+    with pytest.raises(lib.OpsError, match="promotion_min_seconds_before_close"):
         promote(b, summary, clock=CLOSE - 60)
-    with pytest.raises(lib.TestnetError, match="promotion_min_seconds_before_close"):
+    with pytest.raises(lib.OpsError, match="promotion_min_seconds_before_close"):
         promote(b, summary, clock=CLOSE + 60)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}, "finished": True})
-    with pytest.raises(lib.TestnetError, match="no election is open"):
+    with pytest.raises(lib.OpsError, match="no election is open"):
         promote(b, summary)
     assert len(b["chain"].sent) == sent
     assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE) == []
@@ -305,12 +305,12 @@ def test_promote_rechecks_the_vacancy_on_chain(external, monkeypatch):  # noqa: 
     # The seat's validator role went back to its operator: not vacated.
     add_seat(b, monkeypatch, roles=(SEAT_OWNER, "-1:" + "77" * 32))
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
-    with pytest.raises(lib.TestnetError, match="validator role is not its owner"):
+    with pytest.raises(lib.OpsError, match="validator role is not its owner"):
         promote(b, summary)
     # A stake from the vacated seat in the open election: no promotion.
     add_seat(b, monkeypatch, state=None)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {"cd" * 32: 10_002 * NANO}})
-    with pytest.raises(lib.TestnetError, match="node-2 has a stake"):
+    with pytest.raises(lib.OpsError, match="node-2 has a stake"):
         promote(b, summary)
     assert b["ops"].journal.record("fund-promote-node-1") is None
 
@@ -332,10 +332,10 @@ def test_promote_takes_standby_one_first_and_an_unfunded_pool_only(external, mon
     pools = json.loads(ceremony.joinpath(elections.POOLS_FILE).read_text())
     pools["sb-dead"] = {"pool": "-1:" + "ef" * 32, "owner": SEAT_OWNER, "operator": "x"}
     ceremony.joinpath(elections.POOLS_FILE).write_text(json.dumps(pools))
-    with pytest.raises(lib.TestnetError, match="not standby #1: the next standby is sb-dead"):
+    with pytest.raises(lib.OpsError, match="not standby #1: the next standby is sb-dead"):
         promote(b, summary)
     # Standby #1 is not ready: passed over with a reason, node-1 becomes next.
-    with pytest.raises(lib.TestnetError, match="--reason"):
+    with pytest.raises(lib.OpsError, match="--reason"):
         elections.skip_standby(
             argparse.Namespace(**dict(vars(b["args"]), name="sb-dead", reason=""))
         )
@@ -345,7 +345,7 @@ def test_promote_takes_standby_one_first_and_an_unfunded_pool_only(external, mon
     assert elections.standby_queue(ceremony) == [pool_id(b)]
     # A standby pool someone funded is refused until the coordinator withdraws it.
     b["chain"].account(b["pool"])["balance"] += 50 * NANO
-    with pytest.raises(lib.TestnetError, match="holds no principal"):
+    with pytest.raises(lib.OpsError, match="holds no principal"):
         promote(b, summary)
     assert b["ops"].journal.record("fund-promote-node-1") is None
     assert elections._jsonl(ceremony, elections.PROMOTIONS_FILE) == []
@@ -363,22 +363,22 @@ def test_an_ssh_standby_interrupted_after_deploy_pool_is_not_ready(boarding):  #
 
     def interrupted(command, timeout=300):
         if "enable-elections.sh" in command:
-            raise lib.TestnetError("ssh: connection lost")
+            raise lib.OpsError("ssh: connection lost")
         return real_run(command, timeout)
 
     b["host"].run = interrupted
-    with pytest.raises(lib.TestnetError, match="connection lost"):
+    with pytest.raises(lib.OpsError, match="connection lost"):
         te.onboard(b)
     journal = b["ops"].journal
     assert ops_state(journal, "deploy-pool-node-1") == "settled"
     assert journal.record(journal.newest("deploy-pool-node-1"))["kind"] == "deploy-pool"
     operator = elections.read_pools(b["ceremony"])["node-1"]["operator"]
     args = argparse.Namespace(**dict(vars(b["args"]), probes=write_probes(b), summary=None))
-    with pytest.raises(lib.TestnetError, match="did not complete"):
+    with pytest.raises(lib.OpsError, match="did not complete"):
         elections.standby_ready(args, b["ops"], "node-1", operator, clock=lambda: CLOSE)
     # The rerun finishes the onboarding and writes the record: now it is ready.
     b["host"].run = real_run
-    with pytest.raises(lib.TestnetError, match="--reenable-elections"):
+    with pytest.raises(lib.OpsError, match="--reenable-elections"):
         te.onboard(b)
     assert not elections._jsonl(b["ceremony"], elections.ONBOARD_COMPLETE_FILE)
     b["args"].reenable_elections = True
@@ -392,12 +392,12 @@ def test_promote_needs_a_ready_standby(external, monkeypatch):  # noqa: F811
     summary = standby_onboarded(b, monkeypatch)
     add_seat(b, monkeypatch)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
-    with pytest.raises(lib.TestnetError, match="give its onboarding summary"):
+    with pytest.raises(lib.OpsError, match="give its onboarding summary"):
         promote(b, None)
     bad = json.loads(summary.read_text())
     bad["elections_unit"] = "failed"
     summary.write_text(json.dumps(bad))
-    with pytest.raises(lib.TestnetError, match="elections_unit"):
+    with pytest.raises(lib.OpsError, match="elections_unit"):
         promote(b, summary)
     assert elections._jsonl(Path(b["args"].ceremony), elections.PROMOTIONS_FILE) == []
 
@@ -466,7 +466,7 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
     account = pool.split(":")[1]
     # A seat with a stake in the open election is not vacant.
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {account: 10_002 * NANO}})
-    with pytest.raises(lib.TestnetError, match="not vacant"):
+    with pytest.raises(lib.OpsError, match="not vacant"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
     assert elections.vacated_validator_ids(b["ceremony"]) == set()
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
@@ -505,7 +505,7 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
     done = elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: unfreeze + 99)
     assert done["sent"] == [] and done["principal_recovered"] is True
     # A vacated seat gets no second unit.
-    with pytest.raises(lib.TestnetError, match="was vacated"):
+    with pytest.raises(lib.OpsError, match="was vacated"):
         second(b)
 
 
@@ -528,12 +528,12 @@ def test_vacate_continues_an_unsettled_step_and_needs_a_retry_after_a_failure(
     accepting = b["chain"].behaviour[pool]
     b["chain"].behaviour[pool] = te.pool_behaviour(b["owner"], refuse=True)
     b["chain"].account(pool)["balance"] += 100 * NANO
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7000)
     step = "vacate-withdraw-node-1-2"
     assert ops_state(journal, step) == "failed"
     # A rerun neither opens a third step nor resends: it asks for a retry.
-    with pytest.raises(lib.TestnetError, match="retry --step"):
+    with pytest.raises(lib.OpsError, match="retry --step"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7000)
     assert elections._next_op_id(b["ops"], "vacate-withdraw-node-1") == step
     assert journal.attempts("vacate-withdraw-node-1-3") == []
@@ -670,11 +670,11 @@ def test_a_vacancy_whose_election_failed_lapses(boarding, monkeypatch):  # noqa:
     pool = vacate_world(b, monkeypatch)
     set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
     monkeypatch.setattr(elections, "pool_staked_in", lambda ops_, acct, eid: None)
-    with pytest.raises(lib.TestnetError, match="neither open nor recorded"):
+    with pytest.raises(lib.OpsError, match="neither open nor recorded"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
     later = ELECTION_1 + 86400
     set_elector(b, elect={"election_id": later, "participants": {}})
-    with pytest.raises(lib.TestnetError, match=f"lapsed.*election {later}'s check"):
+    with pytest.raises(lib.OpsError, match=f"lapsed.*election {later}'s check"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: later - 9000)
     assert elections.pool_roles_both(b["ops"], pool)[1] == b["owner"]
     states = [e["state"] for e in elections._jsonl(b["ceremony"], elections.VACANCIES_FILE)]
@@ -694,10 +694,10 @@ def test_an_excused_seat_is_not_vacated(boarding, monkeypatch):  # noqa: F811
             reason="team-caused outage",
         )
     )
-    with pytest.raises(lib.TestnetError, match="X1 to X6"):
+    with pytest.raises(lib.OpsError, match="X1 to X6"):
         elections.excuse(argparse.Namespace(**dict(vars(args), exception="X9")))
     elections.excuse(args)
-    with pytest.raises(lib.TestnetError, match="recorded exception X2"):
+    with pytest.raises(lib.OpsError, match="recorded exception X2"):
         elections.vacate(vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200)
     assert b["ops"].journal.record(f"vacate-validator-node-1-{ELECTION_1}") is None
     result = elections.participants(b["args"], b["ops"], clock=lambda: CLOSE - 7200)
@@ -707,7 +707,7 @@ def test_an_excused_seat_is_not_vacated(boarding, monkeypatch):  # noqa: F811
 def test_the_second_unit_needs_the_first_principal(external):  # noqa: F811
     b = external
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
-    with pytest.raises(lib.TestnetError, match="principal-node-1 is not settled"):
+    with pytest.raises(lib.OpsError, match="principal-node-1 is not settled"):
         second(b)
     assert b["chain"].sent == []
 
@@ -856,7 +856,7 @@ def test_a_registered_seat_that_did_not_stake_is_listed(external):  # noqa: F811
 def test_participants_needs_an_open_election(external):  # noqa: F811
     b = external
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
-    with pytest.raises(lib.TestnetError, match="no election is open"):
+    with pytest.raises(lib.OpsError, match="no election is open"):
         participants(b)
 
 
@@ -878,7 +878,7 @@ def test_the_second_unit_reaches_a_pool_whose_role_moved(external):  # noqa: F81
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
     hold_role(b, MOVED)
     # A change the ceremony did not record is refused: nobody approved that wallet.
-    with pytest.raises(lib.TestnetError, match="reports roles"):
+    with pytest.raises(lib.OpsError, match="reports roles"):
         second(b)
     entry = {
         "id": "change-node-1-1",
@@ -899,7 +899,7 @@ def test_no_second_unit_while_the_owner_holds_the_role(external):  # noqa: F811
     onboarded(b)
     set_elector(b, past_members={pool_id(b): (10_002 * NANO, False)})
     hold_role(b, b["owner"])
-    with pytest.raises(lib.TestnetError, match="reports roles"):
+    with pytest.raises(lib.OpsError, match="reports roles"):
         second(b)
     assert b["ops"].journal.record("principal2-node-1") is None or (
         b["ops"].journal.record("principal2-node-1")["state"] != "settled"
@@ -950,7 +950,7 @@ def test_a_moved_standby_is_promoted_on_its_new_hosts_summary(external, monkeypa
     new.write_text(json.dumps(dict(json.loads(old.read_text()), operator_wallet=MOVED)))
     # The old host's summary names the deployment wallet: not the host that holds
     # the role now.
-    with pytest.raises(lib.TestnetError, match=r"\['operator_wallet'\] differ"):
+    with pytest.raises(lib.OpsError, match=r"\['operator_wallet'\] differ"):
         promote(b, old)
     assert b["ops"].journal.record("principal-node-1") is None
     result = promote(b, new)
@@ -964,7 +964,7 @@ def test_a_moved_standby_whose_new_wallet_is_not_active_is_not_promoted(external
     b = external
     old = moved_standby(b, monkeypatch)
     sent = len(b["chain"].sent)
-    with pytest.raises(lib.TestnetError, match=f"operator wallet {MOVED} is not active"):
+    with pytest.raises(lib.OpsError, match=f"operator wallet {MOVED} is not active"):
         promote(b, old)
     assert len(b["chain"].sent) == sent
     assert b["ops"].journal.record("principal-node-1") is None

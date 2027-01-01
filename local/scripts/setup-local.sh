@@ -24,11 +24,20 @@ for arg in "$@"; do
     esac
 done
 [[ $EUID -eq 0 ]] || { echo 'Run with sudo'; exit 1; }
+# This script removes tos-dht.service and tos-validator units and replaces
+# programs in /usr/local/bin, which a node of a real network also uses. Such a
+# host has the marker of a main network host, an installed tools directory or the
+# test network's units.
+for path in /etc/tos/network.env /opt/tos /opt/tos-testnet /etc/systemd/system/tos-testnet-*; do
+    if [[ -e "$path" || -L "$path" ]]; then
+        echo "refused: $path shows that this host runs a node of a real network"; exit 1
+    fi
+done
 exec 9>/run/lock/tos-pq-setup.lock
 flock -n 9 || { echo 'Another setup is running'; exit 1; }
 if [[ $PLAN_ONLY == 1 ]]; then
     [[ $CLEAN == 0 && $DO_BUILD == 0 && $ROTATE == 0 ]] || { echo '--plan-only cannot build, clean, or enable rotation'; exit 2; }
-    exec python3 "$HERE/local_pq_testnet.py" plan
+    exec python3 "$HERE/local_pq_network.py" plan
 fi
 CALLER="${SUDO_USER:-root}"
 CALLER_HOME="$(getent passwd "$CALLER" | cut -d: -f6)"
@@ -131,7 +140,7 @@ cp -a "$BUILD/crypto/smartcont/auto" /usr/local/share/tos/smartcont/
 cp -a "$STAGING/pool" /data/shielded-pool
 PREPARE_ARGS=()
 [[ $ROTATE == 0 ]] || PREPARE_ARGS+=(--rotate)
-"$UV" run python "$HERE/local_pq_testnet.py" prepare "${PREPARE_ARGS[@]}"
+"$UV" run python "$HERE/local_pq_network.py" prepare "${PREPARE_ARGS[@]}"
 # Everything in /data was written by root just now. Set modes while it is
 # all still root's, then hand tos only the directories its daemons write.
 chmod 0755 /data/testnet /data/shielded-pool /data/configs
@@ -262,7 +271,7 @@ WantedBy=multi-user.target
 UNIT
     systemctl daemon-reload
 fi
-"$UV" run python "$HERE/local_pq_testnet.py" deploy
+"$UV" run python "$HERE/local_pq_network.py" deploy
 systemctl enable --now tos-pq-lite-client
 if [[ $ROTATE == 1 ]]; then
     # The election service owns the Genesis wallet from here on: it deploys and
@@ -270,4 +279,4 @@ if [[ $ROTATE == 1 ]]; then
     systemctl enable --now tos-pq-elections
 fi
 printf '\nFour PQ validators, two observers, lite-client and the local development pool are running.\n'
-"$HERE/testnet-ctl.sh" status
+"$HERE/local-ctl.sh" status

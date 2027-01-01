@@ -50,7 +50,7 @@ def check_genesis(info, root_hex, file_hex):
     except (KeyError, TypeError, ValueError):
         valid = False
     if not valid:
-        raise lib.TestnetError("qualified RPC genesis does not match the explicit ceremony")
+        raise lib.OpsError("qualified RPC genesis does not match the explicit ceremony")
 
 
 def lock_state(directory):
@@ -59,7 +59,7 @@ def lock_state(directory):
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise lib.TestnetError("unsafe qualification lock")
+            raise lib.OpsError("unsafe qualification lock")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return fd
     except BaseException:
@@ -73,7 +73,7 @@ def ordinary_state_lock(directory):
         if (Path(directory) / "qualification-active.json").exists() or (
             Path(directory) / "qualification-identity.json"
         ).exists():
-            raise lib.TestnetError("qualified state requires qualification mode and reconciliation")
+            raise lib.OpsError("qualified state requires qualification mode and reconciliation")
         return fd
     except BaseException:
         os.close(fd)
@@ -89,9 +89,7 @@ class Qualification:
             or fee_stop <= 0
             or not 1 <= max_pending <= 8192
         ):
-            raise lib.TestnetError(
-                "positive qualification budgets and bounded pending limit required"
-            )
+            raise lib.OpsError("positive qualification budgets and bounded pending limit required")
         self.directory = lib.private_dir(Path(directory))
         self.lock_fd = lock_state(self.directory)
         try:
@@ -100,21 +98,19 @@ class Qualification:
                 self.active.exists()
                 and json.loads(self.active.read_text()).get("closed") is not True
             ):
-                raise lib.TestnetError(
-                    "previous qualified run unfinished: reconcile original messages"
-                )
+                raise lib.OpsError("previous qualified run unfinished: reconcile original messages")
             identity_path = self.directory / "qualification-identity.json"
             if identity is not None:
                 if identity_path.exists():
                     if json.loads(identity_path.read_text()) != identity:
-                        raise lib.TestnetError("qualified state belongs to a different genesis")
+                        raise lib.OpsError("qualified state belongs to a different genesis")
                 else:
                     if (
                         (self.directory / "highload.key").exists()
                         or (self.directory / "highload.addr").exists()
                         or list(self.directory.glob("relayer-*.pk"))
                     ):
-                        raise lib.TestnetError(
+                        raise lib.OpsError(
                             "existing unbound load keys require a fresh qualified state"
                         )
                     atomic_json(identity_path, identity)
@@ -146,7 +142,7 @@ class Qualification:
     def attach_native(self, observer):
         with self.guard:
             if self.native is not None or self.offered:
-                raise lib.TestnetError("native observer must attach before the first offer")
+                raise lib.OpsError("native observer must attach before the first offer")
             self.native = observer
 
     def native_healthy(self):
@@ -172,14 +168,14 @@ class Qualification:
         with self.guard:
             self.native_healthy()
             if self.halted:
-                raise lib.TestnetError("qualified admission stopped")
+                raise lib.OpsError("qualified admission stopped")
             if (
                 type(amount) is not int
                 or amount <= 0
                 or self.funded + amount > self.funding_cap
                 or self.funding_operations >= 4096
             ):
-                raise lib.TestnetError("qualified total funding ceiling reached")
+                raise lib.OpsError("qualified total funding ceiling reached")
             self.event("funding_reserved", amount_nanotos=amount, label=label)
             self.funded += amount
             self.funding_operations += 1
@@ -188,7 +184,7 @@ class Qualification:
     def funding_settled(self):
         with self.guard:
             if self.closed or self.funding_inflight <= 0:
-                raise lib.TestnetError("funding settlement needs original-run reconciliation")
+                raise lib.OpsError("funding settlement needs original-run reconciliation")
             self.event("funding_settled")
             self.funding_inflight -= 1
 
@@ -209,24 +205,24 @@ class Qualification:
         with self.guard:
             self.native_healthy()
             if self.halted:
-                raise lib.TestnetError("qualified admission stopped")
+                raise lib.OpsError("qualified admission stopped")
             if not ids or len(set(ids)) != len(ids) or len(self.live) + len(ids) > self.max_pending:
-                raise lib.TestnetError("duplicate query or qualified pending ceiling reached")
+                raise lib.OpsError("duplicate query or qualified pending ceiling reached")
             for query in ids:
                 if type(query) is not int or not 0 <= query < QUERY_LIMIT or query & 1023 == 1023:
-                    raise lib.TestnetError("invalid qualified query id")
+                    raise lib.OpsError("invalid qualified query id")
                 if self.seen[query // 8] & (1 << (query % 8)):
-                    raise lib.TestnetError("query reused within qualified run")
+                    raise lib.OpsError("query reused within qualified run")
             # Archive and send exactly the same bounded immutable snapshot.
             with carrier.open("rb") as src:
                 payload = src.read(MAX_CARRIER_BYTES + 1)
             if not payload or len(payload) > MAX_CARRIER_BYTES:
-                raise lib.TestnetError("qualified carrier size limit")
+                raise lib.OpsError("qualified carrier size limit")
             target = self.run / "private-outbox" / carrier.name
             with target.open("xb") as out:
                 os.chmod(target, 0o600)
                 if out.write(payload) != len(payload):
-                    raise lib.TestnetError("short qualified carrier archive")
+                    raise lib.OpsError("short qualified carrier archive")
                 out.flush()
                 os.fsync(out.fileno())
             sync_directory(target.parent)
@@ -234,7 +230,7 @@ class Qualification:
             fields = {}
             if self.native is not None:
                 if type(request_hashes) is not dict or set(request_hashes) != set(ids):
-                    raise lib.TestnetError("native offer needs every signed request digest")
+                    raise lib.OpsError("native offer needs every signed request digest")
                 try:
                     native_offer = self.native.offer(request_hashes)
                 except AdmissionClosed as exc:

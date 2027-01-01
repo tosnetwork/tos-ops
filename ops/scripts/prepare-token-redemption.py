@@ -61,7 +61,7 @@ def main(argv=None):
         KeyError,
         TypeError,
         http.client.HTTPException,
-        lib.TestnetError,
+        lib.OpsError,
     ) as error:
         # Do not print untrusted RPC bodies or produce a partially usable document.
         detail = str(error) if isinstance(error, issuer.Invalid) else type(error).__name__

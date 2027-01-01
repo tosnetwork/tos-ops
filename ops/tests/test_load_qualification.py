@@ -60,7 +60,7 @@ def test_native_offered_journal_failure_retains_unfinished_fence(tmp_path, monke
         q.offer([0], carrier(tmp_path), {0: "ab" * 32})
     assert o.summary()["native_pending"] == 1 and q.offered == 0
     assert not q.finish()["safe_to_start_new_run"]
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -193,7 +193,7 @@ def test_native_setup_requires_existing_wallet_before_observer_or_signing(tmp_pa
     obj.state = tmp_path
     started = []
     obj.start_native_observer = started.append
-    with pytest.raises(lib.TestnetError, match="existing deployed"):
+    with pytest.raises(lib.OpsError, match="existing deployed"):
         obj.start_native_from_existing_wallet()
     assert not started
 
@@ -292,7 +292,7 @@ def test_last_query_is_not_the_whole_group(tmp_path):
     result = q.finish()
     assert result["pending"] == 1 and result["executed"] == 1
     assert not result["all_queries_observed_executed"]
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -303,7 +303,7 @@ def test_failed_terminal_and_unknown_funding_refuse_new_run(tmp_path):
     q.uncertain_funding()
     result = q.finish()
     assert not result["safe_to_start_new_run"]
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -311,21 +311,21 @@ def test_funding_ceiling_reserved_before_unknown_and_never_refunded(tmp_path):
     q = audit(tmp_path)
     q.reserve_funding(19, "first")
     q.reserve_funding(1, "exact")
-    with pytest.raises(lib.TestnetError, match="funding ceiling"):
+    with pytest.raises(lib.OpsError, match="funding ceiling"):
         q.reserve_funding(1, "too-much")
     q.uncertain_funding()
-    with pytest.raises(lib.TestnetError, match="admission stopped"):
+    with pytest.raises(lib.OpsError, match="admission stopped"):
         q.reserve_funding(1, "after-unknown")
     assert q.funded == 20
     q.abort()
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
 @pytest.mark.parametrize("bad", [[], [0, 0], [1023], [-1], [1 << 23], [True]])
 def test_invalid_queries_refused_before_carrier_copy(tmp_path, bad):
     q = audit(tmp_path)
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         q.offer(bad, carrier(tmp_path))
     assert not list((q.run / "private-outbox").iterdir())
     q.abort()
@@ -334,17 +334,17 @@ def test_invalid_queries_refused_before_carrier_copy(tmp_path, bad):
 def test_pending_cap_and_completed_id_reuse(tmp_path):
     q = audit(tmp_path, max_pending=1)
     q.offer([0], carrier(tmp_path))
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         q.offer([1], carrier(tmp_path, "another.boc"))
     q.terminal(0, True)
-    with pytest.raises(lib.TestnetError, match="reused"):
+    with pytest.raises(lib.OpsError, match="reused"):
         q.offer([0], carrier(tmp_path, "reuse.boc"))
     q.finish()
 
 
 def test_process_lock_and_observed_fee_boundary(tmp_path):
     q = audit(tmp_path)
-    with pytest.raises((BlockingIOError, lib.TestnetError)):
+    with pytest.raises((BlockingIOError, lib.OpsError)):
         audit(tmp_path)
     assert not q.observe_fees(9)
     assert q.observe_fees(10)
@@ -410,7 +410,7 @@ def test_funding_guard_precedes_callback_and_unknown_stops(tmp_path):
     sent = []
     obj._fund_from_owner_reserved = lambda _to, amount, *_args: sent.append(amount)
     obj.fund_from_owner("target", 20, "exact", None)
-    with pytest.raises(lib.TestnetError, match="funding ceiling"):
+    with pytest.raises(lib.OpsError, match="funding ceiling"):
         obj.fund_from_owner("target", 1, "excess", None)
     assert sent == [20]
     obj.qualification.finish()
@@ -431,7 +431,7 @@ def test_unknown_funding_stops_without_a_new_operation(tmp_path):
         obj.fund_from_owner("target", 1, "unknown", None)
     assert obj.stop and attempts == [True] and obj.qualification.funding_unknown
     obj.qualification.abort()
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -445,12 +445,12 @@ def test_full_genesis_both_hashes_not_just_network_id():
         }
     }
     check_genesis(info, "11" * 32, "22" * 32)
-    with pytest.raises(lib.TestnetError, match="genesis"):
+    with pytest.raises(lib.OpsError, match="genesis"):
         check_genesis(info, "33" * 32, "22" * 32)
-    with pytest.raises(lib.TestnetError, match="genesis"):
+    with pytest.raises(lib.OpsError, match="genesis"):
         check_genesis(info, "11" * 32, "33" * 32)
     info["init"]["seqno"] = 1
-    with pytest.raises(lib.TestnetError, match="genesis"):
+    with pytest.raises(lib.OpsError, match="genesis"):
         check_genesis(info, "11" * 32, "22" * 32)
 
 
@@ -472,9 +472,9 @@ def test_audit_fence_precedes_rpc_and_original_carrier_survives(tmp_path):
 def test_halt_fences_new_funding_and_offers(tmp_path):
     q = audit(tmp_path)
     q.halt("test-unknown")
-    with pytest.raises(lib.TestnetError, match="admission stopped"):
+    with pytest.raises(lib.OpsError, match="admission stopped"):
         q.reserve_funding(1, "late")
-    with pytest.raises(lib.TestnetError, match="admission stopped"):
+    with pytest.raises(lib.OpsError, match="admission stopped"):
         q.offer([0], carrier(tmp_path))
     assert q.offered == q.funded == 0
     q.abort()
@@ -485,7 +485,7 @@ def test_funding_inflight_cannot_close_run(tmp_path):
     q.reserve_funding(1, "pending")
     result = q.finish()
     assert result["funding_inflight"] == 1 and not result["safe_to_start_new_run"]
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -494,7 +494,7 @@ def test_ordinary_mode_cannot_bypass_qualified_history(tmp_path):
 
     q = audit(tmp_path)
     q.abort()
-    with pytest.raises(lib.TestnetError, match="qualification mode"):
+    with pytest.raises(lib.OpsError, match="qualification mode"):
         ordinary_state_lock(tmp_path / "state")
 
 
@@ -520,11 +520,11 @@ def test_slow_funding_thread_cannot_publish_safe_finish(tmp_path):
     joined = []
     thread = SimpleNamespace(join=lambda timeout: joined.append(timeout), is_alive=lambda: True)
     done = SimpleNamespace(set=lambda: None)
-    with pytest.raises(lib.TestnetError, match="still active"):
+    with pytest.raises(lib.OpsError, match="still active"):
         obj.stop_refiller(thread, done)
     assert joined == [120] and obj.qualification.funding_unknown
     obj.qualification.abort()
-    with pytest.raises(lib.TestnetError, match="unfinished"):
+    with pytest.raises(lib.OpsError, match="unfinished"):
         audit(tmp_path)
 
 
@@ -570,7 +570,7 @@ def test_all_send_routes_get_genesis_checks(tmp_path):
         }
 
     obj.chain = SimpleNamespace(url="primary", rpc=rpc)
-    with pytest.raises(lib.TestnetError, match="genesis"):
+    with pytest.raises(lib.OpsError, match="genesis"):
         obj.check_qualified_genesis()
     assert "foreign-send" in seen
 
@@ -579,14 +579,14 @@ def test_qualified_state_bound_across_runs_and_no_legacy_key_adoption(tmp_path):
     first = {"global_id": 2, "genesis_root": "11" * 32, "genesis_file": "22" * 32}
     q = Qualification(tmp_path / "state", 20, 10, identity=first)
     q.finish()
-    with pytest.raises(lib.TestnetError, match="different genesis"):
+    with pytest.raises(lib.OpsError, match="different genesis"):
         Qualification(tmp_path / "state", 20, 10, identity=dict(first, genesis_file="33" * 32))
     q = Qualification(tmp_path / "state", 20, 10, identity=first)
     q.finish()
     legacy = tmp_path / "legacy"
     legacy.mkdir(mode=0o700)
     (legacy / "highload.key").write_text("test-only-placeholder-not-a-key")
-    with pytest.raises(lib.TestnetError, match="unbound"):
+    with pytest.raises(lib.OpsError, match="unbound"):
         Qualification(legacy, 20, 10, identity=first)
 
 
@@ -604,7 +604,7 @@ def test_default_constructor_cannot_drop_qualification_flag(tmp_path):
         qualify_load=False,
     )
     chain = SimpleNamespace(url="primary", rpc=lambda *args, **kwargs: None)
-    with pytest.raises(lib.TestnetError, match="qualification mode"):
+    with pytest.raises(lib.OpsError, match="qualification mode"):
         type(driver())(args, chain, 2)
 
 
@@ -698,7 +698,7 @@ def test_oversized_carrier_refused_before_archiving(tmp_path):
     path = tmp_path / "oversized.boc"
     with path.open("wb") as out:
         out.truncate(MAX_CARRIER_BYTES + 1)
-    with pytest.raises(lib.TestnetError, match="size limit"):
+    with pytest.raises(lib.OpsError, match="size limit"):
         q.offer([0], path)
     assert q.offered == 0 and not list((q.run / "private-outbox").iterdir())
     q.abort()
@@ -729,7 +729,7 @@ def test_qualified_incomplete_run_returns_failure_and_closes(monkeypatch, bad):
         run=lambda: result, qualification=True, close=lambda: closed.append(True)
     )
     monkeypatch.setattr(module, "LoadDriver", lambda *args: fake)
-    with pytest.raises(lib.TestnetError, match="declared execution window"):
+    with pytest.raises(lib.OpsError, match="declared execution window"):
         module.run_load(SimpleNamespace(duration=10), None, 2)
     assert closed == [True]
 
@@ -858,7 +858,7 @@ def test_deadline_preparation_is_recorded_but_never_broadcast(tmp_path, monkeypa
     records = [json.loads(x) for x in (q.run / "events.jsonl").read_text().splitlines()]
     assert sum(r["event"] == "not_offered" for r in records) == 1
     assert not any(r["event"] == "broadcast_timing" for r in records)
-    with pytest.raises(lib.TestnetError, match="reused"):
+    with pytest.raises(lib.OpsError, match="reused"):
         q.offer([1], carrier(tmp_path, "retry.boc"), {1: "cd" * 32})
     o.window.seal(boot_id="test-boot", now=now[0])
     o.window.finish_stage(boot_id="test-boot", now=now[0])
@@ -1006,7 +1006,7 @@ def test_a_second_preparation_cannot_clear_unknown_cancel_evidence(tmp_path, mon
     monkeypatch.setattr(q, "event", original)
     try:
         q.offer([2], carrier(tmp_path, "second-late.boc"), {2: "ef" * 32})
-    except (AdmissionClosed, lib.TestnetError):
+    except (AdmissionClosed, lib.OpsError):
         pass
     assert q.not_offered_unknown
     assert not q.finish()["safe_to_start_new_run"]

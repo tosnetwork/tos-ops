@@ -76,7 +76,7 @@ def test_the_epoch6_record_does_not_carry_over_to_another_epoch(tmp_path):
     profile["genesis"]["auth_network_tag"] = lib.load_profile()["genesis"]["auth_network_tag"]
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match="AUTH tag"):
+    with pytest.raises(lib.OpsError, match="AUTH tag"):
         lib.load_profile(path)
 
 
@@ -172,7 +172,7 @@ def test_load_profile_refuses_a_malformed_shielded_pool_record(tmp_path, change,
     change(profile)
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.load_profile(path)
 
 
@@ -193,7 +193,7 @@ def test_load_profile_refuses_an_inconsistent_feature_block(tmp_path, change, me
     change(profile)
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.load_profile(path)
 
 
@@ -215,7 +215,7 @@ def test_both_repository_profiles_load():
 
 @pytest.mark.parametrize("value", [1, 3, 0, True, 2**31, -(2**31) - 1, "2", None])
 def test_global_id_refuses_mainnet_local_and_malformed(value):
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.check_global_id(value)
 
 
@@ -228,7 +228,7 @@ def test_global_id_accepts_other_int32(value):
 def test_genesis_refuses_an_unconfirmed_global_id(status):
     profile = lib.load_profile()
     profile["global_id"]["status"] = status
-    with pytest.raises(lib.TestnetError, match="not CONFIRMED"):
+    with pytest.raises(lib.OpsError, match="not CONFIRMED"):
         lib.confirmed_global_id(profile)
 
 
@@ -236,7 +236,7 @@ def test_confirmation_does_not_admit_mainnet_or_local():
     profile = lib.load_profile()
     for value in (1, 3):
         profile["global_id"]["value"] = value
-        with pytest.raises(lib.TestnetError):
+        with pytest.raises(lib.OpsError):
             lib.confirmed_global_id(profile)
 
 
@@ -245,7 +245,7 @@ def test_profile_refuses_colliding_ports(tmp_path):
     profile["ports"]["dht_udp"] = profile["ports"]["adnl_udp"] + profile["ports"]["quic_udp_offset"]
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match="collide"):
+    with pytest.raises(lib.OpsError, match="collide"):
         lib.load_profile(path)
 
 
@@ -254,7 +254,7 @@ def test_profile_refuses_mainnet_global_id(tmp_path):
     profile["global_id"]["value"] = 1
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match="mainnet"):
+    with pytest.raises(lib.OpsError, match="mainnet"):
         lib.load_profile(path)
 
 
@@ -292,11 +292,11 @@ def test_kind_defaults_to_testnet_and_names_mainnet():
 def test_an_unknown_kind_is_refused(tmp_path, value):
     profile = json.loads(lib.PROFILE_PATH.read_text())
     profile["kind"] = value
-    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+    with pytest.raises(lib.OpsError, match="network kind must be one of"):
         lib.network_kind(profile)
-    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+    with pytest.raises(lib.OpsError, match="network kind must be one of"):
         load_changed(tmp_path, profile)
-    with pytest.raises(lib.TestnetError, match="network kind must be one of"):
+    with pytest.raises(lib.OpsError, match="network kind must be one of"):
         lib.check_global_id(2, value)
 
 
@@ -310,7 +310,7 @@ def test_an_unknown_kind_is_refused(tmp_path, value):
 )
 def test_testnet_kind_refuses_the_reserved_global_ids_as_before(value, message):
     for args in ((value,), (value, "testnet")):
-        with pytest.raises(lib.TestnetError) as refusal:
+        with pytest.raises(lib.OpsError) as refusal:
             lib.check_global_id(*args)
         assert str(refusal.value) == message
     assert lib.check_global_id(2) == lib.check_global_id(2, "testnet") == 2
@@ -319,12 +319,12 @@ def test_testnet_kind_refuses_the_reserved_global_ids_as_before(value, message):
 @pytest.mark.parametrize("value", [2, 3, 0, -1, 7002, True, "1", None, 2**31])
 def test_mainnet_kind_accepts_only_the_mainnet_global_id(value):
     assert lib.check_global_id(1, "mainnet") == 1
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.check_global_id(value, "mainnet")
 
 
 def test_mainnet_kind_names_the_refused_global_id():
-    with pytest.raises(lib.TestnetError, match="global id 2 is not mainnet's replay domain"):
+    with pytest.raises(lib.OpsError, match="global id 2 is not mainnet's replay domain"):
         lib.check_global_id(2, "mainnet")
 
 
@@ -332,7 +332,7 @@ def test_genesis_script_name_follows_the_kind():
     assert lib.genesis_script_name() == "gen-zerostate-testnet.fif"
     assert lib.genesis_script_name("testnet") == "gen-zerostate-testnet.fif"
     assert lib.genesis_script_name("mainnet") == "gen-zerostate-mainnet.fif"
-    with pytest.raises(lib.TestnetError, match="network kind"):
+    with pytest.raises(lib.OpsError, match="network kind"):
         lib.genesis_script_name("devnet")
 
 
@@ -405,7 +405,7 @@ def test_a_mainnet_profile_is_refused_when_one_requirement_fails(
     monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
     profile = mainnet_profile()
     change(profile)
-    with pytest.raises(lib.TestnetError) as refusal:
+    with pytest.raises(lib.OpsError) as refusal:
         load_changed(tmp_path, profile)
     assert message in str(refusal.value)
 
@@ -413,7 +413,7 @@ def test_a_mainnet_profile_is_refused_when_one_requirement_fails(
 @pytest.mark.parametrize("value", ["1", "0", ""])
 def test_a_mainnet_profile_is_refused_in_a_rehearsal_environment(tmp_path, monkeypatch, value):
     monkeypatch.setenv(lib.REHEARSAL_ENV, value)
-    with pytest.raises(lib.TestnetError, match=f"{lib.REHEARSAL_ENV} is set"):
+    with pytest.raises(lib.OpsError, match=f"{lib.REHEARSAL_ENV} is set"):
         load_changed(tmp_path, mainnet_profile())
     # The same environment still loads the test network's profiles.
     for name in ("profile.json", "profile-production-timing.json"):
@@ -443,12 +443,12 @@ def test_key_id_derivation_matches_the_real_tool():
 def test_report_with_a_foreign_key_id_is_refused():
     lines = REPORT.splitlines()
     forged = [("key_id    " + "11" * 32) if line.startswith("key_id") else line for line in lines]
-    with pytest.raises(lib.TestnetError, match="does not match"):
+    with pytest.raises(lib.OpsError, match="does not match"):
         lib.parse_consensus_key_report("\n".join(forged))
 
 
 def test_report_without_algorithm_is_refused():
-    with pytest.raises(lib.TestnetError, match="mldsa44"):
+    with pytest.raises(lib.OpsError, match="mldsa44"):
         lib.parse_consensus_key_report(REPORT.replace("mldsa44", "mldsa65"))
 
 
@@ -457,7 +457,7 @@ def test_explicit_mldsa65_key_report_preserves_the_legacy_default():
     key_id = hashlib.sha256(lib.PQ_KEY_DOMAIN + b"\x05\x00" + public).digest()
     report = f"algorithm mldsa65\nkey_id {key_id.hex()}\npublic {public.hex()}\n"
     assert lib.parse_consensus_key_report(report, 5) == (key_id, public)
-    with pytest.raises(lib.TestnetError, match="does not name algorithm mldsa44"):
+    with pytest.raises(lib.OpsError, match="does not name algorithm mldsa44"):
         lib.parse_consensus_key_report(report)
 
 
@@ -476,7 +476,7 @@ def test_rehearsal_record_is_valid_under_rehearsal(monkeypatch):
 
 def test_loopback_record_is_refused_outside_rehearsal(monkeypatch):
     monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
-    with pytest.raises(lib.TestnetError, match="not a public"):
+    with pytest.raises(lib.OpsError, match="not a public"):
         lib.check_operator_record(RECORD)
 
 
@@ -496,23 +496,23 @@ def test_record_field_refusals(monkeypatch, field, value, match):
     monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
     record = public_record(1)
     record[field] = value
-    with pytest.raises(lib.TestnetError, match=match):
+    with pytest.raises(lib.OpsError, match=match):
         lib.check_operator_record(record)
 
 
 def test_record_with_extra_field_is_refused():
     record = public_record(1)
     record["seed"] = "00" * 32
-    with pytest.raises(lib.TestnetError, match="unexpected"):
+    with pytest.raises(lib.OpsError, match="unexpected"):
         lib.check_operator_record(record)
 
 
 def test_operator_set_has_the_count_it_is_given():
-    with pytest.raises(lib.TestnetError, match="exactly 2 operator records, not 3"):
+    with pytest.raises(lib.OpsError, match="exactly 2 operator records, not 3"):
         lib.check_operator_set([public_record(n) for n in range(1, 4)], 2)
-    with pytest.raises(lib.TestnetError, match="exactly 4 operator records, not 5"):
+    with pytest.raises(lib.OpsError, match="exactly 4 operator records, not 5"):
         lib.check_operator_set([public_record(n) for n in range(1, 6)], 4)
-    with pytest.raises(lib.TestnetError, match="nonempty"):
+    with pytest.raises(lib.OpsError, match="nonempty"):
         lib.check_operator_set([])
     # Without a count any number of distinct records is a set: the registered
     # records hold the genesis set and every external validator.
@@ -523,14 +523,14 @@ def test_operator_set_has_the_count_it_is_given():
 def test_operator_set_refuses_shared_identities(field):
     records = [public_record(n) for n in range(1, 5)]
     records[3][field] = records[0][field]
-    with pytest.raises(lib.TestnetError, match=f"same {field}"):
+    with pytest.raises(lib.OpsError, match=f"same {field}"):
         lib.check_operator_set(records)
 
 
 def test_operator_set_refuses_a_shared_consensus_key():
     records = [public_record(n) for n in range(1, 5)]
     records[3]["public_key"], records[3]["key_id"] = records[0]["public_key"], records[0]["key_id"]
-    with pytest.raises(lib.TestnetError, match="same key_id"):
+    with pytest.raises(lib.OpsError, match="same key_id"):
         lib.check_operator_set(records)
 
 
@@ -538,7 +538,7 @@ def test_operator_set_refuses_two_validators_on_one_host(monkeypatch):
     monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
     records = [public_record(n) for n in range(1, 5)]
     records[3]["address"] = "44.0.0.1:30011"
-    with pytest.raises(lib.TestnetError, match="one host"):
+    with pytest.raises(lib.OpsError, match="one host"):
         lib.check_operator_set(records)
 
 
@@ -548,7 +548,7 @@ def test_reset_refuses_an_identity_from_an_earlier_epoch(field):
     fresh = lib.check_operator_set([public_record(n) for n in range(5, 9)])
     lib.check_fresh_identities(fresh, [earlier])
     fresh[2][field] = earlier[0][field]
-    with pytest.raises(lib.TestnetError, match=f"reuses {field}"):
+    with pytest.raises(lib.OpsError, match=f"reuses {field}"):
         lib.check_fresh_identities(fresh, [earlier])
 
 
@@ -558,7 +558,7 @@ def test_reset_compares_identities_case_insensitively():
         record["key_id"] = record["key_id"].upper()
     fresh = lib.check_operator_set([public_record(n) for n in range(5, 9)])
     fresh[0]["key_id"] = earlier[3]["key_id"].lower()
-    with pytest.raises(lib.TestnetError, match="reuses key_id"):
+    with pytest.raises(lib.OpsError, match="reuses key_id"):
         lib.check_fresh_identities(fresh, [earlier])
 
 
@@ -567,13 +567,13 @@ def test_reset_checks_every_earlier_epoch():
     second = [public_record(n) for n in range(5, 9)]
     fresh = lib.check_operator_set([public_record(n) for n in range(9, 13)])
     fresh[1]["validator_id"] = first[2]["validator_id"]
-    with pytest.raises(lib.TestnetError, match="reuses validator_id"):
+    with pytest.raises(lib.OpsError, match="reuses validator_id"):
         lib.check_fresh_identities(fresh, [second, first])
 
 
 def test_reset_refuses_a_malformed_previous_file():
     fresh = lib.check_operator_set([public_record(n) for n in range(1, 5)])
-    with pytest.raises(lib.TestnetError, match="JSON list"):
+    with pytest.raises(lib.OpsError, match="JSON list"):
         lib.check_fresh_identities(fresh, [{"validator_id": "x"}])
 
 
@@ -766,7 +766,7 @@ def test_epoch5_schedule_record_matches_the_template_arithmetic():
 
 
 def test_patch_refuses_a_template_without_the_tag_guard_or_with_its_own_tag():
-    with pytest.raises(lib.TestnetError, match="guard"):
+    with pytest.raises(lib.OpsError, match="guard"):
         lib.patch_template(
             TEMPLATE.replace(lib.TEMPLATE_AUTH_GUARD_LINE, "// gone"), 2, 1800000000, SCHEDULE, TAG
         )
@@ -774,18 +774,18 @@ def test_patch_refuses_a_template_without_the_tag_guard_or_with_its_own_tag():
         "0x01 constant quantum-network-tag",
         "1 constant quantum-admission-candidate",
     ):
-        with pytest.raises(lib.TestnetError, match="already defines"):
+        with pytest.raises(lib.OpsError, match="already defines"):
             lib.patch_template(TEMPLATE + "\n" + definition, 2, 1800000000, SCHEDULE, TAG)
-    with pytest.raises(lib.TestnetError, match="first line"):
+    with pytest.raises(lib.OpsError, match="first line"):
         lib.patch_template(
             TEMPLATE.replace(lib.TEMPLATE_FIRST_LINE, "#!/bin/sh"), 2, 1800000000, SCHEDULE, TAG
         )
-    with pytest.raises(lib.TestnetError, match="reserved"):
+    with pytest.raises(lib.OpsError, match="reserved"):
         lib.patch_template(TEMPLATE, 2, 1800000000, SCHEDULE, b"\x42" * 32)
 
 
 def test_patch_refuses_a_changed_template():
-    with pytest.raises(lib.TestnetError, match="exactly once"):
+    with pytest.raises(lib.OpsError, match="exactly once"):
         lib.patch_template(
             TEMPLATE.replace(lib.TEMPLATE_GLOBAL_ID_LINE, "1 setglobalid"),
             2,
@@ -794,12 +794,12 @@ def test_patch_refuses_a_changed_template():
             TAG,
         )
     doubled = TEMPLATE + "\n" + lib.TEMPLATE_EPOCH_LINE
-    with pytest.raises(lib.TestnetError, match="exactly once"):
+    with pytest.raises(lib.OpsError, match="exactly once"):
         lib.patch_template(doubled, 2, 1800000000, SCHEDULE, TAG)
     gone = [lib.TEMPLATE_SCHEDULE_GUARD_LINE, lib.TEMPLATE_ELECTION_PARAMS_LINE]
     gone += [f"{value} constant {name}" for _, name, value in lib.TEMPLATE_SCHEDULE_CONSTANTS]
     for line in gone:
-        with pytest.raises(lib.TestnetError, match="exactly once"):
+        with pytest.raises(lib.OpsError, match="exactly once"):
             lib.patch_template(TEMPLATE.replace(line, "// moved"), 2, 1800000000, SCHEDULE, TAG)
 
 
@@ -815,7 +815,7 @@ def test_patch_refuses_the_template_before_the_named_schedule():
         .replace("21600 constant orig_vset_valid_for\n", "")
         + "\n21600 =: orig_vset_valid_for"
     )
-    with pytest.raises(lib.TestnetError, match="exactly once"):
+    with pytest.raises(lib.OpsError, match="exactly once"):
         lib.patch_template(old, 2, 1800000000, SCHEDULE, TAG)
 
 
@@ -825,28 +825,28 @@ def test_patch_refuses_a_schedule_the_guard_would_not_check():
     # A constant moved below the guard.
     moved = lines[:]
     moved.insert(guard, moved.pop(moved.index("8192 constant elections_end_before")))
-    with pytest.raises(lib.TestnetError, match="after its schedule guard"):
+    with pytest.raises(lib.OpsError, match="after its schedule guard"):
         lib.patch_template("\n".join(moved), 2, 1800000000, SCHEDULE, TAG)
     # A constant rebound after the patched definition.
     for rebinding in ("16384 =: elections_start_before", "1 constant  stakes_frozen_for"):
-        with pytest.raises(lib.TestnetError, match="more than once"):
+        with pytest.raises(lib.OpsError, match="more than once"):
             lib.patch_template(TEMPLATE + "\n" + rebinding, 2, 1800000000, SCHEDULE, TAG)
     # ConfigParam 15 written before the guard ran.
     early = lines[:]
     early.insert(guard, early.pop(early.index(lib.TEMPLATE_ELECTION_PARAMS_LINE)))
-    with pytest.raises(lib.TestnetError, match="before its schedule guard"):
+    with pytest.raises(lib.OpsError, match="before its schedule guard"):
         lib.patch_template("\n".join(early), 2, 1800000000, SCHEDULE, TAG)
     for value in (0, 2**32, True, "7200"):
-        with pytest.raises(lib.TestnetError, match="out of range"):
+        with pytest.raises(lib.OpsError, match="out of range"):
             lib.patch_template(
                 TEMPLATE, 2, 1800000000, dict(SCHEDULE, elections_end_before=value), TAG
             )
 
 
 def test_patch_refuses_mainnet_id_and_old_epoch():
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.patch_template(TEMPLATE, 1, 1800000000, SCHEDULE, TAG)
-    with pytest.raises(lib.TestnetError, match="later"):
+    with pytest.raises(lib.OpsError, match="later"):
         lib.patch_template(TEMPLATE, 2, 1789434000, SCHEDULE, TAG)
 
 
@@ -925,18 +925,18 @@ def test_the_mainnet_patch_needs_the_global_id_line_exactly_once():
         TEMPLATE.replace(lib.TEMPLATE_GLOBAL_ID_LINE, "1 setglobalid"),
         TEMPLATE + "\n" + lib.TEMPLATE_GLOBAL_ID_LINE,
     ):
-        with pytest.raises(lib.TestnetError, match="not found exactly once"):
+        with pytest.raises(lib.OpsError, match="not found exactly once"):
             lib.patch_template(text, 1, 1800000000, SCHEDULE, TAG, kind="mainnet")
 
 
 def test_the_patch_checks_the_global_id_against_the_kind():
-    with pytest.raises(lib.TestnetError, match="not mainnet's replay domain"):
+    with pytest.raises(lib.OpsError, match="not mainnet's replay domain"):
         lib.patch_template(TEMPLATE, 2, 1800000000, SCHEDULE, TAG, kind="mainnet")
-    with pytest.raises(lib.TestnetError, match="global id 1 is mainnet's replay domain"):
+    with pytest.raises(lib.OpsError, match="global id 1 is mainnet's replay domain"):
         lib.patch_template(TEMPLATE, 1, 1800000000, SCHEDULE, TAG, kind="testnet")
-    with pytest.raises(lib.TestnetError, match="network kind"):
+    with pytest.raises(lib.OpsError, match="network kind"):
         lib.patch_template(TEMPLATE, 2, 1800000000, SCHEDULE, TAG, kind="devnet")
-    with pytest.raises(lib.TestnetError, match="later than the template's pinned one"):
+    with pytest.raises(lib.OpsError, match="later than the template's pinned one"):
         lib.patch_template(TEMPLATE, 1, 1789434000, SCHEDULE, TAG, kind="mainnet")
 
 
@@ -1037,18 +1037,18 @@ def test_repository_schedule_is_the_decided_one():
     ],
 )
 def test_schedule_refuses_an_unworkable_profile(changes, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.validator_schedule(schedule_profile(**changes))
 
 
 def test_schedule_refuses_missing_or_extra_election_params():
     profile = schedule_profile()
     del profile["genesis"]["election_params"]["stake_held_for"]
-    with pytest.raises(lib.TestnetError, match="exactly"):
+    with pytest.raises(lib.OpsError, match="exactly"):
         lib.validator_schedule(profile)
     profile = schedule_profile()
     profile["genesis"]["election_params"]["validators_elected_for"] = 1
-    with pytest.raises(lib.TestnetError, match="exactly"):
+    with pytest.raises(lib.OpsError, match="exactly"):
         lib.validator_schedule(profile)
 
 
@@ -1062,7 +1062,7 @@ def test_load_profile_refuses_an_unworkable_schedule(tmp_path):
     # not only the genesis step that patches the template.
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(schedule_profile(elections_end_before=43200)))
-    with pytest.raises(lib.TestnetError, match="end_before"):
+    with pytest.raises(lib.OpsError, match="end_before"):
         lib.load_profile(path)
 
 
@@ -1168,7 +1168,7 @@ def test_zero_state_uses_standard_base64():
 
 
 def test_zero_state_refuses_zero_hash():
-    with pytest.raises(lib.TestnetError):
+    with pytest.raises(lib.OpsError):
         lib.zero_state_entry(bytes(32), b"\x01" * 32)
 
 
@@ -1179,7 +1179,7 @@ def test_real_dht_record_passes_under_rehearsal(monkeypatch):
 
 def test_loopback_dht_record_is_refused_outside_rehearsal(monkeypatch):
     monkeypatch.delenv(lib.REHEARSAL_ENV, raising=False)
-    with pytest.raises(lib.TestnetError, match="not a public"):
+    with pytest.raises(lib.OpsError, match="not a public"):
         lib.check_dht_node(copy.deepcopy(DHT_NODE))
 
 
@@ -1187,7 +1187,7 @@ def test_dht_record_without_signature_is_refused(monkeypatch):
     monkeypatch.setenv(lib.REHEARSAL_ENV, "1")
     node = copy.deepcopy(DHT_NODE)
     node["signature"] = ""
-    with pytest.raises(lib.TestnetError, match="signature"):
+    with pytest.raises(lib.OpsError, match="signature"):
         lib.check_dht_node(node)
 
 
@@ -1195,9 +1195,9 @@ def test_global_config_needs_two_distinct_dht_nodes(monkeypatch):
     monkeypatch.setenv(lib.REHEARSAL_ENV, "1")
     profile = lib.load_profile()
     zero = lib.zero_state_entry(b"\x01" * 32, b"\x02" * 32)
-    with pytest.raises(lib.TestnetError, match="at least two"):
+    with pytest.raises(lib.OpsError, match="at least two"):
         lib.global_config(zero, [copy.deepcopy(DHT_NODE)], profile)
-    with pytest.raises(lib.TestnetError, match="same key"):
+    with pytest.raises(lib.OpsError, match="same key"):
         lib.global_config(zero, [copy.deepcopy(DHT_NODE), copy.deepcopy(DHT_NODE)], profile)
 
 
@@ -1237,7 +1237,7 @@ def test_write_new_refuses_overwrite_and_ignores_umask(tmp_path):
     finally:
         os.umask(old)
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
-    with pytest.raises(lib.TestnetError, match="never overwritten"):
+    with pytest.raises(lib.OpsError, match="never overwritten"):
         lib.write_new(path, b"y")
     assert path.read_bytes() == b"x"
 
@@ -1247,7 +1247,7 @@ def test_write_new_refuses_a_symlink(tmp_path):
     target.write_text("keep")
     link = tmp_path / "link"
     link.symlink_to(target)
-    with pytest.raises((lib.TestnetError, OSError)):
+    with pytest.raises((lib.OpsError, OSError)):
         lib.write_new(link, b"y")
     assert target.read_text() == "keep"
 
@@ -1256,7 +1256,7 @@ def test_private_dir_refuses_shared_modes(tmp_path):
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o755)
     shared.chmod(0o755)
-    with pytest.raises(lib.TestnetError, match="group or others"):
+    with pytest.raises(lib.OpsError, match="group or others"):
         lib.private_dir(shared)
 
 
@@ -1264,7 +1264,7 @@ def test_empty_dir_refuses_content(tmp_path):
     used = tmp_path / "used"
     used.mkdir(mode=0o700)
     (used / "file").write_text("x")
-    with pytest.raises(lib.TestnetError, match="not empty"):
+    with pytest.raises(lib.OpsError, match="not empty"):
         lib.empty_dir(used)
 
 
@@ -1369,14 +1369,14 @@ def test_rpc_reads_every_pre_dispatch_refusal(status):
 )
 def test_rpc_refuses_a_status_the_node_does_not_answer_with(status, body):
     url, _ = serve_answer(body, status)
-    with pytest.raises(lib.TestnetError, match=f"HTTP {status}") as caught:
+    with pytest.raises(lib.OpsError, match=f"HTTP {status}") as caught:
         lib.rpc(url, "getMasterchainInfo")
     assert not isinstance(caught.value, lib.RpcError)
 
 
 def test_rpc_refuses_a_pre_dispatch_status_without_a_json_rpc_body():
     url, _ = serve_answer(b"<html>too many</html>", 429)
-    with pytest.raises(lib.TestnetError, match="HTTP 429 without a JSON-RPC body") as caught:
+    with pytest.raises(lib.OpsError, match="HTTP 429 without a JSON-RPC body") as caught:
         lib.rpc(url, "getMasterchainInfo")
     assert not isinstance(caught.value, lib.RpcError)
 
@@ -1396,7 +1396,7 @@ def test_rpc_refuses_a_pre_dispatch_status_without_a_json_rpc_body():
     ],
 )
 def test_rpc_refuses_answers_outside_the_contract(answer, message):
-    with pytest.raises(lib.TestnetError, match=message) as caught:
+    with pytest.raises(lib.OpsError, match=message) as caught:
         lib.rpc_result(answer, "http://node", "getMasterchainInfo")
     assert not isinstance(caught.value, lib.RpcError)
 
@@ -1433,7 +1433,7 @@ def test_profile_tag_is_sha256_of_its_rule():
 def test_profile_tag_refusals(change, message):
     profile = copy.deepcopy(lib.load_profile())
     profile["genesis"]["auth_network_tag"].update(change)
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.profile_auth_network_tag(profile)
 
 
@@ -1441,7 +1441,7 @@ def test_profile_tag_refusals(change, message):
     "tag", ["42" * 32, "43" * 32, "45" * 32, "46" * 32, bytes(range(32)).hex(), "00" * 32]
 )
 def test_reserved_tags_are_refused(tag):
-    with pytest.raises(lib.TestnetError, match="reserved"):
+    with pytest.raises(lib.OpsError, match="reserved"):
         lib.check_auth_network_tag(tag)
 
 
@@ -1450,9 +1450,9 @@ def test_supplied_tag_must_be_the_announced_one():
     value = profile["genesis"]["auth_network_tag"]["value"]
     supplied = lib.supplied_auth_network_tag(profile, {"TOS_AUTH_NETWORK_TAG": value.upper()})
     assert supplied.hex() == value
-    with pytest.raises(lib.TestnetError, match="not set"):
+    with pytest.raises(lib.OpsError, match="not set"):
         lib.supplied_auth_network_tag(profile, {})
-    with pytest.raises(lib.TestnetError, match="announces"):
+    with pytest.raises(lib.OpsError, match="announces"):
         lib.supplied_auth_network_tag(profile, {"TOS_AUTH_NETWORK_TAG": "ab" * 31 + "cd"})
 
 
@@ -1491,7 +1491,7 @@ def test_real_zero_state_auth_policy():
     ],
 )
 def test_zero_state_auth_policy_refusals(rhash, global_id, version, tag, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.zero_state_auth_policy(ZERO_STATE, rhash, global_id, version, tag)
 
 
@@ -1522,7 +1522,7 @@ def test_auth_policy_mutations(bit, message):
     if message is None:
         assert lib.auth_policy(cell)["sequence"] == 1
     else:
-        with pytest.raises(lib.TestnetError, match=message):
+        with pytest.raises(lib.OpsError, match=message):
             lib.auth_policy(cell)
 
 
@@ -1538,9 +1538,9 @@ def test_mandatory_and_critical_membership_is_read_from_the_lists():
 
 
 def test_parse_boc_refuses_damage():
-    with pytest.raises(lib.TestnetError, match="not a bag of cells"):
+    with pytest.raises(lib.OpsError, match="not a bag of cells"):
         lib.parse_boc(b"\x00" * 16)
-    with pytest.raises(lib.TestnetError, match="truncated"):
+    with pytest.raises(lib.OpsError, match="truncated"):
         lib.parse_boc(ZERO_STATE[:-40])
 
 
@@ -1553,7 +1553,7 @@ def test_zero_state_auth_policy_refuses_a_policy_outside_the_lists(monkeypatch, 
         return root, global_id, {**params, number: one_key_list(47)}
 
     monkeypatch.setattr(lib, "zero_state_config", without_48)
-    with pytest.raises(lib.TestnetError, match=f"not {name}"):
+    with pytest.raises(lib.OpsError, match=f"not {name}"):
         lib.zero_state_auth_policy(ZERO_STATE, ZERO_STATE_RHASH, 2, 16, FIXTURE_TAG)
 
 
@@ -1564,13 +1564,13 @@ def test_serialized_boc_round_trips():
 
 def test_historical_genesis_is_not_the_new_admission_profile():
     # This pinned historical fixture remains unchanged; it predates CP21=20,000.
-    with pytest.raises(lib.TestnetError, match="ConfigParam 21 gas_credit is 10000"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 gas_credit is 10000"):
         lib.zero_state_gas_credits(ZERO_STATE)
 
 
 def test_historical_genesis_still_carries_the_controller_policy():
     # The same pinned fixture predates the removal of ConfigParam 47.
-    with pytest.raises(lib.TestnetError, match="still defines retired ConfigParam 47"):
+    with pytest.raises(lib.OpsError, match="still defines retired ConfigParam 47"):
         lib.zero_state_retired_params(ZERO_STATE)
 
 
@@ -1584,7 +1584,7 @@ def test_retired_param_guard_reads_both_lists(monkeypatch, mandatory, critical, 
     if refused is None:
         lib.zero_state_retired_params(b"")
     else:
-        with pytest.raises(lib.TestnetError, match=f"ConfigParam 47 is {refused}"):
+        with pytest.raises(lib.OpsError, match=f"ConfigParam 47 is {refused}"):
             lib.zero_state_retired_params(b"")
 
 
@@ -1593,7 +1593,7 @@ def test_retired_param_guard_needs_both_lists(monkeypatch, missing):
     params = {9: one_key_list(48), 10: one_key_list(48)}
     del params[missing]
     monkeypatch.setattr(lib, "zero_state_config", lambda boc: (None, 2, params))
-    with pytest.raises(lib.TestnetError, match=f"no ConfigParam {missing}"):
+    with pytest.raises(lib.OpsError, match=f"no ConfigParam {missing}"):
         lib.zero_state_retired_params(b"")
 
 
@@ -1726,7 +1726,7 @@ def test_gas_credit_guard_refuses_malformed_prices(monkeypatch, tag, flat, damag
     # The credit itself is right; only the cell around it is damaged.
     params = {20: gas_prices_cell(tag, 10000, flat), 21: gas_prices_cell(tag, 20000, flat, damage)}
     monkeypatch.setattr(lib, "zero_state_config", lambda boc: (None, 2, params))
-    with pytest.raises(lib.TestnetError, match="ConfigParam 21 (is malformed|has data after)"):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 (is malformed|has data after)"):
         lib.zero_state_gas_credits(b"")
 
 
@@ -1756,7 +1756,7 @@ def test_gas_credit_guard_checks_both_workchains(monkeypatch, tag, mc, wc, refus
     if refused is None:
         assert lib.zero_state_gas_credits(b"") == {20: mc, 21: wc}
     else:
-        with pytest.raises(lib.TestnetError, match=f"ConfigParam {refused} gas_credit"):
+        with pytest.raises(lib.OpsError, match=f"ConfigParam {refused} gas_credit"):
             lib.zero_state_gas_credits(b"")
 
 
@@ -1796,7 +1796,7 @@ OTHER_ERRORS = [
     lib.RpcError("u", "m", -32603, "UPSTREAM_UNAVAILABLE", NOT_APPLIED_MESSAGE, False),
     lib.RpcError("u", "m", -32005, "RATE_LIMITED", "Rate limit exceeded (per-IP)", True),
     # a transport failure is not a node's answer at all
-    lib.TestnetError(f"u m: HTTP 502 {NOT_APPLIED_MESSAGE}"),
+    lib.OpsError(f"u m: HTTP 502 {NOT_APPLIED_MESSAGE}"),
 ]
 
 
@@ -1895,7 +1895,7 @@ def test_the_48_hour_alternative_is_accepted():
     gap = max(alternative["elected_for"] - alternative["elections_end_before"], 86400)
     assert gap == 86400  # within state_ttl
     # Its initial set must leave the first election an hour after genesis.
-    with pytest.raises(lib.TestnetError, match="at least 3600"):
+    with pytest.raises(lib.OpsError, match="at least 3600"):
         lib.validator_schedule(schedule_profile(**dict(alternative, initial_set_valid_for=125999)))
 
 

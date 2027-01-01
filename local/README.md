@@ -4,7 +4,7 @@
 before any reset, funding or service change. Facts below describe the scripts
 with tos `85c679c3454f306eb867e25b1960ae3d757bd3dd`, not a live-host status.
 
-`local/scripts/setup-testnet.sh` installs four PQ validators, two observers and
+`local/scripts/setup-local.sh` installs four PQ validators, two observers and
 a separate DHT on one host. It then deploys the shielded pool compiled from the
 tos checkout. Consensus uses ML-DSA-44, ConfigParam 8 is version 16, and
 ConfigParam 34 contains exactly the four newly generated PQ identities. No
@@ -29,7 +29,7 @@ classical validator is installed.
 
 | Path | Contents |
 | --- | --- |
-| `scripts/` | Installer (`setup-testnet.sh`), control (`testnet-ctl.sh`), network library (`local_pq_testnet.py`), election, transfer and privacy drivers, two-step broadcast relay checker, root-service snapshot installer |
+| `scripts/` | Installer (`setup-local.sh`), control (`local-ctl.sh`), network library (`local_pq_network.py`), election, transfer and privacy drivers, two-step broadcast relay checker, root-service snapshot installer |
 | `systemd/` | Unit templates for the DHT, validators, observers and the lite-client |
 | `tests/` | Unit tests for the drivers and the snapshot installer |
 | `OPERATIONS.md` | Elections, random transfers and shielded-pool traffic |
@@ -60,9 +60,9 @@ TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" -m pytest -q local/tests
 ## Initialize
 
 ```bash
-sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-testnet.sh --build --clean
-local/scripts/testnet-ctl.sh status
-local/scripts/testnet-ctl.sh check
+sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-local.sh --build --clean
+local/scripts/local-ctl.sh status
+local/scripts/local-ctl.sh check
 ```
 
 `--build` builds the native tools and pool generator. Without it, existing
@@ -90,12 +90,12 @@ before expiry or use the explicit election rehearsal described below.
 
 A full reset of the local development network, in order:
 
-1. `sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-testnet.sh --clean --rotate` (add `--build` after source
+1. `sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-local.sh --clean --rotate` (add `--build` after source
    changes). With `--rotate` it starts `tos-pq-elections`, which deploys and
    funds each candidate's staking wallet itself; see the next section.
-   Do not edit `local/scripts/setup-testnet.sh` while it runs: bash reads the script
+   Do not edit `local/scripts/setup-local.sh` while it runs: bash reads the script
    as it executes, and a changed file makes it run the wrong lines.
-2. `local/scripts/testnet-ctl.sh status` and `local/scripts/testnet-ctl.sh check`: every
+2. `local/scripts/local-ctl.sh status` and `local/scripts/local-ctl.sh check`: every
    service active, seven nodes on one full block ID.
 3. Bootstrap random transfers in a quiet interval of the election service (see
    [OPERATIONS.md](OPERATIONS.md)), then
@@ -160,7 +160,7 @@ from the zero state proves its way forward through every key block since
 Genesis. Once those blocks are collected, every newly started client fails
 with `LITE_SERVER_NOTREADY: block handle not in db`. The local drivers
 therefore load their lite-client configs through
-`local_pq_testnet.lite_config()`, which starts the proof chain at the latest
+`local_pq_network.lite_config()`, which starts the proof chain at the latest
 key block read from a local node. A client started with an unmodified
 `/data/configs/node-*-lite.json` fails in the same way. A production client
 takes a recent `init_block` from its global config instead.
@@ -283,7 +283,7 @@ against the exact deployed code hash.
   participant list/accepted amounts.
 - Wait for Config34 to activate the intended four-member set. Acceptance alone
   does not prove selection or activation.
-- Run `local/scripts/testnet-ctl.sh check` and verify a common full block ID across
+- Run `local/scripts/local-ctl.sh check` and verify a common full block ID across
   validators and observers after activation.
 - For the local rotation rehearsal, run:
 
@@ -346,7 +346,7 @@ witness comparer) and seven system units (`tos-local-health-edge-<i>`, bound to
 the node's PID). `local/scripts/health-deploy.py` builds all of it from this
 repository: every config and unit is generated, the manager's rule inventory
 comes from `local/health/manager-inventory.json`, and certificate pins are
-computed from the live PKI. After a reset, once `setup-testnet.sh` has
+computed from the live PKI. After a reset, once `setup-local.sh` has
 finished and the nodes run:
 
 ```bash
@@ -376,7 +376,7 @@ collector/query logs rather than treating it as a healthy result. The local
 configuration requests process, consensus, storage, chain and host, not telemetry.
 
 The validator restart in a reset stops the edges (`BindsTo=`). Start them again
-after `setup-testnet.sh`, even when the network ID does not change.
+after `setup-local.sh`, even when the network ID does not change.
 
 Keep node health collection running independently of the bounded election
 submission driver. Resetting the chain again requires repeating this binding
@@ -450,7 +450,7 @@ requires a reviewed template/install change, not a hand-edited installed unit.
 
 Installed node units are enabled to start automatically at boot. Each validator can be restarted
 independently, for example `sudo systemctl restart tos-pq-validator@4`.
-`testnet-ctl.sh` also supports `start`, `stop`, `restart` and `logs 1..4`.
+`local-ctl.sh` also supports `start`, `stop`, `restart` and `logs 1..4`.
 
 The exported public configurations are `/data/configs/node-1.json` through
 `node-6.json` (also node 7 with `--rotate`), the corresponding `node-N-lite.json` files, and `global.json`.
@@ -466,7 +466,7 @@ and initial getter results. The installer funds the pool with 100 test TOS;
 the reserve floor is 50 TOS. It checks both empty roots, zero liability and
 that the actual balance covers liability plus reserve.
 
-`testnet-ctl.sh check` verifies increasing common full block IDs across the local
+`local-ctl.sh check` verifies increasing common full block IDs across the local
 nodes, live version 16, the four provisioned PQ identities, and the pool's
 reserve/backing getters. `deploy-pool` resumes an interrupted deployment;
 it checks an existing account before sending another deployment.

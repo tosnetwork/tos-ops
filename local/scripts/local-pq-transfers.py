@@ -15,7 +15,7 @@ from contextlib import AsyncExitStack
 from decimal import Decimal
 from pathlib import Path
 
-import local_pq_testnet as local
+import local_pq_network as local
 from local_pq_transactions import faucet_lock
 import nacl.signing
 from contract import WalletV1, WalletV1Blueprint

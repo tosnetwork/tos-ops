@@ -104,7 +104,7 @@ def test_the_manifest_records_the_hashes_of_an_offline_owners_files(tmp_path):
 
 
 def refused_manifest(tmp_path, ceremony, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         twi.manifest(tmp_path, ceremony)
     for name in (*MANIFEST_OUTPUTS, coordinator.OWNER_WALLETS_MANIFEST):
         assert not (ceremony / name).exists()
@@ -148,7 +148,7 @@ def test_an_owner_command_refuses_a_public_file_larger_than_the_owners_tool_read
     ceremony, directory = marked_ceremony(tmp_path)
     path = directory / "wallet-identity.json"
     path.write_bytes(path.read_bytes() + b" " * (1 << 20))
-    with pytest.raises(lib.TestnetError, match="is larger than 1048576 bytes"):
+    with pytest.raises(lib.OpsError, match="is larger than 1048576 bytes"):
         coordinator.elections_module().seat_owner(ceremony, SEAT)
 
 

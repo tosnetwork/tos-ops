@@ -15,7 +15,7 @@ import re
 import time
 from pathlib import Path
 
-import local_pq_testnet as local
+import local_pq_network as local
 import nacl.signing
 from contract import WalletV1, WalletV1Blueprint
 from local_pq_election_evidence import RECOVER_STAKE_OP, election_result, recovery_result

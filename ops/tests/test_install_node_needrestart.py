@@ -17,10 +17,10 @@ from pathlib import Path
 import pytest
 from test_rpc_role import FAKE_ID, FAKE_INSTALL, documented_steps, fake_host, host  # noqa: F401  (pytest fixtures)
 
-TESTNET = Path(__file__).resolve().parents[1]
-CONF = TESTNET / "needrestart" / "50-tos-jobs.conf"
+OPS = Path(__file__).resolve().parents[1]
+CONF = OPS / "needrestart" / "50-tos-jobs.conf"
 INSTALLED = "etc/needrestart/conf.d/50-tos-jobs.conf"
-OPERATOR_MD = TESTNET / "OPERATOR.md"
+OPERATOR_MD = OPS / "OPERATOR.md"
 INSTALL = "sudo /opt/tos-testnet/scripts/install-node.sh"
 RELEASE = '--release "$REL" --rev "$TOS_COMMIT"'
 DIRECTIVE = re.compile(r"^\$nrconf\{override_rc\}\{qr\((?P<pattern>[^)]*)\)\} = (?P<value>[01]);$")
@@ -42,7 +42,7 @@ def deferred_pattern() -> re.Pattern[str]:
 
 def unit_names() -> list[str]:
     names = []
-    for path in (TESTNET / "systemd").rglob("*"):
+    for path in (OPS / "systemd").rglob("*"):
         name = path.name.removesuffix(".in")
         if name.endswith((".service", ".timer")):
             names.append(name)
@@ -177,7 +177,7 @@ def test_the_build_installs_the_override_before_its_first_apt_call(tmp_path):
     result = subprocess.run(
         [
             "bash",
-            str(TESTNET / "scripts" / "build-node-binaries.sh"),
+            str(OPS / "scripts" / "build-node-binaries.sh"),
             "--rev",
             "0" * 40,
             "--role",
@@ -335,7 +335,7 @@ def test_the_check_needs_no_root(tmp_path):
     conf = prefix / INSTALLED
     conf.parent.mkdir(parents=True)
     env = {"PATH": f"{fakebin}:/usr/bin:/bin", "TOS_INSTALL_PREFIX": str(prefix)}
-    script = str(TESTNET / "scripts" / "install-node.sh")
+    script = str(OPS / "scripts" / "install-node.sh")
     missing = subprocess.run(["bash", script, "needrestart", "--check"], capture_output=True, text=True, env=env)
     assert missing.returncode == 1 and "MISSING" in missing.stderr
     refused = subprocess.run(["bash", script, "needrestart"], capture_output=True, text=True, env=env)

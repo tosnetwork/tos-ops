@@ -247,7 +247,7 @@ def signed_order_here(s, monkeypatch, case):
 
 def withheld(s, monkeypatch, case):
     stopped("request")(s, monkeypatch, case)
-    with pytest.raises(lib.TestnetError, match="is not to be signed or sent"):
+    with pytest.raises(lib.OpsError, match="is not to be signed or sent"):
         run(s, case)
 
 
@@ -265,7 +265,7 @@ def result_unknown(s, monkeypatch, case):
 def order_failed(s, monkeypatch, case):
     s.edit(lambda state: state.update(on_send="failed"))
     signed_order_here(s, monkeypatch, case)
-    with pytest.raises(lib.TestnetError, match=f"operation {case.step} failed"):
+    with pytest.raises(lib.OpsError, match=f"operation {case.step} failed"):
         run(s, case)
     s.edit(lambda state: state.update(on_send="confirmed"))
 
@@ -372,7 +372,7 @@ def asks(s, case) -> set[str]:
     before = len(s.calls())
     try:
         run(s, case)
-    except (lib.TestnetError, OSError):
+    except (lib.OpsError, OSError):
         # A refusal, or a write that the system refused: nothing went on.
         pass
     mine = [argv for argv in s.calls()[before:] if any(case.step in word for word in argv)]
@@ -534,7 +534,7 @@ def funds(s, case) -> bool:
     before = len(s.journal.lines(s.newest(case.step))) if case.step in s.states() else 0
     try:
         run(s, case)
-    except lib.TestnetError:
+    except lib.OpsError:
         pass
     lines = s.journal.lines(s.newest(case.step)) if s.states().get(case.step) else []
     return any(line.get("state") == "signed" for line in lines[before:])
@@ -597,7 +597,7 @@ def test_a_principal_planned_with_another_amount_is_not_one_to_come(seat, monkey
     assert amounts["owner_funding"] == AMOUNTS["owner_funding"]
     assert amounts["deploy"] == AMOUNTS["deploy"] and amounts["stake"] == AMOUNTS["stake"]
     assert s.chain.account(s.owner)["balance"] > amounts["principal"] + NANO
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     text = f"operation {PRINCIPAL} exists with another plan (differing: ['order_args', 'value'])"
     assert text in str(refused.value)
@@ -638,7 +638,7 @@ def test_no_principal_is_to_come_after_a_step_journaled_otherwise(  # noqa: PLR0
     assert not answer(s, case) and counted(s) == 0
     # The command reads a settled step by what it holds before it would run it
     # again, and refuses the same operation in its own words.
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert f"operation {step} is settled and is not the step its name says" in str(refused.value)
     assert not goes_on(s, case)
@@ -685,7 +685,7 @@ def test_a_plan_journaled_with_any_other_field_is_refused_as_by_its_command(
     assert now.refusal is not None and not answer(s, case)
     if case.step == PRINCIPAL:
         assert counted(s) == 0
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert not goes_on(s, case)
     if "another plan" in str(refused.value):
@@ -772,7 +772,7 @@ def test_the_standing_names_the_amounts_of_the_profile_it_is_asked_with(seat, mo
 
 
 def test_a_part_of_the_onboarding_that_does_not_exist_is_refused(seat):  # noqa: F811
-    with pytest.raises(lib.TestnetError, match="not a part of a seat's onboarding: 'third'"):
+    with pytest.raises(lib.OpsError, match="not a part of a seat's onboarding: 'third'"):
         elections.offline_onboarding_standing(seat.args, seat.ops, SEAT, "third", PROFILE)
 
 
@@ -839,7 +839,7 @@ def test_a_condition_of_the_command_is_a_refusal_of_the_standing(seat, order, co
     rewritten = condition is owner_of_another_seat
     assert counted(s) == (0 if case.unit == FIRST or rewritten else 1)
     files = s.journal_files()
-    with pytest.raises(lib.TestnetError, match=message) as refused:
+    with pytest.raises(lib.OpsError, match=message) as refused:
         run(s, case)
     if condition is not owner_of_another_seat:
         assert str(refused.value) == str(now.refusal)
@@ -855,7 +855,7 @@ def test_a_signed_order_is_not_sent_once_the_standing_refuses(seat, monkeypatch,
     sent = s.sent()
     poor_owner(s, case)
     refusal = standing(s, case).refusal
-    with pytest.raises(lib.TestnetError, match="Nothing was sent") as refused:
+    with pytest.raises(lib.OpsError, match="Nothing was sent") as refused:
         run(s, case)
     assert str(refused.value).startswith(str(refusal))
     assert s.sent() == sent and s.states()[case.step] == "prepared"
@@ -882,7 +882,7 @@ def test_the_check_of_a_run_is_the_standing_asked_again(seat, monkeypatch):  # n
     del asked[:]
     try:
         run(s, case)
-    except lib.TestnetError:
+    except lib.OpsError:
         pass
     assert asked == [(FIRST, ["look"])] and s.actions()[-1] == "send"
 
@@ -895,11 +895,11 @@ def test_a_run_goes_on_only_with_the_step_and_the_amount_the_standing_names(seat
     s = seat
     its_turn(s, CASES["deploy-pool"])
     check(s, DEPLOY, AMOUNTS["deploy"])
-    with pytest.raises(lib.TestnetError, match=f"^operation {DEPLOY} is not settled$"):
+    with pytest.raises(lib.OpsError, match=f"^operation {DEPLOY} is not settled$"):
         check(s, PRINCIPAL, AMOUNTS["principal"])
-    with pytest.raises(lib.TestnetError, match=f"^{DEPLOY} would move {AMOUNTS['deploy']} nano"):
+    with pytest.raises(lib.OpsError, match=f"^{DEPLOY} would move {AMOUNTS['deploy']} nano"):
         check(s, DEPLOY, AMOUNTS["deploy"] + 1)
-    with pytest.raises(lib.TestnetError, match=f"^operation {PRINCIPAL} is not settled$"):
+    with pytest.raises(lib.OpsError, match=f"^operation {PRINCIPAL} is not settled$"):
         check(s, SECOND, AMOUNTS["second_unit"], SECOND_UNIT)
     assert s.calls() == [] and DEPLOY not in s.states()
 
@@ -907,7 +907,7 @@ def test_a_run_goes_on_only_with_the_step_and_the_amount_the_standing_names(seat
 def test_a_step_that_is_done_is_not_checked_as_the_next_one(seat):  # noqa: F811
     s = seat
     its_turn(s, CASES["principal2"])
-    with pytest.raises(lib.TestnetError, match=f"^{PRINCIPAL} is not what {SEAT}'s onboarding"):
+    with pytest.raises(lib.OpsError, match=f"^{PRINCIPAL} is not what {SEAT}'s onboarding"):
         check(s, PRINCIPAL, AMOUNTS["principal"])
     check(s, SECOND, AMOUNTS["second_unit"], SECOND_UNIT)
 
@@ -1020,7 +1020,7 @@ def test_a_wallet_of_a_recorded_earlier_epoch_is_a_refusal_at_every_step(seat, n
     now = standing(s, case)
     assert "of an earlier testnet" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not acts(s, name, case)
@@ -1042,7 +1042,7 @@ def test_an_earlier_epoch_first_told_to_a_later_run_is_recorded_by_it(seat, monk
         *s.args.previous_ceremony,
         earlier_ceremony(s, "another", {"op-before": s.operator}),
     ]
-    with pytest.raises(lib.TestnetError, match="of an earlier testnet") as refused:
+    with pytest.raises(lib.OpsError, match="of an earlier testnet") as refused:
         run(s, case)
     assert s.calls()[before:] == []
     assert len(elections.recorded_history(s.ceremony)) == 2
@@ -1051,7 +1051,7 @@ def test_an_earlier_epoch_first_told_to_a_later_run_is_recorded_by_it(seat, monk
     assert not answer(s, case) and counted(s) == 0
     # A run that is not told again reads the record.
     s.args.previous_ceremony = []
-    with pytest.raises(lib.TestnetError, match="of an earlier testnet"):
+    with pytest.raises(lib.OpsError, match="of an earlier testnet"):
         run(s, case)
     assert s.calls()[before:] == []
 
@@ -1075,7 +1075,7 @@ def test_the_first_run_over_ssh_records_the_epochs_too(seat):  # noqa: F811
     assert elections.recorded_history(s.ceremony) is None
     try:
         ssh(s)
-    except lib.TestnetError:
+    except lib.OpsError:
         pass
     assert elections.recorded_history(s.ceremony) == [{"op-old": "-1:" + "0e" * 32}]
 
@@ -1106,7 +1106,7 @@ def test_a_record_of_earlier_epochs_that_cannot_be_read_is_a_refusal(seat, damag
     now = standing(s, case)
     assert now.refusal is not None
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not goes_on(s, case)
@@ -1122,7 +1122,7 @@ def test_the_lock_of_the_wallet_records_must_be_one_the_command_can_take(seat): 
     now = standing(s, case)
     assert str(now.refusal) == f"{lock} is a symlink"
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="is a symlink"):
+    with pytest.raises(lib.OpsError, match="is a symlink"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1272,7 +1272,7 @@ def test_a_request_directory_that_is_not_private_is_not_prepared_in(seat, order,
     assert not answer(s, case)
     if case.step == PRINCIPAL:
         assert counted(s) == 0
-    with pytest.raises((lib.TestnetError, OSError)) as refused:
+    with pytest.raises((lib.OpsError, OSError)) as refused:
         run(s, case)
     assert not goes_on(s, case)
     if damage is open_to_others:
@@ -1309,7 +1309,7 @@ def test_a_plan_that_is_no_plan_of_an_order_is_refused_as_by_the_command(seat, m
     now = standing(s, case)
     assert "not an amount of an order" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="not an amount of an order"):
+    with pytest.raises(lib.OpsError, match="not an amount of an order"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1324,7 +1324,7 @@ def test_a_wallet_recorded_as_another_one_is_a_refusal(seat, label):  # noqa: F8
     now = standing(s, case)
     assert "a recorded wallet identity is never changed" in str(now.refusal)
     assert not answer(s, CASES["principal"])
-    with pytest.raises(lib.TestnetError, match="a recorded wallet identity is never changed"):
+    with pytest.raises(lib.OpsError, match="a recorded wallet identity is never changed"):
         no_host(s)
 
 
@@ -1340,7 +1340,7 @@ def test_a_swept_bootstrap_wallet_ends_the_onboarding_for_the_answer_too(seat): 
     now = standing(s, case)
     assert "the bootstrap wallet has been swept" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="the bootstrap wallet has been swept"):
+    with pytest.raises(lib.OpsError, match="the bootstrap wallet has been swept"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1365,7 +1365,7 @@ def test_a_funding_waits_for_an_unexplained_message_of_the_bootstrap_wallet(seat
     now = standing(s, case)
     assert now.step == FUND_OWNER and now.refusal is not None
     assert not answer(s, case)
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not funds(s, case)
@@ -1421,7 +1421,7 @@ def test_the_bootstrap_wallets_address_file_must_be_here_to_sign_a_funding(seat)
     assert "the bootstrap wallet's message cannot be signed" in str(now.refusal)
     assert not answer(s, case)
     sent = list(s.chain.sent)
-    with pytest.raises((lib.TestnetError, OSError)):
+    with pytest.raises((lib.OpsError, OSError)):
         run(s, case)
     assert s.states().get(FUND_OWNER) in (None, "planned") and s.chain.sent == sent
 
@@ -1433,7 +1433,7 @@ def test_a_journal_directory_open_to_others_is_refused_before_anything_is_read(s
     now = standing(s, case)
     assert str(now.refusal) == f"{s.journal.dir} is accessible to group or others"
     assert not answer(s, case)
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not goes_on(s, case)
@@ -1448,7 +1448,7 @@ def test_the_bootstrap_key_must_be_here_for_a_funding(seat):  # noqa: F811
     now = standing(s, case)
     assert "the bootstrap key stays with the coordinator" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="the bootstrap key stays with the coordinator"):
+    with pytest.raises(lib.OpsError, match="the bootstrap key stays with the coordinator"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1466,7 +1466,7 @@ def test_the_form_without_a_host_needs_the_teams_factor_to_be_an_external_pools(
     now = standing(s, case)
     assert "--team-operator-run needs elections.max_factor" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError, match="--team-operator-run needs elections.max_factor"):
+    with pytest.raises(lib.OpsError, match="--team-operator-run needs elections.max_factor"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1484,7 +1484,7 @@ def test_the_owners_public_files_must_be_the_recorded_owners(seat, file, field, 
     now = standing(s, case)
     assert now.refusal is not None
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not goes_on(s, case)
@@ -1508,7 +1508,7 @@ def test_an_owner_wallet_that_is_no_longer_of_the_ceremonys_network_is_a_refusal
     now = standing(s, case)
     assert "of the network" in str(now.refusal) or "of the namespace" in str(now.refusal)
     assert not answer(s, case) and counted(s) == 0
-    with pytest.raises(lib.TestnetError) as refused:
+    with pytest.raises(lib.OpsError) as refused:
         run(s, case)
     assert str(refused.value) == str(now.refusal)
     assert not goes_on(s, case)
@@ -1526,7 +1526,7 @@ def test_another_network_than_the_ceremonys_is_a_refusal(seat, monkeypatch):  # 
     now = standing(s, case)
     assert "another network" in str(now.refusal)
     assert not answer(s, case)
-    with pytest.raises(lib.TestnetError, match="another network"):
+    with pytest.raises(lib.OpsError, match="another network"):
         run(s, case)
     assert not goes_on(s, case)
 
@@ -1594,7 +1594,7 @@ def test_an_offline_principal_goes_only_to_the_pool_of_the_recorded_operator(sea
     s, case = seat, CASES["principal"]
     its_turn(s, case)
     steps, calls = elections.journal_steps(s.args, s.ops, SEAT), s.calls()
-    with pytest.raises(lib.TestnetError, match="not to one whose validator role is"):
+    with pytest.raises(lib.OpsError, match="not to one whose validator role is"):
         elections.send_principal(
             s.args,
             s.ops,

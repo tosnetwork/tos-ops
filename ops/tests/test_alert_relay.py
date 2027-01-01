@@ -439,7 +439,7 @@ def test_world_or_group_readable_secret_files_are_refused(tmp_path, mode, capsys
     assert relay.read_secret(token, "token") == TOKEN
     for loose in (token, chat):
         loose.chmod(mode)
-        with pytest.raises(lib.TestnetError, match="readable by group or others"):
+        with pytest.raises(lib.OpsError, match="readable by group or others"):
             relay.read_secret(loose, "x")
         argv = ["peer", "--token-file", str(token), "--chat-file", str(chat)]
         assert relay.main(argv + ["--state-dir", str(tmp_path / "state")]) == 1
@@ -793,10 +793,10 @@ def test_a_systemd_credential_with_acl_group_bits_is_read(tmp_path, monkeypatch)
     outside = tmp_path / "token"
     outside.write_text(TOKEN + "\n")
     outside.chmod(0o440)
-    with pytest.raises(lib.TestnetError, match="readable by group or others"):
+    with pytest.raises(lib.OpsError, match="readable by group or others"):
         relay.read_secret(outside, "token")
     monkeypatch.delenv("CREDENTIALS_DIRECTORY")
-    with pytest.raises(lib.TestnetError, match="readable by group or others"):
+    with pytest.raises(lib.OpsError, match="readable by group or others"):
         relay.read_secret(token, "token")
 
 

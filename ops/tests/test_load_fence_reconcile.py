@@ -440,7 +440,7 @@ def chain_for(fx, overrides=None):
         if method == "runGetMethod":
             value = (overrides or {}).get((url, params["address"]), seqno[params["address"]])
             if value is None:
-                raise lib.TestnetError("unavailable")
+                raise lib.OpsError("unavailable")
             return {"exit_code": 0, "stack": [["num", hex(value)]]}
         raise AssertionError(method)
 

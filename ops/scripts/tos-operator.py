@@ -244,7 +244,7 @@ BIN = Path(os.environ.get("TOS_BIN", "/usr/local/bin"))
 def tool(name: str) -> str:
     path = BIN / name
     if not path.is_file() or not os.access(path, os.X_OK):
-        raise lib.TestnetError(f"{path} is not an executable; set TOS_BIN to the release binaries")
+        raise lib.OpsError(f"{path} is not an executable; set TOS_BIN to the release binaries")
     return str(path)
 
 
@@ -310,7 +310,7 @@ def build_record(db: Path, seed: Path, validator_id: str, operator: str, address
         f"{ipaddress.IPv4Address(a['ip'] % 2**32)}:{a['port']}" for a in config.get("addrs", [])
     ]
     if address not in engine_addrs:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{address} is not the address this node announces ({engine_addrs}); "
             "rerun the first start with -I <public-ip>:<port>"
         )
@@ -327,7 +327,7 @@ def cmd_record(args: argparse.Namespace) -> None:
 def cmd_rotation_record(args: argparse.Namespace) -> None:
     production = Path(__file__).resolve().parents[2] / "production"
     if not (production / "network_check.py").is_file():
-        raise lib.TestnetError("run rotation-record from a complete tos-ops checkout")
+        raise lib.OpsError("run rotation-record from a complete tos-ops checkout")
     sys.path.insert(0, str(production))
     from network_check import decode_set
 
@@ -340,7 +340,7 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         str(args.proof_verifier.resolve()) if args.proof_verifier else tool("tos-proof-verify")
     )
     if args.proof_verifier and not os.access(executable, os.X_OK):
-        raise lib.TestnetError(f"{executable} is not an executable proof verifier")
+        raise lib.OpsError(f"{executable} is not an executable proof verifier")
     verified = lib.run(
         [
             executable,
@@ -356,9 +356,9 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
     try:
         proof = json.loads(verified.stdout)
         if proof["status"] != "verified" or proof["mode"] != "historical":
-            raise lib.TestnetError("rotation requires a verified historical block proof")
+            raise lib.OpsError("rotation requires a verified historical block proof")
         if proof.get("interface") != "tos-proof-verify/1":
-            raise lib.TestnetError("rotation requires proof interface tos-proof-verify/1")
+            raise lib.OpsError("rotation requires proof interface tos-proof-verify/1")
         config = {
             item["index"]: lib.parse_boc(base64.b64decode(item["boc"], validate=True))
             for item in proof["config_params"]
@@ -366,21 +366,21 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         }
         block, anchor = proof["target"], proof["anchor"]
     except (KeyError, TypeError, ValueError) as exc:
-        raise lib.TestnetError("invalid rotation proof output") from exc
+        raise lib.OpsError("invalid rotation proof output") from exc
     if 8 not in config or param not in config:
-        raise lib.TestnetError(f"rotation proof must include ConfigParams 8 and {param}")
+        raise lib.OpsError(f"rotation proof must include ConfigParams 8 and {param}")
     version, _ = lib.config_version(config[8])
     if version < 17:
-        raise lib.TestnetError(f"rotation record requires v17 or later, proved v{version}")
+        raise lib.OpsError(f"rotation record requires v17 or later, proved v{version}")
     members = decode_set(config[param])["validators"]
     found = next((row for row in members if row["id"] == validator), None)
     if found is None:
-        raise lib.TestnetError(f"validator id is absent from proved ConfigParam {param}")
+        raise lib.OpsError(f"validator id is absent from proved ConfigParam {param}")
 
     try:
         local_config = json.loads((args.db / "config.json").read_text())
     except (OSError, ValueError) as exc:
-        raise lib.TestnetError(f"cannot read validator config: {exc}") from exc
+        raise lib.OpsError(f"cannot read validator config: {exc}") from exc
     adnl = lib.validator_adnl_id(local_config).hex()
     seed = Path(os.path.abspath(args.seed))
     argv = [tool("tos-pq-consensus-key"), "show", str(seed), "--algorithm", args.algorithm]
@@ -392,7 +392,7 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         found["public_key"],
         found["adnl"],
     ):
-        raise lib.TestnetError(f"selected key or ADNL does not match proved ConfigParam {param}")
+        raise lib.OpsError(f"selected key or ADNL does not match proved ConfigParam {param}")
     record = {
         "schema": "tos-validator-rotation-record/1",
         "anchor": anchor,
@@ -408,7 +408,7 @@ def cmd_rotation_record(args: argparse.Namespace) -> None:
         try:
             lib.write_new_json(args.out, record)
         except OSError as exc:
-            raise lib.TestnetError(f"cannot write rotation record: {exc}") from exc
+            raise lib.OpsError(f"cannot write rotation record: {exc}") from exc
     print(json.dumps(record, indent=2))
 
 
@@ -418,9 +418,9 @@ def new_keypair(workdir: Path, name: str) -> tuple[bytes, bytes, bytes]:
     private = (workdir / name).read_bytes()
     public = (workdir / f"{name}.pub").read_bytes()
     if not private.startswith(lib.ED25519_PRIVATE_TL_PREFIX) or len(private) != 36:
-        raise lib.TestnetError("generate-random-id wrote an unexpected private key format")
+        raise lib.OpsError("generate-random-id wrote an unexpected private key format")
     if not public.startswith(lib.ED25519_PUBLIC_TL_PREFIX) or len(public) != 36:
-        raise lib.TestnetError("generate-random-id wrote an unexpected public key format")
+        raise lib.OpsError("generate-random-id wrote an unexpected public key format")
     return private, public, lib.adnl_short_id(public[4:])
 
 
@@ -439,7 +439,7 @@ def hold_config_lock(db: Path) -> int:
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         os.close(fd)
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{db}/config.json.lock is held: the node (or bind-node) is running; stop it first"
         ) from exc
     return fd
@@ -452,15 +452,15 @@ def cmd_configure(args: argparse.Namespace) -> None:
     config_path = db / "config.json"
     lock = hold_config_lock(db)
     if (db / "config.json.tmp").exists():
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "config.json.tmp exists: an earlier write did not finish; inspect it first"
         )
     config = json.loads(config_path.read_text())
     if config.get("control"):
-        raise lib.TestnetError("config.json already has a console; phase 2 has run")
+        raise lib.OpsError("config.json already has a console; phase 2 has run")
     keyring = db / "keyring"
     if not keyring.is_dir():
-        raise lib.TestnetError(f"{keyring} is missing; run the first start first")
+        raise lib.OpsError(f"{keyring} is missing; run the first start first")
     client_dir = lib.private_dir(args.client_dir)
     with tempfile.TemporaryDirectory(prefix="tos-keys-") as tmp:
         work = Path(tmp)
@@ -496,9 +496,7 @@ def cmd_configure(args: argparse.Namespace) -> None:
                 }
             ]
         elif config.get("liteservers"):
-            raise lib.TestnetError(
-                "a seat validator serves no lite server; remove it from config.json"
-            )
+            raise lib.OpsError("a seat validator serves no lite server; remove it from config.json")
     tmp_path = db / "config.json.tmp"
     lib.write_new(tmp_path, (json.dumps(config, indent=2) + "\n").encode(), 0o600)
     shutil.copymode(config_path, tmp_path)
@@ -524,13 +522,13 @@ LOOPBACK = "127.0.0.1"
 def rpc_liteserver_config(global_config: dict, liteserver_pub: bytes, port: int) -> dict:
     """The global config with one trusted liteserver: the local full node's, on loopback."""
     if not isinstance(global_config, dict) or not isinstance(global_config.get("validator"), dict):
-        raise lib.TestnetError("the global config has no validator section")
+        raise lib.OpsError("the global config has no validator section")
     if lib.is_pregenesis(global_config):
-        raise lib.TestnetError("refused: placeholder config")
+        raise lib.OpsError("refused: placeholder config")
     if len(liteserver_pub) != 36 or not liteserver_pub.startswith(lib.ED25519_PUBLIC_TL_PREFIX):
-        raise lib.TestnetError("the lite server key is not a generate-random-id Ed25519 public key")
+        raise lib.OpsError("the lite server key is not a generate-random-id Ed25519 public key")
     if not 0 < port < 65536:
-        raise lib.TestnetError(f"lite server port {port} is out of range")
+        raise lib.OpsError(f"lite server port {port} is out of range")
     config = {k: v for k, v in global_config.items() if k not in ("liteservers", "liteservers_v2")}
     config["liteservers"] = [
         {
@@ -562,7 +560,7 @@ def master_wallet_action(config: dict) -> str:
     exactly MASTER_WALLET; refuses anything else, so a configured master wallet,
     which may hold funds, is never replaced."""
     if "master_wallet" not in config:
-        raise lib.TestnetError("the tosctl configuration has no master_wallet field")
+        raise lib.OpsError("the tosctl configuration has no master_wallet field")
     current = config["master_wallet"]
     if current is None:
         return "set"
@@ -580,7 +578,7 @@ def master_wallet_action(config: dict) -> str:
         kind = key_kind(current.get("key"))
     else:
         differ, kind = ["(not a record)"], "unknown"
-    raise lib.TestnetError(
+    raise lib.OpsError(
         f"a different master wallet is configured (fields that differ: {', '.join(differ)}; "
         f"key kind: {kind}); expected the vault key master-wallet-secret, V3R2, subwallet 42, "
         "workchain 0; it is never replaced"
@@ -606,14 +604,12 @@ def cmd_master_wallet(args: argparse.Namespace) -> None:
     try:
         config = json.loads(args.config.read_text())
     except (OSError, ValueError) as exc:
-        raise lib.TestnetError(
-            f"cannot read the tosctl configuration {args.config}: {exc}"
-        ) from None
+        raise lib.OpsError(f"cannot read the tosctl configuration {args.config}: {exc}") from None
     if not isinstance(config, dict):
-        raise lib.TestnetError(f"{args.config} is not a tosctl configuration")
+        raise lib.OpsError(f"{args.config} is not a tosctl configuration")
     action = master_wallet_action(config)
     if args.require and action != "keep":
-        raise lib.TestnetError(f"{args.config} has no master wallet configured")
+        raise lib.OpsError(f"{args.config} has no master wallet configured")
     print(action)
 
 
@@ -623,7 +619,7 @@ def cmd_master_wallet(args: argparse.Namespace) -> None:
 # -1 keeps a field's current value.
 def submission_priority_options(priority: int) -> dict:
     if not 0 <= priority <= 1000:
-        raise lib.TestnetError(f"priority {priority} is outside 0..1000")
+        raise lib.OpsError(f"priority {priority} is outside 0..1000")
     return {
         "max_mempool_messages": -1,
         "num_regular_checkers": -1,
@@ -673,7 +669,7 @@ def cmd_submission_priority(args: argparse.Namespace) -> None:
             if accepted:
                 break
             if time.monotonic() >= deadline:
-                raise lib.TestnetError(f"the console did not accept the pool options: {detail}")
+                raise lib.OpsError(f"the console did not accept the pool options: {detail}")
             time.sleep(2)
     print(f"externals submitted to this node's lite server now check at priority {args.priority}")
 
@@ -682,11 +678,11 @@ def cmd_rpc_config(args: argparse.Namespace) -> None:
     try:
         global_config = json.loads(args.global_config.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise lib.TestnetError(f"cannot read {args.global_config}: {exc}") from None
+        raise lib.OpsError(f"cannot read {args.global_config}: {exc}") from None
     try:
         public = args.liteserver_pub.read_bytes()
     except OSError as exc:
-        raise lib.TestnetError(f"cannot read {args.liteserver_pub}: {exc}") from None
+        raise lib.OpsError(f"cannot read {args.liteserver_pub}: {exc}") from None
     lib.write_new_json(args.out, rpc_liteserver_config(global_config, public, args.port))
     print(f"wrote {args.out}: tos-rpc trusts the lite server on {LOOPBACK}:{args.port}")
 
@@ -712,7 +708,7 @@ def pinned_pool_code_hash(tos_root: Path) -> bytes:
     try:
         text = path.read_text().strip()
     except OSError as exc:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"cannot read the pinned pool code {path}: pass --tos-root, the tos checkout "
             "at the ceremony commit"
         ) from exc
@@ -746,13 +742,13 @@ class NodeReader:
             stack=[["num", str(account)]],
         )
         if result.get("exit_code") != 0:
-            raise lib.TestnetError(f"compute_returned_stake exited {result.get('exit_code')}")
+            raise lib.OpsError(f"compute_returned_stake exited {result.get('exit_code')}")
         stack = result.get("stack") or []
         if len(stack) != 1 or not isinstance(stack[0], list | tuple) or stack[0][0] != "num":
-            raise lib.TestnetError(f"compute_returned_stake returned {stack!r}, not one number")
+            raise lib.OpsError(f"compute_returned_stake returned {stack!r}, not one number")
         credit = int(str(stack[0][1]), 0)
         if credit < 0:
-            raise lib.TestnetError(f"compute_returned_stake returned a negative credit {credit}")
+            raise lib.OpsError(f"compute_returned_stake returned a negative credit {credit}")
         return credit
 
     def code_hash(self, address: str) -> bytes | None:
@@ -766,18 +762,18 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     """The host-side onboarding steps, in order, each decided by what is already there."""
     name = args.name or ""
     if not NODE_NAME.fullmatch(name):
-        raise lib.TestnetError("--name must be lower-case letters, digits and dashes")
+        raise lib.OpsError("--name must be lower-case letters, digits and dashes")
     pool = lib.check_raw_address(args.pool)
     if not pool.startswith("-1:"):
-        raise lib.TestnetError(f"the pool {pool} is not in the masterchain")
+        raise lib.OpsError(f"the pool {pool} is not in the masterchain")
     if not args.owner:
-        raise lib.TestnetError("--owner is required: the pool owner the coordinator named")
+        raise lib.OpsError("--owner is required: the pool owner the coordinator named")
     expected_owner = lib.check_raw_address(args.owner)
     pinned_code = pinned_pool_code_hash(getattr(args, "tos_root", None) or DEFAULT_TOS_ROOT)
     standby = bool(getattr(args, "standby", False))
     moved = bool(getattr(args, "moved", False))
     if standby and moved:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             "--moved and --standby exclude each other: a moved seat already stood in elections"
         )
     stake = int(profile["elections"]["stake_tos"]) * NANO
@@ -795,19 +791,19 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     step(f"the pool {pool}, read on this node")
     pool_state, pool_balance = reader.account(pool)
     if pool_state != "active":
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool is {pool_state} on this node: the coordinator has not deployed it yet, or "
             "this node is not synchronized; rerun after the coordinator's hand-off"
         )
     code_hash = reader.code_hash(pool)
     if code_hash != pinned_code:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool runs code {code_hash.hex() if code_hash else None}, not the pinned "
             f"single-nominator code {pinned_code.hex()}: tell the coordinator (nothing was changed)"
         )
     owner, validator = reader.pool_roles(pool)
     if validator != wallet:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool's validator role is {validator}, not this host's op-{name} {wallet}: "
             "this host cannot stake for it; "
             + (
@@ -819,21 +815,21 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
             + "tell the coordinator (nothing was changed)"
         )
     if owner != expected_owner:
-        raise lib.TestnetError(f"the pool's owner is {owner}, not {expected_owner}")
+        raise lib.OpsError(f"the pool's owner is {owner}, not {expected_owner}")
     # Staged funding: onboarding sends one stake; the second unit follows election 1.
     # A standby pool holds none until promotion (check_standby_role). A seat moved to
     # a new host has its principal at the Elector: its election task recovers the
     # credit before it stakes, so the credit counts. A stake still frozen does not.
     credit = reader.elector_credit(pool) if moved else 0
     if moved and pool_balance - POOL_STORAGE_NANOTOS + credit < stake:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool holds {pool_balance / NANO:.9f} TOS and the Elector {credit / NANO:.9f} TOS "
             f"for it to recover, less than a stake of {stake / NANO:.9f} and its reserve: a stake "
             "of the old host is still frozen. Rerun after its term ends and the stake unfreezes "
             "(nothing was changed)"
         )
     if not standby and not moved and pool_balance - POOL_STORAGE_NANOTOS < stake:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool holds {pool_balance / NANO:.9f} TOS, less than a stake of "
             f"{stake / NANO:.9f} and its reserve: the coordinator has not sent the principal yet "
             "(a standby pool holds none until promotion and onboards with --standby)"
@@ -843,7 +839,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
     wallet_state, wallet_balance = reader.account(wallet)
     if wallet_state != "active":
         if wallet_balance < ops.ACTIVATION_FEE_NANOTOS:
-            raise lib.TestnetError(
+            raise lib.OpsError(
                 f"op-{name} holds {wallet_balance / NANO:.9f} TOS: the coordinator has not sent "
                 f"its fee money yet (fund-op-{name})"
             )
@@ -856,7 +852,7 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
             if wallet_state == "active":
                 break
             if waited >= WAIT_ACTIVE_SECONDS:
-                raise lib.TestnetError(
+                raise lib.OpsError(
                     f"op-{name} did not become active within {WAIT_ACTIVE_SECONDS} s"
                 )
             sleep(3)
@@ -889,12 +885,12 @@ def onboard_host(args: argparse.Namespace, host, reader, profile: dict, sleep=ti
         )
         unit = host.run(f"systemctl is-active {task} || true").strip()
     if unit != "active":
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{task} is {unit or 'unknown'} after enable-elections.sh; check "
             f"`journalctl -u {task}` and rerun"
         )
     if not vh.elections_enabled(host, name):
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{task} runs, but tosctl's configuration has elections disabled for "
             f"{name} after enable-elections.sh: the task would not stake. Check `tosctl config "
             "bind ls` and rerun"
@@ -931,7 +927,7 @@ def check_standby_role(standby: bool, pool: str, reader, profile: dict) -> None:
     cap = lib.standby_pool_cap_nanotos(profile)
     _state, balance = reader.account(pool)
     if standby and balance > cap:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"the pool holds {balance / NANO:.9f} TOS, more than a standby pool's deployment "
             f"credit ({cap / NANO:.9f}): an unpromoted standby holds no principal. If you were "
             "promoted, your election task already stakes; otherwise tell the coordinator "
@@ -946,22 +942,22 @@ def standby_liteserver_key(path: Path = STANDBY_LITESERVER_PUB) -> str:
     try:
         data = Path(path).read_bytes()
     except OSError as exc:
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"{path} is missing: activate the standby host with install-node.sh activate "
             "--role validator --standby, which adds the lite server"
         ) from exc
     if len(data) != 36 or not data.startswith(lib.ED25519_PUBLIC_TL_PREFIX):
-        raise lib.TestnetError(f"{path} is not a generate-random-id Ed25519 public key")
+        raise lib.OpsError(f"{path} is not a generate-random-id Ed25519 public key")
     return lib.b64(data[4:])
 
 
 def cmd_onboard(args: argparse.Namespace, host=None, reader=None) -> None:
     if os.geteuid() != 0:
-        raise lib.TestnetError("run onboard as root on the validator host")
+        raise lib.OpsError("run onboard as root on the validator host")
     profile = lib.load_profile(args.profile)
     url = args.rpc or f"http://127.0.0.1:{profile['ports']['json_rpc_loopback']}/jsonRPC"
     if args.out is not None and (args.out.exists() or args.out.is_symlink()):
-        raise lib.TestnetError(f"{args.out} already exists; it is never overwritten")
+        raise lib.OpsError(f"{args.out} already exists; it is never overwritten")
     result = onboard_host(args, host or vh.LocalHost(), reader or NodeReader(url), profile)
     print(json.dumps(result, indent=2))
     if args.out is not None:
@@ -1048,7 +1044,7 @@ def write_bundle(out_dir: Path, filename: str, data: bytes) -> str:
     target = out_dir / filename
     digest = hashlib.sha256(data).hexdigest()
     if target.is_symlink():
-        raise lib.TestnetError(f"{target} is a symlink")
+        raise lib.OpsError(f"{target} is a symlink")
     if target.is_file() and target.read_bytes() == data:
         # Also tightens a package an earlier tool version left readable to others.
         owner_only(target, out_dir)
@@ -1066,12 +1062,12 @@ def check_out_dir(out_dir: Path) -> Path:
     """An existing directory outside any tos-ops checkout; checked before any question."""
     out_dir = Path(out_dir)
     if not out_dir.is_dir():
-        raise lib.TestnetError(f"--out-dir {out_dir} is not a directory; create it first")
+        raise lib.OpsError(f"--out-dir {out_dir} is not a directory; create it first")
     checkout = ops_checkout(out_dir.resolve())
     if checkout is not None:
         # The package holds personal data (Discord handle, answers, host facts): it
         # must never land in a tree that could be committed.
-        raise lib.TestnetError(
+        raise lib.OpsError(
             f"--out-dir {out_dir} is inside the tos-ops checkout {checkout}; pass --out-dir "
             "with a directory outside it, for example: mkdir -p ~/tos-apply and "
             "--out-dir ~/tos-apply"
@@ -1083,7 +1079,7 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
     name = tb.check_node(args.name)
     for flag in ("pool_owner", "preflight", "clock"):
         if not getattr(args, flag):
-            raise lib.TestnetError(f"bundle needs --{flag.replace('_', '-')}")
+            raise lib.OpsError(f"bundle needs --{flag.replace('_', '-')}")
     owner = (
         lib.check_raw_address(args.pool_owner)
         if ":" in args.pool_owner
@@ -1096,7 +1092,7 @@ def bundle_preparation(args: argparse.Namespace, host, profile: dict) -> tuple[s
     report = json.loads(preflight)
     public_ip = report.get("public_ip") if isinstance(report, dict) else None
     if args.public_ip and args.public_ip != public_ip:
-        raise lib.TestnetError(f"--public-ip {args.public_ip} is not the preflight's {public_ip}")
+        raise lib.OpsError(f"--public-ip {args.public_ip} is not the preflight's {public_ip}")
     code = tb.pinned_pool_code(args.tos_root, profile)
     wallet = operator_wallet_address(host, name)
     pool = tb.pool_address(code, owner, wallet)
@@ -1134,9 +1130,9 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
     tb.refuse_main_network_final(profile, vh.names(host).kind)
     for flag in ("prep_revision", "final_revision", "profile_sha256", "global_config"):
         if not getattr(args, flag):
-            raise lib.TestnetError(f"--final needs --{flag.replace('_', '-')}")
+            raise lib.OpsError(f"--final needs --{flag.replace('_', '-')}")
     if not args.global_config_sha256 or not args.ops_checkout:
-        raise lib.TestnetError("--final needs --global-config-sha256 and --ops-checkout")
+        raise lib.OpsError("--final needs --global-config-sha256 and --ops-checkout")
     checkout = Path(args.ops_checkout)
     head = git(checkout, "rev-parse", "HEAD")
     changed = git(
@@ -1169,7 +1165,7 @@ def bundle_final(args: argparse.Namespace, host, profile: dict) -> tuple[str, by
 def cmd_bundle(args: argparse.Namespace, host=None) -> None:
     if host is None:
         if os.geteuid() != 0:
-            raise lib.TestnetError("run bundle as root on the validator host")
+            raise lib.OpsError("run bundle as root on the validator host")
         host = vh.LocalHost()
     check_out_dir(args.out_dir)
     profile = lib.load_profile(args.profile)
@@ -1210,7 +1206,7 @@ def apply_facts(run=None) -> tuple[dict, str, bytes]:
 
 def cmd_apply(args: argparse.Namespace, run=None, ask_line=input, say=print) -> None:
     if run is None and os.geteuid() != 0:
-        raise lib.TestnetError("run apply as root (sudo): the firewall and ports are read as root")
+        raise lib.OpsError("run apply as root (sudo): the firewall and ports are read as root")
     check_out_dir(args.out_dir)
     profile = lib.load_profile(args.profile)
     if args.answers:
@@ -1397,7 +1393,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(lib.cli_argv(argv))
     try:
         args.func(args)
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     return 0

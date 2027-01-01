@@ -96,13 +96,13 @@ def test_v16_is_unchanged():
 
 @pytest.mark.parametrize("suites", [0, -1, 8, 9, 0xFF, True, "1", 1.0])
 def test_a_mask_that_is_not_a_positive_known_bit_value_is_refused(suites):
-    with pytest.raises(lib.TestnetError, match="positive value of the known bits"):
+    with pytest.raises(lib.OpsError, match="positive value of the known bits"):
         patch(global_version=17, pq_consensus_suites=suites)
 
 
 @pytest.mark.parametrize("suites", [2, 4, 6])
 def test_a_mask_that_does_not_admit_the_genesis_set_is_refused(suites):
-    with pytest.raises(lib.TestnetError, match="does not admit ML-DSA-44"):
+    with pytest.raises(lib.OpsError, match="does not admit ML-DSA-44"):
         patch(global_version=17, pq_consensus_suites=suites)
 
 
@@ -113,13 +113,13 @@ def test_masks_that_admit_ml_dsa_44_are_accepted(suites):
 
 
 def test_a_policy_below_version_17_is_refused():
-    with pytest.raises(lib.TestnetError, match="needs global version 17"):
+    with pytest.raises(lib.OpsError, match="needs global version 17"):
         patch(global_version=16, pq_consensus_suites=1)
 
 
 @pytest.mark.parametrize("version", [15, 18, 0, True, "17", None])
 def test_an_unreviewed_global_version_is_refused(version):
-    with pytest.raises(lib.TestnetError, match="genesis global version"):
+    with pytest.raises(lib.OpsError, match="genesis global version"):
         patch(global_version=version)
 
 
@@ -131,12 +131,12 @@ def test_a_template_with_another_version_writer_is_refused():
         TEMPLATE + "\n15 0 config.version!",
     ):
         for kw in ({}, {"global_version": 17, "pq_consensus_suites": 1}):
-            with pytest.raises(lib.TestnetError, match="writes ConfigParam 8"):
+            with pytest.raises(lib.OpsError, match="writes ConfigParam 8"):
                 patch(text, **kw)
 
 
 def test_a_template_that_already_writes_config_param_49_is_refused():
-    with pytest.raises(lib.TestnetError, match="already writes ConfigParam 49"):
+    with pytest.raises(lib.OpsError, match="already writes ConfigParam 49"):
         patch(
             TEMPLATE + "\n<b x{a2} s, 3 8 u, b> 49 config!",
             global_version=17,
@@ -149,7 +149,7 @@ def test_a_template_without_the_critical_list_exactly_once_is_refused():
         TEMPLATE.replace(lib.TEMPLATE_CRITICAL_PARAMS_LINE, "// gone"),
         TEMPLATE + "\n" + lib.TEMPLATE_CRITICAL_PARAMS_LINE,
     ):
-        with pytest.raises(lib.TestnetError, match="exactly once"):
+        with pytest.raises(lib.OpsError, match="exactly once"):
             patch(text, global_version=17, pq_consensus_suites=1)
         # Without a policy the critical list is not touched.
         patch(text, global_version=17)
@@ -165,7 +165,7 @@ def test_a_template_without_the_critical_list_exactly_once_is_refused():
     ],
 )
 def test_a_template_that_already_lists_49_as_critical_is_refused(line):
-    with pytest.raises(lib.TestnetError, match="already lists ConfigParam 49 as critical"):
+    with pytest.raises(lib.OpsError, match="already lists ConfigParam 49 as critical"):
         patch(TEMPLATE + "\n" + line, global_version=17, pq_consensus_suites=1)
 
 
@@ -175,7 +175,7 @@ def test_a_template_whose_loader_writes_another_algorithm_is_refused():
         TEMPLATE.replace(lib.TEMPLATE_GENESIS_DESCRIPTOR_LINE, other),
         TEMPLATE + "\n" + other,
     ):
-        with pytest.raises(lib.TestnetError, match="ML-DSA-44 descriptors only"):
+        with pytest.raises(lib.OpsError, match="ML-DSA-44 descriptors only"):
             patch(text, global_version=17, pq_consensus_suites=1)
 
 
@@ -211,7 +211,7 @@ def test_load_profile_refuses_an_inconsistent_consensus_policy(tmp_path, change,
     profile["genesis"].update(change)
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(profile))
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.load_profile(path)
 
 
@@ -270,7 +270,7 @@ def test_pq_consensus_policy_decodes_exactly_a2_then_the_mask():
     ],
 )
 def test_pq_consensus_policy_refuses_anything_else(cell, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         lib.pq_consensus_policy(cell)
 
 
@@ -279,7 +279,7 @@ def test_no_policy_in_the_profile_and_none_in_the_state_records_nothing():
 
 
 def test_a_missing_config_param_49_is_refused():
-    with pytest.raises(lib.TestnetError, match="has no ConfigParam 49"):
+    with pytest.raises(lib.OpsError, match="has no ConfigParam 49"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
 
 
@@ -297,31 +297,31 @@ def test_a_matching_config_param_49_is_recorded(monkeypatch):
 def test_a_policy_that_is_not_critical_is_refused(monkeypatch):
     # The fixture's ConfigParam 10 does not list 49.
     with_params(monkeypatch, p49=policy_cell("1010001000000001"))
-    with pytest.raises(lib.TestnetError, match="is not critical"):
+    with pytest.raises(lib.OpsError, match="is not critical"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
 
 
 def test_49_critical_without_a_policy_is_refused(monkeypatch):
     with_params(monkeypatch, p10=one_key_list(49))
-    with pytest.raises(lib.TestnetError, match="critical .ConfigParam 10. without"):
+    with pytest.raises(lib.OpsError, match="critical .ConfigParam 10. without"):
         lib.zero_state_consensus_policy(ZERO_STATE, 16, None)
 
 
 def test_a_mismatched_config_param_49_is_refused(monkeypatch):
     with_params(monkeypatch, p49=policy_cell("1010001000000011"))
-    with pytest.raises(lib.TestnetError, match="admits 0x3, expected 0x1"):
+    with pytest.raises(lib.OpsError, match="admits 0x3, expected 0x1"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
 
 
 def test_a_malformed_config_param_49_is_refused(monkeypatch):
     with_params(monkeypatch, p49=policy_cell("10100010000000010"))
-    with pytest.raises(lib.TestnetError, match="pq_consensus_policy_v1#a2"):
+    with pytest.raises(lib.OpsError, match="pq_consensus_policy_v1#a2"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, 1)
 
 
 def test_a_config_param_49_the_profile_does_not_name_is_refused(monkeypatch):
     with_params(monkeypatch, p49=policy_cell("1010001000000001"))
-    with pytest.raises(lib.TestnetError, match="defines ConfigParam 49, which the profile"):
+    with pytest.raises(lib.OpsError, match="defines ConfigParam 49, which the profile"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, None)
 
 
@@ -345,7 +345,7 @@ def test_a_genesis_validator_outside_the_policy_is_refused(monkeypatch, algorith
         # ML-DSA-44 is admitted without a policy.
         assert lib.zero_state_consensus_policy(ZERO_STATE, 16, None) == {}
         return
-    with pytest.raises(lib.TestnetError, match=f"uses algorithm {algorithm}"):
+    with pytest.raises(lib.OpsError, match=f"uses algorithm {algorithm}"):
         lib.zero_state_consensus_policy(ZERO_STATE, 17, suites)
 
 
@@ -354,7 +354,7 @@ def test_auth_policy_check_carries_the_consensus_policy(monkeypatch):
     tag = bytes.fromhex("e36440a2e7704d9e26c79c5d9ba462507783b18404e876da9a232d38722e28fd")
     auth = lib.zero_state_auth_policy(ZERO_STATE, rhash, 2, 16, tag)
     assert "config_param_49_hash_hex" not in auth
-    with pytest.raises(lib.TestnetError, match="needs global version 17"):
+    with pytest.raises(lib.OpsError, match="needs global version 17"):
         lib.zero_state_auth_policy(ZERO_STATE, rhash, 2, 16, tag, 1)
 
 
@@ -455,11 +455,11 @@ def test_create_state_writes_version_17_and_the_policy(tmp_path, suites):
     assert 49 in critical and 48 in critical and 84 in critical
     assert 49 not in lib.hashmap_items(params[9], 32)
     # The read-back refuses any other expectation of the same state.
-    with pytest.raises(lib.TestnetError, match="expected"):
+    with pytest.raises(lib.OpsError, match="expected"):
         lib.zero_state_auth_policy(boc, rhash, 2, 17, TAG, 7 if suites != 7 else 1)
-    with pytest.raises(lib.TestnetError, match="defines ConfigParam 49"):
+    with pytest.raises(lib.OpsError, match="defines ConfigParam 49"):
         lib.zero_state_auth_policy(boc, rhash, 2, 17, TAG, None)
-    with pytest.raises(lib.TestnetError, match="version 17, expected 16"):
+    with pytest.raises(lib.OpsError, match="version 17, expected 16"):
         lib.zero_state_auth_policy(boc, rhash, 2, 16, TAG)
 
 

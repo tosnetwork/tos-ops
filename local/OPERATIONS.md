@@ -5,7 +5,7 @@ Get explicit approval under [AGENTS.md](../AGENTS.md) before reset, funding or
 service changes. Read [prerequisites](README.md#prerequisites) first. Stop and
 retain receipts on any refusal; do not clear journals to force a retry.
 
-`sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-testnet.sh --clean` creates a fresh development network:
+`sudo TOS_ROOT="$TOS_ROOT" local/scripts/setup-local.sh --clean` creates a fresh development network:
 four PQ validators, two non-validator observers, a DHT, an independent
 lite-client and the development shielded pool. `--build` rebuilds its binaries.
 `--clean` deletes the existing `/data` network, keys, state and node file logs.
@@ -40,8 +40,8 @@ journal for reconciliation and is never paid again
 ## Inspect and verify
 
 ```sh
-local/scripts/testnet-ctl.sh status
-local/scripts/testnet-ctl.sh check
+local/scripts/local-ctl.sh status
+local/scripts/local-ctl.sh check
 sudo journalctl -u tos-pq-elections -n 30 --no-pager
 sudo env TOS_ROOT="$TOS_ROOT" "$TOS_ROOT/.venv/bin/python" \
   local/scripts/check-local-pq-relays.py --output /data/elections/relay-verification.json
@@ -125,7 +125,7 @@ sudo systemctl enable --now tos-pq-privacy
 ```
 
 Bootstrap writes `configs/privacy-test.json`; it never overwrites the ordinary
-transfer wallet config. `setup-testnet.sh --build` also builds the generator;
+transfer wallet config. `setup-local.sh --build` also builds the generator;
 `--clean` stops both traffic services before clearing their old keys and receipts.
 
 Every operation checks the real pool transaction's compute and action success,

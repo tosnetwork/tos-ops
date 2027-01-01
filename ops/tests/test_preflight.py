@@ -210,7 +210,7 @@ def test_only_a_validator_needs_hardware_sha256():
 
 def test_the_sha256_check_cannot_be_waived():
     for check in ("sha256", "sha256-backend"):
-        with pytest.raises(lib.TestnetError, match="can be waived"):
+        with pytest.raises(lib.OpsError, match="can be waived"):
             preflight.load_waivers({"name": "v1", "waive": {check: REASON}})
 
 
@@ -582,7 +582,7 @@ def test_inventory_validation(tmp_path):
     path.write_text(
         json.dumps({"hosts": [{"name": "a", "address": "203.0.113.1", "roles": ["miner"]}]})
     )
-    with pytest.raises(lib.TestnetError, match="roles"):
+    with pytest.raises(lib.OpsError, match="roles"):
         preflight.load_inventory(path)
     path.write_text(
         json.dumps(
@@ -594,7 +594,7 @@ def test_inventory_validation(tmp_path):
             }
         )
     )
-    with pytest.raises(lib.TestnetError, match="name"):
+    with pytest.raises(lib.OpsError, match="name"):
         preflight.load_inventory(path)
     path.write_text(
         json.dumps(
@@ -734,7 +734,7 @@ def test_the_inventory_carries_waivers_with_their_reasons(tmp_path):
     ],
 )
 def test_the_inventory_refuses_a_bad_waiver(tmp_path, waive, message):
-    with pytest.raises(lib.TestnetError, match=message):
+    with pytest.raises(lib.OpsError, match=message):
         preflight.load_inventory(write_inventory(tmp_path, waive))
 
 
@@ -1130,7 +1130,7 @@ def test_the_interface_check_runs_as_real_shell_and_finds_only_real_interfaces()
     missing = shell(preflight.interface_exists_command("nosuch0"))
     assert missing.returncode == 0
     assert missing.stdout.strip() == ""
-    with pytest.raises(lib.TestnetError, match="not an interface name"):
+    with pytest.raises(lib.OpsError, match="not an interface name"):
         preflight.interface_exists_command("wg0;id")
 
 

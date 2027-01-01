@@ -25,8 +25,8 @@ belong outside the repository.
 
 CI ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs both
 suites on every pull request and every push to main. It builds tos at the
-commit in [`.github/tos-revision`](.github/tos-revision), the node revision the
-main network runs, with only the targets the tests use. To move tos-ops to a
+commit in [`.github/tos-revision`](.github/tos-revision), the node revision
+[MAINNET-OPERATOR.md](ops/MAINNET-OPERATOR.md) tells operators to build, with only the targets the tests use. To move tos-ops to a
 newer tos, change that file in its own pull request; its run shows whether the
 scripts still agree with that tos.
 
@@ -71,8 +71,8 @@ never be used on a public network.
 | --- | --- |
 | [README.md](local/README.md) | Setup, retention, service layout and health-stack rebinding. |
 | [OPERATIONS.md](local/OPERATIONS.md) | Election, transfer and development shielded-pool traffic procedures. |
-| [setup-testnet.sh](local/scripts/setup-testnet.sh) | Install/reset the local chain; `--clean` deletes the previous `/data` contents. |
-| [testnet-ctl.sh](local/scripts/testnet-ctl.sh) | Start, stop, inspect and check the local services. |
+| [setup-local.sh](local/scripts/setup-local.sh) | Install/reset the local chain; `--clean` deletes the previous `/data` contents. |
+| [local-ctl.sh](local/scripts/local-ctl.sh) | Start, stop, inspect and check the local services. |
 | [local-pq-elections.py](local/scripts/local-pq-elections.py) | Drive local elections with retained submission and acceptance evidence. |
 | [local-pq-transfers.py](local/scripts/local-pq-transfers.py) / [local-pq-privacy.py](local/scripts/local-pq-privacy.py) | Generate and verify ordinary transfers / development-key pool operations. |
 | [health-deploy.py](local/scripts/health-deploy.py) | Configure and verify the local health-monitoring stack. |

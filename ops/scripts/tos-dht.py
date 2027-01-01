@@ -38,22 +38,22 @@ BIN = Path(os.environ.get("TOS_BIN", "/usr/local/bin"))
 def prepare(db: Path, ip: str, port: int, network_id: int) -> dict:
     lib.require_public_ipv4(ip)
     if not 0 < port < 65536:
-        raise lib.TestnetError(f"bad port {port}")
+        raise lib.OpsError(f"bad port {port}")
     if (db / "config.json").exists():
-        raise lib.TestnetError(f"{db}/config.json exists; this DHT identity was already prepared")
+        raise lib.OpsError(f"{db}/config.json exists; this DHT identity was already prepared")
     lib.private_dir(db)
     keyring = lib.private_dir(db / "keyring")
     generator = BIN / "generate-random-id"
     if not os.access(generator, os.X_OK):
-        raise lib.TestnetError(f"{generator} is not executable; set TOS_BIN")
+        raise lib.OpsError(f"{generator} is not executable; set TOS_BIN")
     with tempfile.TemporaryDirectory(prefix="tos-dht-") as tmp:
         lib.run([str(generator), "-m", "keys", "-n", f"{tmp}/dht"])
         private = Path(tmp, "dht").read_bytes()
         public = Path(tmp, "dht.pub").read_bytes()
     if len(private) != 36 or not private.startswith(lib.ED25519_PRIVATE_TL_PREFIX):
-        raise lib.TestnetError("unexpected private key format from generate-random-id")
+        raise lib.OpsError("unexpected private key format from generate-random-id")
     if len(public) != 36 or not public.startswith(lib.ED25519_PUBLIC_TL_PREFIX):
-        raise lib.TestnetError("unexpected public key format from generate-random-id")
+        raise lib.OpsError("unexpected public key format from generate-random-id")
     short_id = lib.adnl_short_id(public[4:])
     key_file = keyring / short_id.hex().upper()
     lib.write_new(key_file, private, 0o600)
@@ -72,7 +72,7 @@ def prepare(db: Path, ip: str, port: int, network_id: int) -> dict:
     )
     node = lib.check_dht_node(json.loads(signed.stdout))
     if lib.parse_b64(node["id"]["key"], 32, "DHT public key") != public[4:]:
-        raise lib.TestnetError("the signed record names a different key than the keyring holds")
+        raise lib.OpsError("the signed record names a different key than the keyring holds")
     config = {
         "@type": "engine.validator.config",
         "out_port": 3278,
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         port = args.port or profile["ports"]["dht_udp"]
         node = prepare(args.db, args.ip, port, profile["dht"]["network_id"])
         lib.write_new_json(args.out, node)
-    except lib.TestnetError as exc:
+    except lib.OpsError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     print(

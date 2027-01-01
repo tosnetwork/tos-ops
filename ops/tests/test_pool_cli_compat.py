@@ -57,7 +57,7 @@ def test_pool_registration_cli(tmp_path, mode):
                 timeout=20,
             )
             if result.returncode:
-                raise lib.TestnetError(result.stderr + result.stdout)
+                raise lib.OpsError(result.stderr + result.stdout)
             return result.stdout
 
     host = Host()
@@ -70,7 +70,7 @@ def test_pool_registration_cli(tmp_path, mode):
         before = path.read_bytes()
         # Legacy CLI lacks checked conversion. Current CLI cannot verify an offline wallet.
         with pytest.raises(
-            lib.TestnetError, match="upgrade tosctl|cannot confirm direct stake recovery"
+            lib.OpsError, match="upgrade tosctl|cannot confirm direct stake recovery"
         ):
             configure()
         assert path.read_bytes() == before

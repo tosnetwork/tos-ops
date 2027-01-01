@@ -16,7 +16,7 @@ standalone lite-client process. Only the four validators belong to Config34.
 | Observer 6 | `/data/testnet/node6` | 2017 | 2018 | 2019 | 8016 |
 | Lite-client | `/data/lite-client` | No listener | Queries 2015/2018 | — | — |
 
-`local_pq_testnet.py plan` only writes a topology and service templates into
+`local_pq_network.py plan` only writes a topology and service templates into
 `/data/preparation`. `prepare-observers` creates independent observer identities
 and configs against the retained Genesis without invoking native tools,
 starting services, changing validator membership or sending transactions.
@@ -34,7 +34,7 @@ start the DHT/validators/observers, then verify a common full block ID and the
 four-member PQ Config34. Re-deploy and verify the pool before starting the
 standalone lite-client service.
 
-For a completely new Genesis, `setup-testnet.sh --clean` creates all six full
+For a completely new Genesis, `setup-local.sh --clean` creates all six full
 nodes and the pool through the normal installation path. It is a deployment
-command, not a preparation command. `setup-testnet.sh --plan-only` cannot build,
+command, not a preparation command. `setup-local.sh --plan-only` cannot build,
 clean data or start a service.

@@ -23,7 +23,10 @@ def blocks(language):
 def test_every_tos_commit_is_the_pinned_one():
     commits = re.findall(r"\| `tos` commit \| `([^`]*)` \||^TOS_COMMIT='([^']*)'$", GUIDE, re.M)
     assert len(commits) == 3
-    assert {a or b for a, b in commits} == {PROFILE["genesis"]["tos_revision"]["value"]}
+    assert {a or b for a, b in commits} == {
+        (OPS.parent / ".github" / "tos-revision").read_text().strip()
+    }
+    assert f"`{PROFILE['genesis']['tos_revision']['value'][:9]}`" in GUIDE
 
 
 def test_the_chain_values_agree():
