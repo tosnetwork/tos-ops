@@ -527,7 +527,7 @@ def test_no_takeover_is_handed_out_for_a_seat_that_staked_later(external, capsys
     assert "The owner carries" not in capsys.readouterr().out
 
 
-def test_a_deposit_request_ends_before_the_next_election_may_open(external, monkeypatch):
+def test_a_deposit_request_ends_before_the_next_election_may_open(external, monkeypatch, capsys):
     s = external
     s.join()
     until_principal(s)
@@ -539,6 +539,14 @@ def test_a_deposit_request_ends_before_the_next_election_may_open(external, monk
     assert s.journal.record(step) is None
     with pytest.raises(elections.owner_orders.OwnerWaiting):
         s.onboard(valid_for=900)
+    # Unsigned, it is handed out again under the same condition.
+    until = s.journal.record(step)["deadline"]
+    capsys.readouterr()
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=until - 1))
+    with pytest.raises(elections.WaitingForSeats, match="could still run 1 s into the next"):
+        s.onboard()
+    assert "The owner carries" not in capsys.readouterr().out
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=now + 1500))
     # Signed, it is sent only while its own deadline comes before the opening.
     s.sign(step)
     until = s.journal.record(step)["deadline"]
@@ -547,6 +555,47 @@ def test_a_deposit_request_ends_before_the_next_election_may_open(external, monk
     with pytest.raises(elections.WaitingForSeats, match="could still run 1 s into the next"):
         s.onboard()
     assert s.sent() == sent
+
+
+def test_a_deposit_that_took_long_to_prepare_is_not_handed_out(external, monkeypatch, capsys):
+    s = external
+    s.join()
+    until_principal(s)
+    now = s.chain.now
+    opens = {"gap": 32_768, "closes": now + 90_000, "opens": now + 1500}
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens))
+    # The tool reads the time of the chain minutes after this side's estimate.
+    s.edit(lambda state: state.update(now=state["now"] + 700))
+    capsys.readouterr()
+    with pytest.raises(elections.WaitingForSeats, match="into the next"):
+        s.onboard(valid_for=900)
+    assert "The owner carries" not in capsys.readouterr().out
+    assert s.journal.record(f"principal-{SEAT}")["deadline"] > now + 1500
+
+
+def test_a_vacated_seat_keeps_no_second_unit_reserved(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    s.paid_by_another_wallet(AMOUNTS["second_unit"] + 2 * NANO)
+    account = s.pool.split(":")[1]
+    set_elector({"chain": s.chain}, past_members={account: (STAKE, False)})
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(
+            elections, "offline_owner_order", lambda *a, **k: (_ for _ in ()).throw(StopHere())
+        )
+        m.setattr(elections, "joined_seat_may_be_funded", lambda *a, **k: None)
+        with pytest.raises(StopHere):
+            s.second_unit(owner_funded=True)
+    reserved = lambda: elections.reserved_second_unit(s.args, s.ops, SEAT)  # noqa: E731
+    assert reserved() == AMOUNTS["second_unit"]
+    elect(s)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(elections, "waits_for_its_second_unit", lambda *a: False)
+        s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert reserved() == 0
+    # A deposit that is out may still run.
+    s.journal.append(SECOND, {"kind": "principal", "state": "prepared"})
+    assert reserved() == AMOUNTS["second_unit"]
 
 
 def test_an_unfinished_recovery_comes_before_the_next_withdrawal(external):
@@ -816,6 +865,9 @@ def test_no_vacancy_is_recorded_without_the_owners_tool(external):
     args = s.namespace(reason=None, owner_tosctl=None)
     with pytest.raises(lib.OpsError, match="--owner-tosctl PATH"):
         elections.vacate(args, s.ops, 2, clock=lambda: ELECTION_1 - 9000)
+    args = s.namespace(reason=None, owner_tosctl=str(s.ceremony / "nowhere"))
+    with pytest.raises(lib.OpsError, match="nowhere is not a file"):
+        elections.vacate(args, s.ops, 2, clock=lambda: ELECTION_1 - 9000)
     assert not (s.ceremony / elections.VACANCIES_FILE).exists()
 
 
@@ -948,3 +1000,45 @@ def test_intake_registers_an_offline_owner_with_its_wallet(external, tmp_path):
     coordinator_tool.register_pools(args, profile, accepted)
     entry = elections.read_pools(s.ceremony)[SEAT]
     assert entry["owner_kind"] == ops.OWNER_KIND_OFFLINE and entry["pool"] == s.pool
+
+
+def test_no_seat_is_registered_with_an_owner_that_a_roster_gave_to_another(external):
+    s = external
+    (s.ceremony / "pools.json").unlink()
+    (s.ceremony / lib.WALLETS_FILE).unlink()
+    lib.record_wallets(s.ceremony, {"pool-owner-ext-77": OWNER})
+    with pytest.raises(lib.OpsError, match=f"is recorded as pool-owner-ext-77 .* not as {SEAT}'s"):
+        registration(s)
+    assert elections.read_pools(s.ceremony) == {}
+
+
+def test_a_roster_records_no_owner_in_the_ceremony_of_another_network(tmp_path):
+    ceremony = tmp_path / "ceremony"
+    ceremony.mkdir(mode=0o700)
+    profile = lib.load_profile(lib.PROFILE_PATH)
+    genesis = {"global_id": lib.confirmed_global_id(profile) + 1}
+    (ceremony / lib.GENESIS_FILE).write_text(json.dumps(genesis))
+    (tmp_path / "seats.json").write_text(json.dumps({"seats": [{"seat": 1, "name": "anna"}]}))
+    (tmp_path / "owners.json").write_text(json.dumps({"ext-01": "0:" + "a7" * 32}))
+    args = argparse.Namespace(
+        profile=lib.PROFILE_PATH,
+        seats=tmp_path / "seats.json",
+        labels=None,
+        names=None,
+        out=tmp_path / "roster.json",
+        ceremony=str(ceremony),
+        pool_owners=tmp_path / "owners.json",
+        prefix="ext",
+        tos_root="unused",
+        fift="unused",
+        vacate=[],
+        promote=[],
+        previous_ceremony=[],
+    )
+    with pytest.raises(lib.OpsError, match="no pool owner is recorded: .* is of the network"):
+        coordinator_tool.cmd_roster(args)
+    assert not (ceremony / lib.WALLETS_FILE).exists() and not args.out.exists()
+    genesis["global_id"] -= 1
+    (ceremony / lib.GENESIS_FILE).write_text(json.dumps(genesis))
+    coordinator_tool.cmd_roster(args)
+    assert "pool-owner-ext-01" in (ceremony / lib.WALLETS_FILE).read_text()

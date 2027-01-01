@@ -666,6 +666,15 @@ def wallets_recordable(
     return fresh
 
 
+def owner_is_reserved_for_no_other(ceremony: Path, name: str, owner: str) -> None:
+    """Refuse an owner that wallets.json holds under another label than seat NAME's: a
+    roster reserves an owner before its seat is registered. Called with the records
+    lock held."""
+    for label, identity in recorded_wallets(ceremony).items():
+        if label != f"pool-owner-{name}" and identity == lib.wallet_identity(owner):
+            raise lib.OpsError(f"{owner} is recorded as {label} in this ceremony, not as {name}'s")
+
+
 def owner_reservation_is_this_key(ceremony: Path, name: str, derived: str | None = None) -> None:
     """Before an owner key is made or used for seat NAME: refuse when wallets.json
     already reserves the seat's owner and this machine holds no key for the seat,
@@ -1153,20 +1162,25 @@ def owner_key_would_be_new(ceremony: Path, name: str) -> bool:
     return not pool_owner_paths(ceremony, name)["key"].is_file() or name not in read_pools(ceremony)
 
 
+def ceremony_is_of_network(ceremony: Path, global_id: int, refusal: str) -> None:
+    """Refuse a profile of another network than the one whose genesis the ceremony holds."""
+    path = Path(ceremony) / lib.GENESIS_FILE
+    recorded = json.loads(path.read_text()).get("global_id")
+    if recorded is not None and recorded != global_id:
+        raise lib.OpsError(
+            f"{refusal}: {path} is of the network {recorded}, the profile of {global_id}; give "
+            "this network's --profile"
+        )
+
+
 def refuse_new_main_network_owner_key(ceremony: Path, name: str, global_id: int) -> None:
     """Once the main network runs, a pool that holds principal has an offline owner.
 
     Which network that is, the ceremony's own genesis.json says: a command that was
     given another network's profile makes no key here at all."""
-    path = Path(ceremony) / lib.GENESIS_FILE
-    if not path.is_file():
+    if not (Path(ceremony) / lib.GENESIS_FILE).is_file():
         return
-    recorded = json.loads(path.read_text()).get("global_id")
-    if recorded is not None and recorded != global_id:
-        raise lib.OpsError(
-            f"no owner key is made here for {name}: {path} is of the network {recorded}, the "
-            f"profile of {global_id}; give this network's --profile"
-        )
+    ceremony_is_of_network(ceremony, global_id, f"no owner key is made here for {name}")
     if global_id == lib.MAINNET_GLOBAL_ID:
         raise lib.OpsError(
             f"no owner key is made here for {name}: on the main network a pool that joins after "
@@ -5588,6 +5602,7 @@ def offline_owner_pool(
             record=proposed,
         )
         offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)
+        owner_is_reserved_for_no_other(ceremony, name, owner)
         wallets_recordable(ceremony, wallets, previous)
         # The first write, and it refuses an owner or owner wallet another seat names.
         record_pool(
@@ -7148,9 +7163,14 @@ def second_unit(
 
 def reserved_second_unit(args: argparse.Namespace, operations: ops.Operations, name: str) -> int:
     """The second unit that waits in the owner's wallet for second-unit, in nanotos.
-    It is released only by a second principal that is that step (step_states)."""
+    It is released by a second principal that is that step (step_states), or by the
+    seat's complete vacancy when no such deposit is out: none is prepared after it."""
     journal = operations.journal
     state = step_states(args, operations)
+    if state(name, SECOND_PRINCIPAL_STEP) in (None, *ops.UNSENT_STATES):
+        pool = read_pools(Path(args.ceremony)).get(name, {}).get("pool", "")
+        if pool.split(":")[-1].lower() in vacated_validator_ids(Path(args.ceremony)):
+            return 0
     funded = journal.record(journal.newest(f"{SECOND_FUND_STEP}-{name}"))
     # A signed funding may have arrived before the journal knows it.
     unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")
@@ -7840,8 +7860,10 @@ def vacate(
     # That role can stake and recover, never take money out of the pool.
     taker = owner
     if offline:
-        # Asked for before anything is recorded: every step to come needs it.
-        owner_tool(args, seat_owner(ceremony, name))
+        # Before anything is recorded: every step to come needs the tool and the identity.
+        seat = seat_owner(ceremony, name)
+        owner_tool(args, seat)
+        owner_identity_is_current(args, seat)
         taker = ensure_fee_wallet(args, global_id)
         fee_wallet_is_active(operations, ceremony, taker)
     state = elector_state(operations)
@@ -8107,8 +8129,6 @@ def vacate(
 
             body = recover_stake_body(args, work)
             if offline:
-                # The identity may have changed since the owner's last order.
-                owner_identity_is_current(args, seat_owner(ceremony, name))
                 fee_wallet_recovers(
                     args,
                     operations,

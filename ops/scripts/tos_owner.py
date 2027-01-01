@@ -1381,8 +1381,10 @@ class OwnerOrders:
         the operation is not done by it, or None; with a reason the operation stays
         open and is never taken for settled. `observe()` returns what the caller read
         of the target for the record of a finished operation; it decides nothing.
-        Without `hand_over` the business check is asked also before an unsigned
-        request is handed to the owner again."""
+        Without `hand_over`, and always for a deposit, the business check is asked
+        also before an unsigned request is handed to the owner again. A deposit is
+        checked once more when its request shows its real deadline: one that the
+        check refuses then stays recorded, and ends by its deadline."""
         check_plan(plan)
         wallet = plan["wallet"]
         with self.journal.lock(wallet):
@@ -1503,6 +1505,8 @@ class OwnerOrders:
         self.journal.append(op_id, entry)
         ops.crash_point(op_id, "prepared")
         generation = Generation(number, digest, entry)
+        if business and plan["order"] == "deposit":
+            business()
         self.hand_over(op_id, wallet, generation, tool)
         raise AssertionError("unreachable")
 
@@ -1620,7 +1624,7 @@ class OwnerOrders:
         if result.outcome != "open":
             return self.record_result(view, result, observe, sent=False, settles=settles)
         if signed is None:
-            if business and not hand_over:
+            if business and (not hand_over or view.plan["order"] == "deposit"):
                 business()
             self.hand_over(op_id, wallet, generation, tool)
         self.require_signable(op_id, generation)

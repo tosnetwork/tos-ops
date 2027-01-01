@@ -3893,12 +3893,6 @@ M += [
         "            operations, ceremony, account, seat_stake\n        ) or",
     ),
     (
-        "EX38 a recovery goes on with an owner identity of before",
-        EL,
-        "                owner_identity_is_current(args, seat_owner(ceremony, name))\n                fee",
-        "                fee",
-    ),
-    (
         "EX39 a pool is paid while the registry is missing",
         EL,
         "            if not registry:\n                raise",
@@ -3913,8 +3907,8 @@ M += [
     (
         "EX41 a vacancy is recorded without the owner's tool",
         EL,
-        "        owner_tool(args, seat_owner(ceremony, name))\n        taker",
-        "        taker",
+        "        owner_tool(args, seat)\n        owner_identity_is_current(args, seat)\n",
+        "",
     ),
     (
         "EX42 a refused recovery is paid for again",
@@ -3925,8 +3919,44 @@ M += [
     (
         "EX43 the roster gives out an owner that another roster gave out",
         CO,
-        "            if other != label and identity == lib.wallet_identity(owner):\n",
-        "            if False:\n",
+        "        elections.owner_is_reserved_for_no_other(Path(ceremony), node, owner)\n",
+        "",
+    ),
+    (
+        "EX44 a seat is registered with an owner that a roster gave to another",
+        EL,
+        "        owner_is_reserved_for_no_other(ceremony, name, owner)\n",
+        "",
+    ),
+    (
+        "EX45 a new deposit is handed out whatever its real deadline",
+        OW,
+        '        if business and plan["order"] == "deposit":\n',
+        "        if False:\n",
+    ),
+    (
+        "EX46 an unsigned deposit is handed out again unchecked",
+        OW,
+        '(not hand_over or view.plan["order"] == "deposit")',
+        "not hand_over",
+    ),
+    (
+        "EX47 a vacated seat keeps its second unit reserved",
+        EL,
+        "in vacated_validator_ids(Path(args.ceremony)):\n            return 0",
+        "in vacated_validator_ids(Path(args.ceremony)):\n            pass",
+    ),
+    (
+        "EX48 a vacancy is recorded before the owner's tool was looked at",
+        EL,
+        "        owner_tool(args, seat)\n        owner_identity_is_current(args, seat)\n",
+        "        owner_tool(args, seat)\n",
+    ),
+    (
+        "EX49 a roster records owners in another network's ceremony",
+        CO,
+        "                elections.ceremony_is_of_network(\n                    Path(args.ceremony), global_id, \"no pool owner is recorded\"\n                )\n",
+        "                pass\n",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",
@@ -4880,8 +4910,8 @@ M += [
     (
         "OO63 a signed order is sent without one being there",
         OW,
-        "        if signed is None:\n            if business and not hand_over:\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
-        "        if False:\n            if business and not hand_over:\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if signed is None:\n            if business and (not hand_over or view.plan[\"order\"] == \"deposit\"):\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if False:\n            if business and (not hand_over or view.plan[\"order\"] == \"deposit\"):\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
     ),
     (
         "OO64 owner-close takes a record of a key held here",
