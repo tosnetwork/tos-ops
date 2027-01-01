@@ -3835,7 +3835,7 @@ M += [
     (
         "EX28 the Elector's refusal counts as a payout",
         OPS,
-        '        if out_message_op(sender, message["hash"]) != RECOVER_STAKE_OK:\n',
+        "        if op == ELECTOR_REFUSES:\n",
         "        if False:\n",
     ),
     (
@@ -3855,6 +3855,36 @@ M += [
         EL,
         '            and VACANCY_ORDER.match(record["id"])\n            and record.get("order") == VACANCY_ORDERS[VACANCY_ORDER.match(record["id"]).group(1)]\n',
         '            and record["id"].startswith("vacate-")\n',
+    ),
+    (
+        "EX32 a deposit request may outlast the time before the election",
+        EL,
+        '        if until is not None and until > upcoming["opens"]:\n',
+        "        if False:\n",
+    ),
+    (
+        "EX33 the owner withdraws beside an unfinished recovery",
+        EL,
+        " and not recovering:\n",
+        ":\n",
+    ),
+    (
+        "EX34 an answer of the Elector that is not understood settles",
+        OPS,
+        "        if op not in (RECOVER_STAKE_OK, ELECTOR_REFUSES):\n",
+        "        if False:\n",
+    ),
+    (
+        "EX35 a takeover is handed out before the later elections are read",
+        EL,
+        "            hand_over=False,\n",
+        "",
+    ),
+    (
+        "EX36 the roster gives an offline owner to a seat with a key here",
+        CO,
+        '        if paths["key"].exists() or paths["addr"].exists():\n',
+        "        if False:\n",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",
@@ -4808,8 +4838,8 @@ M += [
     (
         "OO63 a signed order is sent without one being there",
         OW,
-        "        if signed is None:\n            self.hand_over(op_id, wallet, generation, tool)\n",
-        "        if False:\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if signed is None:\n            if business and not hand_over:\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if False:\n            if business and not hand_over:\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
     ),
     (
         "OO64 owner-close takes a record of a key held here",

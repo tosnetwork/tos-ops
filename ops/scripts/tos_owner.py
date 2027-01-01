@@ -1360,7 +1360,14 @@ class OwnerOrders:
     # -- one run
 
     def run(
-        self, step: str, plan: dict, tool: Tool, business=None, observe=None, settles=None
+        self,
+        step: str,
+        plan: dict,
+        tool: Tool,
+        business=None,
+        observe=None,
+        settles=None,
+        hand_over: bool = True,
     ) -> dict:
         """Take one operation as far as it goes now. Returns its record when it is
         settled; raises OwnerWaiting when the owner or the chain has the next move,
@@ -1373,7 +1380,9 @@ class OwnerOrders:
         of a confirmed result line against the plan and the target: it returns why
         the operation is not done by it, or None; with a reason the operation stays
         open and is never taken for settled. `observe()` returns what the caller read
-        of the target for the record of a finished operation; it decides nothing."""
+        of the target for the record of a finished operation; it decides nothing.
+        Without `hand_over` the business check is asked also before an unsigned
+        request is handed to the owner again."""
         check_plan(plan)
         wallet = plan["wallet"]
         with self.journal.lock(wallet):
@@ -1404,7 +1413,7 @@ class OwnerOrders:
                     f"never prepared again. Another attempt needs `retry --step {step}`"
                 )
             if view.state in OPEN_STATES:
-                return self.reconcile(view, tool, business, observe, settles)
+                return self.reconcile(view, tool, business, observe, settles, hand_over)
             return self.prepare(view, tool, business, checked)
 
     @staticmethod
@@ -1601,7 +1610,9 @@ class OwnerOrders:
         )
         return result, signed
 
-    def reconcile(self, view: View, tool: Tool, business, observe, settles=None) -> dict:
+    def reconcile(
+        self, view: View, tool: Tool, business, observe, settles=None, hand_over=True
+    ) -> dict:
         """What became of the open generation; then, only when the request is unused
         and its signed order is here, the business check and the sending run."""
         op_id, generation, wallet = view.op_id, view.current, view.plan["wallet"]
@@ -1609,6 +1620,8 @@ class OwnerOrders:
         if result.outcome != "open":
             return self.record_result(view, result, observe, sent=False, settles=settles)
         if signed is None:
+            if business and not hand_over:
+                business()
             self.hand_over(op_id, wallet, generation, tool)
         self.require_signable(op_id, generation)
         self.require_sequence(wallet, op_id, generation)

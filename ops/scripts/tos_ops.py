@@ -82,6 +82,7 @@ SWEEP_MODE = 128 + 32
 ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator")
 ELECTOR = "-1:" + "33" * 32
 RECOVER_STAKE_OK = 0xF96F7324  # the Elector's answer that carries the stake
+ELECTOR_REFUSES = 0xFFFFFFFE  # its answer when it holds no credit for the pool
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 # Search envelope for the transaction that ran a sweep, from the masterchain head
@@ -3127,7 +3128,10 @@ class Operations:
             return "failed", dict(
                 evidence, form="b", reason="the Elector's answer did not stay in the pool"
             )
-        if out_message_op(sender, message["hash"]) != RECOVER_STAKE_OK:
+        op = out_message_op(sender, message["hash"])
+        if op not in (RECOVER_STAKE_OK, ELECTOR_REFUSES):
+            raise Unknown(f"the Elector's answer {message['hash']} is not understood (op {op})")
+        if op == ELECTOR_REFUSES:
             # Another recovery was faster: what the pool holds is read from the chain.
             return "settled", dict(evidence, returned_nanotos=0, answer="nothing to recover")
         return "settled", dict(evidence, returned_nanotos=message["value"], answer="recovered")

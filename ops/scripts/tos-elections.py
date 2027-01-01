@@ -1963,6 +1963,7 @@ def offline_owner_run(
     step: str,
     plan: dict,
     business,
+    hand_over: bool = True,
 ) -> dict:
     """One run of the owner's tool for one step of a seat with an offline owner
     (OwnerOrders.run), with this side's reading of the order's result. Reached only
@@ -2018,7 +2019,13 @@ def offline_owner_run(
             ) from exc
 
     return orders.run(
-        step, plan, tool, look_only if business is None else checked, observe, settles
+        step,
+        plan,
+        tool,
+        look_only if business is None else checked,
+        observe,
+        settles,
+        hand_over,
     )
 
 
@@ -2154,12 +2161,14 @@ def offline_owner_look(
     name: str,
     operation: str,
     steps: list[str],
+    hand_over: bool = True,
 ) -> str:
     """The first thing a command does for a seat with an offline owner, before any
     of its conditions: what became of the unfinished order of each of `steps`, by a
     run that sends nothing and prepares nothing. A result is recorded whatever the
     command's conditions would say now, so none of them can stand between a message
-    that is out and its result. A seat whose owner key is held here is left alone.
+    that is out and its result. An unsigned request is handed to the owner again,
+    unless `hand_over` is off: then the command's conditions decide that first. A seat whose owner key is held here is left alone.
     Returns the owner kind."""
     ceremony = Path(args.ceremony)
     kind = owner_operation(ceremony, name, operation)
@@ -2187,7 +2196,7 @@ def offline_owner_look(
         first = journal.lines(record["id"])[0]
         plan = {k: v for k, v in first.items() if k in owner_orders.PLAN_FIELDS}
         try:
-            offline_owner_run(args, operations, seat, step, plan, None)
+            offline_owner_run(args, operations, seat, step, plan, None, hand_over)
         except _LookOnly:
             pass
     return kind
@@ -5241,6 +5250,32 @@ def other_funded_seats(
     return funded - vacated_validator_ids(ceremony)
 
 
+# What a request of the owner's tool is valid for when --valid-for is not given.
+OFFLINE_REQUEST_SECONDS = 1800
+
+
+def offline_deposit_until(
+    args: argparse.Namespace, operations: ops.Operations, pool: str
+) -> int | None:
+    """Until when a deposit that the pool's offline owner signs can still run: the
+    deadline of the request that is out, else that of one prepared now. None for an
+    owner whose key is held here: its message lives for the signing margin at most."""
+    entry = next((e for e in read_pools(Path(args.ceremony)).values() if e.get("pool") == pool), {})
+    if entry.get("owner_kind") != ops.OWNER_KIND_OFFLINE:
+        return None
+    out = [
+        record["deadline"]
+        for record in operations.journal.all()
+        if record
+        and record.get("wallet") == entry.get("owner")
+        and record.get("destination") == pool
+        and record.get("order") == "deposit"
+        and record.get("state") in owner_orders.OPEN_STATES
+    ]
+    valid_for = getattr(args, "valid_for", None) or OFFLINE_REQUEST_SECONDS
+    return max(out) if out else int(operations.clock()) + int(valid_for)
+
+
 def joined_seat_may_be_funded(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5285,6 +5320,13 @@ def joined_seat_may_be_funded(
             raise WaitingForSeats(
                 f"the next election may open in {max(left, 0)} s, too soon for the whole group's "
                 "principals to arrive. Run this command again after that election closes"
+            )
+        until = offline_deposit_until(args, operations, pool)
+        if until is not None and until > upcoming["opens"]:
+            raise WaitingForSeats(
+                f"the owner's request could still run {until - upcoming['opens']} s into the next "
+                f"election, which may open in {left} s: the whole group stands in the same one. "
+                "Give a shorter --valid-for, or run this command again after that election closes"
             )
 
     if second:
@@ -5914,8 +5956,10 @@ def observe_owner_funding(
             raise lib.OpsError(
                 f"--owner-funded: {name}'s owner {owner} holds {balance / NANO:.9f} TOS, less "
                 f"than the {nanotos_text(needed)} of {op_id}: {nanotos_text(needed - balance)} TOS "
-                "are missing. Pay what is missing from the funding wallet by the owner's identity "
-                "file, then run this command again. Nothing was recorded for this step"
+                "are missing. First find out what became of any payment that the funding wallet "
+                "already signed for it: one under way is not paid again. Then pay what is missing "
+                "by the owner's identity file and run this command again. Nothing was recorded "
+                "for this step"
             )
         if head is None:
             raise lib.OpsError(
@@ -7736,7 +7780,12 @@ def vacate(
     # For an offline owner, first of all: what became of a request that is out.
     offline = (
         offline_owner_look(
-            args, operations, name, "vacate", open_vacancy_orders(operations.journal, name)
+            args,
+            operations,
+            name,
+            "vacate",
+            open_vacancy_orders(operations.journal, name),
+            hand_over=False,
         )
         == ops.OWNER_KIND_OFFLINE
     )
@@ -7948,7 +7997,12 @@ def vacate(
             print(f"== {name}: vacancy complete (validator role is {taker}'s, no stake)")
         free = operations.balance(pool) - POOL_STORAGE_NANOTOS
         withdraw_step = _next_op_id(operations, f"vacate-withdraw-{name}")
-        if free > NANO or _unsettled(operations, withdraw_step):
+        # The fee wallet's recovery is no order of the owner, whose fence does not see
+        # it: an unfinished one is finished before the owner withdraws again.
+        recovering = offline and _unsettled(
+            operations, _next_op_id(operations, f"vacate-recover-{name}")
+        )
+        if (free > NANO or _unsettled(operations, withdraw_step)) and not recovering:
             op_id = withdraw_step
 
             def withdraw_prerequisites() -> None:

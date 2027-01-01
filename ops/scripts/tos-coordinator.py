@@ -635,6 +635,20 @@ def offline_pool_owners(path: Path, nodes: dict, ceremony: Path) -> dict[str, st
                     f"{path}: the ceremony records {entry.get('owner')} as the owner of "
                     f"{other}'s pool; it cannot be given {owner} for {node}"
                 )
+    # What registration asks again later, before the operator builds on the address.
+    elections = elections_module()
+    for node, owner in owners.items():
+        paths = elections.pool_owner_paths(ceremony, node)
+        if paths["key"].exists() or paths["addr"].exists():
+            raise lib.OpsError(
+                f"{path}: {node} has an owner key held on this machine; who signs for a seat's "
+                "owner never changes"
+            )
+        elections.wallets_recordable(
+            Path(ceremony),
+            {f"pool-owner-{node}": owner},
+            elections.recorded_history(ceremony) or [],
+        )
     return owners
 
 

@@ -490,6 +490,52 @@ def test_a_seat_that_stakes_in_a_later_election_is_not_taken_over(external):
     assert s.sent() == sent and s.roles() == (OWNER, s.operator)
 
 
+def test_no_takeover_is_handed_out_for_a_seat_that_staked_later(external, capsys):
+    s = external
+    vacant_seat(s)
+    waiting_takeover(s)
+    elect(s, [s.pool.split(":")[1]], LATER)
+    capsys.readouterr()
+    with pytest.raises(lib.OpsError, match="do not sign it"):
+        s.vacate(LATER - 9000)
+    assert "The owner carries" not in capsys.readouterr().out
+
+
+def test_a_deposit_request_ends_before_the_next_election_may_open(external, monkeypatch):
+    s = external
+    s.join()
+    until_principal(s)
+    step, now = f"principal-{SEAT}", s.chain.now
+    opens = {"gap": 32_768, "closes": now + 90_000}
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=now + 1500))
+    with pytest.raises(elections.WaitingForSeats, match="could still run 300 s into the next"):
+        s.onboard()
+    assert s.journal.record(step) is None
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.onboard(valid_for=900)
+    # Signed, it is sent only while its own deadline comes before the opening.
+    s.sign(step)
+    until = s.journal.record(step)["deadline"]
+    monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=until - 1))
+    sent = s.sent()
+    with pytest.raises(elections.WaitingForSeats, match="could still run 1 s into the next"):
+        s.onboard()
+    assert s.sent() == sent
+
+
+def test_an_unfinished_recovery_comes_before_the_next_withdrawal(external):
+    s = external
+    fee = vacant_seat(s)
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    recover = f"vacate-recover-{SEAT}-1"
+    record = {"kind": "recover-stake", "wallet": fee, "destination": s.pool, "name": SEAT}
+    s.journal.append(recover, dict(record, state="broadcast"))
+    s.chain.account(s.pool)["balance"] += STAKE
+    with pytest.raises(ops.OperationRefused):
+        s.vacate(ELECTION_1 - 8000)
+    assert s.journal.record(f"vacate-withdraw-{SEAT}-2") is None
+
+
 def test_a_vacancy_without_an_order_ends_when_the_seat_staked_later(external, monkeypatch):
     s = external
     vacant_seat(s)
@@ -640,6 +686,10 @@ def test_a_recovery_settles_when_the_answer_of_the_elector_is_back(external, mon
     # An answer without a stake.
     monkeypatch.setattr(ops, "out_message_op", lambda *a: 0xFFFFFFFE)
     assert read()[1]["answer"] == "nothing to recover"
+    for op in (None, 0x12345678):
+        monkeypatch.setattr(ops, "out_message_op", lambda *a, op=op: op)
+        with pytest.raises(ops.Unknown, match="is not understood"):
+            read()
 
 
 def test_a_seat_that_waits_for_the_coordinators_money_is_not_vacant(external):
@@ -747,6 +797,15 @@ def test_the_roster_takes_one_offline_owner_for_each_node(tmp_path):
         with pytest.raises(lib.OpsError, match="as the owner of ext-08's pool"):
             owners(tmp_path, given, names)
     assert owners(tmp_path, {"ext-08": a}, {"ext-08": {}}) == {"ext-08": a}
+    # What registration would refuse only after the operator built its bundle.
+    c = "0:" + "c1" * 32
+    (tmp_path / elections.HISTORY_FILE).write_text(json.dumps({"epochs": [{"op-old": c}]}))
+    with pytest.raises(lib.OpsError, match="c1c1"):
+        owners(tmp_path, {"ext-03": c}, nodes)
+    (tmp_path / "secret").mkdir()
+    elections.pool_owner_paths(tmp_path, "ext-03")["key"].write_bytes(b"k")
+    with pytest.raises(lib.OpsError, match="ext-03 has an owner key held on this machine"):
+        owners(tmp_path, {"ext-03": "0:" + "d1" * 32}, nodes)
 
 
 def test_intake_registers_an_offline_owner_with_its_wallet(external, tmp_path):
