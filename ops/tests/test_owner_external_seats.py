@@ -4,6 +4,7 @@ and taken back from an operator that is gone."""
 
 import argparse
 import json
+import re
 
 import fakechain
 import pytest
@@ -192,6 +193,17 @@ def test_the_second_unit_may_come_from_another_wallet_too(external):
     with pytest.raises(lib.OpsError, match=f"less than the .* of {FUND_SECOND}"):
         s.second_unit(owner_funded=True)
     assert s.journal.record(FUND_SECOND) is None
+    # What it asks for covers what the payment's arrival costs the owner.
+    with pytest.raises(lib.OpsError) as asked:
+        s.second_unit(owner_funded=True)
+    missing = re.search(r": (\d+)\.(\d{9}) TOS are missing", str(asked.value))
+    needed = (
+        AMOUNTS["second_unit"]
+        + elections.OWNER_MESSAGE_NANOTOS
+        + 2 * (ops.FEE_ALLOWANCE_NANOTOS // 10)
+    )
+    exact = needed - s.balance(OWNER)
+    assert int("".join(missing.groups())) == exact + ops.FEE_ALLOWANCE_NANOTOS // 10
     # The deposit alone would leave nothing for the message of a withdrawal.
     short = AMOUNTS["second_unit"] + NANO // 5 - s.balance(OWNER)
     s.paid_by_another_wallet(short)

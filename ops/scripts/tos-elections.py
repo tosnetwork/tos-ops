@@ -5942,6 +5942,9 @@ def observe_owner_funding(
             # The deposit alone: the owner also keeps what a withdrawal costs (owner_keeps).
             needed += OWNER_MESSAGE_NANOTOS + 2 * (ops.FEE_ALLOWANCE_NANOTOS // 10)
         if balance < needed:
+            # An owner that is active pays for running its code and for storage out of
+            # what arrives: the exact difference would leave it short again.
+            missing = needed - balance + ops.FEE_ALLOWANCE_NANOTOS // 10
             # A payment that is under way from another wallet recorded here comes first.
             for record in operations.journal.all():
                 if (
@@ -5956,8 +5959,8 @@ def observe_owner_funding(
                     )
             raise lib.OpsError(
                 f"--owner-funded: {name}'s owner {owner} holds {balance / NANO:.9f} TOS, less "
-                f"than the {nanotos_text(needed)} of {op_id}: {nanotos_text(needed - balance)} TOS "
-                "are missing. First find out what became of any payment that the funding wallet "
+                f"than the {nanotos_text(needed)} of {op_id}: {nanotos_text(missing)} TOS "
+                "are missing, with the fees of the payment's arrival. First find out what became of any payment that the funding wallet "
                 "already signed for it: one under way is not paid again. Then pay what is missing "
                 "by the owner's identity file and run this command again. Nothing was recorded "
                 "for this step"
