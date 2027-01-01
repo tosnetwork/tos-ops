@@ -4079,6 +4079,12 @@ M += [
         "        if False:\n            label =",
     ),
     (
+        "EX74 the operator of a change on its way is registered for another seat",
+        EL,
+        '        if wallet and ops.state_of(order) != "failed":\n            label =',
+        "        if False:\n            label =",
+    ),
+    (
         "EX71 a second unit's request is handed out into an election that is too small",
         EL,
         "        if second or group:\n            joined_seat_may_be_funded(",

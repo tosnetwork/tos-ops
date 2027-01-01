@@ -686,6 +686,14 @@ def operator_is_no_wallet_of_ours(ceremony: Path, name: str, operator: str) -> N
         if change["name"] != name:
             label = f"an operator of {change['name']}"
             taken += [(label, lib.wallet_identity(change[k])) for k in ("previous", "validator")]
+    # That file is written last: a change on its way is only in the journal.
+    for order in ops.Journal(ceremony).all():
+        if not order or order["kind"] != "change-validator" or order.get("name") == name:
+            continue
+        wallet = order.get("validator") or order.get("order_args", {}).get("new_operator")
+        if wallet and ops.state_of(order) != "failed":
+            label = f"the operator that {order['id']} gives {order.get('name')}"
+            taken.append((label, lib.wallet_identity(wallet)))
     for label, identity in taken:
         if identity == lib.wallet_identity(operator):
             raise lib.OpsError(

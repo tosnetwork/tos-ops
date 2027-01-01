@@ -530,8 +530,7 @@ def test_no_takeover_is_handed_out_for_a_seat_that_staked_later(external, capsys
 
 
 def tool_time(s, monkeypatch) -> int:
-    """The time of the owner's tool, now also this side's. The chain's own advances with
-    every wait for a process, so the margins here would depend on the machine."""
+    """The time of the owner's tool, now also this side's: the margins here are exact."""
     now = s.state()["now"]
     monkeypatch.setattr(s.ops, "clock", lambda: now)
     return now
@@ -1350,7 +1349,17 @@ def test_an_operator_that_came_by_a_change_of_role_is_no_other_seats(external):
     (s.ceremony / lib.VALIDATOR_CHANGES_FILE).write_text(json.dumps(change) + "\n")
     with pytest.raises(lib.OpsError, match="an operator of ext-55 .* a wallet of its own"):
         registration(s)
+    # Not recorded yet: signed here, or an order of an offline owner.
+    (s.ceremony / lib.VALIDATOR_CHANGES_FILE).unlink()
+    base = dict(kind="change-validator", name="ext-55", wallet=MASTER, state="planned")
+    args = {"new_operator": s.operator}
+    for op_id, more in (("c-1", {"validator": s.operator}), ("c-2", {"order_args": args})):
+        s.journal.append(op_id, dict(base, **more))
+        with pytest.raises(lib.OpsError, match=f"the operator that {op_id} gives ext-55"):
+            registration(s)
+        s.journal.append(op_id, {"state": "failed"})
     assert elections.read_pools(s.ceremony) == {}
+    assert registration(s)["operator"] == s.operator
 
 
 def handed_out(s, step, intent=None, deadline=None) -> None:
