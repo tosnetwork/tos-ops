@@ -31,6 +31,8 @@ NODE = (
 ).split()
 
 FAKE_ID = '#!/bin/sh\necho "${FAKE_UID:-0}"\n'
+# FAKE_CRASH_LOOP names a service whose new version is always active, in another process
+# each time: it crashes and systemd starts it again.
 FAKE_SYSTEMCTL = """#!/usr/bin/env python3
 import os, shutil, sys
 from pathlib import Path
@@ -42,7 +44,19 @@ with open(state / "log", "a") as log:
 verb = args[0]
 if verb == "show":
     role = args[-1].removesuffix(".service").removeprefix("tos-testnet-")
-    print(pids[role] if (state / ("active-" + args[-1].removesuffix(".service"))).exists() else 0)
+    # Each start gives another process: the role's number and how often it was started.
+    starts = state / ("starts-" + role)
+    count = int(starts.read_text()) if starts.exists() else 0
+    installed = root / "usr/local/bin" / programs[role]
+    new = count and os.environ["FAKE_REV"] in installed.read_text()
+    if role == os.environ.get("FAKE_CRASH_LOOP") and new:
+        count += 1
+        starts.write_text(str(count))
+        proc = root / "proc" / (pids[role] + str(count))
+        proc.mkdir()
+        shutil.copy(installed, proc / "exe")
+    running = (state / ("active-" + args[-1].removesuffix(".service"))).exists()
+    print(pids[role] + str(count) if running else 0)
     sys.exit(0)
 units = [a.removesuffix(".service") for a in args[1:]]
 if verb == "is-active":
@@ -52,20 +66,31 @@ if verb == "is-active":
     sys.exit(0 if found == "active" else 3)
 if verb == "is-enabled":
     sys.exit(0 if (state / ("enabled-" + units[0])).exists() else 1)
-if verb == "stop" and os.environ.get("FAKE_STOP_FAILS") and not (state / "stop-failed").exists():
-    (state / "stop-failed").touch()
-    sys.exit(1)
+if verb == "restart":
+    for unit in units:
+        (state / ("active-" + unit)).unlink(missing_ok=True)
+    verb = "start"
+if verb == "stop":
+    calls = state / "stops"
+    calls.write_text(calls.read_text() + "x" if calls.exists() else "x")
+    if str(len(calls.read_text())) == os.environ.get("FAKE_STOP_FAILS"):
+        sys.exit(1)
 for unit in units:
     flag, role = state / ("active-" + unit), unit.removeprefix("tos-testnet-")
     if verb == "stop":
         flag.unlink(missing_ok=True)
-    elif verb == "start":
+    elif verb == "start" and not flag.exists():
         installed = root / "usr/local/bin" / programs[role]
         new = os.environ["FAKE_REV"] in installed.read_text()
         if role == os.environ.get("FAKE_START_FAILS") and new:
             sys.exit(1)
-        if role != os.environ.get("FAKE_STALE") or not new:
-            shutil.copy(installed, root / "proc" / pids[role] / "exe")
+        starts = state / ("starts-" + role)
+        count = int(starts.read_text()) + 1 if starts.exists() else 1
+        starts.write_text(str(count))
+        proc = root / "proc" / (pids[role] + str(count))
+        proc.mkdir()
+        stale = role == os.environ.get("FAKE_STALE") and new
+        shutil.copy(root / "proc" / (pids[role] + str(count - 1)) / "exe" if stale else installed, proc / "exe")
         flag.write_text("activating" if role == os.environ.get("FAKE_CRASHES") and new else "")
         if role == "fullnode":
             (state / "report").write_text(os.environ["FAKE_REPORT_AFTER"])
@@ -120,6 +145,9 @@ class Host:
         self.work = self.prefix / "var/lib/tos-build"
         self.installed = self.prefix / "usr/local/bin"
         self.etc = self.prefix / "etc/tos"
+        self.profile = tmp_path / "network/profile.json"
+        self.profile.parent.mkdir()
+        self.profile.write_text("{}")
         db = self.prefix / "var/lib/tos/fullnode"
         for directory in (self.state, self.bin, self.scripts, self.work, self.installed, self.etc):
             directory.mkdir(parents=True)
@@ -152,7 +180,7 @@ class Host:
         for role in roles:
             (self.state / f"active-{PREFIX}{role}").touch()
             (self.state / f"enabled-{PREFIX}{role}").touch()
-            proc = self.prefix / "proc" / PIDS[role]
+            proc = self.prefix / "proc" / (PIDS[role] + "0")
             proc.mkdir(parents=True)
             shutil.copy(self.installed / PROGRAMS[role], proc / "exe")
         self.release = self.work / f"release-{REV}"
@@ -185,9 +213,14 @@ class Host:
         lines = [line.removeprefix(prefix) for line in self.log().splitlines() if prefix in line]
         return [u.removeprefix(PREFIX).removesuffix(".service") for x in lines for u in x.split()]
 
+    def running(self, role: str) -> Path:
+        starts = self.state / f"starts-{role}"
+        count = starts.read_text() if starts.exists() else "0"
+        return self.prefix / "proc" / (PIDS[role] + count) / "exe"
+
     def all_are(self, rev: str) -> bool:
         files = [self.installed / n for n in self.names]
-        files += [self.prefix / "proc" / PIDS[r] / "exe" for r in self.roles]
+        files += [self.running(r) for r in self.roles]
         return (
             all(rev in f.read_text() for f in files)
             and rev in (self.etc / "BUILD-INFO").read_text()
@@ -266,8 +299,57 @@ def test_a_second_run_stops_nothing(make):
     assert host.swap().returncode == 0
     (host.state / "log").unlink()
     done = host.swap()
-    assert done.returncode == 0 and "already done" in done.stdout
+    assert done.returncode == 0 and "nothing is stopped" in done.stdout
+    assert "UPGRADE OK" in done.stdout
     assert not host.verbs("stop") and "install-node" not in host.log()
+
+
+def test_a_second_run_does_not_pass_a_head_that_stands_still(make):
+    host = make("dht", "fullnode")
+    assert host.swap().returncode == 0
+    (host.state / "rises").write_text("0")
+    (host.state / "log").unlink()
+    done = host.swap(TOS_UPGRADE_WAIT="1")
+    assert done.returncode == 1 and "left running" in done.stderr
+    assert not host.verbs("stop") and host.all_are(REV)
+
+
+def test_a_version_that_does_not_follow_the_chain_can_be_left(make):
+    host = make("dht", "fullnode")
+    (host.state / "report").write_text(report(1000, 900))
+    assert "behind" in host.swap().stderr and host.untouched()
+    done = host("swap", "--rev", REV, "--node-is-behind")
+    assert done.returncode == 0 and host.all_are(REV)
+
+
+def test_an_unreadable_head_is_no_bar_to_leaving_a_version(make):
+    host = make("fullnode")
+    (host.state / "report").write_text("no json")
+    done = host("swap", "--rev", REV, "--node-is-behind")
+    assert done.returncode == 0 and host.all_are(REV)
+
+
+def test_the_programs_that_ran_are_put_back_not_the_installed_ones(make):
+    host = make("dht")
+    shutil.copy(host.release / "dht-server", host.installed / "dht-server")
+    done = host.swap(FAKE_START_FAILS="dht")
+    assert done.returncode == 1 and "the previous version runs again" in done.stdout
+    assert host.all_are(OLD) and host.all_run()
+
+
+def test_a_profile_of_another_network_is_refused_before_the_stop(make):
+    host = make("dht")
+    host.profile.write_text('{"kind": "mainnet"}')
+    done = host("check", "--rev", REV)
+    assert done.returncode == 1 and "describes a mainnet network" in done.stderr
+    assert host.untouched()
+
+
+def test_a_release_with_a_program_that_is_new_here_is_refused(make):
+    host = make("dht")
+    host.make_release([*NODE, "dht-server"])
+    done = host.swap()
+    assert done.returncode == 1 and "not installed here" in done.stderr and host.untouched()
 
 
 def test_an_installed_version_that_does_not_run_yet_is_started(make):
@@ -276,7 +358,7 @@ def test_an_installed_version_that_does_not_run_yet_is_started(make):
         shutil.copy(host.release / name, host.installed / name)
     done = host.swap()
     assert done.returncode == 0, done.stderr
-    assert "already done" not in done.stdout and host.all_are(REV)
+    assert "nothing is stopped" not in done.stdout and host.all_are(REV)
 
 
 @pytest.mark.parametrize("unit", ["validator", "elections"])
@@ -352,7 +434,7 @@ def test_an_unhealthy_full_node_is_refused(make, head):
 
 def test_an_unreadable_running_program_is_refused(make):
     host = make("dht")
-    (host.prefix / "proc/11/exe").unlink()
+    host.running("dht").unlink()
     done = host.swap()
     assert done.returncode == 1 and "cannot be read" in done.stderr
     assert not host.verbs("stop") and "install-node" not in host.log()
@@ -366,6 +448,7 @@ def test_two_swaps_do_not_run_together(make):
 
 FAILURES = [
     {"FAKE_STOP_FAILS": "1"},
+    {"FAKE_START_FAILS": "fullnode", "FAKE_STOP_FAILS": "2"},
     {"FAKE_INSTALL_FAILS": "early"},
     {"FAKE_INSTALL_FAILS": "halfway"},
     {"FAKE_START_FAILS": "dht"},
@@ -373,6 +456,9 @@ FAILURES = [
     {"FAKE_CRASHES": "fullnode"},
     {"FAKE_STALE": "fullnode"},
     {"FAKE_LATE_CRASH": "fullnode"},
+    {"FAKE_LATE_CRASH": "dht"},
+    {"FAKE_CRASH_LOOP": "dht"},
+    {"FAKE_CRASH_LOOP": "fullnode"},
 ]
 
 

@@ -2,7 +2,7 @@
 # Move a full node or DHT host to another tos commit. Run as root.
 #
 #   upgrade-service-node.sh check --rev COMMIT
-#   upgrade-service-node.sh swap  --rev COMMIT
+#   upgrade-service-node.sh swap  --rev COMMIT [--node-is-behind]
 #
 # For a host that runs no validator: a full node, a DHT node, or both, with or
 # without the wallet index and the public RPC. A validator is moved with
@@ -14,15 +14,19 @@
 #
 # swap does the same checks, copies the installed binaries aside, stops the
 # node's services, installs, and starts them in order: DHT, full node, wallet
-# index, RPC. Every started service must run the new commit and stay active,
-# and the full node's head must be above the one before the stop, recent and
-# rising. When a service does not start or does not stay active, the previous
-# binaries are put back and the services are started again. A full node that
-# runs but is not level in time is left running and reported: the network, not
-# the version, can be the reason.
+# index, RPC. Every started service must run the new commit, and its process
+# must live on for a minute: systemd starts a crashed service again, so that it
+# is active says little. The full node's head must be above the one before the
+# stop, recent and rising. When a service does not start or does not live on,
+# the previous binaries are put back and the services are started again. A full
+# node that runs but is not level in time is left running and reported: the
+# network, not the version, can be the reason. Run again for a commit that runs
+# already, swap stops nothing and makes the same checks.
 #
 # Going back is the same command with the previous commit, whose release
-# directory stays in place. Databases, keys and configuration files are not
+# directory stays in place. A full node that is behind is refused, because a
+# restart seldom helps it; --node-is-behind lifts that, to go back from a
+# version that does not follow the chain. Databases, keys and configuration files are not
 # touched, but a node may rewrite its own config.json; the one from before is
 # kept beside the log.
 #
@@ -55,13 +59,14 @@ if [ -n "$PREFIX" ] && [ "$(/usr/bin/id -u)" = 0 ]; then die "TOS_INSTALL_PREFIX
 # shellcheck disable=SC1091
 . "$HERE/host-naming.sh"
 load_host_naming
-[ $# -ge 1 ] || die "usage: upgrade-service-node.sh check|swap --rev COMMIT"
+[ $# -ge 1 ] || die "usage: upgrade-service-node.sh check|swap --rev COMMIT [--node-is-behind]"
 STEP=$1; shift
 case "$STEP" in check|swap) ;; *) die "unknown step $STEP; use check or swap" ;; esac
-REV=""
+REV="" BEHIND=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev) [ $# -ge 2 ] || die "--rev needs a value"; REV=$2; shift 2 ;;
+    --node-is-behind) BEHIND=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -115,6 +120,8 @@ install_role() {
   if has wallet-index || has rpc; then echo rpc; elif has fullnode; then echo fullnode; else echo dht; fi
 }
 
+# Every program that a release can hold.
+NAMES="validator-engine validator-engine-console dht-server lite-client generate-random-id tos-pq-consensus-key tos-rpc tos-wallet-index"
 BINARIES=()
 release_ok() {
   local role
@@ -132,10 +139,14 @@ release_ok() {
       || { echo "$RELEASE/$(program "$role") does not run here or does not report $REV" >&2; return 1; }
   done
   # install-node.sh installs whatever a release carries. A program that stays
-  # behind would run another version than its neighbours at its next start.
-  for role in dht-server validator-engine tos-rpc tos-wallet-index; do
+  # behind would run another version than its neighbours at its next start, and
+  # one that is new here would be left over when the previous ones are put back.
+  for role in $NAMES; do
     if [ -e "$BIN/$role" ] && [ ! -e "$RELEASE/$role" ]; then
       echo "$BIN/$role is installed here, but the release has none" >&2
+      return 1
+    elif [ ! -e "$BIN/$role" ] && [ -e "$RELEASE/$role" ]; then
+      echo "the release has $role, which is not installed here; build for this host's roles only" >&2
       return 1
     fi
   done
@@ -151,7 +162,6 @@ copy_binaries() {
   done
   return "$status"
 }
-NAMES="validator-engine validator-engine-console dht-server lite-client generate-random-id tos-pq-consensus-key tos-rpc tos-wallet-index"
 
 installed() {
   local name
@@ -172,30 +182,38 @@ except (ValueError, KeyError, TypeError):
 ' "$report"
 }
 
-# The program file that a role's running service was started from.
-running_program() {
+main_pid() {
   local pid
   pid=$(systemctl show -p MainPID --value "$(naming_unit "$1")") || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-  echo "$PREFIX/proc/$pid/exe"
+  echo "$pid"
 }
 
-# The process of a role's service runs the release's program, not the one it had.
-runs_new() {
-  local file
-  file=$(running_program "$1") || return 1
-  cmp -s "$file" "$RELEASE/$(program "$1")"
+# The running process of a role was started from this file. $1 = role, $2 = directory.
+runs_from() {
+  local pid
+  pid=$(main_pid "$1") || return 1
+  cmp -s "$PREFIX/proc/$pid/exe" "$2/$(program "$1")"
 }
-
-all_run_new() {
+all_run_from() {
   local role
-  for role in "${ROLES[@]}"; do runs_new "$role" || return 1; done
+  for role in "${ROLES[@]}"; do runs_from "$role" "$1" || return 1; done
+}
+
+# A service that crashed and was started again is active, but has another process.
+processes() {
+  local role list=""
+  for role in "${ROLES[@]}"; do
+    running "$(naming_unit "$role")" || return 1
+    list+="$role=$(main_pid "$role") " || return 1
+  done
+  echo "$list"
 }
 
 start_role() {
   local unit
   unit=$(naming_unit "$1")
-  systemctl start "$unit" || return 1
+  systemctl "${2:-start}" "$unit" || return 1
   sleep $((3 * POLL))
   running "$unit"
 }
@@ -218,43 +236,91 @@ restore() {
     return 0
   fi
   if [ -f "$SAVED/BUILD-INFO" ]; then install -m 0644 "$SAVED/BUILD-INFO" "$PREFIX/etc/tos/BUILD-INFO" || true; fi
-  for role in "${ROLES[@]}"; do start_role "$role" || down+=" $(naming_unit "$role")"; done
+  # restart: one that could not be stopped still runs the new program.
+  for role in "${ROLES[@]}"; do
+    { start_role "$role" restart && runs_from "$role" "$SAVED"; } || down+=" $(naming_unit "$role")"
+  done
   if [ -n "$down" ]; then
-    say "NOT RUNNING after the previous binaries were put back:$down"
+    say "NOT RUNNING the previous version after it was put back:$down"
   else
     say "the previous version runs again"
   fi
 }
 
 host_ok() {
-  local age="" role file
+  local age="" role pid
   BEFORE=0
+  # install-node.sh asks the same, but only once the services are down.
+  naming_check_profile "${TOS_PROFILE_FILE:-$HERE/../network/profile.json}"
   find_roles
   # The swap proves with it what runs afterwards.
   for role in "${ROLES[@]}"; do
-    file=$(running_program "$role") && [ -r "$file" ] \
+    pid=$(main_pid "$role") && [ -r "$PREFIX/proc/$pid/exe" ] \
       || die "the running program of $(naming_unit "$role") cannot be read. Nothing was stopped."
   done
   release_ok || die "no usable release of $REV in $RELEASE; build it first. Nothing was stopped."
   if has fullnode; then
     read -r BEFORE age <<<"$(head_and_age)" || true
-    [ -n "$age" ] || die "the full node's head could not be read; if it was just started, wait two minutes. Nothing was stopped."
-    [ "$age" -le "$MAX_HEAD_AGE" ] || die "the full node is $age s behind. Nothing was stopped."
+    if [ "$BEHIND" = 0 ]; then
+      [ -n "$age" ] || die "the full node's head could not be read; if it was just started, wait two minutes. Nothing was stopped."
+      [ "$age" -le "$MAX_HEAD_AGE" ] || die "the full node is $age s behind. Nothing was stopped."
+    fi
+    BEFORE=${BEFORE:-0}
   fi
 }
 
+# The started processes live on, and the full node follows the chain. Ends the
+# script when they do not; restore runs then if a failure is to be undone.
+watch() {
+  local first="" head="" age="" deadline i
+  [ "$(processes)" = "$STARTED" ] || die "a service did not stay up with $REV"
+  say "watching the services for $((12 * POLL)) s"
+  for ((i = 0; i < 12; i++)); do
+    sleep "$POLL"
+    [ "$(processes)" = "$STARTED" ] || die "a service did not stay up with $REV"
+  done
+  HEAD="no full node here"
+  has fullnode || return 0
+  say "waiting for the full node's head (up to $WAIT s)"
+  deadline=$((SECONDS + WAIT))
+  while :; do
+    head="" age=""
+    read -r head age <<<"$(head_and_age)" || true
+    # After the head: a service can end while it is read.
+    [ "$(processes)" = "$STARTED" ] || die "a service did not stay up with $REV"
+    # The first head after the start can be read from the database: only a
+    # rise above it shows new blocks.
+    if [ -n "$head" ] && [ -z "$first" ]; then first=$head; fi
+    if [ -n "$head" ] && [ "$head" -gt "$BEFORE" ] && [ "$head" -gt "$first" ] && [ "$age" -le "$MAX_HEAD_AGE" ]; then break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      STOPPED=0
+      die "the services run $REV, but after $WAIT s the full node's head is '${head:-unknown}' (before: $BEFORE), age '${age:-unknown}' s. They were left running. See whether the network makes blocks; to go back: swap --rev PREVIOUS_COMMIT --node-is-behind"
+    fi
+    sleep "$POLL"
+  done
+  HEAD=$head
+}
+
 swap() {
-  local role unit first="" head="" age="" deadline
+  local role unit
   exec 9>"$WORK/upgrade-node.lock" || die "$WORK cannot be written. Nothing was stopped."
   flock -n 9 || die "another swap is running on this host. This one stopped nothing."
   LOG=$WORK/swap-service-$REV.log
   : >>"$LOG" || { LOG=""; die "the log in $WORK cannot be written. Nothing was stopped."; }
-  if installed && all_run_new; then
-    say "already done: $REV is installed and running"
+  if installed && all_run_from "$RELEASE"; then
+    say "$REV is installed and running; nothing is stopped. Checking it"
+    STARTED=$(processes) || die "a service did not stay up with $REV"
+    watch
+    report_ok
     return 0
   fi
   { rm -rf "$SAVED" && mkdir "$SAVED" && copy_binaries "$BIN" "$SAVED"; } \
     || die "the installed binaries could not be copied to $SAVED. Nothing was stopped."
+  # What runs is what is known to work; the installed file can be another one.
+  for role in "${ROLES[@]}"; do
+    install -m 0755 "$PREFIX/proc/$(main_pid "$role")/exe" "$SAVED/$(program "$role")" \
+      || die "the running program of $(naming_unit "$role") could not be copied. Nothing was stopped."
+  done
   if [ -f "$PREFIX/etc/tos/BUILD-INFO" ]; then
     cp "$PREFIX/etc/tos/BUILD-INFO" "$SAVED/BUILD-INFO" || die "BUILD-INFO could not be copied. Nothing was stopped."
   fi
@@ -275,38 +341,23 @@ swap() {
   for role in "${ROLES[@]}"; do
     unit=$(naming_unit "$role")
     start_role "$role" || die "$unit does not stay active with $REV"
-    runs_new "$role" || die "$unit does not run $REV"
+    runs_from "$role" "$RELEASE" || die "$unit does not run $REV"
     say "$unit runs $REV"
   done
-
-  if has fullnode; then
-    say "waiting for the full node's head (up to $WAIT s)"
-    deadline=$((SECONDS + WAIT))
-    while :; do
-      for role in "${ROLES[@]}"; do
-        running "$(naming_unit "$role")" || die "$(naming_unit "$role") did not stay active with $REV"
-      done
-      head="" age=""
-      read -r head age <<<"$(head_and_age)" || true
-      # The first head after the start can be read from the database: only a
-      # rise above it shows new blocks.
-      if [ -n "$head" ] && [ -z "$first" ]; then first=$head; fi
-      if [ -n "$head" ] && [ "$head" -gt "$BEFORE" ] && [ "$head" -gt "$first" ] && [ "$age" -le "$MAX_HEAD_AGE" ]; then break; fi
-      if [ "$SECONDS" -ge "$deadline" ]; then
-        STOPPED=0
-        die "the services run $REV, but after $WAIT s the full node's head is '${head:-unknown}' (before: $BEFORE), age '${age:-unknown}' s. They were left running. See whether the network makes blocks; the previous binaries are in $SAVED."
-      fi
-      sleep "$POLL"
-    done
-  fi
+  STARTED=$(processes) || die "a service did not stay up with $REV"
+  watch
   STOPPED=0
-  note "UPGRADE OK, head ${head:-none}"
+  report_ok
+}
+
+report_ok() {
+  note "UPGRADE OK, head $HEAD"
   cat <<EOF || true
 UPGRADE OK
   commit    $REV
   time      $(date -u +%FT%TZ)
   services  ${ROLES[*]}
-  head      ${head:-no full node here}
+  head      $HEAD
 EOF
 }
 

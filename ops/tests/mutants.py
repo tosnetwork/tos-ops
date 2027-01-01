@@ -1624,7 +1624,7 @@ M += [
     (
         "US5 upgrade-service-node accepts a service that runs the old program",
         W / "scripts/upgrade-service-node.sh",
-        '    runs_new "$role" || die',
+        '    runs_from "$role" "$RELEASE" || die',
         "    true || die",
     ),
     (
@@ -1658,10 +1658,10 @@ M += [
         "true || die",
     ),
     (
-        "US11 upgrade-service-node overlooks a service that stops later",
+        "US11 upgrade-service-node overlooks a service that ends during the last head",
         W / "scripts/upgrade-service-node.sh",
-        '        running "$(naming_unit "$role")" || die',
-        "        true || die",
+        "    # After the head: a service can end while it is read.\n    [",
+        "    true || [",
     ),
     (
         "US12 upgrade-service-node starts the full node before the DHT node",
@@ -1672,8 +1672,38 @@ M += [
     (
         "US13 upgrade-service-node stops services whose program it cannot read",
         W / "scripts/upgrade-service-node.sh",
-        '&& [ -r "$file" ] \\\n      || die',
-        "|| true \\\n      || die",
+        'pid=$(main_pid "$role") && [ -r "$PREFIX/proc/$pid/exe" ] \\\n',
+        'true \\\n',
+    ),
+    (
+        "US14 upgrade-service-node takes a service in a crash loop for running",
+        W / "scripts/upgrade-service-node.sh",
+        'list+="$role=$(main_pid "$role") "',
+        'list+="$role "',
+    ),
+    (
+        "US15 upgrade-service-node keeps the installed programs, not those that ran",
+        W / "scripts/upgrade-service-node.sh",
+        'install -m 0755 "$PREFIX/proc/$(main_pid "$role")/exe" "$SAVED',
+        'true "$PREFIX/proc/$(main_pid "$role")/exe" "$SAVED',
+    ),
+    (
+        "US16 upgrade-service-node leaves a new program running after going back",
+        W / "scripts/upgrade-service-node.sh",
+        'start_role "$role" restart &&',
+        'start_role "$role" &&',
+    ),
+    (
+        "US17 upgrade-service-node finds a wrong profile only after the stop",
+        W / "scripts/upgrade-service-node.sh",
+        '  naming_check_profile "',
+        '  true "',
+    ),
+    (
+        "US18 upgrade-service-node brings programs to a host that had none",
+        W / "scripts/upgrade-service-node.sh",
+        'elif [ ! -e "$BIN/$role" ]',
+        'elif false && [ ! -e "$BIN/$role" ]',
     ),
     # Stopping new stakes at the end of a round.
     (

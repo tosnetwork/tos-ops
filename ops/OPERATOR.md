@@ -1440,7 +1440,8 @@ sudo ./upgrade-service-node.sh swap --rev <NEW_COMMIT>
 ```
 
 It puts the previous binaries back when a service does not start or does not stay
-up. Going back later is the same `swap` with the previous commit. Move one DHT host
+up. Going back later is the same `swap` with the previous commit; add
+`--node-is-behind` when the full node no longer follows the chain. Move one DHT host
 at a time and wait some minutes before the next: after a restart of all DHT nodes
 together, other nodes cannot look addresses up for minutes.
 
