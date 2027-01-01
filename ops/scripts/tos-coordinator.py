@@ -627,6 +627,14 @@ def offline_pool_owners(path: Path, nodes: dict, ceremony: Path) -> dict[str, st
     repeated = sorted({o for o in owners.values() if everyone.count(o) > 1})
     if repeated:
         raise lib.OpsError(f"{path}: {', '.join(repeated)} owns more than one node's pool")
+    # Other rosters of this ceremony: a seat they registered keeps its owner to itself.
+    for other, entry in elections_module().read_pools(ceremony).items():
+        for node, owner in owners.items():
+            if (other == node) != (entry.get("owner") == owner):
+                raise lib.OpsError(
+                    f"{path}: the ceremony records {entry.get('owner')} as the owner of "
+                    f"{other}'s pool; it cannot be given {owner} for {node}"
+                )
     return owners
 
 

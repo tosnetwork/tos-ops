@@ -968,10 +968,11 @@ seat's owner from there and add `--owner-funded` to `onboard --no-host` or
 
 1. Run the seat's command with `--owner-funded` before paying. The first run of
    `onboard` **pays the operator wallet its fee money** (`fund-op-<name>`, from the
-   bootstrap wallet); then it refuses with the amount the owner needs:
-   `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS, less than the
-   <AMOUNT> of fund-owner-node-1`. Nothing is recorded for that step.
-2. Pay that amount from the treasury **by the seat's identity file**
+   bootstrap wallet); then it refuses with what the owner needs and what
+   is missing: `--owner-funded: node-1's owner 0:... holds 0.000000000 TOS, less
+   than the <NEEDED> of fund-owner-node-1: <AMOUNT> TOS are missing.` Nothing is
+   recorded for that step.
+2. Pay **what is missing** from the treasury **by the seat's identity file**
    (the tool's `transfer --to-identity`): a wallet that was never used accepts no
    other check of its address. `owner-fund --to-wallet` is only for a payment from
    the owner of another registered seat; the treasury has no pool and is none.
@@ -1325,8 +1326,11 @@ wallet** takes the pool's validator role. That role can stake and recover; it ca
 never take money out of the pool, which pays its owner alone.
 
 ```bash
-python3 "$S" vacate "${C[@]}" --name ext-01 "${O[@]}"
+python3 "$OPS/ops/scripts/tos-elections.py" --profile "$OPS/ops/network/profile-mainnet.json" \
+  vacate "${C[@]}" --name ext-01 "${O[@]}"
 ```
+
+`OPS` is the reviewed checkout, as in section 6.
 
 Before it, the fee wallet must be active (`fee-wallet --activate`, section 6) and
 the owner needs about 1 TOS for its two orders. Run the command again until it says

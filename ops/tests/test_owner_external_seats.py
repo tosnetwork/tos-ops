@@ -612,6 +612,64 @@ def test_a_recovery_that_cannot_go_out_is_not_recorded(external):
     assert s.journal.record(f"vacate-recover-{SEAT}-1") is None
 
 
+def test_a_recovery_settles_when_the_answer_of_the_elector_is_back(external):
+    s = external
+    onboarded(s)
+    fee = s.active_fee_wallet()
+    args, step = s.namespace(), f"vacate-recover-{SEAT}-1"
+    body = elections.recover_stake_body(args, s.ceremony)
+    find, seen = s.ops.find_delivery, []
+    s.ops.find_delivery = lambda *a: seen.append(find(*a)) or seen[-1]
+    elections.fee_wallet_recovers(args, s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None)
+    record = s.journal.record(step)
+    assert record["evidence"]["returned_nanotos"] == 0
+    at = record["evidence"]["destination_tx"]
+    pool_tx = next(tx for tx in seen if tx and tx["hash"] == at)
+    for missing in (elections.ELECTOR, s.pool):
+        s.ops.find_delivery = lambda to, *a, gone=missing: None if to == gone else find(to, *a)
+        state, evidence = elections.recovery_returned(s.ops, record, pool_tx, {})
+        assert state == "pending" and f"not reached {missing}" in evidence["reason"]
+    s.ops.find_delivery = find
+    silent = dict(pool_tx, out=[])
+    assert elections.recovery_returned(s.ops, record, silent, {})[0] == "failed"
+    assert elections.expect_for(args, record) is elections.recovery_returned
+
+
+def test_a_seat_that_waits_for_the_coordinators_money_is_not_vacant(external):
+    s = external
+    onboarded(s)
+    s.active_fee_wallet()
+    account, now = s.pool.split(":")[1], ELECTION_1 - 9000
+    message = "waits for principal that the coordinator has not supplied"
+    # Its first unit is frozen and the second was not sent.
+    elected = {"election_id": LATER, "participants": {}}
+    set_elector({"chain": s.chain}, elect=elected, past_members={account: (STAKE, False)})
+    refused(s, message, lambda: s.vacate(now))
+    # Its first principal has not reached the pool.
+    elect(s)
+    s.chain.account(s.pool)["balance"] = NANO
+    refused(s, message, lambda: s.vacate(now))
+    assert not (s.ceremony / elections.VACANCIES_FILE).exists()
+
+
+def test_a_balance_without_a_transaction_asks_for_no_second_payment(external):
+    s = external
+    s.paid_by_another_wallet(AMOUNTS["owner_funding"])
+    s.ops.holdings = lambda owner: (None, AMOUNTS["owner_funding"])
+    with pytest.raises(lib.OpsError, match="pay nothing more"):
+        s.onboard(owner_funded=True)
+
+
+def test_a_refused_registration_reserves_no_operator_wallet(external, monkeypatch):
+    s = external
+    monkeypatch.setattr(lib, "MAINNET_GLOBAL_ID", 2)
+    (s.ceremony / lib.GENESIS_FILE).write_text(json.dumps({"global_id": 2}))
+    args = s.namespace(name="ext-07", operator="-1:" + "7e" * 32)
+    args.quantum_owner = args.owner_wallet = None
+    refused(s, "no owner key is made here for ext-07", lambda: elections.stake_pool(args, 2))
+    assert "7e" * 32 not in (s.ceremony / lib.WALLETS_FILE).read_text()
+
+
 def test_the_longest_node_name_leaves_room_for_a_retry():
     for name in ("vacate-take", "vacate-back"):
         step = f"{name}-{'n' * 31}-{ELECTION_1}.attempt-2"
@@ -654,6 +712,12 @@ def test_the_roster_takes_one_offline_owner_for_each_node(tmp_path):
     ):
         with pytest.raises(lib.OpsError, match=message):
             owners(tmp_path, given, nodes)
+    # A seat that another roster of this ceremony registered.
+    (tmp_path / elections.POOLS_FILE).write_text(json.dumps({"ext-08": {"owner": a}}))
+    for given, names in (({"ext-01": a}, nodes), ({"ext-08": b}, {"ext-08": {}})):
+        with pytest.raises(lib.OpsError, match="as the owner of ext-08's pool"):
+            owners(tmp_path, given, names)
+    assert owners(tmp_path, {"ext-08": a}, {"ext-08": {}}) == {"ext-08": a}
 
 
 def test_intake_registers_an_offline_owner_with_its_wallet(external, tmp_path):

@@ -3675,8 +3675,8 @@ M += [
     (
         "EX2 money that is not there is recorded as a funding",
         EL,
-        "        if head is None or balance < needed:\n",
-        "        if head is None:\n",
+        "        if balance < needed:\n",
+        "        if False:\n",
     ),
     (
         "EX3 another wallet's payment counts as an operation of the owner",
@@ -3700,8 +3700,8 @@ M += [
     (
         "EX6 a new owner key is made on the running main network",
         EL,
-        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n",
-        "            pass\n",
+        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n        smartcont",
+        "            pass\n        smartcont",
     ),
     (
         "EX7 the validator role moves to a fee wallet that is not active",
@@ -3725,8 +3725,8 @@ M += [
     (
         "EX10 a recovery that cannot go out leaves its plan",
         EL,
-        "prerequisites, before_plan=prerequisites\n",
-        "prerequisites\n",
+        "        before_plan=prerequisites,\n",
+        "",
     ),
     (
         "EX11 a pool that has not joined yet is paid",
@@ -3749,8 +3749,8 @@ M += [
     (
         "EX14 a key whose pool was never recorded becomes an owner after genesis",
         EL,
-        '        if not paths["key"].is_file() or name not in read_pools(ceremony):\n',
-        '        if not paths["key"].is_file():\n',
+        '["key"].is_file() or name not in read_pools(ceremony)\n',
+        '["key"].is_file()\n',
     ),
     (
         "EX15 a seat with a coordinator's key joins the running main network",
@@ -3793,6 +3793,38 @@ M += [
         EL,
         "                if holder != previous:\n",
         "                if False:\n",
+    ),
+    (
+        "EX22 a recovery settles before the Elector's answer is back",
+        EL,
+        "    for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):\n",
+        "    for source, destination in ((pool, ELECTOR),):\n",
+    ),
+    (
+        "EX23 a seat whose principal was not supplied is vacated",
+        EL,
+        "        if waits_for_its_principal(\n            operations, ceremony, account, seat_stake\n        ) or",
+        "        if",
+    ),
+    (
+        "EX24 a seat whose second unit was not supplied is vacated",
+        EL,
+        "        ) or waits_for_its_second_unit(operations, name, account):\n",
+        "        ):\n",
+    ),
+    (
+        "EX25 a refused registration reserves the operator wallet",
+        EL,
+        "        if owner_key_would_be_new(ceremony, name):\n"
+        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n"
+        "        record_fresh_wallets",
+        "        record_fresh_wallets",
+    ),
+    (
+        "EX26 another roster's registered owner is given out again",
+        CO,
+        '            if (other == node) != (entry.get("owner") == owner):\n',
+        "            if False:\n",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",
@@ -4157,14 +4189,14 @@ M += [
     (
         "OW69 a plain pool writes for a seat whose owner is reserved elsewhere",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        record_fresh_wallets(",
-        "        record_fresh_wallets(",
+        "        owner_reservation_is_this_key(ceremony, name)\n        # Before the first",
+        "        # Before the first",
     ),
     (
         "OW70 an owner key is made beside another owner's reservation",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        if not paths",
-        "        if not paths",
+        "        owner_reservation_is_this_key(ceremony, name)\n        if owner_key_would",
+        "        if owner_key_would",
     ),
     (
         "OW71 the reservation check never refuses",

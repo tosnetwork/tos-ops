@@ -105,7 +105,7 @@ def certificate_digest(value: dict) -> str:
 # the host's deploy-pool it settles only when the pool reads deployed with its
 # pinned code and roles. recover-stake is a vacated seat's owner, or the fee wallet
 # for an offline owner, holding the pool's validator role, asking the Elector for its unfrozen stake
-# (tos-elections.py vacate); it settles when the pool takes the message.
+# (tos-elections.py vacate); it settles when the Elector's answer is back in the pool.
 COORDINATOR_KINDS = (
     "fund",
     "owner-fund",
