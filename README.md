@@ -157,6 +157,7 @@ under [ops/acceptance](ops/acceptance/)).
 
 - [README.md](production/README.md): scope and prerequisites for using the templates.
 - [Hardware-and-Hosting.md](production/Hardware-and-Hosting.md): proposed capacity and hosting-diversity requirements.
+- [Mainnet global config](ops/network/global-config-mainnet.json), the file a node needs to join TOS mainnet (genesis 2027-01-01 00:00:00 UTC). SHA-256: `44678f0a928ce0210f6405f0b80e897cb3b68cf9b638f9c8d380d0f338ebc7c5`.
 - [Mainnet units](ops/systemd/) and [firewall example](ops/firewall/tos.nft) are copied directly by the [installers](production/README.md#preparing-a-mainnet-host).
 
 The read-only [network checker](production/scripts/README.md) verifies explicit

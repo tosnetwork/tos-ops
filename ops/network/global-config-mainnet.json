@@ -1,0 +1,93 @@
+{
+  "@type": "config.global",
+  "dht": {
+    "@type": "dht.config.global",
+    "k": 6,
+    "a": 3,
+    "static_nodes": {
+      "@type": "dht.nodes",
+      "nodes": [
+        {
+          "@type": "dht.node",
+          "id": {
+            "@type": "pub.ed25519",
+            "key": "isC+7yOPD7RshxV1QRnG38Wvg6YUB0IWN3fuEiQP7a4="
+          },
+          "addr_list": {
+            "@type": "adnl.addressList",
+            "addrs": [
+              {
+                "@type": "adnl.address.udp",
+                "ip": -1594117193,
+                "port": 30300
+              }
+            ],
+            "version": 0,
+            "reinit_date": 0,
+            "priority": 0,
+            "expire_at": 0
+          },
+          "version": -1,
+          "signature": "4pdVqAO5gH0iI5mN3xuuKf+Z31WPdfoYLfRu8t3cxG2nM6msKcle3v7IEcYLQqfB3hBTbKqpy/nTPYJSAG0aBw=="
+        },
+        {
+          "@type": "dht.node",
+          "id": {
+            "@type": "pub.ed25519",
+            "key": "qX6ZA62OIqER42UdZb0gVXOlSneItMJ9pCqsFkQH5cU="
+          },
+          "addr_list": {
+            "@type": "adnl.addressList",
+            "addrs": [
+              {
+                "@type": "adnl.address.udp",
+                "ip": -2055910924,
+                "port": 30300
+              }
+            ],
+            "version": 0,
+            "reinit_date": 0,
+            "priority": 0,
+            "expire_at": 0
+          },
+          "version": -1,
+          "signature": "z28IYjFmRzjNWL1H4g1rXaOydV4pgkn4uaoyRmo8IoWng8r7P7GiBoMjr7vg08xTxcTziYN8XRYRHjBhWiBZAQ=="
+        },
+        {
+          "@type": "dht.node",
+          "id": {
+            "@type": "pub.ed25519",
+            "key": "Yfw2PCFV0JYMuEVIMSgW0nATPaAX+g86pYZVnda727c="
+          },
+          "addr_list": {
+            "@type": "adnl.addressList",
+            "addrs": [
+              {
+                "@type": "adnl.address.udp",
+                "ip": 35556053,
+                "port": 30300
+              }
+            ],
+            "version": 0,
+            "reinit_date": 0,
+            "priority": 0,
+            "expire_at": 0
+          },
+          "version": -1,
+          "signature": "gnnWPM/y/4npWL0uSQ1AXB3iAvoX5Z3LF4HAVjNjq6KmN98jXNgoDqz9r/rbIuWofYzPhqmAIX9ymoOt7LHFCg=="
+        }
+      ]
+    }
+  },
+  "validator": {
+    "@type": "validator.config.global",
+    "zero_state": {
+      "workchain": -1,
+      "shard": -9223372036854775808,
+      "seqno": 0,
+      "root_hash": "IpK1MAkV/Q8J/l/9M3eCSyztfOo2rnM0Tc0DFj9TztM=",
+      "file_hash": "SnEElemF9Dz5XypT4XBP7pCMCt5gX8eWkgYrh46yO3I="
+    },
+    "hardforks": []
+  }
+}
