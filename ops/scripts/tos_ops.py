@@ -457,12 +457,19 @@ def offline_owner_payees(ceremony: Path) -> dict[str, tuple[str, str]]:
     """address in lowercase -> (seat, what it is of the seat), of every address that
     holds value on the strength of an offline owner's identity file: the owner
     wallet, whose address the file's keys must give, and the seat's pool, which
-    pays out to that address alone."""
+    pays out to that address alone. An owner that a roster has reserved counts before
+    its seat is registered: nothing has derived its address yet."""
+    payees = {}
+    wallets = Path(ceremony) / lib.WALLETS_FILE
+    if wallets.is_file():
+        for label, identity in json.loads(wallets.read_text()).items():
+            if label.startswith("pool-owner-") and str(identity).startswith("0:"):
+                seat = label.removeprefix("pool-owner-")
+                payees[identity.lower()] = (seat, "offline owner, reserved for it")
     path = Path(ceremony) / "pools.json"
     if not path.is_file():
-        return {}
+        return payees
     pools = json.loads(path.read_text())
-    payees = {}
     for name in offline_owner_seats(ceremony).values():
         for key, what in (
             ("owner", "offline owner"),
@@ -2469,6 +2476,16 @@ class Operations:
 
     # -- running one step
 
+    def with_plan_head(self, record: dict | None, params: dict) -> dict:
+        """A role change or a recovery with the wallet's newest transaction at its plan,
+        for record --abandoned: everything older may be pruned by then. A plan keeps
+        the one that it was made with."""
+        if params["kind"] not in ("change-validator", "recover-stake"):
+            return params
+        if record is None:
+            return dict(params, plan_head=self.head(params["wallet"]))
+        return dict(params, plan_head=record["plan_head"]) if "plan_head" in record else params
+
     def begin(self, op_id: str, params: dict) -> dict:
         """The operation's record, created as planned if new, with the journal lock held.
         Recorded parameters never change.
@@ -2595,6 +2612,7 @@ class Operations:
                 self.gate(wallet, op_id)
             if record is None and before_plan:
                 before_plan()
+            params = self.with_plan_head(record, params)
             record = self.begin(op_id, params)
             if state_of(record) == "settled":
                 return record

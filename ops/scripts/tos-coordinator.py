@@ -782,6 +782,14 @@ def cmd_roster(args: argparse.Namespace) -> None:
                     Path(args.ceremony), global_id, "no pool owner is recorded"
                 )
             given = offline_pool_owners(pool_owners, nodes, args.ceremony, previous)
+            # A node left out would stop this command after the others were recorded.
+            for node in sorted(n for n, e in nodes.items() if "pool_owner" not in e):
+                if node not in given and elections.owner_key_would_be_new(
+                    Path(args.ceremony), node
+                ):
+                    elections.refuse_new_main_network_owner_key(
+                        Path(args.ceremony), node, global_id
+                    )
             elections.record_fresh_wallets(
                 Path(args.ceremony), {f"pool-owner-{n}": o for n, o in given.items()}, previous
             )

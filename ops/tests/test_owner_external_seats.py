@@ -901,9 +901,77 @@ def test_an_unsigned_recovery_plan_is_given_up(external):
             elections.fee_wallet_recovers(
                 s.namespace(), s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None
             )
-    assert s.journal.record(step)["state"] == "planned"
+    record = s.journal.record(step)
+    assert record["state"] == "planned" and record["plan_head"] == s.ops.head(fee)
+    # A later run keeps the plan, although the wallet's history went on.
+    kept = s.ops.with_plan_head(dict(record, plan_head={"lt": "1"}), dict(kind="recover-stake"))
+    assert kept["plan_head"] == {"lt": "1"}
     s.chain.tick()
     assert s.ops.record_abandoned(step)["state"] == "failed"
+
+
+def excuse(s) -> None:
+    fields = dict(election_id=ELECTION_1, exception="X1", reason="the team's own failure")
+    elections.excuse(s.namespace(**fields))
+
+
+def test_an_exception_recorded_meanwhile_stops_the_takeover(external, capsys):
+    s = external
+    vacant_seat(s)
+    take = waiting_takeover(s)
+    s.sign(take)
+    excuse(s)
+    sent = s.sent()
+    with pytest.raises(lib.OpsError, match="has the recorded exception X1 .* is unfinished"):
+        s.vacate(ELECTION_1 - 9000)
+    assert s.sent() == sent and s.roles() == (OWNER, s.operator)
+
+
+def test_an_exception_recorded_during_the_takeover_gives_the_role_back(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    role, recorded = elections.pool_roles_both, []
+
+    def both(operations, pool):
+        found = role(operations, pool)
+        if found[1] != s.operator and not recorded:
+            recorded.append(1)
+            excuse(s)
+        return found
+
+    monkeypatch.setattr(elections, "pool_roles_both", both)
+    result = s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert recorded and result["state"] == "cancelled"
+    assert s.roles() == (OWNER, s.operator)
+
+
+def test_a_recovery_that_another_run_finished_is_not_paid_again(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    set_elector({"chain": s.chain}, credits={account: STAKE})
+    read, sent = elections._elector_holdings, s.sent()
+
+    def once(operations, pool):
+        found = read(operations, pool)
+        set_elector({"chain": s.chain}, credits={})
+        return found
+
+    monkeypatch.setattr(elections, "_elector_holdings", once)
+    with pytest.raises(lib.OpsError, match="another run recovered it"):
+        s.vacate(ELECTION_1 + 9000)
+    assert s.sent() == sent and s.journal.record(f"vacate-recover-{SEAT}-1") is None
+
+
+def test_an_owner_that_a_roster_reserved_is_not_paid_before_it_is_registered(external):
+    s = external
+    reserved = "0:" + "ab" * 32
+    wallets = s.ceremony / lib.WALLETS_FILE
+    known = json.loads(wallets.read_text())
+    wallets.write_text(json.dumps(dict(known, **{"pool-owner-ext-44": reserved})))
+    with pytest.raises(ops.OperationRefused, match="is ext-44's offline owner, reserved for it"):
+        s.ops.offline_owner_guard({"destination": reserved.upper().replace("X", "x")})
 
 
 def test_the_longest_node_name_leaves_room_for_a_retry():
@@ -1038,7 +1106,30 @@ def test_a_roster_records_no_owner_in_the_ceremony_of_another_network(tmp_path):
     with pytest.raises(lib.OpsError, match="no pool owner is recorded: .* is of the network"):
         coordinator_tool.cmd_roster(args)
     assert not (ceremony / lib.WALLETS_FILE).exists() and not args.out.exists()
+    # On the main network each new node needs its owner before any is recorded.
+    (tmp_path / "seats.json").write_text(
+        json.dumps({"seats": [{"seat": 1, "name": "anna"}, {"seat": 2, "name": "bert"}]})
+    )
     genesis["global_id"] -= 1
+    (ceremony / lib.GENESIS_FILE).write_text(json.dumps(genesis))
+    with pytest.MonkeyPatch.context() as m:
+        module, refuse = (
+            coordinator_tool.elections_module(),
+            elections.refuse_new_main_network_owner_key,
+        )
+        m.setattr(coordinator_tool, "elections_module", lambda: module)
+        m.setattr(
+            module,
+            "refuse_new_main_network_owner_key",
+            lambda c, name, _: (
+                m.setattr(module, "ceremony_is_of_network", lambda *a: None),
+                refuse(c, name, lib.MAINNET_GLOBAL_ID),
+            ),
+        )
+        with pytest.raises(lib.OpsError, match="no owner key is made here for ext-02"):
+            coordinator_tool.cmd_roster(args)
+    assert not (ceremony / lib.WALLETS_FILE).exists()
+    (tmp_path / "seats.json").write_text(json.dumps({"seats": [{"seat": 1, "name": "anna"}]}))
     (ceremony / lib.GENESIS_FILE).write_text(json.dumps(genesis))
     coordinator_tool.cmd_roster(args)
     assert "pool-owner-ext-01" in (ceremony / lib.WALLETS_FILE).read_text()

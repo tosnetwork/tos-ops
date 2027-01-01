@@ -1368,6 +1368,7 @@ class OwnerOrders:
         observe=None,
         settles=None,
         hand_over: bool = True,
+        hand_out=None,
     ) -> dict:
         """Take one operation as far as it goes now. Returns its record when it is
         settled; raises OwnerWaiting when the owner or the chain has the next move,
@@ -1381,10 +1382,10 @@ class OwnerOrders:
         the operation is not done by it, or None; with a reason the operation stays
         open and is never taken for settled. `observe()` returns what the caller read
         of the target for the record of a finished operation; it decides nothing.
-        Without `hand_over`, and always for a deposit, the business check is asked
-        also before an unsigned request is handed to the owner again. A deposit is
-        checked once more when its request shows its real deadline: one that the
-        check refuses then stays recorded, and ends by its deadline."""
+        Without `hand_over` the business check is asked also before an unsigned
+        request is handed to the owner again. `hand_out(deadline)` is asked before
+        every time an unsigned request goes to the owner, with the deadline that the
+        request really has: one that it refuses stays recorded, and ends by that."""
         check_plan(plan)
         wallet = plan["wallet"]
         with self.journal.lock(wallet):
@@ -1415,8 +1416,8 @@ class OwnerOrders:
                     f"never prepared again. Another attempt needs `retry --step {step}`"
                 )
             if view.state in OPEN_STATES:
-                return self.reconcile(view, tool, business, observe, settles, hand_over)
-            return self.prepare(view, tool, business, checked)
+                return self.reconcile(view, tool, business, observe, settles, hand_over, hand_out)
+            return self.prepare(view, tool, business, checked, hand_out)
 
     @staticmethod
     def same_plan(view: View, plan: dict) -> None:
@@ -1442,7 +1443,7 @@ class OwnerOrders:
         if view is not None:
             self.same_plan(view, plan)
 
-    def prepare(self, view: View, tool: Tool, business, checked: bool) -> dict:
+    def prepare(self, view: View, tool: Tool, business, checked: bool, hand_out=None) -> dict:
         """The next generation of an operation that has none open."""
         op_id, plan, wallet = view.op_id, view.plan, view.plan["wallet"]
         number = len(view.closed) + 1
@@ -1505,8 +1506,8 @@ class OwnerOrders:
         self.journal.append(op_id, entry)
         ops.crash_point(op_id, "prepared")
         generation = Generation(number, digest, entry)
-        if business and plan["order"] == "deposit":
-            business()
+        if hand_out:
+            hand_out(entry["deadline"])
         self.hand_over(op_id, wallet, generation, tool)
         raise AssertionError("unreachable")
 
@@ -1615,7 +1616,14 @@ class OwnerOrders:
         return result, signed
 
     def reconcile(
-        self, view: View, tool: Tool, business, observe, settles=None, hand_over=True
+        self,
+        view: View,
+        tool: Tool,
+        business,
+        observe,
+        settles=None,
+        hand_over=True,
+        hand_out=None,
     ) -> dict:
         """What became of the open generation; then, only when the request is unused
         and its signed order is here, the business check and the sending run."""
@@ -1624,8 +1632,10 @@ class OwnerOrders:
         if result.outcome != "open":
             return self.record_result(view, result, observe, sent=False, settles=settles)
         if signed is None:
-            if business and (not hand_over or view.plan["order"] == "deposit"):
+            if business and not hand_over:
                 business()
+            if hand_out:
+                hand_out(generation.line["deadline"])
             self.hand_over(op_id, wallet, generation, tool)
         self.require_signable(op_id, generation)
         self.require_sequence(wallet, op_id, generation)

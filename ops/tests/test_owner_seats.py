@@ -89,11 +89,16 @@ def test_a_seat_without_the_marker_signs_sends_and_records_the_same_bytes(
     elections.owner_fund(elections.argparse.Namespace(**transfer), b["ops"], 2)
     chain.behaviour[pool] = change_pool_behaviour(owner)
     elections.change_validator(change_args(b), b["ops"], 2)
+    journal = journal_trace(b)
+    # Since that tree a role change also keeps where the wallet's history stood at its
+    # plan. Nothing else of the trace may differ.
+    changes = [r for r in journal if r["kind"] == "change-validator"]
+    assert len(changes) == 1 and changes[0].pop("plan_head")
     trace = {
         "pools": (b["ceremony"] / "pools.json").read_text(),
         "wallets": (b["ceremony"] / "wallets.json").read_text(),
         "sent": chain.sent,
-        "journal": journal_trace(b),
+        "journal": journal,
     }
     assert len(chain.sent) == 10
     digest = hashlib.sha256(json.dumps(trace, sort_keys=True).encode()).hexdigest()

@@ -1066,7 +1066,7 @@ M += [
     (
         "N1 the record read before the lock (the original race)",
         OPS,
-        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            if record is None and before_plan:\n                before_plan()\n            record = self.begin(op_id, params)\n',
+        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            if record is None and before_plan:\n                before_plan()\n            params = self.with_plan_head(record, params)\n            record = self.begin(op_id, params)\n',
         '        op_id = self.journal.newest(step)\n        record = self.journal.record(op_id) or self.begin(op_id, params)\n        with self.journal.lock(wallet):\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n',
     ),
     (
@@ -3725,7 +3725,7 @@ M += [
     (
         "EX10 a recovery that cannot go out leaves its plan",
         EL,
-        "        before_plan=prerequisites,\n",
+        "        before_plan=before_plan,\n",
         "",
     ),
     (
@@ -3761,8 +3761,8 @@ M += [
     (
         "EX16 a seat that staked in a later election is taken over",
         EL,
-        "                if later is not None:\n                    taken",
-        "                if False:\n                    taken",
+        "                if later is not None or exception is not None:\n                    taken",
+        "                if exception is not None:\n                    taken",
     ),
     (
         "EX17 a stake in a later election does not give the role back",
@@ -3859,8 +3859,8 @@ M += [
     (
         "EX32 a deposit request may outlast the time before the election",
         EL,
-        '        if until is not None and until > upcoming["opens"]:\n',
-        "        if False:\n",
+        '            ends_before_it_opens(until, upcoming["opens"], left)\n',
+        "            pass\n",
     ),
     (
         "EX33 the owner withdraws beside an unfinished recovery",
@@ -3931,14 +3931,14 @@ M += [
     (
         "EX45 a new deposit is handed out whatever its real deadline",
         OW,
-        '        if business and plan["order"] == "deposit":\n',
-        "        if False:\n",
+        '            hand_out(entry["deadline"])\n',
+        "            pass\n",
     ),
     (
         "EX46 an unsigned deposit is handed out again unchecked",
         OW,
-        '(not hand_over or view.plan["order"] == "deposit")',
-        "not hand_over",
+        '                hand_out(generation.line["deadline"])\n',
+        "                pass\n",
     ),
     (
         "EX47 a vacated seat keeps its second unit reserved",
@@ -3951,6 +3951,42 @@ M += [
         EL,
         "        owner_tool(args, seat)\n        owner_identity_is_current(args, seat)\n",
         "        owner_tool(args, seat)\n",
+    ),
+    (
+        "EX50 an owner that a roster reserved is paid before its address is derived",
+        OPS,
+        '            if label.startswith("pool-owner-") and str(identity).startswith("0:"):\n',
+        "            if False:\n",
+    ),
+    (
+        "EX51 a takeover is ordered over an exception recorded meanwhile",
+        EL,
+        "                exception = excused(ceremony, name, intent)\n",
+        "                exception = None\n",
+    ),
+    (
+        "EX52 a vacancy completes over an exception recorded meanwhile",
+        EL,
+        "            if excused(ceremony, name, intent) is not None:\n",
+        "            if False:\n",
+    ),
+    (
+        "EX53 a role change or recovery keeps no head of the history",
+        OPS,
+        '        if params["kind"] not in ("change-validator", "recover-stake"):\n',
+        "        if True:\n",
+    ),
+    (
+        "EX54 a recovery is planned on what the Elector held before",
+        EL,
+        "        due()\n        prerequisites()\n",
+        "        prerequisites()\n",
+    ),
+    (
+        "EX55 a roster records owners although a node has none",
+        CO,
+        '"pool_owner" not in e):\n',
+        '"pool_owner" not in e and False):\n',
     ),
     (
         "EX49 a roster records owners in another network's ceremony",
@@ -4910,8 +4946,8 @@ M += [
     (
         "OO63 a signed order is sent without one being there",
         OW,
-        "        if signed is None:\n            if business and (not hand_over or view.plan[\"order\"] == \"deposit\"):\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
-        "        if False:\n            if business and (not hand_over or view.plan[\"order\"] == \"deposit\"):\n                business()\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if signed is None:\n            if business and not hand_over:\n                business()\n            if hand_out:\n                hand_out(generation.line[\"deadline\"])\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if False:\n            if business and not hand_over:\n                business()\n            if hand_out:\n                hand_out(generation.line[\"deadline\"])\n            self.hand_over(op_id, wallet, generation, tool)\n",
     ),
     (
         "OO64 owner-close takes a record of a key held here",

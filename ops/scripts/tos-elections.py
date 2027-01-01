@@ -2046,6 +2046,9 @@ def offline_owner_run(
         observe,
         settles,
         hand_over,
+        (lambda deadline: deposit_may_be_handed_out(args, operations, seat, plan, step, deadline))
+        if plan["order"] == "deposit"
+        else None,
     )
 
 
@@ -5297,6 +5300,42 @@ def offline_deposit_until(
     return max(out) if out else int(operations.clock()) + int(valid_for) + 60
 
 
+def ends_before_it_opens(until: int, opens: int, left: int) -> None:
+    """Refuse a deposit's request that can still run when the next election opens."""
+    if until > opens:
+        raise WaitingForSeats(
+            f"the owner's request could still run {until - opens} s into the next election, "
+            f"which may open in {left} s: the whole group stands in the same one. Give a shorter "
+            "--valid-for, or run this command again after that election closes"
+        )
+
+
+def deposit_may_be_handed_out(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    seat: SeatOwner,
+    plan: dict,
+    step: str,
+    deadline: int,
+) -> None:
+    """Whether the owner gets an unsigned deposit: the deadline that the tool gave it
+    comes before the next election may open. joined_seat_may_be_funded asked that with
+    an estimate, before the tool ran, and for the same seats: not for a pool that is the
+    only one, nor for a second unit that goes into an open election."""
+    ceremony, pool = Path(args.ceremony), plan["destination"]
+    account = pool.split(":")[1].lower()
+    if account not in joined_validator_ids(ceremony) and not (
+        step.startswith(f"return-{seat.name}-")
+        and other_funded_seats(operations, ceremony, account, seat_unit(args))
+    ):
+        return
+    state = elector_state(operations)
+    if state["open"] is not None and not state["open"]["finished"]:
+        return
+    opens = next_election(operations, state)["opens"]
+    ends_before_it_opens(deadline, opens, opens - int(operations.clock()))
+
+
 def joined_seat_may_be_funded(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5343,12 +5382,8 @@ def joined_seat_may_be_funded(
                 "principals to arrive. Run this command again after that election closes"
             )
         until = offline_deposit_until(args, operations, pool)
-        if until is not None and until > upcoming["opens"]:
-            raise WaitingForSeats(
-                f"the owner's request could still run {until - upcoming['opens']} s into the next "
-                f"election, which may open in {left} s: the whole group stands in the same one. "
-                "Give a shorter --valid-for, or run this command again after that election closes"
-            )
+        if until is not None:
+            ends_before_it_opens(until, upcoming["opens"], left)
 
     if second:
         name = next(n for n, e in read_pools(ceremony).items() if e.get("pool") == pool)
@@ -5602,6 +5637,7 @@ def offline_owner_pool(
             record=proposed,
         )
         offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)
+        one_owner_wallet_per_seat(pools, name, owner, wallet)
         owner_is_reserved_for_no_other(ceremony, name, owner)
         wallets_recordable(ceremony, wallets, previous)
         # The first write, and it refuses an owner or owner wallet another seat names.
@@ -7764,6 +7800,7 @@ def fee_wallet_recovers(
     fee: str,
     body: Path,
     prerequisites,
+    due=lambda: None,
 ) -> dict:
     """RECOVER_STAKE to the pool of a vacated seat with an offline owner, signed with
     the fee wallet's key: it holds the pool's validator role. The stake returns to the
@@ -7795,15 +7832,21 @@ def fee_wallet_recovers(
         "name": name,
         "subwallet": FEE_WALLET_SUBWALLET,
     }
+
     # Refused before the record exists too: a plan refused after it stays open and
-    # keeps every other payment of the fee wallet out.
+    # keeps every other payment of the fee wallet out. `due` is asked then, too: another
+    # run may have recovered since this one read the Elector.
+    def before_plan() -> None:
+        due()
+        prerequisites()
+
     return operations.run(
         op_id,
         params,
         sign,
         lambda decoded: None,
         prerequisites,
-        before_plan=prerequisites,
+        before_plan=before_plan,
     )
 
 
@@ -8013,7 +8056,8 @@ def vacate(
                 # An offline takeover can take longer than an election: a seat that
                 # staked in a later one is not taken over on the strength of this one.
                 later = pool_staked_after(operations, account, intent)
-                if later is not None:
+                exception = excused(ceremony, name, intent)
+                if later is not None or exception is not None:
                     taken = operations.journal.record(operations.journal.newest(take_step))
                     if ops.state_of(taken) not in ops.UNFINISHED_STATES:
                         return cancelled()
@@ -8023,14 +8067,22 @@ def vacate(
                         way = f"give it up (record --id {taken['id']} --abandoned)"
                     else:
                         way = "run reconcile, then record what became of it"
+                    keeps = (
+                        f"a stake in the later election {later}"
+                        if later is not None
+                        else f"the recorded exception {exception['exception']} for election {intent}"
+                    )
                     raise lib.OpsError(
-                        f"{name} has a stake in the later election {later}, and {taken['id']} is "
+                        f"{name} has {keeps}, and {taken['id']} is "
                         f"unfinished ({ops.state_of(taken)}): it is not sent here; {way}, then "
                         "run this command again"
                     )
                 change_to(take_step, taker, holder)
             if pool_roles_both(operations, pool)[1] != taker:
                 raise lib.OpsError(f"{pool}'s validator role is not {taker}'s yet; rerun")
+            if excused(ceremony, name, intent) is not None:
+                # Recorded while the takeover was on its way: the seat keeps its seat.
+                return give_back()
             staked = pool_staked_in(operations, account, intent)
             if pool_staked_after(operations, account, intent) is not None:
                 staked = True
@@ -8109,15 +8161,22 @@ def vacate(
         frozen = holdings["frozen"]
         now = int(clock())
         recover_step = _next_op_id(operations, f"vacate-recover-{name}")
-        if (
-            holdings["credit_nanotos"] > 0
+
+        def recoverable(held: dict) -> bool:
             # Once refused, only a credit that the Elector shows is worth another message.
-            or (
-                any(u["unfreeze_at"] <= now for u in frozen)
+            return held["credit_nanotos"] > 0 or (
+                any(u["unfreeze_at"] <= now for u in held["frozen"])
                 and not recovery_was_refused(operations.journal, name)
             )
-            or _unsettled(operations, recover_step)
-        ):
+
+        def still_due() -> None:
+            if not recoverable(_elector_holdings(operations, pool)):
+                raise lib.OpsError(
+                    f"the Elector has nothing to give back to {pool} any more: another run "
+                    "recovered it. Nothing was recorded; run this command again"
+                )
+
+        if recoverable(holdings) or _unsettled(operations, recover_step):
             op_id = recover_step
 
             def recover_prerequisites() -> None:
@@ -8139,6 +8198,7 @@ def vacate(
                     taker,
                     body,
                     recover_prerequisites,
+                    still_due,
                 )
             else:
                 owner_transfer(
