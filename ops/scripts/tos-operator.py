@@ -496,9 +496,7 @@ def cmd_configure(args: argparse.Namespace) -> None:
                 }
             ]
         elif config.get("liteservers"):
-            raise lib.OpsError(
-                "a seat validator serves no lite server; remove it from config.json"
-            )
+            raise lib.OpsError("a seat validator serves no lite server; remove it from config.json")
     tmp_path = db / "config.json.tmp"
     lib.write_new(tmp_path, (json.dumps(config, indent=2) + "\n").encode(), 0o600)
     shutil.copymode(config_path, tmp_path)
@@ -606,9 +604,7 @@ def cmd_master_wallet(args: argparse.Namespace) -> None:
     try:
         config = json.loads(args.config.read_text())
     except (OSError, ValueError) as exc:
-        raise lib.OpsError(
-            f"cannot read the tosctl configuration {args.config}: {exc}"
-        ) from None
+        raise lib.OpsError(f"cannot read the tosctl configuration {args.config}: {exc}") from None
     if not isinstance(config, dict):
         raise lib.OpsError(f"{args.config} is not a tosctl configuration")
     action = master_wallet_action(config)

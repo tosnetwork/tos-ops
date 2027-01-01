@@ -601,9 +601,7 @@ def test_a_set_change_between_propose_and_vote_rechecks_the_releases(monkeypatch
     gov.revalidate(args, phash)  # the set that proposed: accepted
     # The set rotates: member 14 leaves and 99 joins, with no evidence.
     chain.config[34] = cp34({0: pq_descr(11), 1: pq_descr(12), 2: pq_descr(13), 3: pq_descr(99)})
-    with pytest.raises(
-        lib.OpsError, match=f"no release evidence for current validators {99:064x}"
-    ):
+    with pytest.raises(lib.OpsError, match=f"no release evidence for current validators {99:064x}"):
         gov.revalidate(args, phash)
     # Fresh evidence for the new set, given to sign or vote, is accepted.
     keys = [f"{k:064x}" for k in (11, 12, 13, 99)]

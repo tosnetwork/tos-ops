@@ -91,9 +91,7 @@ class LocalHost:
         except subprocess.TimeoutExpired as exc:
             raise lib.OpsError(f"{command[:80]!r} did not finish within {timeout} s") from exc
         if result.returncode != 0:
-            raise lib.OpsError(
-                f"{command[:80]!r} failed: {(result.stdout + result.stderr)[-800:]}"
-            )
+            raise lib.OpsError(f"{command[:80]!r} failed: {(result.stdout + result.stderr)[-800:]}")
         return result.stdout
 
     def tosctl(self, arguments: str, timeout: int = 240) -> str:

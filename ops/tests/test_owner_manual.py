@@ -381,9 +381,7 @@ def test_the_manual_ends_a_left_over_tool_by_force_only():
 def test_the_documents_of_ordinary_seats_point_to_the_manual():
     for name in ("CEREMONY.md", "README.md"):
         assert "OWNER-WALLET.md" in (OPS / name).read_text(), name
-    anchors = set(
-        re.findall(r"OWNER-WALLET\.md#([a-z0-9-]+)", (OPS / "CEREMONY.md").read_text())
-    )
+    anchors = set(re.findall(r"OWNER-WALLET\.md#([a-z0-9-]+)", (OPS / "CEREMONY.md").read_text()))
     headings = re.findall(r"^#+ (.+)$", manual(), re.M)
     made = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
     assert anchors and anchors <= made, anchors - made

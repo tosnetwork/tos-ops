@@ -1167,9 +1167,7 @@ def ensure_pool_owner(
             )
             made = [work_dir / f for f in ("owner.pk", "owner.addr", "owner-query.boc")]
             if result.returncode != 0 or not all(p.is_file() for p in made):
-                raise lib.OpsError(
-                    f"pool owner wallet: {(result.stdout + result.stderr)[-600:]}"
-                )
+                raise lib.OpsError(f"pool owner wallet: {(result.stdout + result.stderr)[-600:]}")
             if paths["addr"].is_file():
                 if paths["addr"].read_bytes() != made[1].read_bytes():
                     raise lib.OpsError(
@@ -1242,9 +1240,7 @@ def record_pool(
                 continue
             value = check_raw_address(value)
             if key in entry and entry[key] != value:
-                raise lib.OpsError(
-                    f"{POOLS_FILE} records {name} {key} {entry[key]}, not {value}"
-                )
+                raise lib.OpsError(f"{POOLS_FILE} records {name} {key} {entry[key]}, not {value}")
             entry[key] = value
         if principal_sent is not None:
             entry["principal_sent"] = bool(principal_sent)
@@ -1595,9 +1591,7 @@ def offline_owner_seat(ceremony: Path, wallet: str) -> SeatOwner:
         if entry.get("owner_kind") == ops.OWNER_KIND_OFFLINE and entry.get("owner_wallet") == wallet
     ]
     if len(seats) != 1:
-        raise lib.OpsError(
-            f"{POOLS_FILE} records no seat with the offline owner wallet {wallet}"
-        )
+        raise lib.OpsError(f"{POOLS_FILE} records no seat with the offline owner wallet {wallet}")
     return seat_owner(ceremony, seats[0])
 
 
@@ -1606,9 +1600,7 @@ def owner_tool(args: argparse.Namespace, seat: SeatOwner) -> owner_orders.Tool:
     executable given with --owner-tosctl and the seat's two public files."""
     executable = getattr(args, "owner_tosctl", None)
     if not executable:
-        raise lib.OpsError(
-            "an offline owner's order needs the owner's tool: --owner-tosctl PATH"
-        )
+        raise lib.OpsError("an offline owner's order needs the owner's tool: --owner-tosctl PATH")
     if seat.kind != ops.OWNER_KIND_OFFLINE or seat.wallet is None:
         raise lib.OpsError(f"{seat.name} has no offline owner")
     paths = owner_wallet_paths(Path(args.ceremony), seat.wallet)
@@ -2613,9 +2605,7 @@ def change_validator(args: argparse.Namespace, operations: ops.Operations, globa
     if not args.new and record is None:
         raise lib.OpsError(f"no operation {args.id}; create a change with --new")
     if record is not None and record.get("validator") != validator:
-        raise lib.OpsError(
-            f"operation {args.id} names {record.get('validator')}, not {validator}"
-        )
+        raise lib.OpsError(f"operation {args.id} names {record.get('validator')}, not {validator}")
 
     def prerequisites() -> None:
         operations.check_network()
@@ -3711,9 +3701,7 @@ def ensure_fee_wallet(
     seat records as its pool, owner or operator, and one an earlier epoch used."""
     ceremony = Path(args.ceremony)
     if not (ceremony / "genesis.json").is_file():
-        raise lib.OpsError(
-            f"{ceremony} has no genesis.json: the fee wallet is made after genesis"
-        )
+        raise lib.OpsError(f"{ceremony} has no genesis.json: the fee wallet is made after genesis")
     with lib.wallet_records_lock(ceremony):
         paths = fee_wallet_paths(ceremony)
         waiting = paths["key"].with_name(FEE_WALLET_KEY_BEING_MADE)
@@ -3785,9 +3773,7 @@ def ensure_fee_wallet(
         previous = previous_wallets(args) if getattr(args, "previous_ceremony", None) else []
         fresh = wallets_recordable(ceremony, {FEE_WALLET_LABEL: address}, previous)
         if source == paths["key"] and "init" in found and paths["init"].read_bytes() != init:
-            raise lib.OpsError(
-                f"{paths['init']} is not the self-deploy message of {paths['key']}"
-            )
+            raise lib.OpsError(f"{paths['init']} is not the self-deploy message of {paths['key']}")
         if source is None:
             lib.private_dir(ceremony / "secret")
             place_file(waiting, key, 0o600)
@@ -4117,9 +4103,7 @@ def offline_fund_recipient(
     if to is not None:
         destination = lib.check_raw_address(to)
         if not re.match(r"^(0|-1):", destination):
-            raise lib.OpsError(
-                f"{destination} is neither a workchain-0 nor a masterchain address"
-            )
+            raise lib.OpsError(f"{destination} is neither a workchain-0 nor a masterchain address")
         if destination == seat.address:
             raise lib.OpsError(f"{destination} is the owner itself")
         if destination in never:
@@ -4128,9 +4112,7 @@ def offline_fund_recipient(
                 if never[destination].endswith("'s owner")
                 else ""
             )
-            raise lib.OpsError(
-                f"{destination} is {never[destination]}, not a destination{hint}"
-            )
+            raise lib.OpsError(f"{destination} is {never[destination]}, not a destination{hint}")
         fee = recorded_wallets(ceremony).get(FEE_WALLET_LABEL)
         if fee is not None and lib.wallet_identity(destination) == fee:
             raise lib.OpsError(
@@ -4487,9 +4469,7 @@ def sweep_standing(
         by_id[account] = name
     missing_team = sorted(i[:16] for i in genesis_set - set(by_id))
     if missing_team:
-        raise lib.OpsError(
-            f"{POOLS_FILE} records no pool for genesis validators {missing_team}"
-        )
+        raise lib.OpsError(f"{POOLS_FILE} records no pool for genesis validators {missing_team}")
     reasons = {
         name: record.get("reason", "") for name, record in recorded_exclusions(journal).items()
     }
@@ -4556,9 +4536,7 @@ def sweep_standing(
         )
         if name in reasons:
             if team:
-                raise lib.OpsError(
-                    f"{name} is a team pool: a genesis validator is never excluded"
-                )
+                raise lib.OpsError(f"{name} is a team pool: a genesis validator is never excluded")
             if not begun:
                 raise lib.OpsError(
                     f"{name} was never funded: it needs no exclusion, the sweep lists it as "
@@ -9848,13 +9826,9 @@ def check_load_args(args: argparse.Namespace) -> None:
             or args.transfers != "skip"
             or args.actions_per_batch != 254
         ):
-            raise lib.OpsError(
-                "native finality requires qualified skip profile with 254 actions"
-            )
+            raise lib.OpsError("native finality requires qualified skip profile with 254 actions")
         if not all(getattr(args, field, None) for field in native_fields):
-            raise lib.OpsError(
-                "native finality requires explicit helper, anchor and wallet pins"
-            )
+            raise lib.OpsError("native finality requires explicit helper, anchor and wallet pins")
         for field in ("native_verifier_sha256", "native_anchor_sha256", "native_wallet_code_hash"):
             if not re.fullmatch(r"[0-9a-f]{64}", getattr(args, field)):
                 raise lib.OpsError("invalid native SHA256/code pin")

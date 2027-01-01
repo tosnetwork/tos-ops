@@ -169,9 +169,7 @@ def check(args: argparse.Namespace, rpc=lib.rpc, now=time.time, decode=decode_co
         actual = {(v["validator_id_hex"], v["consensus_key_id_hex"]) for v in decoded["validators"]}
         expected = {(r["validator_id"], r["key_id"]) for r in records}
         if decoded["total"] != len(records) or actual != expected:
-            raise lib.OpsError(
-                f"live ConfigParam 34 is not the {len(records)} genesis identities"
-            )
+            raise lib.OpsError(f"live ConfigParam 34 is not the {len(records)} genesis identities")
         summary["config34"] = f"the {len(records)} genesis identities"
     if args.elected_set:
         records = lib.check_operator_set(

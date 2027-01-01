@@ -2634,9 +2634,7 @@ def test_owner_close_takes_one_judgement_with_its_own_evidence(world):
         dict(executed=True, not_executed=False),
         dict(executed=True, not_executed=False, tx="ab" * 32, lt=5),
     ):
-        with pytest.raises(
-            lib.OpsError, match="owner-close takes --executed with --tx and --lt"
-        ):
+        with pytest.raises(lib.OpsError, match="owner-close takes --executed with --tx and --lt"):
             elections.owner_close(close_namespace(world, **changes), confirm=confirmed)
     assert world.view().state == "prepared" and world.actions() == ["prepare"]
     executed = close_namespace(

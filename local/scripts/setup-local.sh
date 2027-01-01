@@ -24,6 +24,11 @@ for arg in "$@"; do
     esac
 done
 [[ $EUID -eq 0 ]] || { echo 'Run with sudo'; exit 1; }
+# This script removes tos-dht.service and tos-validator units, names a main
+# network host also uses; install-node.sh marks such a host with this file.
+if [[ -e /etc/tos/network.env || -L /etc/tos/network.env ]]; then
+    echo 'refused: /etc/tos/network.env marks this host as a node of a real network'; exit 1
+fi
 exec 9>/run/lock/tos-pq-setup.lock
 flock -n 9 || { echo 'Another setup is running'; exit 1; }
 if [[ $PLAN_ONLY == 1 ]]; then

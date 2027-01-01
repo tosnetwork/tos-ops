@@ -312,9 +312,7 @@ def check_mainnet_profile(profile: dict[str, Any]) -> None:
             f"a mainnet profile's global id status must be CONFIRMED, got {entry.get('status')!r}"
         )
     if profile_tos_revision(profile) is None:
-        raise OpsError(
-            "a mainnet profile must pin genesis.tos_revision to a full 40-digit commit"
-        )
+        raise OpsError("a mainnet profile must pin genesis.tos_revision to a full 40-digit commit")
     features = profile.get("features")
     if not isinstance(features, dict):
         raise OpsError("a mainnet profile must record its features block")
@@ -490,9 +488,7 @@ def shielded_pool_record(profile: dict[str, Any]) -> dict[str, Any] | None:
     """
     features = profile.get("features", {})
     if not isinstance(features, dict) or set(features) - FEATURE_KEYS:
-        raise OpsError(
-            f"profile features has unknown keys {sorted(set(features) - FEATURE_KEYS)}"
-        )
+        raise OpsError(f"profile features has unknown keys {sorted(set(features) - FEATURE_KEYS)}")
     if features.get("energy") != "disabled":
         raise OpsError(f"unknown energy status {features.get('energy')!r}")
     status = features.get("shielded_pool")
@@ -528,9 +524,7 @@ def shielded_pool_record(profile: dict[str, Any]) -> dict[str, Any] | None:
     if not 0 < pool["immutable_reserve_floor_tos"] <= pool["initial_endowment_tos"]:
         raise OpsError("shielded pool record: the reserve floor exceeds the endowment")
     if record["groth16"]["vk_bytes"] != SHIELDED_POOL_VK_BYTES:
-        raise OpsError(
-            f"shielded pool record: groth16.vk_bytes must be {SHIELDED_POOL_VK_BYTES}"
-        )
+        raise OpsError(f"shielded pool record: groth16.vk_bytes must be {SHIELDED_POOL_VK_BYTES}")
     slot = record["profile"]["recovery_payload_slot"]
     if slot != SHIELDED_POOL_RECOVERY_SLOT or isinstance(slot, bool):
         raise OpsError(
@@ -728,9 +722,7 @@ REMOVED_ELECTION_KEYS = ("team_stake_multiple", "team_weight_percent")
 
 def _whole(value: Any, where: str, minimum: int = 0) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-        raise OpsError(
-            f"profile {where} must be a whole number of at least {minimum}: {value!r}"
-        )
+        raise OpsError(f"profile {where} must be a whole number of at least {minimum}: {value!r}")
     return value
 
 
@@ -1468,9 +1460,7 @@ def write_new(path: Path, data: bytes, mode: int = 0o644) -> None:
     try:
         fd = os.open(path, flags, mode)
     except FileExistsError as exc:
-        raise OpsError(
-            f"{path} already exists; ceremony outputs are never overwritten"
-        ) from exc
+        raise OpsError(f"{path} already exists; ceremony outputs are never overwritten") from exc
     try:
         os.fchmod(fd, mode)
         view = memoryview(data)
@@ -1720,9 +1710,7 @@ def check_operator_set(records: list[Any], count: int | None = None) -> list[dic
     if not isinstance(records, list) or not records:
         raise OpsError("an operator record set is a nonempty JSON list")
     if count is not None and len(records) != count:
-        raise OpsError(
-            f"the genesis set is exactly {count} operator records, not {len(records)}"
-        )
+        raise OpsError(f"the genesis set is exactly {count} operator records, not {len(records)}")
     checked = [check_operator_record(r) for r in records]
     for field in ("operator", "validator_id", "adnl_id", "key_id", "address"):
         values = [r[field] for r in checked]
@@ -3407,9 +3395,7 @@ def global_config(
     zero_state: dict[str, Any], dht_nodes: list[dict[str, Any]], profile: dict[str, Any]
 ) -> dict[str, Any]:
     if len(dht_nodes) < 2:
-        raise OpsError(
-            "publish at least two DHT nodes; one DHT host is a single point of failure"
-        )
+        raise OpsError("publish at least two DHT nodes; one DHT host is a single point of failure")
     keys = [n["id"]["key"] for n in dht_nodes]
     if len(set(keys)) != len(keys):
         raise OpsError("two DHT node records carry the same key")

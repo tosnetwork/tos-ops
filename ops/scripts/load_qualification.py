@@ -89,9 +89,7 @@ class Qualification:
             or fee_stop <= 0
             or not 1 <= max_pending <= 8192
         ):
-            raise lib.OpsError(
-                "positive qualification budgets and bounded pending limit required"
-            )
+            raise lib.OpsError("positive qualification budgets and bounded pending limit required")
         self.directory = lib.private_dir(Path(directory))
         self.lock_fd = lock_state(self.directory)
         try:
@@ -100,9 +98,7 @@ class Qualification:
                 self.active.exists()
                 and json.loads(self.active.read_text()).get("closed") is not True
             ):
-                raise lib.OpsError(
-                    "previous qualified run unfinished: reconcile original messages"
-                )
+                raise lib.OpsError("previous qualified run unfinished: reconcile original messages")
             identity_path = self.directory / "qualification-identity.json"
             if identity is not None:
                 if identity_path.exists():

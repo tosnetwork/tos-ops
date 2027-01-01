@@ -324,9 +324,7 @@ def strict_hashmap_items(root: lib.Cell, key_bits: int) -> dict[int, lib.Slice]:
             items[prefix] = s
             continue
         if s.remaining() != 0 or len(node.refs) != 2:
-            raise lib.OpsError(
-                "a dictionary fork must hold exactly its label and two references"
-            )
+            raise lib.OpsError("a dictionary fork must hold exactly its label and two references")
         for branch in (0, 1):
             pending.append((node.refs[branch], (prefix << 1) | branch, left - 1))
     return items
@@ -527,9 +525,7 @@ def check_node_releases(
         raise lib.OpsError(f"no release evidence for current validators {', '.join(missing)}")
     for key, row in seen.items():
         if key not in members:
-            raise lib.OpsError(
-                f"{row.get('name')}: {key or 'no key'} is not in the current set"
-            )
+            raise lib.OpsError(f"{row.get('name')}: {key or 'no key'} is not in the current set")
     checked = []
     for key in current["keys"]:
         row = seen[key]
@@ -549,16 +545,12 @@ def check_node_releases(
             observed > now + RELEASE_EVIDENCE_CLOCK_SKEW
             or now - observed > RELEASE_EVIDENCE_MAX_AGE
         ):
-            raise lib.OpsError(
-                f"{row.get('name')}: the observation is not from the last 24 hours"
-            )
+            raise lib.OpsError(f"{row.get('name')}: the observation is not from the last 24 hours")
         commit = str(row.get("commit", ""))
         if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
             raise lib.OpsError(f"{row.get('name')}: not a full commit id: {commit!r}")
         if commit not in str(row.get("version_output", "")):
-            raise lib.OpsError(
-                f"{row.get('name')}: the attested -V output does not name {commit}"
-            )
+            raise lib.OpsError(f"{row.get('name')}: the attested -V output does not name {commit}")
         shown = subprocess.run(
             ["git", "-C", tos_root, "show", f"{commit}:crypto/block/block.tlb"],
             capture_output=True,
@@ -854,9 +846,7 @@ def network_global_id(args) -> int:
         network.get("global_id") != lib.LOCAL_GLOBAL_ID
         or network.get("scope") != "local-development"
     ):
-        raise lib.OpsError(
-            f"{args.local_network} does not describe the local development network"
-        )
+        raise lib.OpsError(f"{args.local_network} does not describe the local development network")
     genesis = {
         "zero_state": {
             "root_hash": base64.b64encode(bytes.fromhex(network["zerostate_root"])).decode(),

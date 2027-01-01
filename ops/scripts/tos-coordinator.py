@@ -1626,9 +1626,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
         raise lib.OpsError(f"{manifest} is missing; run the manifest step first")
     owner_wallets_unchanged(ceremony)
     if (ceremony / "genesis.json").exists():
-        raise lib.OpsError(
-            "this ceremony already has a genesis; start a new ceremony directory"
-        )
+        raise lib.OpsError("this ceremony already has a genesis; start a new ceremony directory")
     # A genesis that stopped while publishing leaves some of these and no
     # genesis.json; a rerun would overwrite the saved key. Refuse it outright.
     leftover = [name for name in genesis_published(kind) if (ceremony / name).exists()]
@@ -1840,9 +1838,7 @@ def cmd_genesis(args: argparse.Namespace) -> None:
     try:
         os.link(wallet_key, secret / "main-wallet.pk")
     except FileExistsError as exc:
-        raise lib.OpsError(
-            f"{secret / 'main-wallet.pk'} exists; nothing is overwritten"
-        ) from exc
+        raise lib.OpsError(f"{secret / 'main-wallet.pk'} exists; nothing is overwritten") from exc
     os.remove(wallet_key)
     os.remove(runs[1] / "main-wallet.pk")
     for name in OUTPUTS:

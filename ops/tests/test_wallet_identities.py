@@ -820,9 +820,7 @@ def test_a_refused_gas_credit_publishes_nothing(tmp_path, monkeypatch, capsys):
     ceremony, args, runs = genesis_setup(tmp_path, monkeypatch, b"\x07" * 32)
 
     def refuse(boc, basechain_gas_credit=None):
-        raise lib.OpsError(
-            f"ConfigParam 21 gas_credit is 20000, expected {basechain_gas_credit}"
-        )
+        raise lib.OpsError(f"ConfigParam 21 gas_credit is 20000, expected {basechain_gas_credit}")
 
     monkeypatch.setattr(lib, "zero_state_gas_credits", refuse)
     assert coordinator.main(args) == 1

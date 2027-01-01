@@ -166,26 +166,20 @@ def test_the_profiles_credit_is_read_back(monkeypatch):
 
 def test_a_state_with_the_templates_credit_is_refused_for_the_profiles(monkeypatch):
     state_with(monkeypatch, 10000, 20000)
-    with pytest.raises(
-        lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
-    ):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"):
         lib.zero_state_gas_credits(b"", 32000)
 
 
 @pytest.mark.parametrize("expected", [None, 20000])
 def test_a_raised_credit_is_refused_when_the_profile_names_none(monkeypatch, expected):
     state_with(monkeypatch, 10000, 32000)
-    with pytest.raises(
-        lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
-    ):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"):
         lib.zero_state_gas_credits(b"", expected)
 
 
 def test_the_masterchain_credit_stays_the_templates(monkeypatch):
     state_with(monkeypatch, 32000, 32000)
-    with pytest.raises(
-        lib.OpsError, match="ConfigParam 20 gas_credit is 32000, expected 10000"
-    ):
+    with pytest.raises(lib.OpsError, match="ConfigParam 20 gas_credit is 32000, expected 10000"):
         lib.zero_state_gas_credits(b"", 32000)
 
 
@@ -269,11 +263,7 @@ def test_create_state_writes_the_profiles_credit_and_nothing_else(tmp_path):
     # ConfigParam 20 and 21 are not critical parameters in this template.
     assert not {20, 21} & set(lib.hashmap_items(params[10], 32))
     assert lib.zero_state_gas_credits(boc, credit) == {20: 10000, 21: 32000}
-    with pytest.raises(
-        lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"
-    ):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 gas_credit is 32000, expected 20000"):
         lib.zero_state_gas_credits(boc)
-    with pytest.raises(
-        lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"
-    ):
+    with pytest.raises(lib.OpsError, match="ConfigParam 21 gas_credit is 20000, expected 32000"):
         lib.zero_state_gas_credits(plain_boc, credit)

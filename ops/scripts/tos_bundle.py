@@ -261,9 +261,7 @@ def parse_info(text: str, what: str) -> dict[str, str]:
 def ubuntu_release(build_info: dict[str, str]) -> str:
     found = UBUNTU_RELEASE.search(build_info.get("build_os", ""))
     if not found:
-        raise lib.OpsError(
-            f"{BUILD_INFO} names no Ubuntu release: {build_info.get('build_os')!r}"
-        )
+        raise lib.OpsError(f"{BUILD_INFO} names no Ubuntu release: {build_info.get('build_os')!r}")
     return found.group(1)
 
 
