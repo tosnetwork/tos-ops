@@ -79,7 +79,9 @@ WALLET_V3_MODE = 3
 SWEEP_MODE = 128 + 32
 # The funding plans record_abandoned may close: signed on the coordinator through
 # run(), so an unsigned plan was never broadcast.
-ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")
+ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator")
+ELECTOR = "-1:" + "33" * 32
+RECOVER_STAKE_OK = 0xF96F7324  # the Elector's answer that carries the stake
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 # Search envelope for the transaction that ran a sweep, from the masterchain head
@@ -1108,6 +1110,33 @@ def verify_transaction(data: Any, tx_hash: str, address: str, tx_lt: int) -> dic
         "orig_status": orig_status,
         "end_status": end_status,
     }
+
+
+def out_message_op(tx: dict, message_hash: str) -> int | None:
+    """The first 32 bits of the body of a transaction's outgoing internal message, from
+    the transaction's BOC. None for a shorter body or a message that is not there."""
+    try:
+        m = lib.Slice(lib.parse_boc(base64.b64decode(tx["data"], validate=True)).refs[0])
+        if m.bits(1):
+            m.take_ref()
+        for entry in lib.hashmap_items(m.take_ref(), 15).values() if m.bits(1) else ():
+            cell = entry.take_ref()
+            if cell.hash().hex() != message_hash:
+                continue
+            s = lib.Slice(cell)
+            s.bits(4)  # int_msg_info, ihr_disabled, bounce, bounced
+            read_address(s), read_address(s), read_coins(s)
+            if s.bits(1):
+                s.take_ref()  # extra currencies
+            read_coins(s), read_coins(s)
+            s.bits(64 + 32)  # created_lt, created_at
+            if s.bits(1):
+                raise Unknown(f"message {message_hash} carries a StateInit")
+            body = lib.Slice(s.take_ref()) if s.bits(1) else s
+            return body.bits(32) if body.remaining() >= 32 else None
+    except (KeyError, lib.OpsError, ValueError, IndexError) as exc:
+        raise Unknown(f"message {message_hash} cannot be decoded: {exc}") from exc
+    return None
 
 
 def external_seqno(tx: dict) -> int | None:
@@ -2907,6 +2936,8 @@ class Operations:
             return "failed", dict(evidence, form="b", reason="the destination bounced it")
         if kind == "withdraw":
             return self.check_receipt(record, delivery, evidence)
+        if kind == "recover-stake":
+            return self.check_recovery(record, delivery, evidence)
         if expect:
             return expect(self, record, delivery, evidence)
         return "settled", evidence
@@ -3066,6 +3097,41 @@ class Operations:
             return "failed", dict(evidence, form="a", reason=f"the wallet is not ours: {state}")
         return "settled", evidence
 
+    def check_recovery(self, record: dict, pool_tx: dict, evidence: dict) -> tuple[str, dict]:
+        """A RECOVER_STAKE settles when the Elector's answer has reached the pool and
+        stayed there: the Elector forgets a credit before the pool has it, and until then
+        the money shows in neither. Read from the messages: pool, Elector, pool."""
+        pool, tx = record["destination"], pool_tx
+        for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):
+            sent = [
+                m for m in tx["out"] if m["kind"] == "internal" and m["destination"] == destination
+            ]
+            if len(sent) != 1:
+                return "failed", dict(
+                    evidence,
+                    form="b",
+                    reason=f"{source} sent {len(sent)} messages to {destination}",
+                )
+            message, sender = sent[0], tx
+            tx = self.find_delivery(destination, message["hash"], message["created_lt"])
+            if tx is None:
+                return "pending", dict(
+                    evidence, reason=f"the message from {source} has not reached {destination} yet"
+                )
+        evidence["returned_tx"] = tx["hash"]
+        if (
+            message["bounced"]
+            or any(m["bounced"] for m in tx["out"])
+            or tx["credit"] != message["value"]
+        ):
+            return "failed", dict(
+                evidence, form="b", reason="the Elector's answer did not stay in the pool"
+            )
+        if out_message_op(sender, message["hash"]) != RECOVER_STAKE_OK:
+            # Another recovery was faster: what the pool holds is read from the chain.
+            return "settled", dict(evidence, returned_nanotos=0, answer="nothing to recover")
+        return "settled", dict(evidence, returned_nanotos=message["value"], answer="recovered")
+
     def check_receipt(self, record: dict, pool_tx: dict, evidence: dict) -> tuple[str, dict]:
         """A withdrawal settles only when the owner retained the payment; an owner
         transaction that did not keep it is a terminal failure that accounts for it."""
@@ -3168,7 +3234,8 @@ class Operations:
             closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
-                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal or return"
+                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal, "
+                    "change of validator or return"
                 )
             signed_fields = ("boc", "external_hash", "seqno", "valid_until", "boundary", "identity")
             if any(

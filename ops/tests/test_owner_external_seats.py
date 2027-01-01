@@ -612,7 +612,7 @@ def test_a_recovery_that_cannot_go_out_is_not_recorded(external):
     assert s.journal.record(f"vacate-recover-{SEAT}-1") is None
 
 
-def test_a_recovery_settles_when_the_answer_of_the_elector_is_back(external):
+def test_a_recovery_settles_when_the_answer_of_the_elector_is_back(external, monkeypatch):
     s = external
     onboarded(s)
     fee = s.active_fee_wallet()
@@ -622,17 +622,24 @@ def test_a_recovery_settles_when_the_answer_of_the_elector_is_back(external):
     s.ops.find_delivery = lambda *a: seen.append(find(*a)) or seen[-1]
     elections.fee_wallet_recovers(args, s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None)
     record = s.journal.record(step)
-    assert record["evidence"]["returned_nanotos"] == 0
+    assert record["evidence"]["answer"] == "recovered"
     at = record["evidence"]["destination_tx"]
     pool_tx = next(tx for tx in seen if tx and tx["hash"] == at)
+
+    def read(changed=lambda to, tx: tx, tx=pool_tx):
+        s.ops.find_delivery = lambda to, *a: changed(to, find(to, *a))
+        return s.ops.check_recovery(record, tx, {})
+
     for missing in (elections.ELECTOR, s.pool):
-        s.ops.find_delivery = lambda to, *a, gone=missing: None if to == gone else find(to, *a)
-        state, evidence = elections.recovery_returned(s.ops, record, pool_tx, {})
+        state, evidence = read(lambda to, tx, gone=missing: None if to == gone else tx)
         assert state == "pending" and f"not reached {missing}" in evidence["reason"]
-    s.ops.find_delivery = find
-    silent = dict(pool_tx, out=[])
-    assert elections.recovery_returned(s.ops, record, silent, {})[0] == "failed"
-    assert elections.expect_for(args, record) is elections.recovery_returned
+    assert read(tx=dict(pool_tx, out=[]))[0] == "failed"
+    # The answer came and did not stay.
+    lost = read(lambda to, tx: dict(tx, credit=5) if to == s.pool else tx)
+    assert lost[0] == "failed" and "did not stay" in lost[1]["reason"]
+    # An answer without a stake.
+    monkeypatch.setattr(ops, "out_message_op", lambda *a: 0xFFFFFFFE)
+    assert read()[1]["answer"] == "nothing to recover"
 
 
 def test_a_seat_that_waits_for_the_coordinators_money_is_not_vacant(external):
@@ -645,11 +652,33 @@ def test_a_seat_that_waits_for_the_coordinators_money_is_not_vacant(external):
     elected = {"election_id": LATER, "participants": {}}
     set_elector({"chain": s.chain}, elect=elected, past_members={account: (STAKE, False)})
     refused(s, message, lambda: s.vacate(now))
+    # Another operation that has the name of the second unit's.
+    other = {"kind": "fund", "wallet": MASTER, "destination": MASTER, "value": 1, "name": SEAT}
+    s.journal.append(SECOND, dict(other, state="settled"))
+    refused(s, message, lambda: s.vacate(now))
     # Its first principal has not reached the pool.
     elect(s)
     s.chain.account(s.pool)["balance"] = NANO
     refused(s, message, lambda: s.vacate(now))
     assert not (s.ceremony / elections.VACANCIES_FILE).exists()
+
+
+def test_a_payment_that_is_under_way_is_not_asked_for_again(external):
+    s = external
+    order = {"kind": "owner-fund", "wallet": "0:" + "e7" * 32, "destination": OWNER, "value": 1}
+    s.journal.append("first-money", dict(order, state="broadcast"))
+    with pytest.raises(lib.OpsError, match="first-money of .* is unfinished .*Pay nothing more"):
+        s.onboard(owner_funded=True)
+
+
+def test_only_the_orders_that_vacate_names_are_its_own(external):
+    s = external
+    onboarded(s)
+    order = {"wallet": OWNER, "name": SEAT, "signer": ops.OFFLINE_SIGNER, "state": "planned"}
+    s.journal.append("vacate-refund", dict(order, kind="owner-fund", order="transfer"))
+    s.journal.append("vacate-take-x-7", dict(order, kind="owner-fund", order="transfer"))
+    s.journal.append("vacate-withdraw-x-1", dict(order, kind="withdraw", order="withdraw"))
+    assert elections.open_vacancy_orders(s.journal, SEAT) == ["vacate-withdraw-x-1"]
 
 
 def test_a_balance_without_a_transaction_asks_for_no_second_payment(external):

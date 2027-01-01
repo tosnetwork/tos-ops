@@ -515,8 +515,8 @@ M = [
     (
         "O39b owner-fund plan cannot be abandoned",
         OPS,
-        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")\n',
-        'ABANDONABLE_KINDS = ("fund", "withdraw")\n',
+        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator")\n',
+        'ABANDONABLE_KINDS = ("fund", "withdraw", "change-validator")\n',
     ),
     (
         "O39c an unexpired signed artifact does not block abandonment",
@@ -3785,8 +3785,8 @@ M += [
     (
         "EX20 a vacancy is recorded over another open order of the owner",
         EL,
-        "            owner_has_no_other_order(operations.journal, owner)\n",
-        "            pass\n",
+        "                owner_has_no_other_order(operations.journal, owner)\n",
+        "                pass\n",
     ),
     (
         "EX21 a vacancy is cancelled before the role is seen back",
@@ -3796,9 +3796,9 @@ M += [
     ),
     (
         "EX22 a recovery settles before the Elector's answer is back",
-        EL,
-        "    for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):\n",
-        "    for source, destination in ((pool, ELECTOR),):\n",
+        OPS,
+        "        for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):\n",
+        "        for source, destination in ((pool, ELECTOR),):\n",
     ),
     (
         "EX23 a seat whose principal was not supplied is vacated",
@@ -3809,7 +3809,7 @@ M += [
     (
         "EX24 a seat whose second unit was not supplied is vacated",
         EL,
-        "        ) or waits_for_its_second_unit(operations, name, account):\n",
+        "        ) or waits_for_its_second_unit(args, operations, name, account):\n",
         "        ):\n",
     ),
     (
@@ -3825,6 +3825,36 @@ M += [
         CO,
         '            if (other == node) != (entry.get("owner") == owner):\n',
         "            if False:\n",
+    ),
+    (
+        "EX27 an answer that did not stay in the pool counts as recovered",
+        OPS,
+        '            or tx["credit"] != message["value"]\n',
+        "",
+    ),
+    (
+        "EX28 the Elector's refusal counts as a payout",
+        OPS,
+        '        if out_message_op(sender, message["hash"]) != RECOVER_STAKE_OK:\n',
+        "        if False:\n",
+    ),
+    (
+        "EX29 any settled operation of that name is the second unit",
+        EL,
+        '        if onboarding_state(args, operations, name, SECOND_PRINCIPAL_STEP) == "settled":\n',
+        '        if ops.state_of(operations.journal.record(f"{SECOND_PRINCIPAL_STEP}-{name}")) == "settled":\n',
+    ),
+    (
+        "EX30 a payment under way is asked for again",
+        EL,
+        '                    and record.get("destination") == owner\n',
+        "                    and False\n",
+    ),
+    (
+        "EX31 another order is taken for one of the vacancy",
+        EL,
+        '            and VACANCY_ORDER.match(record["id"])\n            and record.get("order") == VACANCY_ORDERS[VACANCY_ORDER.match(record["id"]).group(1)]\n',
+        '            and record["id"].startswith("vacate-")\n',
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",

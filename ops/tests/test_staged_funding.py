@@ -509,6 +509,32 @@ def test_a_vacated_seat_loses_its_validator_role_and_principal(boarding, monkeyp
         second(b)
 
 
+def test_a_stale_takeover_plan_is_given_up_when_the_seat_staked_later(
+    boarding,  # noqa: F811
+    monkeypatch,
+):
+    b = boarding
+    pool = vacate_world(b, monkeypatch)
+    account, take = pool.split(":")[1], f"vacate-validator-node-1-{ELECTION_1}"
+    set_elector(b, elect={"election_id": ELECTION_1, "participants": {}})
+    run = lambda: elections.vacate(  # noqa: E731
+        vacate_args(b, "node-1"), b["ops"], 2, clock=lambda: CLOSE - 7200
+    )
+    with monkeypatch.context() as m:
+        m.setattr(elections, "sign_wallet_v3", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            run()
+    assert ops_state(b["ops"].journal, take) == "planned"
+    later = ELECTION_1 + 3600
+    set_elector(b, elect={"election_id": later, "participants": {account: 10_002 * NANO}})
+    with pytest.raises(lib.OpsError, match=f"record --id {take} --abandoned"):
+        run()
+    b["chain"].tick()
+    b["ops"].record_abandoned(take)
+    assert run()["state"] == "cancelled"
+    assert elections.pool_roles_both(b["ops"], pool)[1] != b["owner"]
+
+
 def test_vacate_continues_an_unsettled_step_and_needs_a_retry_after_a_failure(
     boarding,  # noqa: F811
     monkeypatch,

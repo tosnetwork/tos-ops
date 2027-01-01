@@ -34,6 +34,7 @@ import tos_ops as ops
 NANO = 10**9
 ELECTOR = "-1:" + "33" * 32
 RECOVER_STAKE = 0x47657424
+RECOVER_OK = lib.cell_from_bits(format(0xF96F7324, "032b") + "0" * 64)
 WALLET_CODE = lib.cell_from_bits("1" * 40)  # stands for wallet v3 code
 
 
@@ -459,7 +460,7 @@ class Chain:
             # The pool hands it to the Elector, which answers whoever sent it.
             account["balance"] += value
             at_elector = destination == ELECTOR
-            to, answer = (message["source"], None) if at_elector else (ELECTOR, body)
+            to, answer = (message["source"], RECOVER_OK) if at_elector else (ELECTOR, body)
             out = self.emit(destination, to, 0, True, answer)
             self.record_tx(destination, message, [out], credit=value)
             return
