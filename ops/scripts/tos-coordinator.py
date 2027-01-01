@@ -1395,6 +1395,17 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
         raise lib.OpsError(
             f"--register needs --owner-tosctl for the offline owner of {', '.join(offline)}"
         )
+    if offline and not (Path(args.ceremony) / lib.GENESIS_FILE).is_file():
+        raise lib.OpsError(
+            f"{Path(args.ceremony) / lib.GENESIS_FILE} is missing: a seat with an offline owner "
+            f"({', '.join(offline)}) joins after genesis. Nothing was registered"
+        )
+    standby = [e["node"] for e in accepted if e["node"] in offline and e.get("kind") == "standby"]
+    if standby:
+        raise lib.OpsError(
+            f"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing "
+            "was registered"
+        )
     for entry in accepted:
         # An offline owner's public files are in owner-wallets/NODE/, placed by a person
         # after the bundle named the operator wallet that the identity file must name.

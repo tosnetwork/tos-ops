@@ -527,18 +527,26 @@ def test_no_takeover_is_handed_out_for_a_seat_that_staked_later(external, capsys
     assert "The owner carries" not in capsys.readouterr().out
 
 
+def tool_time(s, monkeypatch) -> int:
+    """The time of the owner's tool, now also this side's. The chain's own advances with
+    every wait for a process, so the margins here would depend on the machine."""
+    now = s.state()["now"]
+    monkeypatch.setattr(s.ops, "clock", lambda: now)
+    return now
+
+
 def test_a_deposit_request_ends_before_the_next_election_may_open(external, monkeypatch, capsys):
     s = external
     s.join()
     until_principal(s)
-    step, now = f"principal-{SEAT}", s.chain.now
+    step, now = f"principal-{SEAT}", tool_time(s, monkeypatch)
     opens = {"gap": 32_768, "closes": now + 90_000}
     monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens, opens=now + 1500))
     with pytest.raises(elections.WaitingForSeats, match="could still run 360 s into the next"):
         s.onboard()
     assert s.journal.record(step) is None
     with pytest.raises(elections.owner_orders.OwnerWaiting):
-        s.onboard(valid_for=900)
+        s.onboard(valid_for=1000)
     # Unsigned, it is handed out again under the same condition.
     until = s.journal.record(step)["deadline"]
     capsys.readouterr()
@@ -561,7 +569,7 @@ def test_a_deposit_that_took_long_to_prepare_is_not_handed_out(external, monkeyp
     s = external
     s.join()
     until_principal(s)
-    now = s.chain.now
+    now = tool_time(s, monkeypatch)
     opens = {"gap": 32_768, "closes": now + 90_000, "opens": now + 1500}
     monkeypatch.setattr(elections, "next_election", lambda *a: dict(opens))
     # The tool reads the time of the chain minutes after this side's estimate.
@@ -945,6 +953,66 @@ def test_an_exception_recorded_during_the_takeover_gives_the_role_back(external,
     assert s.roles() == (OWNER, s.operator)
 
 
+def test_an_exception_recorded_during_the_last_reads_gives_the_role_back(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    read, recorded = elections.pool_staked_after, []
+
+    def after(operations, account, intent):
+        if s.roles()[1] != s.operator and not recorded:
+            recorded.append(1)
+            excuse(s)
+        return read(operations, account, intent)
+
+    monkeypatch.setattr(elections, "pool_staked_after", after)
+    result = s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert recorded and result["state"] == "cancelled"
+    assert s.roles() == (OWNER, s.operator)
+
+
+def test_no_exception_is_recorded_for_a_complete_vacancy(external):
+    s = external
+    vacant_seat(s)
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    with pytest.raises(lib.OpsError, match="is complete: an exception no longer keeps its seat"):
+        excuse(s)
+    assert elections.excused(s.ceremony, SEAT, ELECTION_1) is None
+
+
+def test_a_first_units_request_is_not_handed_out_in_an_open_election(external, capsys):
+    s = external
+    s.join()
+    until_principal(s)
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.onboard()
+    elect(s)
+    capsys.readouterr()
+    with pytest.raises(elections.WaitingForSeats, match="not handed out for signing"):
+        s.onboard()
+    assert "The owner carries" not in capsys.readouterr().out
+
+
+def test_a_resumed_recovery_is_signed_only_while_something_is_due(external):
+    s = external
+    onboarded(s)
+    fee = s.active_fee_wallet()
+    args, step = s.namespace(), f"vacate-recover-{SEAT}-1"
+    body = elections.recover_stake_body(args, s.ceremony)
+    asked = []
+
+    def due() -> None:
+        asked.append(1)
+        if len(asked) > 1:
+            raise lib.OpsError("nothing is due")
+
+    signed = list(s.signed)
+    with pytest.raises(lib.OpsError, match="nothing is due"):
+        elections.fee_wallet_recovers(
+            args, s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None, due
+        )
+    assert s.journal.record(step)["state"] == "planned" and s.signed == signed
+
+
 def test_a_recovery_that_another_run_finished_is_not_paid_again(external, monkeypatch):
     s = external
     vacant_seat(s)
@@ -972,6 +1040,7 @@ def test_an_owner_that_a_roster_reserved_is_not_paid_before_it_is_registered(ext
     wallets.write_text(json.dumps(dict(known, **{"pool-owner-ext-44": reserved})))
     with pytest.raises(ops.OperationRefused, match="is ext-44's offline owner, reserved for it"):
         s.ops.offline_owner_guard({"destination": reserved.upper().replace("X", "x")})
+    assert "reserved for it" in elections.not_a_payee(s.ceremony)[reserved]
 
 
 def test_the_longest_node_name_leaves_room_for_a_retry():
@@ -1065,6 +1134,15 @@ def test_intake_registers_an_offline_owner_with_its_wallet(external, tmp_path):
         coordinator_tool.register_pools(args, profile, accepted)
     assert elections.read_pools(s.ceremony) == {}
     args.owner_tosctl = s.args.owner_tosctl
+    genesis = s.ceremony / lib.GENESIS_FILE
+    text = genesis.read_text()
+    genesis.unlink()
+    with pytest.raises(lib.OpsError, match="joins after genesis. Nothing was registered"):
+        coordinator_tool.register_pools(args, profile, accepted)
+    genesis.write_text(text)
+    with pytest.raises(lib.OpsError, match=f"{SEAT} is a standby"):
+        coordinator_tool.register_pools(args, profile, [dict(accepted[0], kind="standby")])
+    assert elections.read_pools(s.ceremony) == {}
     coordinator_tool.register_pools(args, profile, accepted)
     entry = elections.read_pools(s.ceremony)[SEAT]
     assert entry["owner_kind"] == ops.OWNER_KIND_OFFLINE and entry["pool"] == s.pool

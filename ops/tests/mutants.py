@@ -3725,7 +3725,7 @@ M += [
     (
         "EX10 a recovery that cannot go out leaves its plan",
         EL,
-        "        before_plan=before_plan,\n",
+        "        before_plan=may_be_signed,\n",
         "",
     ),
     (
@@ -3987,6 +3987,42 @@ M += [
         CO,
         '"pool_owner" not in e):\n',
         '"pool_owner" not in e and False):\n',
+    ),
+    (
+        "EX56 a vacancy completes over an exception recorded during its last reads",
+        EL,
+        "                exempt = excused(ceremony, name, intent) is not None\n",
+        "                exempt = False\n",
+    ),
+    (
+        "EX57 an exception is recorded for a vacancy that is complete",
+        EL,
+        '        if vacancy.get("state") == "complete" and',
+        "        if False and",
+    ),
+    (
+        "EX58 a first unit's request is handed out in an open election",
+        EL,
+        '        if step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):\n            return\n',
+        "        return\n",
+    ),
+    (
+        "EX59 a resumed recovery is signed without anything due",
+        EL,
+        "        may_be_signed,\n        before_plan",
+        "        prerequisites,\n        before_plan",
+    ),
+    (
+        "EX60 a typed transfer pays an owner that a roster reserved",
+        EL,
+        "    for address, (seat, what) in ops.offline_owner_payees(ceremony).items():\n",
+        "    for address, (seat, what) in {}.items():\n",
+    ),
+    (
+        "EX61 a standby is registered with an offline owner",
+        CO,
+        "    if standby:\n        raise lib.OpsError(\n            f\"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing",
+        "    if False:\n        raise lib.OpsError(\n            f\"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing",
     ),
     (
         "EX49 a roster records owners in another network's ceremony",

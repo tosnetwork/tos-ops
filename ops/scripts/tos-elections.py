@@ -4023,8 +4023,11 @@ def fee_wallet(args: argparse.Namespace, operations: ops.Operations, global_id: 
 def not_a_payee(ceremony: Path) -> dict[str, str]:
     """address -> what it is, for every address that neither an offline owner's
     transfer to a typed address nor the fee wallet ever pays: the blackhole, the
-    Elector, and every recorded pool and pool owner."""
+    Elector, and every recorded pool and pool owner, an owner that a roster has only
+    reserved included."""
     refused = {ops.BLACKHOLE: "the blackhole", ELECTOR: "the Elector"}
+    for address, (seat, what) in ops.offline_owner_payees(ceremony).items():
+        refused[address] = f"{seat}'s {what}"
     for seat, record in read_pools(ceremony).items():
         for role in ("pool", "owner"):
             if record.get(role):
@@ -5330,8 +5333,15 @@ def deposit_may_be_handed_out(
     ):
         return
     state = elector_state(operations)
-    if state["open"] is not None and not state["open"]["finished"]:
-        return
+    election = state["open"]
+    if election is not None and not election["finished"]:
+        if step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):
+            return
+        raise WaitingForSeats(
+            f"election {election['election_id']} is open until {election['elect_close']}: the "
+            "request is not handed out for signing, because a first unit goes out between "
+            "elections. Run this command again after it closes"
+        )
     opens = next_election(operations, state)["opens"]
     ends_before_it_opens(deadline, opens, opens - int(operations.clock()))
 
@@ -7834,9 +7844,9 @@ def fee_wallet_recovers(
     }
 
     # Refused before the record exists too: a plan refused after it stays open and
-    # keeps every other payment of the fee wallet out. `due` is asked then, too: another
-    # run may have recovered since this one read the Elector.
-    def before_plan() -> None:
+    # keeps every other payment of the fee wallet out. `due` is asked both times: another
+    # run may have recovered since this one read the Elector, or since the plan.
+    def may_be_signed() -> None:
         due()
         prerequisites()
 
@@ -7845,8 +7855,8 @@ def fee_wallet_recovers(
         params,
         sign,
         lambda decoded: None,
-        prerequisites,
-        before_plan=before_plan,
+        may_be_signed,
+        before_plan=may_be_signed,
     )
 
 
@@ -8106,8 +8116,14 @@ def vacate(
             if staked:
                 # The seat staked after all: it keeps its seat and its validator role.
                 return give_back()
-            record = dict(record, state="complete", utc=int(clock()))
-            _append_jsonl(ceremony, VACANCIES_FILE, record)
+            # One step with excuse(): an exception recorded while the chain was read counts.
+            with lib.wallet_records_lock(ceremony):
+                exempt = excused(ceremony, name, intent) is not None
+                if not exempt:
+                    record = dict(record, state="complete", utc=int(clock()))
+                    _append_jsonl(ceremony, VACANCIES_FILE, record)
+            if exempt:
+                return give_back()
             print(f"== {name}: vacancy complete (validator role is {taker}'s, no stake)")
         free = operations.balance(pool) - POOL_STORAGE_NANOTOS
         withdraw_step = _next_op_id(operations, f"vacate-withdraw-{name}")
@@ -8173,7 +8189,8 @@ def vacate(
             if not recoverable(_elector_holdings(operations, pool)):
                 raise lib.OpsError(
                     f"the Elector has nothing to give back to {pool} any more: another run "
-                    "recovered it. Nothing was recorded; run this command again"
+                    f"recovered it. Nothing was signed. If {recover_step} is planned, give it up "
+                    f"(record --id {recover_step} --abandoned), then run this command again"
                 )
 
         if recoverable(holdings) or _unsettled(operations, recover_step):
@@ -8393,7 +8410,15 @@ def excuse(args: argparse.Namespace, clock=time.time) -> dict:
         "reason": reason,
         "utc": int(clock()),
     }
-    _append_jsonl(ceremony, EXCEPTIONS_FILE, entry)
+    account = str(read_pools(ceremony)[name].get("pool")).split(":")[-1].lower()
+    with lib.wallet_records_lock(ceremony):
+        vacancy = latest_states(ceremony, VACANCIES_FILE).get(account) or {}
+        if vacancy.get("state") == "complete" and vacancy["election_id"] == entry["election_id"]:
+            raise lib.OpsError(
+                f"{name}'s vacancy for election {entry['election_id']} is complete: an exception "
+                "no longer keeps its seat, and none was recorded"
+            )
+        _append_jsonl(ceremony, EXCEPTIONS_FILE, entry)
     print(json.dumps(entry, indent=2))
     return entry
 
