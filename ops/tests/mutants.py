@@ -3883,7 +3883,7 @@ M += [
     (
         "EX36 the roster gives an offline owner to a seat with a key here",
         CO,
-        '        if paths["key"].exists() or paths["addr"].exists():\n',
+        "        if any(p.exists() for p in paths.values()):\n",
         "        if False:\n",
     ),
     (
@@ -3991,8 +3991,8 @@ M += [
     (
         "EX56 a vacancy completes over an exception recorded during its last reads",
         EL,
-        "                exempt = excused(ceremony, name, intent) is not None\n",
-        "                exempt = False\n",
+        "                exempt = excused(ceremony, name, intent) is not None\n                if not exempt:\n                    record = dict(record, state=\"complete\"",
+        "                exempt = False\n                if not exempt:\n                    record = dict(record, state=\"complete\"",
     ),
     (
         "EX57 an exception is recorded for a vacancy that is complete",
@@ -4003,7 +4003,7 @@ M += [
     (
         "EX58 a first unit's request is handed out in an open election",
         EL,
-        '        if step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):\n            return\n',
+        '        if not joined or step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):\n            return\n',
         "        return\n",
     ),
     (
@@ -4035,6 +4035,30 @@ M += [
         EL,
         "        epochs = [*previous, *(recorded_history(ceremony) or [])]\n",
         "        epochs = previous\n",
+    ),
+    (
+        "EX64 the fee wallet is registered as a seat's operator",
+        EL,
+        "        operator_is_no_wallet_of_ours(ceremony, name, operator)\n",
+        "",
+    ),
+    (
+        "EX65 a vacancy lapses over an exception recorded during its last reads",
+        EL,
+        "                        exempt = excused(ceremony, name, intent) is not None\n",
+        "                        exempt = False\n",
+    ),
+    (
+        "EX66 a payout on its way is taken for nothing left",
+        EL,
+        "        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)\n        holdings",
+        "        holdings",
+    ),
+    (
+        "EX67 a recovery is sent again with nothing due",
+        EL,
+        "                recovery_may_be_sent_again(operations, record)\n",
+        "                pass\n",
     ),
     (
         "EX49 a roster records owners in another network's ceremony",
@@ -4243,14 +4267,14 @@ M += [
     (
         "OW42 a seat with an owner key is recorded again with an offline owner",
         EL,
-        '            paths["addr"].exists()\n            or paths["key"].exists()\n',
-        '            paths["key"].exists()\n',
+        "        if any(path.exists() for path in paths.values()) or (\n            recorded",
+        '        if paths["key"].exists() or (\n            recorded',
     ),
     (
         "OW43 a seat with a classic record is recorded again with an offline owner",
         EL,
-        '            or (recorded and "owner_kind" not in recorded)\n',
-        "",
+        '            recorded and "owner_kind" not in recorded\n        ):\n            raise',
+        "            False\n        ):\n            raise",
     ),
     (
         "OW44 the record takes a second seat for an owner wallet",
@@ -4453,8 +4477,8 @@ M += [
     (
         "OW75 an offline owner is recorded beside a key file without its address",
         EL,
-        '            or paths["key"].exists()\n',
-        "",
+        "        if any(path.exists() for path in paths.values()) or (\n            recorded",
+        '        if paths["addr"].exists() or (\n            recorded',
     ),
     (
         "OW76 the wallets are written before the marker",

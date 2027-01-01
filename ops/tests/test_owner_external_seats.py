@@ -965,6 +965,71 @@ def test_an_exception_counts_also_when_the_election_had_no_result(external, monk
     assert result["state"] == "cancelled" and s.roles() == (OWNER, s.operator)
 
 
+def test_an_exception_recorded_as_a_vacancy_lapses_gives_the_role_back(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    asked = []
+
+    def staked_in(*a) -> None:
+        # The intent's election failed, and another one is open.
+        elect(s, [], LATER)
+        if not asked:
+            asked.append(excuse(s))
+
+    monkeypatch.setattr(elections, "pool_staked_in", staked_in)
+    result = s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    assert asked and result["state"] == "cancelled" and s.roles() == (OWNER, s.operator)
+
+
+def test_a_payout_on_its_way_is_waited_for(external, monkeypatch):
+    s = external
+    vacant_seat(s)
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    step = f"vacate-recover-{SEAT}-1"
+    given_up = {"kind": "recover-stake", "wallet": MASTER, "destination": s.pool, "name": SEAT}
+    s.journal.append(step, dict(given_up, state="planned"))
+    s.journal.append(step, {"state": "failed"})
+    waited = []
+
+    def arrives(count) -> None:
+        waited.append(count)
+        s.chain.account(s.pool)["balance"] += STAKE
+
+    monkeypatch.setattr(s.ops, "wait_blocks", arrives)
+    result = s.vacate(ELECTION_1 + 9000)
+    assert waited == [elections.PAYOUT_ARRIVAL_BLOCKS] and result["principal_recovered"] is False
+
+
+def test_a_recovery_is_sent_again_only_while_its_conditions_hold(external, monkeypatch):
+    s = external
+    fee = vacant_seat(s)
+    record = {"id": "vacate-recover-x", "kind": "recover-stake", "wallet": fee}
+    record.update(destination=s.pool, name=SEAT, state="signed")
+    asked = []
+    monkeypatch.setattr(s.ops, "resubmit", lambda op, check, expect: asked.append(check()) or {})
+    monkeypatch.setattr(ops.Journal, "record", lambda self, op: record)
+    args = s.namespace(command="resubmit", id=record["id"])
+    with pytest.raises(lib.OpsError, match="does not hold .* validator role any more"):
+        elections.manual(args, s.ops)
+    record["wallet"] = s.operator
+    set_elector({"chain": s.chain})
+    with pytest.raises(lib.OpsError, match="nothing to give back"):
+        elections.manual(args, s.ops)
+    set_elector({"chain": s.chain}, credits={s.pool.split(":")[1]: STAKE})
+    elections.manual(args, s.ops)
+    assert asked == [None]
+
+
+def test_the_fee_wallet_is_no_seats_operator(external):
+    s = external
+    (s.ceremony / "pools.json").unlink()
+    (s.ceremony / lib.WALLETS_FILE).unlink()
+    lib.record_wallets(s.ceremony, {elections.FEE_WALLET_LABEL: s.operator})
+    with pytest.raises(lib.OpsError, match="an operator has a wallet of its own"):
+        registration(s)
+    assert elections.read_pools(s.ceremony) == {}
+
+
 def test_a_recovery_that_was_given_up_keeps_no_vacancy_waiting(external):
     s = external
     fee = vacant_seat(s)
@@ -983,6 +1048,7 @@ def test_a_recovery_that_was_given_up_keeps_no_vacancy_waiting(external):
         s.vacate(ELECTION_1 + 9000)
     s.chain.tick()
     s.ops.record_abandoned(step)
+    s.ops.wait_blocks = lambda count: None
     s.finish(lambda: s.vacate(ELECTION_1 + 9000))
     assert s.vacate(ELECTION_1 + 9000)["principal_recovered"] is True
     assert s.balance(s.pool) == NANO and s.journal.record(f"vacate-recover-{SEAT}-2") is None

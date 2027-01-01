@@ -640,7 +640,7 @@ def offline_pool_owners(path: Path, nodes: dict, ceremony: Path, previous=()) ->
             )
         elections.one_owner_wallet_per_seat(pools, node, owner, node)
         paths = elections.pool_owner_paths(ceremony, node)
-        if paths["key"].exists() or paths["addr"].exists():
+        if any(p.exists() for p in paths.values()):
             raise lib.OpsError(
                 f"{path}: {node} has an owner key held on this machine; who signs for a seat's "
                 "owner never changes"
