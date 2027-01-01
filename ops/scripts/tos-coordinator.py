@@ -645,7 +645,11 @@ def offline_pool_owners(path: Path, nodes: dict, ceremony: Path, previous=()) ->
                 f"{path}: {node} has an owner key held on this machine; who signs for a seat's "
                 "owner never changes"
             )
-        elections.wallets_recordable(Path(ceremony), {f"pool-owner-{node}": owner}, epochs)
+        label = f"pool-owner-{node}"
+        for other, identity in elections.recorded_wallets(Path(ceremony)).items():
+            if other != label and identity == lib.wallet_identity(owner):
+                raise lib.OpsError(f"{path}: {owner} is recorded as {other} in this ceremony")
+        elections.wallets_recordable(Path(ceremony), {label: owner}, epochs)
     return owners
 
 
@@ -773,10 +777,15 @@ def cmd_roster(args: argparse.Namespace) -> None:
         for applicant in seats.get(group, [])
     }
     pool_owners = getattr(args, "pool_owners", None)
-    for node, owner in (
-        offline_pool_owners(pool_owners, nodes, args.ceremony, previous) if pool_owners else {}
-    ).items():
-        nodes[node]["pool_owner"] = owner
+    if pool_owners:
+        # Reserved as they are given out, so no other roster or key takes them.
+        with lib.wallet_records_lock(Path(args.ceremony)):
+            given = offline_pool_owners(pool_owners, nodes, args.ceremony, previous)
+            elections.record_fresh_wallets(
+                Path(args.ceremony), {f"pool-owner-{n}": o for n, o in given.items()}, previous
+            )
+        for node, owner in given.items():
+            nodes[node]["pool_owner"] = owner
     for node, entry in sorted(nodes.items()):
         application = applications.get(entry["applicant"], {})
         if "public_ipv4" in application:

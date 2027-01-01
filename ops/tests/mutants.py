@@ -515,8 +515,8 @@ M = [
     (
         "O39b owner-fund plan cannot be abandoned",
         OPS,
-        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator")\n',
-        'ABANDONABLE_KINDS = ("fund", "withdraw", "change-validator")\n',
+        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator", "recover-stake")\n',
+        'ABANDONABLE_KINDS = ("fund", "withdraw", "change-validator", "recover-stake")\n',
     ),
     (
         "O39c an unexpired signed artifact does not block abandonment",
@@ -3897,6 +3897,36 @@ M += [
         EL,
         "                owner_identity_is_current(args, seat_owner(ceremony, name))\n                fee",
         "                fee",
+    ),
+    (
+        "EX39 a pool is paid while the registry is missing",
+        EL,
+        "            if not registry:\n                raise",
+        "            if False:\n                raise",
+    ),
+    (
+        "EX40 an owner funding that is not settled counts",
+        EL,
+        "                    if operations.settled_as(step, plans) is None:\n",
+        "                    if operations.settled_as(step, plans) is False:\n",
+    ),
+    (
+        "EX41 a vacancy is recorded without the owner's tool",
+        EL,
+        "        owner_tool(args, seat_owner(ceremony, name))\n        taker",
+        "        taker",
+    ),
+    (
+        "EX42 a refused recovery is paid for again",
+        EL,
+        "                and not recovery_was_refused(operations.journal, name)\n",
+        "",
+    ),
+    (
+        "EX43 the roster gives out an owner that another roster gave out",
+        CO,
+        "            if other != label and identity == lib.wallet_identity(owner):\n",
+        "            if False:\n",
     ),
     (
         "OW8 vacate looks after an offline owner's orders of no other kind",

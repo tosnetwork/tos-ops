@@ -3549,7 +3549,7 @@ def test_a_signed_or_broadcast_owner_fund_is_never_abandoned(world, entry):
     assert operations.journal.lines(record["id"]) == before
 
 
-@pytest.mark.parametrize("kind", ["sweep", "recover-stake", "principal"])
+@pytest.mark.parametrize("kind", ["sweep", "principal"])
 def test_only_funding_plans_are_abandoned(world, kind):
     _, operations, record = planned_owner_fund(world)
     operations.journal.append(record["id"], {"state": "planned", "kind": kind})

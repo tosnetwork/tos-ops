@@ -867,10 +867,16 @@ def refuse_unregistered_offline_pool(ceremony: Path, to: str) -> None:
     """A pool with an offline owner that is recorded for a running network and has not
     joined it yet is paid nothing."""
     ceremony = Path(ceremony)
-    if not (ceremony / GENESIS_RECORDS_FILE).is_file():
+    registry = (ceremony / GENESIS_RECORDS_FILE).is_file()
+    if not registry and not (ceremony / lib.GENESIS_FILE).is_file():
         return
     for name, entry in read_pools(ceremony).items():
         if entry.get("pool") == to and entry.get("owner_kind") == ops.OWNER_KIND_OFFLINE:
+            if not registry:
+                raise lib.OpsError(
+                    f"{ceremony / GENESIS_RECORDS_FILE} is missing: whether {name}, whose pool is "
+                    f"{to}, has joined the network cannot be told; nothing was paid"
+                )
             if to.split(":")[1].lower() not in registered_validator_ids(ceremony):
                 raise lib.OpsError(
                     f"{to} is {name}'s pool, and {name} has not joined the network: register "
@@ -6241,7 +6247,11 @@ def offline_onboarding_standing(
                 if seen is not None and seen.get("kind") == ops.OWNER_FUNDED_KIND:
                     # Another wallet paid it: a settled record of this very step, or a refusal.
                     plans = onboarding_step_plans(ceremony, profile, name, which)
-                    operations.settled_as(step, plans)
+                    if operations.settled_as(step, plans) is None:
+                        raise lib.OpsError(
+                            f"{seen['id']} is {ops.state_of(seen)}: a payment by another wallet "
+                            "is recorded only as settled"
+                        )
                     return False
                 bootstrap_may_pay(ceremony, to)
                 bootstrap_not_swept(operations)
@@ -7696,6 +7706,17 @@ def open_vacancy_orders(journal: ops.Journal, name: str) -> list[str]:
     )
 
 
+def recovery_was_refused(journal: ops.Journal, name: str) -> bool:
+    """Whether the Elector had nothing to give at the seat's last settled recovery: it
+    turns a released stake into a credit later than the clock here may say."""
+    last, k = None, 1
+    while journal.attempts(f"vacate-recover-{name}-{k}"):
+        record = journal.record(journal.newest(f"vacate-recover-{name}-{k}"))
+        last = record if ops.state_of(record) == "settled" else last
+        k += 1
+    return ((last or {}).get("evidence") or {}).get("answer") == ops.NOTHING_TO_RECOVER
+
+
 def owner_has_no_other_order(journal: ops.Journal, owner: str) -> None:
     """Before a vacancy is recorded: an unfinished order of the owner would keep the
     vacancy's own orders waiting, and the vacancy would refuse that order's command.
@@ -7819,6 +7840,8 @@ def vacate(
     # That role can stake and recover, never take money out of the pool.
     taker = owner
     if offline:
+        # Asked for before anything is recorded: every step to come needs it.
+        owner_tool(args, seat_owner(ceremony, name))
         taker = ensure_fee_wallet(args, global_id)
         fee_wallet_is_active(operations, ceremony, taker)
     state = elector_state(operations)
@@ -8066,7 +8089,11 @@ def vacate(
         recover_step = _next_op_id(operations, f"vacate-recover-{name}")
         if (
             holdings["credit_nanotos"] > 0
-            or any(u["unfreeze_at"] <= now for u in frozen)
+            # Once refused, only a credit that the Elector shows is worth another message.
+            or (
+                any(u["unfreeze_at"] <= now for u in frozen)
+                and not recovery_was_refused(operations.journal, name)
+            )
             or _unsettled(operations, recover_step)
         ):
             op_id = recover_step

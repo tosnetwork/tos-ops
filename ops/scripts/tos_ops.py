@@ -79,9 +79,10 @@ WALLET_V3_MODE = 3
 SWEEP_MODE = 128 + 32
 # The funding plans record_abandoned may close: signed on the coordinator through
 # run(), so an unsigned plan was never broadcast.
-ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator")
+ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator", "recover-stake")
 ELECTOR = "-1:" + "33" * 32
 RECOVER_STAKE_OK = 0xF96F7324  # the Elector's answer that carries the stake
+NOTHING_TO_RECOVER = "nothing to recover"
 ELECTOR_REFUSES = 0xFFFFFFFE  # its answer when it holds no credit for the pool
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
@@ -3132,8 +3133,8 @@ class Operations:
         if op not in (RECOVER_STAKE_OK, ELECTOR_REFUSES):
             raise Unknown(f"the Elector's answer {message['hash']} is not understood (op {op})")
         if op == ELECTOR_REFUSES:
-            # Another recovery was faster: what the pool holds is read from the chain.
-            return "settled", dict(evidence, returned_nanotos=0, answer="nothing to recover")
+            # Too early, or another recovery was faster: the caller reads the chain again.
+            return "settled", dict(evidence, returned_nanotos=0, answer=NOTHING_TO_RECOVER)
         return "settled", dict(evidence, returned_nanotos=message["value"], answer="recovered")
 
     def check_receipt(self, record: dict, pool_tx: dict, evidence: dict) -> tuple[str, dict]:
@@ -3239,7 +3240,7 @@ class Operations:
             if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
                     "abandonment requires an unsigned planned fund, owner-fund, withdrawal, "
-                    "change of validator or return"
+                    "change of validator, recovery or return"
                 )
             signed_fields = ("boc", "external_hash", "seqno", "valid_until", "boundary", "identity")
             if any(

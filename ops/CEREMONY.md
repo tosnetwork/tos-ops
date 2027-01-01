@@ -2237,7 +2237,8 @@ python3 $S/tos-elections.py record --ceremony ./ceremony \
 
 This applies only to unsigned planned `fund` operations (bootstrap wallet) and
 a pool owner's own ones: `owner-fund` (`top-up` or `load` funding), `withdraw`,
-`change-validator` (also the takeover of `vacate`) and `return-principal`; never to a sweep. Such a plan is what a real run refused before signing leaves behind, for
+`change-validator` (also the takeover of `vacate`), the fee wallet's or an owner's
+`recover-stake` and `return-principal`; never to a sweep. Such a plan is what a real run refused before signing leaves behind, for
 example a `load` whose `--deploy-amount` the owner cannot pay (its dry run does
 not check that): while the plan is open the gate refuses every other operation
 of that wallet, so close it before the owner's next `top-up` or `withdraw`. A

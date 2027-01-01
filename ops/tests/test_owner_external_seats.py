@@ -371,6 +371,12 @@ def test_a_seat_is_recorded_before_it_joins_and_gets_nothing_until_then(external
     refused(s, "is not a validator id in the genesis records", s.onboard)
     with pytest.raises(lib.OpsError, match=f"{SEAT} has not joined the network"):
         elections.bootstrap_may_pay(s.ceremony, s.pool)
+    registry = s.ceremony / "genesis-records.json"
+    text = registry.read_text()
+    registry.unlink()
+    with pytest.raises(lib.OpsError, match="cannot be told; nothing was paid"):
+        elections.bootstrap_may_pay(s.ceremony, s.pool)
+    registry.write_text(text)
     s.join()
     with pytest.raises(elections.owner_orders.OwnerWaiting):
         s.onboard()
@@ -787,6 +793,67 @@ def test_a_refused_registration_reserves_no_operator_wallet(external, monkeypatc
     assert "7e" * 32 not in (s.ceremony / lib.WALLETS_FILE).read_text()
 
 
+def test_a_refused_recovery_is_not_paid_for_again(external):
+    s = external
+    vacant_seat(s)
+    account = s.pool.split(":")[1]
+    s.finish(lambda: s.vacate(ELECTION_1 - 9000))
+    set_elector({"chain": s.chain}, past_members={account: (STAKE, False)})
+    unfreeze = ELECTION_1 + 3600
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(ops, "out_message_op", lambda *a: ops.ELECTOR_REFUSES)
+        assert s.vacate(unfreeze)["sent"] == [f"vacate-recover-{SEAT}-1"]
+    s.chain.account(s.pool)["balance"] = NANO
+    again = s.vacate(unfreeze + 9)
+    assert again["sent"] == [] and again["principal_recovered"] is False
+    set_elector({"chain": s.chain}, credits={account: STAKE})
+    assert s.vacate(unfreeze + 99)["sent"] == [f"vacate-recover-{SEAT}-2"]
+
+
+def test_no_vacancy_is_recorded_without_the_owners_tool(external):
+    s = external
+    vacant_seat(s)
+    args = s.namespace(reason=None, owner_tosctl=None)
+    with pytest.raises(lib.OpsError, match="--owner-tosctl PATH"):
+        elections.vacate(args, s.ops, 2, clock=lambda: ELECTION_1 - 9000)
+    assert not (s.ceremony / elections.VACANCIES_FILE).exists()
+
+
+def test_an_owner_funding_that_is_not_settled_is_no_standing(external):
+    s = external
+    s.paid_by_another_wallet(AMOUNTS["owner_funding"])
+    with pytest.raises(elections.owner_orders.OwnerWaiting):
+        s.onboard(owner_funded=True)
+    record = s.journal.record(f"fund-owner-{SEAT}")
+    real = ops.Journal.record
+
+    def open_again(journal, op_id):
+        found = real(journal, op_id)
+        return dict(record, state="planned") if op_id == record["id"] else found
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(ops.Journal, "record", open_again)
+        standing = elections.offline_onboarding_standing(s.namespace(), s.ops, SEAT)
+    assert "is recorded only as settled" in str(standing.refusal)
+
+
+def test_an_unsigned_recovery_plan_is_given_up(external):
+    s = external
+    onboarded(s)
+    fee = s.active_fee_wallet()
+    body = elections.recover_stake_body(s.namespace(), s.ceremony)
+    step = f"vacate-recover-{SEAT}-1"
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(elections, "sign_wallet_v3", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            elections.fee_wallet_recovers(
+                s.namespace(), s.ops, 2, SEAT, step, s.pool, fee, body, lambda: None
+            )
+    assert s.journal.record(step)["state"] == "planned"
+    s.chain.tick()
+    assert s.ops.record_abandoned(step)["state"] == "failed"
+
+
 def test_the_longest_node_name_leaves_room_for_a_retry():
     for name in ("vacate-take", "vacate-back"):
         step = f"{name}-{'n' * 31}-{ELECTION_1}.attempt-2"
@@ -845,6 +912,11 @@ def test_the_roster_takes_one_offline_owner_for_each_node(tmp_path):
         owners(tmp_path, {"ext-01": "0:" + "e2" * 32}, nodes)
     (tmp_path / elections.POOLS_FILE).write_text(registered)
     assert owners(tmp_path, {"ext-08": a}, {"ext-08": {}}) == {"ext-08": a}
+    # Given out by another roster that is not registered yet.
+    g = "0:" + "a9" * 32
+    lib.record_wallets(tmp_path, {"pool-owner-ext-11": g})
+    with pytest.raises(lib.OpsError, match="is recorded as pool-owner-ext-11"):
+        owners(tmp_path, {"ext-03": g}, nodes)
     # What registration would refuse only after the operator built its bundle.
     c = "0:" + "c1" * 32
     (tmp_path / elections.HISTORY_FILE).write_text(json.dumps({"epochs": [{"op-old": c}]}))
