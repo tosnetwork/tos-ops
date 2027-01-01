@@ -603,11 +603,14 @@ def test_the_owner_does_not_take_over_a_failed_deployment_of_the_operator_wallet
 
 
 @pytest.mark.parametrize("command", [ssh, no_host, second_unit])
-def test_only_the_teams_own_pool_is_onboarded_with_an_offline_owner(seat, command):  # noqa: F811
+def test_a_standby_pool_is_not_onboarded_with_an_offline_owner(seat, command):  # noqa: F811
     s = seat
     (s.ceremony / "genesis-set.json").write_text("[]")
+    (s.ceremony / elections.STANDBY_SET_FILE).write_text(
+        json.dumps([{"validator_id": s.pool.split(":")[1]}])
+    )
     sent = list(s.chain.sent)
-    with pytest.raises(lib.OpsError, match="only the team's own pool may have one"):
+    with pytest.raises(lib.OpsError, match="is a standby pool: only a seat may have one"):
         command(s)
     assert s.calls() == [] and s.journal_files() == {} and s.chain.sent == sent
 

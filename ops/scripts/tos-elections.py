@@ -176,13 +176,14 @@ ceremony has set elections.external_validators.
       first_payment). The manifest and the genesis refuse such
       an owner likewise. One owner wallet owns
       one seat, who signs for a
-      seat's owner never changes, and only the team's own pool may have such an
-      owner. Such a seat is onboarded and given its second unit (onboard,
+      seat's owner never changes, and a standby pool has no such owner. A seat
+      that joins after genesis is recorded before tos-coordinator.py join
+      registers it; on the main network it has no other kind of owner. Such a seat is onboarded and given its second unit (onboard,
       second-unit; see "A seat with an offline owner" below), withdraws, returns
       its principal and changes its validator (withdraw, return-principal,
       change-validator), transfers with owner-fund and is topped up from the fee
-      wallet (top-up). The other owner operations of it (vacate, promote) are
-      refused: they are not available yet.
+      wallet (top-up). vacate takes it back from an operator that is gone. promote is
+      refused: a standby has no offline owner.
 
   onboard --name NAME --host HOST --ssh-key FILE --ceremony DIR
           --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
@@ -279,6 +280,10 @@ ceremony has set elections.external_validators.
       signed order whose conditions no longer hold is not sent and is left to
       expire; a failed order is never sent again by itself (retry, below). These
       options are refused for a seat whose owner key is held here.
+      With --owner-funded the bootstrap wallet pays the owner nothing: another
+      wallet, in practice the team's own offline one, paid the same amount to the
+      owner before (by the owner's identity file), and fund-owner- or fund-second-
+      is recorded once both validators show that the owner holds it.
 
   participants --ceremony DIR --tos-root DIR --fift PATH --rpc URL --confirm-rpc URL
       Lists every participant of the Elector's open election, read on both
@@ -303,7 +308,9 @@ ceremony has set elections.external_validators.
       principal is withdrawn (vacate-withdraw-SEAT-k). Rerun until
       principal_recovered: each unfrozen unit and every Elector credit for the
       pool is recovered (vacate-recover-SEAT-k), then withdrawn. Refused for the
-      team pool and an unpromoted standby.
+      team pool and an unpromoted standby. For a seat with an offline owner the
+      fee wallet takes the role and sends the recoveries, and the owner signs the
+      role changes and the withdrawals offline (--owner-tosctl, as in onboard).
 
   promote --name STANDBY --vacated SEAT --probes FILE [--summary FILE] [--cancel]
           (common options)
@@ -659,6 +666,28 @@ def wallets_recordable(
     return fresh
 
 
+def owner_is_reserved_for_no_other(ceremony: Path, name: str, owner: str) -> None:
+    """Refuse an owner that wallets.json holds under another label than seat NAME's: a
+    roster reserves an owner before its seat is registered. Called with the records
+    lock held."""
+    for label, identity in recorded_wallets(ceremony).items():
+        if label != f"pool-owner-{name}" and identity == lib.wallet_identity(owner):
+            raise lib.OpsError(f"{owner} is recorded as {label} in this ceremony, not as {name}'s")
+
+
+def operator_is_no_wallet_of_ours(ceremony: Path, name: str, operator: str) -> None:
+    """Refuse an operator wallet that wallets.json holds as anything but seat NAME's: the
+    fee wallet serves no seat once it is a pool's operator, and the messages of a wallet
+    that operates two pools cannot be told apart (Operations.election_message). A pool's
+    record never changes. Called with the records lock held."""
+    for label, identity in recorded_wallets(ceremony).items():
+        if label != f"op-{name}" and identity == lib.wallet_identity(operator):
+            raise lib.OpsError(
+                f"{name}'s operator wallet {operator} is recorded as {label} in this ceremony: an "
+                "operator has a wallet of its own"
+            )
+
+
 def owner_reservation_is_this_key(ceremony: Path, name: str, derived: str | None = None) -> None:
     """Before an owner key is made or used for seat NAME: refuse when wallets.json
     already reserves the seat's owner and this machine holds no key for the seat,
@@ -853,6 +882,28 @@ def refuse_joined_pool(ceremony: Path, to: str) -> None:
             f"{to} is the pool of a seat that joined after genesis: its principal goes out "
             "through onboard, which waits until its whole group can stand"
         )
+    refuse_unregistered_offline_pool(ceremony, to)
+
+
+def refuse_unregistered_offline_pool(ceremony: Path, to: str) -> None:
+    """A pool with an offline owner that is recorded for a running network and has not
+    joined it yet is paid nothing."""
+    ceremony = Path(ceremony)
+    registry = (ceremony / GENESIS_RECORDS_FILE).is_file()
+    if not registry and not (ceremony / lib.GENESIS_FILE).is_file():
+        return
+    for name, entry in read_pools(ceremony).items():
+        if entry.get("pool") == to and entry.get("owner_kind") == ops.OWNER_KIND_OFFLINE:
+            if not registry:
+                raise lib.OpsError(
+                    f"{ceremony / GENESIS_RECORDS_FILE} is missing: whether {name}, whose pool is "
+                    f"{to}, has joined the network cannot be told; nothing was paid"
+                )
+            if to.split(":")[1].lower() not in registered_validator_ids(ceremony):
+                raise lib.OpsError(
+                    f"{to} is {name}'s pool, and {name} has not joined the network: register "
+                    "it first (tos-coordinator.py join); nothing was paid"
+                )
 
 
 def bootstrap_may_pay(ceremony: Path, to: str) -> Path:
@@ -1118,6 +1169,38 @@ def pool_owner_paths(ceremony: Path, name: str) -> dict[str, Path]:
     }
 
 
+def owner_key_would_be_new(ceremony: Path, name: str) -> bool:
+    """Whether NAME's pool gets its owner only now. A key that was made before genesis
+    for a pool that was never recorded counts as new."""
+    return not pool_owner_paths(ceremony, name)["key"].is_file() or name not in read_pools(ceremony)
+
+
+def ceremony_is_of_network(ceremony: Path, global_id: int, refusal: str) -> None:
+    """Refuse a profile of another network than the one whose genesis the ceremony holds."""
+    path = Path(ceremony) / lib.GENESIS_FILE
+    recorded = json.loads(path.read_text()).get("global_id")
+    if recorded is not None and recorded != global_id:
+        raise lib.OpsError(
+            f"{refusal}: {path} is of the network {recorded}, the profile of {global_id}; give "
+            "this network's --profile"
+        )
+
+
+def refuse_new_main_network_owner_key(ceremony: Path, name: str, global_id: int) -> None:
+    """Once the main network runs, a pool that holds principal has an offline owner.
+
+    Which network that is, the ceremony's own genesis.json says: a command that was
+    given another network's profile makes no key here at all."""
+    if not (Path(ceremony) / lib.GENESIS_FILE).is_file():
+        return
+    ceremony_is_of_network(ceremony, global_id, f"no owner key is made here for {name}")
+    if global_id == lib.MAINNET_GLOBAL_ID:
+        raise lib.OpsError(
+            f"no owner key is made here for {name}: on the main network a pool that joins after "
+            "genesis has an offline post-quantum owner (pool --quantum-owner, OWNER-WALLET.md)"
+        )
+
+
 def ensure_pool_owner(
     args: argparse.Namespace, name: str, global_id: int, previous: list, run=subprocess.run
 ) -> str:
@@ -1141,6 +1224,8 @@ def ensure_pool_owner(
                 "cannot sign for is funded"
             )
         owner_reservation_is_this_key(ceremony, name)
+        if owner_key_would_be_new(ceremony, name):
+            refuse_new_main_network_owner_key(ceremony, name, global_id)
         smartcont = Path(args.tos_root) / "crypto" / "smartcont"
         with tempfile.TemporaryDirectory(prefix="pool-owner-") as work:
             work_dir = Path(work)
@@ -1471,19 +1556,27 @@ def one_owner_wallet_per_seat(pools: dict, name: str, owner: str, wallet: str) -
             )
 
 
-def team_pool_only(ceremony: Path, name: str, pool: str, what: str) -> None:
-    """Until a seat can be taken back from an operator that is gone (vacate, promote
-    need a masterchain owner), only the team's own pool may have an offline owner.
-    Checked against the genesis records once they exist; before genesis there is no
-    registry, and the entries for external seats accept no workchain-0 owner."""
+def offline_owner_allowed(
+    ceremony: Path, name: str, pool: str, what: str, registering: bool = False
+) -> None:
+    """A seat may have an offline owner: the team's own pool, or an external seat.
+    Either can be taken back from an operator that is gone (vacate). An unpromoted
+    standby pool may not: promote needs an owner key held here.
+
+    Checked against the registry once it exists. `registering` is for recording a
+    seat that is to join the running network: its pool is recorded before its record
+    is registered (tos-coordinator.py join), and nothing is paid to it until then,
+    because every later command asks here again without it."""
     ceremony = Path(ceremony)
     if not (ceremony / GENESIS_RECORDS_FILE).is_file():
         return
-    role = genesis_staking_account(ceremony, check_raw_address(pool))
-    if role != "team":
+    pool = check_raw_address(pool)
+    if registering and pool.split(":")[1].lower() not in registered_validator_ids(ceremony):
+        return
+    if genesis_staking_account(ceremony, pool) == "standby":
         raise lib.OpsError(
-            f"{name} has an offline owner but is {'an' if role == 'external' else 'a'} "
-            f"{role} pool: only the team's own pool may have one, so {what} is refused"
+            f"{name} has an offline owner but is a standby pool: only a seat may have one, so "
+            f"{what} is refused"
         )
 
 
@@ -1554,6 +1647,8 @@ OFFLINE_OWNER_OPERATIONS: frozenset[str] = frozenset(
         "withdraw",
         "return-principal",
         "change-validator",
+        # The seat of an operator that is gone.
+        "vacate",
     }
 )
 
@@ -1564,14 +1659,13 @@ def owner_operation(ceremony: Path, name: str, operation: str) -> str:
     as it always did. A seat with an offline owner is refused unless `operation` is
     in OFFLINE_OWNER_OPERATIONS. Returns the owner kind.
 
-    A pool other than the team's own is refused whatever the operation
-    (team_pool_only)."""
+    A standby pool is refused whatever the operation (offline_owner_allowed)."""
     ceremony = Path(ceremony)
     if seat_owner_kind(ceremony, name) == ops.OWNER_KIND_COORDINATOR:
         return ops.OWNER_KIND_COORDINATOR
     seat = seat_owner(ceremony, name)
     pool = (read_pools(ceremony).get(name) or {}).get("pool") or ""
-    team_pool_only(ceremony, name, pool, operation)
+    offline_owner_allowed(ceremony, name, pool, operation)
     if operation not in OFFLINE_OWNER_OPERATIONS:
         raise lib.OpsError(
             f"{operation} is not available yet for a seat with an offline owner: {name} "
@@ -1771,7 +1865,13 @@ def before_an_offline_owner_is_funded(args: argparse.Namespace, name: str, kind:
 # ---------------------------------------------------------------- an offline owner's orders
 
 # The options of a command that may ask the owner's tool for an order.
-OWNER_TOOL_OPTIONS = ("owner_tosctl", "owner_tosctl_config", "valid_for", "owner_new_ledger")
+OWNER_TOOL_OPTIONS = (
+    "owner_tosctl",
+    "owner_tosctl_config",
+    "valid_for",
+    "owner_new_ledger",
+    "owner_funded",
+)
 
 
 def owner_tool_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1796,6 +1896,15 @@ def owner_tool_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="let the tool start its ledger with this request; only for a wallet of which no "
         "earlier signature can still be used",
+    )
+
+
+def owner_funded_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--owner-funded",
+        action="store_true",
+        help="for a seat with an offline owner: another wallet has paid the owner its stake "
+        "money; the bootstrap wallet pays none, and the balance is read on both validators",
     )
 
 
@@ -1887,6 +1996,7 @@ def offline_owner_run(
     step: str,
     plan: dict,
     business,
+    hand_over: bool = True,
 ) -> dict:
     """One run of the owner's tool for one step of a seat with an offline owner
     (OwnerOrders.run), with this side's reading of the order's result. Reached only
@@ -1942,7 +2052,16 @@ def offline_owner_run(
             ) from exc
 
     return orders.run(
-        step, plan, tool, look_only if business is None else checked, observe, settles
+        step,
+        plan,
+        tool,
+        look_only if business is None else checked,
+        observe,
+        settles,
+        hand_over,
+        (lambda deadline: deposit_may_be_handed_out(args, operations, seat, plan, step, deadline))
+        if plan["order"] == "deposit"
+        else None,
     )
 
 
@@ -2078,12 +2197,14 @@ def offline_owner_look(
     name: str,
     operation: str,
     steps: list[str],
+    hand_over: bool = True,
 ) -> str:
     """The first thing a command does for a seat with an offline owner, before any
     of its conditions: what became of the unfinished order of each of `steps`, by a
     run that sends nothing and prepares nothing. A result is recorded whatever the
     command's conditions would say now, so none of them can stand between a message
-    that is out and its result. A seat whose owner key is held here is left alone.
+    that is out and its result. An unsigned request is handed to the owner again,
+    unless `hand_over` is off: then the command's conditions decide that first. A seat whose owner key is held here is left alone.
     Returns the owner kind."""
     ceremony = Path(args.ceremony)
     kind = owner_operation(ceremony, name, operation)
@@ -2111,7 +2232,7 @@ def offline_owner_look(
         first = journal.lines(record["id"])[0]
         plan = {k: v for k, v in first.items() if k in owner_orders.PLAN_FIELDS}
         try:
-            offline_owner_run(args, operations, seat, step, plan, None)
+            offline_owner_run(args, operations, seat, step, plan, None, hand_over)
         except _LookOnly:
             pass
     return kind
@@ -3915,8 +4036,11 @@ def fee_wallet(args: argparse.Namespace, operations: ops.Operations, global_id: 
 def not_a_payee(ceremony: Path) -> dict[str, str]:
     """address -> what it is, for every address that neither an offline owner's
     transfer to a typed address nor the fee wallet ever pays: the blackhole, the
-    Elector, and every recorded pool and pool owner."""
+    Elector, and every recorded pool and pool owner, an owner that a roster has only
+    reserved included."""
     refused = {ops.BLACKHOLE: "the blackhole", ELECTOR: "the Elector"}
+    for address, (seat, what) in ops.offline_owner_payees(ceremony).items():
+        refused[address] = f"{seat}'s {what}"
     for seat, record in read_pools(ceremony).items():
         for role in ("pool", "owner"):
             if record.get(role):
@@ -5041,6 +5165,7 @@ def seats_that_can_stand(
     closes: int,
     returning=(),
     sending: str | None = None,
+    own: str | None = None,
 ) -> int:
     """The registered seats that can stand in the election that closes at `closes`: the
     pool is deployed, the seat is not vacated or being vacated and no unpromoted
@@ -5048,7 +5173,9 @@ def seats_that_can_stand(
     is held here and whose first principal failed, or settled as something that is not
     its principal, is not counted. A seat named in
     `returning` counts while its own return-principal could send what it lacks now; the
-    caller has checked that itself for `sending`, the account whose return this is."""
+    caller has checked that itself for `sending`, the account whose return this is.
+    `own` is the account whose first principal the caller is about to send: a request
+    of it that is already out is the caller's own, and holds back only other seats."""
     ceremony = Path(args.ceremony)
     leaving = {
         i
@@ -5095,7 +5222,7 @@ def seats_that_can_stand(
                 if seat_owner_kind(
                     ceremony, name
                 ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(
-                    args, operations, name
+                    args, operations, name, own=account == own
                 ):
                     continue
             elif account != sending and any(
@@ -5162,6 +5289,75 @@ def other_funded_seats(
     return funded - vacated_validator_ids(ceremony)
 
 
+# What a request of the owner's tool is valid for when --valid-for is not given.
+OFFLINE_REQUEST_SECONDS = 1800
+
+
+def offline_deposit_until(
+    args: argparse.Namespace, operations: ops.Operations, pool: str
+) -> int | None:
+    """Until when a deposit that the pool's offline owner signs can still run: the
+    deadline of the request that is out, else that of one prepared now. None for an
+    owner whose key is held here: its message lives for the signing margin at most."""
+    entry = next((e for e in read_pools(Path(args.ceremony)).values() if e.get("pool") == pool), {})
+    if entry.get("owner_kind") != ops.OWNER_KIND_OFFLINE:
+        return None
+    out = [
+        record["deadline"]
+        for record in operations.journal.all()
+        if record
+        and record.get("wallet") == entry.get("owner")
+        and record.get("destination") == pool
+        and record.get("order") == "deposit"
+        and record.get("state") in owner_orders.OPEN_STATES
+    ]
+    valid_for = getattr(args, "valid_for", None) or OFFLINE_REQUEST_SECONDS
+    # The tool sets the deadline a little later, from the time the chain shows it then.
+    return max(out) if out else int(operations.clock()) + int(valid_for) + 60
+
+
+def ends_before_it_opens(until: int, opens: int, left: int) -> None:
+    """Refuse a deposit's request that can still run when the next election opens."""
+    if until > opens:
+        raise WaitingForSeats(
+            f"the owner's request could still run {until - opens} s into the next election, "
+            f"which may open in {left} s: the whole group stands in the same one. Give a shorter "
+            "--valid-for, or run this command again after that election closes"
+        )
+
+
+def deposit_may_be_handed_out(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    seat: SeatOwner,
+    plan: dict,
+    step: str,
+    deadline: int,
+) -> None:
+    """Whether the owner gets an unsigned deposit: the deadline that the tool gave it
+    comes before the next election may open. joined_seat_may_be_funded asked that with
+    an estimate, before the tool ran. In an open election it leaves a second unit and a
+    pool of the genesis set to that check, which is asked again before anything is sent."""
+    ceremony, pool = Path(args.ceremony), plan["destination"]
+    account = pool.split(":")[1].lower()
+    joined = account in joined_validator_ids(ceremony)
+    others = registered_validator_ids(ceremony) - vacated_validator_ids(ceremony) - {account}
+    if not joined and not (step.startswith(f"return-{seat.name}-") and others):
+        return
+    state = elector_state(operations)
+    election = state["open"]
+    if election is not None and not election["finished"]:
+        if not joined or step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):
+            return
+        raise WaitingForSeats(
+            f"election {election['election_id']} is open until {election['elect_close']}: the "
+            "request is not handed out for signing, because a first unit goes out between "
+            "elections. Run this command again after it closes"
+        )
+    opens = next_election(operations, state)["opens"]
+    ends_before_it_opens(deadline, opens, opens - int(operations.clock()))
+
+
 def joined_seat_may_be_funded(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5207,6 +5403,9 @@ def joined_seat_may_be_funded(
                 f"the next election may open in {max(left, 0)} s, too soon for the whole group's "
                 "principals to arrive. Run this command again after that election closes"
             )
+        until = offline_deposit_until(args, operations, pool)
+        if until is not None:
+            ends_before_it_opens(until, upcoming["opens"], left)
 
     if second:
         name = next(n for n, e in read_pools(ceremony).items() if e.get("pool") == pool)
@@ -5228,7 +5427,13 @@ def joined_seat_may_be_funded(
         return
     upcoming = next_election(operations, state)
     count = seats_that_can_stand(
-        args, operations, unit, upcoming["closes"], returning, account if returning else None
+        args,
+        operations,
+        unit,
+        upcoming["closes"],
+        returning,
+        sending=account if returning else None,
+        own=None if returning else account,
     )
     others = set(election["participants"]) - {account} if is_open else set()
     alone = len(returning) <= 1 and not others
@@ -5396,7 +5601,7 @@ def offline_owner_pool(
     pool, the seat, and the operator given here (check_owner_wallet); no other seat
     names the owner or the owner wallet; the seat has no owner key held here; its
     wallets can be recorded (wallets_recordable); and, once the genesis records
-    exist, the pool is the team's own (team_pool_only)."""
+    exist, the pool is no standby pool (offline_owner_allowed)."""
     owner_text, wallet = getattr(args, "quantum_owner", None), getattr(args, "owner_wallet", None)
     if not (owner_text and wallet):
         raise lib.OpsError("--quantum-owner and --owner-wallet go together")
@@ -5414,10 +5619,8 @@ def offline_owner_pool(
         pools = read_pools(ceremony)
         paths = pool_owner_paths(ceremony, name)
         recorded = pools.get(name)
-        if (
-            paths["addr"].exists()
-            or paths["key"].exists()
-            or (recorded and "owner_kind" not in recorded)
+        if any(path.exists() for path in paths.values()) or (
+            recorded and "owner_kind" not in recorded
         ):
             raise lib.OpsError(
                 f"{name} is recorded with an owner key held on this machine; who signs for a "
@@ -5453,8 +5656,13 @@ def offline_owner_pool(
             profile=getattr(args, "profile", None),
             record=proposed,
         )
-        team_pool_only(ceremony, name, pool, "recording it")
-        wallets_recordable(ceremony, wallets, previous)
+        offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)
+        one_owner_wallet_per_seat(pools, name, owner, wallet)
+        owner_is_reserved_for_no_other(ceremony, name, owner)
+        operator_is_no_wallet_of_ours(ceremony, name, operator)
+        # The epochs that the ceremony records count without being named again.
+        epochs = [*previous, *(recorded_history(ceremony) or [])]
+        wallets_recordable(ceremony, wallets, epochs)
         # The first write, and it refuses an owner or owner wallet another seat names.
         record_pool(
             ceremony,
@@ -5504,6 +5712,9 @@ def stake_pool(args: argparse.Namespace, global_id: int) -> dict:
     with lib.wallet_records_lock(ceremony):
         coordinator_key_only(ceremony, name, f"pool without --quantum-owner for {name}")
         owner_reservation_is_this_key(ceremony, name)
+        # Before the first record: a refused registration reserves no operator wallet.
+        if owner_key_would_be_new(ceremony, name):
+            refuse_new_main_network_owner_key(ceremony, name, global_id)
         record_fresh_wallets(ceremony, {f"op-{name}": operator}, previous)
         owner = ensure_pool_owner(args, name, global_id, previous)
         pool = pool_address(single_nominator_code(args.tos_root), owner, operator)
@@ -5595,14 +5806,20 @@ def onboarding_step_plans(ceremony: Path, profile: dict, name: str, step: str) -
             "order_args": {"pool": name, "amount_nanotos": value},
         }
 
+    def to_owner(value: int) -> list[dict]:
+        """The bootstrap wallet's payment or, for an offline owner, the money another
+        wallet brought there (observe_owner_funding)."""
+        seen = [owner_funded_plan(owner, value)] if offline else []
+        return [from_bootstrap(owner, value), *seen]
+
     if step == "fund-op":
         return [from_bootstrap(operator, amounts["operator_funding"])]
     if step == "fund-owner":
-        return [from_bootstrap(owner, amounts["owner_funding"])]
+        return to_owner(amounts["owner_funding"])
     if step == "fund-promote":
         return [from_bootstrap(owner, seat_principal)] if began_as_standby else []
     if step == "fund-second":
-        return [from_bootstrap(owner, amounts["second_unit"])]
+        return to_owner(amounts["second_unit"])
     if step == "activate-owner":
         # An offline owner's wallet deploys itself with its first order.
         if offline:
@@ -5733,6 +5950,135 @@ def fund_from_bootstrap(
     )
 
 
+def owner_funded_plan(owner: str, value: int) -> dict:
+    """What a record of observe_owner_funding says of who holds how much. It names the
+    owner as its own wallet: no message was sent by anything here."""
+    return {
+        "kind": ops.OWNER_FUNDED_KIND,
+        "wallet": owner,
+        "destination": owner,
+        "value": value,
+    }
+
+
+def owner_funded_elsewhere(args: argparse.Namespace, operations: ops.Operations, step: str) -> bool:
+    """Whether this funding of an offline owner is not the bootstrap wallet's: asked for
+    with --owner-funded, or recorded so by an earlier run.
+
+    A payment of the bootstrap wallet that is recorded and not settled is never
+    passed over in silence: with --owner-funded it is refused, so that the owner is
+    not paid from two wallets."""
+    asked = bool(getattr(args, "owner_funded", False))
+    record = operations.journal.record(operations.journal.newest(step))
+    if record is None:
+        return asked
+    if record.get("kind") == ops.OWNER_FUNDED_KIND:
+        return True
+    if asked and ops.state_of(record) != "settled":
+        raise lib.OpsError(
+            f"--owner-funded: {record['id']} is recorded as the bootstrap wallet's payment and "
+            f"is {ops.state_of(record)}: finish that payment without --owner-funded; nothing "
+            "was signed or sent"
+        )
+    return False
+
+
+def step_is_second_unit(op_id: str, name: str) -> bool:
+    return ops.ATTEMPT.match(op_id).group("step") == f"{SECOND_FUND_STEP}-{name}"
+
+
+def observe_owner_funding(
+    operations: ops.Operations, name: str, owner: str, op_id: str, value: int, steps
+) -> None:
+    """A funding of NAME's offline owner that another wallet paid (--owner-funded):
+    recorded as settled once both validators show that the owner holds the amount.
+    Nothing is signed or sent.
+
+    The owner's address must be established as for a payment from here, and the line
+    names the check that counted: after this step the owner is a wallet that was paid
+    (ops.first_payment). The owner's newest transaction is the evidence. Later steps
+    spend only what the owner then holds, so money that leaves it meanwhile stops them."""
+    step = steps[0]
+    if operations.settled_as(op_id, [owner_funded_plan(owner, value)]) is not None:
+        return
+    with operations.journal.lock(owner):
+        operations.check_network()
+        check = operations.offline_owner_guard({"destination": owner}, "recorded")
+        if check is None:
+            raise lib.OpsError(f"{owner} is not the recorded offline owner of {name}")
+        # Again under the lock: another run may have recorded a payment meanwhile.
+        seen = operations.journal.record(operations.journal.newest(op_id))
+        if seen is not None:
+            if operations.settled_as(op_id, [owner_funded_plan(owner, value)]) is not None:
+                return
+            raise lib.OpsError(
+                f"{seen['id']} is {seen.get('kind')} and {ops.state_of(seen)} by now; run this "
+                "command again. Nothing was recorded"
+            )
+        operations.journal.appendable(op_id)
+        head, balance = operations.holdings(owner)
+        needed = value
+        if step_is_second_unit(op_id, name):
+            # The deposit alone: the owner also keeps what a withdrawal costs (owner_keeps).
+            needed += OWNER_MESSAGE_NANOTOS + 2 * (ops.FEE_ALLOWANCE_NANOTOS // 10)
+        if balance < needed:
+            # An owner that is active pays for running its code and for storage out of
+            # what arrives: the exact difference would leave it short again.
+            missing = needed - balance + ops.FEE_ALLOWANCE_NANOTOS // 10
+            # A payment that is under way from another wallet recorded here comes first.
+            for record in operations.journal.all():
+                if (
+                    record
+                    and record.get("destination") == owner
+                    and record.get("state") in ops.UNFINISHED_STATES
+                ):
+                    raise lib.OpsError(
+                        f"--owner-funded: operation {record['id']} of {record.get('wallet')} pays "
+                        f"{owner} and is unfinished ({record['state']}): finish it first, by its "
+                        "own command. Pay nothing more now; nothing was recorded for this step"
+                    )
+            raise lib.OpsError(
+                f"--owner-funded: {name}'s owner {owner} holds {balance / NANO:.9f} TOS, less "
+                f"than the {nanotos_text(needed)} of {op_id}: {nanotos_text(missing)} TOS "
+                "are missing, with the fees of the payment's arrival. First find out what became of any payment that the funding wallet "
+                "already signed for it: one under way is not paid again. Then pay what is missing "
+                "by the owner's identity file and run this command again. Nothing was recorded "
+                "for this step"
+            )
+        if head is None:
+            raise lib.OpsError(
+                f"--owner-funded: {name}'s owner {owner} holds the {nanotos_text(needed)} TOS of "
+                f"{op_id}, but no transaction of it is seen yet: pay nothing more, run this "
+                "command again. Nothing was recorded for this step"
+            )
+        entry = dict(owner_funded_plan(owner, value), name=name, state="settled")
+        entry[ops.OWNER_IDENTITY_CHECK_FIELD] = check
+        entry["evidence"] = {
+            "wallet_tx": head["hash"],
+            "wallet_tx_lt": head["lt"],
+            "observed_nanotos": balance,
+        }
+        operations.journal.append(op_id, entry)
+    step(f"{op_id}: the owner holds {balance / NANO:.9f} TOS, paid by another wallet")
+
+
+def fund_recorded_offline_owner(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    global_id: int,
+    name: str,
+    steps,
+    funding: tuple[str, str, int, str],
+) -> None:
+    """One funding of an offline owner (onboarding_funding): seen on chain when another
+    wallet pays it, otherwise paid by the bootstrap wallet."""
+    op_id, owner, value, _ = funding
+    if owner_funded_elsewhere(args, operations, op_id):
+        observe_owner_funding(operations, name, owner, op_id, value, steps)
+    else:
+        fund_from_bootstrap(args, operations, global_id, steps, *funding)
+
+
 def fund_and_activate_owner(
     args: argparse.Namespace,
     operations: ops.Operations,
@@ -5790,8 +6136,8 @@ def fund_offline_owner(
     steps,
 ) -> int:
     """fund-owner- for a seat whose owner signs on an offline machine: the same
-    amount from the bootstrap wallet as for an owner key held here, to the owner
-    wallet that the seat's public files name.
+    amount as for an owner key held here, to the owner wallet that the seat's public
+    files name, from the bootstrap wallet or, with --owner-funded, from another one.
 
     No key is made and nothing is activated: the wallet deploys itself with its
     first order. Returns the principal."""
@@ -5813,12 +6159,13 @@ def fund_offline_owner(
     # As for a key held here: an address an earlier epoch used is not funded.
     record_fresh_wallets(ceremony, {f"pool-owner-{name}": owner}, previous)
     step(f"pool owner {owner} (signs on an offline machine; no key of it is here)")
-    fund_from_bootstrap(
+    fund_recorded_offline_owner(
         args,
         operations,
         global_id,
+        name,
         steps,
-        *onboarding_funding("fund-owner", name, amounts, owner=owner),
+        onboarding_funding("fund-owner", name, amounts, owner=owner),
     )
     return amounts["principal"]
 
@@ -5903,7 +6250,8 @@ def offline_onboarding_standing(
 
     What cannot be known that way is answered as "not now" (`held_back`): what
     became of a request that is out; every step of the first unit while the
-    ceremony records no earlier epochs (recorded_history), because the command
+    ceremony records no earlier epochs (recorded_history; the main network has none),
+    because the command
     checks the seat's wallets against them on every run and is told them only on
     its command line; and whether a team host that deployed the pool itself is
     ready for the principal. The command's own run holds the lock, has
@@ -5937,12 +6285,12 @@ def offline_onboarding_standing(
                     f"{name}'s owner key is held on this machine: its onboarding is signed "
                     "here and has no standing of an offline owner"
                 )
-            # Only the team's own pool has an offline owner: its two units and
-            # no promotion.
-            team_pool_only(ceremony, name, pool, "its onboarding")
+            # A seat's two units and no promotion: a standby has no offline owner.
+            offline_owner_allowed(ceremony, name, pool, "its onboarding")
+            team = genesis_staking_account(ceremony, pool) == "team"
             if profile is None:
                 profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
-            amounts = lib.pool_amounts(profile, True, False)
+            amounts = lib.pool_amounts(profile, team, False)
             orders = owner_orders.OwnerOrders(ceremony)
             # No key held here pays the owner or the pool, and the owner is asked
             # for nothing, unless the owner's tool derived the owner's address
@@ -5969,6 +6317,16 @@ def offline_onboarding_standing(
                     which, name, amounts, operator=operator, owner=owner
                 )
                 order = None
+                seen = journal.record(journal.newest(step))
+                if seen is not None and seen.get("kind") == ops.OWNER_FUNDED_KIND:
+                    # Another wallet paid it: a settled record of this very step, or a refusal.
+                    plans = onboarding_step_plans(ceremony, profile, name, which)
+                    if operations.settled_as(step, plans) is None:
+                        raise lib.OpsError(
+                            f"{seen['id']} is {ops.state_of(seen)}: a payment by another wallet "
+                            "is recorded only as settled"
+                        )
+                    return False
                 bootstrap_may_pay(ceremony, to)
                 bootstrap_not_swept(operations)
                 if not operations.would_sign(step, bootstrap_fund_plan(to, value, label)):
@@ -6019,7 +6377,7 @@ def offline_onboarding_standing(
                 if not settled(step):
                     validator = seat_validator(operations, ceremony, name, pool, owner, operator)
                     verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)
-                    owner_holds(operations, owner, value, "the second unit")
+                    owner_keeps(operations, owner, value)
                     return from_the_owner()
                 step, order, value = None, None, 0
                 return answer()
@@ -6038,7 +6396,8 @@ def offline_onboarding_standing(
             history = recorded_history(ceremony)
             labels = {f"op-{name}": operator, f"pool-owner-{name}": owner}
             wallets_recordable(ceremony, labels, history or [])
-            if history is None:
+            if history is None and operations.global_id != lib.MAINNET_GLOBAL_ID:
+                # The main network is never reset: no earlier epoch of it exists.
                 unchecked = unchecked or (
                     f"this ceremony records no earlier epochs ({HISTORY_FILE}): whether one "
                     f"of them used a wallet of {name} is told only to its own onboarding "
@@ -6058,8 +6417,9 @@ def offline_onboarding_standing(
                 )
             if not from_its_host:
                 # A host only its operator touches: the form of onboard in which the
-                # owner deploys the pool, with that form's own condition.
-                team_operator_run_factors(profile)
+                # owner deploys the pool, with that form's own condition for the team's.
+                if team:
+                    team_operator_run_factors(profile)
             if earlier is None and operations.state(pool) == "active":
                 # Deployed already, and by no operation here: no order is needed.
                 verify_pool_both(operations, args.tos_root, pool, owner, operator)
@@ -6090,12 +6450,16 @@ def offline_onboarding_standing(
 
 
 def offline_principal_to_come(
-    args: argparse.Namespace, operations: ops.Operations, name: str
+    args: argparse.Namespace, operations: ops.Operations, name: str, own: bool = False
 ) -> bool:
     """Whether the first principal of a seat with an offline owner can be counted
     on before it has settled: only while the seat's own onboarding, run now, would
-    ask the owner for exactly that deposit (offline_onboarding_standing)."""
+    ask the owner for exactly that deposit (offline_onboarding_standing). With `own`
+    the asking run is that onboarding: what only holds back those who ask for
+    another seat's sake is its own business (offline_onboarding_check)."""
     standing = offline_onboarding_standing(args, operations, name)
+    if own:
+        return standing.refusal is None and standing.step == f"principal-{name}"
     return standing.proceeds and standing.step == f"principal-{name}"
 
 
@@ -6791,13 +7155,11 @@ def second_unit(
             establish_owner_identity(args, seat_owner(Path(args.ceremony), name))
         else:
             owner_identity_is_current(args, seat_owner(Path(args.ceremony), name))
-    fund_from_bootstrap(
-        args,
-        operations,
-        global_id,
-        steps,
-        *onboarding_funding(SECOND_FUND_STEP, name, amounts, owner=owner),
-    )
+    funding = onboarding_funding(SECOND_FUND_STEP, name, amounts, owner=owner)
+    if owner_kind == ops.OWNER_KIND_OFFLINE:
+        fund_recorded_offline_owner(args, operations, global_id, name, steps, funding)
+    else:
+        fund_from_bootstrap(args, operations, global_id, steps, *funding)
 
     def prerequisites() -> None:
         require(f"{SECOND_FUND_STEP}-{name}")
@@ -6860,13 +7222,19 @@ def second_unit(
 
 def reserved_second_unit(args: argparse.Namespace, operations: ops.Operations, name: str) -> int:
     """The second unit that waits in the owner's wallet for second-unit, in nanotos.
-    It is released only by a second principal that is that step (step_states)."""
+    It is released by a second principal that is that step (step_states), or by the
+    seat's complete vacancy when no such deposit is out: none is prepared after it."""
     journal = operations.journal
     state = step_states(args, operations)
+    deposited = state(name, SECOND_PRINCIPAL_STEP)
+    if deposited in (None, *ops.UNSENT_STATES):
+        pool = read_pools(Path(args.ceremony)).get(name, {}).get("pool", "")
+        if pool.split(":")[-1].lower() in vacated_validator_ids(Path(args.ceremony)):
+            return 0
     funded = journal.record(journal.newest(f"{SECOND_FUND_STEP}-{name}"))
     # A signed funding may have arrived before the journal knows it.
     unsent = state(name, SECOND_FUND_STEP) in (None, "planned", "failed")
-    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]
+    return 0 if unsent or deposited == "settled" else funded["value"]
 
 
 # A payout that takes longer leaves the pool with a unit too much, not a loss: the owner
@@ -7138,6 +7506,39 @@ def return_principal(args: argparse.Namespace, operations: ops.Operations, globa
     return result
 
 
+def waits_for_its_principal(
+    operations: ops.Operations,
+    ceremony: Path,
+    account: str,
+    seat_stake: int,
+    by: int | None = None,
+) -> bool:
+    """A joined seat whose principal waits for its group, or was taken back, has
+    nothing to stake: it is not a vacancy. With `by`, a stake that is frozen beyond
+    that election's close is none that it could have staked there."""
+    return account in joined_validator_ids(ceremony) and not holds_a_principal(
+        operations, f"-1:{account}", seat_stake, by
+    )
+
+
+def waits_for_its_second_unit(
+    args: argparse.Namespace, operations: ops.Operations, name: str | None, account: str
+) -> bool:
+    """A seat whose second unit has not reached its pool cannot stake while its first
+    is with the Elector, frozen in a past election or waiting as a credit: that is the
+    coordinator's delay, never a vacancy. A pool whose first stake never went in is a
+    seat without a stake."""
+    if name is None:
+        return False
+    try:
+        if onboarding_state(args, operations, name, SECOND_PRINCIPAL_STEP) == "settled":
+            return False
+    except ops.OperationRefused:
+        pass  # Another operation under that name: the unit was not supplied by it.
+    holdings = _elector_holdings(operations, f"-1:{account}")
+    return bool(holdings["frozen"]) or holdings["credit_nanotos"] > 0
+
+
 def participants(args: argparse.Namespace, operations: ops.Operations, clock=time.time) -> dict:
     """Every participant of the open election against the seat registry
     (genesis-records.json: the team pool, every seated external pool, every promoted
@@ -7190,33 +7591,19 @@ def participants(args: argparse.Namespace, operations: ops.Operations, clock=tim
     ] + [entry["pool"] for entry in funded]
     staking = set(election["participants"])
     seats = registered - standby - vacated - genesis_set
-    journal = operations.journal
-
-    def second_unit_missing(account: str) -> bool:
-        """A seat whose second unit has not reached its pool cannot stake while its
-        first is frozen: that is the coordinator's delay, never a vacancy."""
-        name = names.get(account)
-        if name is None:
-            return False
-        record = journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))
-        return ops.state_of(record) != "settled"
-
-    def first_unit_held(account: str) -> bool:
-        """This pool's own first unit is with the Elector: frozen in a past election
-        or waiting as a credit. Only then can a missing second unit explain a missing
-        stake; a pool whose first stake never went in is a seat without a stake."""
-        holdings = _elector_holdings(operations, f"-1:{account}")
-        return bool(holdings["frozen"]) or holdings["credit_nanotos"] > 0
-
-    # A joined seat whose principal waits for its group, or was taken back, has nothing
-    # to stake: it is not a vacancy.
     unfunded = {
-        i
-        for i in (seats - staking) & joined_validator_ids(ceremony)
-        if not holds_a_principal(operations, f"-1:{i}", seat_stake)
+        i for i in seats - staking if waits_for_its_principal(operations, ceremony, i, seat_stake)
     }
     absent = seats - staking - unfunded
-    waiting = {i for i in absent if second_unit_missing(i) and first_unit_held(i)}
+    waiting = {i for i in absent if waits_for_its_second_unit(args, operations, names.get(i), i)}
+    # Its first unit is frozen and the other one was taken back.
+    taken_back = {
+        i
+        for i in absent - waiting
+        if waits_for_its_principal(operations, ceremony, i, seat_stake, election["elect_close"])
+    }
+    unfunded |= taken_back
+    absent -= taken_back
     excused_now = {
         i for i in absent - waiting if excused(ceremony, names.get(i), election["election_id"])
     }
@@ -7268,20 +7655,27 @@ def recover_stake_body(args: argparse.Namespace, work: Path) -> Path:
     return body
 
 
+def _latest_step(journal: ops.Journal, prefix: str) -> str | None:
+    """The last of prefix-1, prefix-2, ... that the journal knows."""
+    latest = 0
+    while journal.attempts(f"{prefix}-{latest + 1}"):
+        latest += 1
+    return f"{prefix}-{latest}" if latest else None
+
+
 def _next_op_id(operations: ops.Operations, prefix: str) -> str:
     """The step to run for prefix-1, prefix-2, ...: the latest step while its newest
     attempt is not settled (Operations.run continues an open attempt, refuses a
     failed one until a person authorizes `retry --step`, and then runs that
     attempt), and the next number only once the latest has settled."""
     journal = operations.journal
-    latest = 0
-    while journal.attempts(f"{prefix}-{latest + 1}"):
-        latest += 1
-    if latest == 0:
+    step = _latest_step(journal, prefix)
+    if step is None:
         return f"{prefix}-1"
-    step = f"{prefix}-{latest}"
-    if ops.state_of(journal.record(journal.newest(step))) == "settled":
-        return f"{prefix}-{latest + 1}"
+    if ops.state_of(journal.record(journal.newest(step))) == "settled" or recovery_given_up(
+        journal, step
+    ):
+        return f"{prefix}-{int(step.rpartition('-')[2]) + 1}"
     return step
 
 
@@ -7289,8 +7683,23 @@ def _unsettled(operations: ops.Operations, step: str) -> bool:
     """Whether the step has an attempt that is not settled (open, or failed and
     waiting for an authorized retry): vacate continues it before anything new."""
     journal = operations.journal
-    return bool(journal.attempts(step)) and (
-        ops.state_of(journal.record(journal.newest(step))) != "settled"
+    return (
+        bool(journal.attempts(step))
+        and ops.state_of(journal.record(journal.newest(step))) != "settled"
+        and not recovery_given_up(journal, step)
+    )
+
+
+def recovery_given_up(journal: ops.Journal, step: str) -> bool:
+    """A RECOVER_STAKE that was planned, never signed, and closed by record --abandoned:
+    nothing waits for it. Whether another is due, the Elector says."""
+    op_id = journal.newest(step)
+    record = journal.record(op_id)
+    return (
+        ops.state_of(record) == "failed"
+        and record.get("kind") == "recover-stake"
+        and all(line["state"] in ("planned", "failed") for line in journal.lines(op_id))
+        and not record.get("boc")
     )
 
 
@@ -7326,9 +7735,30 @@ def pool_staked_in(operations: ops.Operations, account: str, election_id: int) -
     return operations.both(read)
 
 
+def pool_staked_after(operations: ops.Operations, account: str, election_id: int) -> int | None:
+    """A later election than `election_id` in which the pool has a stake, on both
+    validators: the open one or one whose stakes are still frozen. None without one."""
+    shared = network_check()
+
+    def read(node):
+        info = node.account(ELECTOR)
+        data = lib.parse_boc(base64.b64decode(info.get("data") or "", validate=True))
+        later = []
+        open_election = decode_open_election(shared, data)
+        if open_election is not None and account in open_election["participants"]:
+            later.append(open_election["election_id"])
+        for past in shared.decode_elector(data)["past"]:
+            if any(m["id"] == account and m["stake"] > 0 for m in past["members"]):
+                later.append(past["election_id"])
+        return max((e for e in later if e > election_id), default=None)
+
+    return operations.both(read)
+
+
 def _elector_holdings(operations: ops.Operations, pool: str) -> dict:
-    """What the Elector still holds for the pool, on both validators: the frozen units
-    of past elections and the credit that unfrozen ones became."""
+    """What the Elector still holds for the pool, from one state of it on both
+    validators: its stake in the open election, the frozen units of past elections
+    and the credit that unfrozen ones became."""
     shared = network_check()
     account = pool.split(":")[1].lower()
 
@@ -7346,9 +7776,153 @@ def _elector_holdings(operations: ops.Operations, pool: str) -> dict:
                             "unfreeze_at": past["unfreeze_at"],
                         }
                     )
-        return {"frozen": frozen, "credit_nanotos": elector_credit_of(data, account, shared)}
+        now_open = decode_open_election(shared, data)
+        return {
+            "frozen": frozen,
+            "credit_nanotos": elector_credit_of(data, account, shared),
+            "open_nanotos": now_open["participants"].get(account, 0) if now_open else 0,
+        }
 
     return operations.both(read)
+
+
+# The owner's orders that `vacate` itself names; an operation id that a person chose
+# for something else may begin like them.
+VACANCY_ORDERS = {"take": "change-operator", "back": "change-operator", "withdraw": "withdraw"}
+VACANCY_ORDER = re.compile(r"vacate-(take|back|withdraw)-.+-\d+(\.attempt-\d+)?\Z")
+
+
+def open_vacancy_orders(journal: ops.Journal, name: str) -> list[str]:
+    """The steps of NAME's vacancy whose order its offline owner may still have."""
+    return sorted(
+        {
+            ops.ATTEMPT.match(record["id"]).group("step")
+            for record in journal.all()
+            if record
+            and record.get("name") == name
+            and record.get("signer") == ops.OFFLINE_SIGNER
+            and VACANCY_ORDER.match(record["id"])
+            and record.get("order") == VACANCY_ORDERS[VACANCY_ORDER.match(record["id"]).group(1)]
+            and record.get("state") in ops.UNFINISHED_STATES
+        }
+    )
+
+
+def recovery_was_refused(journal: ops.Journal, name: str) -> bool:
+    """Whether the Elector had nothing to give at the seat's last settled recovery: it
+    turns a released stake into a credit later than the clock here may say."""
+    last, k = None, 1
+    while journal.attempts(f"vacate-recover-{name}-{k}"):
+        record = journal.record(journal.newest(f"vacate-recover-{name}-{k}"))
+        last = record if ops.state_of(record) == "settled" else last
+        k += 1
+    return ((last or {}).get("evidence") or {}).get("answer") == ops.NOTHING_TO_RECOVER
+
+
+def owner_has_no_other_order(journal: ops.Journal, owner: str) -> None:
+    """Before a vacancy is recorded: an unfinished order of the owner would keep the
+    vacancy's own orders waiting, and the vacancy would refuse that order's command.
+    Called with the journal lock held, which the record of the vacancy is written under."""
+    for record in journal.all():
+        if (
+            record
+            and record.get("wallet") == owner
+            and record.get("state") in ops.UNFINISHED_STATES
+        ):
+            raise lib.OpsError(
+                f"operation {record['id']} of the owner {owner} is unfinished "
+                f"({record.get('state')}): finish it first, by running its own command "
+                "again; no vacancy was recorded"
+            )
+
+
+def takeover_may_be_sent_again(
+    args: argparse.Namespace, operations: ops.Operations, record: dict
+) -> None:
+    """A signed takeover of a vacancy (vacate-validator-NAME-ELECTION) is sent again only
+    while vacate would still send it: no exception, and no stake in a later election."""
+    name, pool = record["name"], record["destination"]
+    election = int(record["id"].removeprefix(f"vacate-validator-{name}-").split(".")[0])
+    later = pool_staked_after(operations, pool.split(":")[1].lower(), election)
+    if excused(Path(args.ceremony), name, election) is not None or later is not None:
+        raise lib.OpsError(
+            f"{name} keeps its seat (a recorded exception, or a stake in a later election): "
+            f"{record['id']} is not sent again, and expires"
+        )
+
+
+def recovery_may_be_sent_again(operations: ops.Operations, record: dict) -> None:
+    """What held when a RECOVER_STAKE was signed must hold when it is sent again: its
+    wallet has the pool's validator role, and the Elector has something to give."""
+    pool = record["destination"]
+    if pool_roles_both(operations, pool)[1] != record["wallet"]:
+        raise lib.OpsError(f"{record['wallet']} does not hold {pool}'s validator role any more")
+    held, now = _elector_holdings(operations, pool), int(operations.clock())
+    if not held["credit_nanotos"] and not any(u["unfreeze_at"] <= now for u in held["frozen"]):
+        raise lib.OpsError(
+            f"the Elector has nothing to give back to {pool} any more: the message is not sent "
+            "again, and expires"
+        )
+
+
+def fee_wallet_recovers(
+    args: argparse.Namespace,
+    operations: ops.Operations,
+    global_id: int,
+    name: str,
+    op_id: str,
+    pool: str,
+    fee: str,
+    body: Path,
+    prerequisites,
+    due=lambda: None,
+) -> dict:
+    """RECOVER_STAKE to the pool of a vacated seat with an offline owner, signed with
+    the fee wallet's key: it holds the pool's validator role. The stake returns to the
+    pool, which pays out to its owner alone."""
+    paths = fee_wallet_paths(Path(args.ceremony))
+
+    def sign(seqno: int) -> bytes:
+        return sign_wallet_v3(
+            args,
+            global_id,
+            paths["key"],
+            paths["addr"].read_bytes(),
+            pool,
+            FEE_WALLET_SUBWALLET,
+            seqno,
+            nanotos_text(RECOVER_MESSAGE_NANOTOS),
+            bounce=True,
+            body=body,
+        )
+
+    params = {
+        "kind": "recover-stake",
+        "wallet": fee,
+        "destination": pool,
+        "value": RECOVER_MESSAGE_NANOTOS,
+        "bounce": True,
+        "body_hash": lib.parse_boc(body.read_bytes()).hash().hex(),
+        "state_init_hash": None,
+        "name": name,
+        "subwallet": FEE_WALLET_SUBWALLET,
+    }
+
+    # Refused before the record exists too: a plan refused after it stays open and
+    # keeps every other payment of the fee wallet out. `due` is asked both times: another
+    # run may have recovered since this one read the Elector, or since the plan.
+    def may_be_signed() -> None:
+        due()
+        prerequisites()
+
+    return operations.run(
+        op_id,
+        params,
+        sign,
+        lambda decoded: None,
+        may_be_signed,
+        before_plan=may_be_signed,
+    )
 
 
 def vacate(
@@ -7370,14 +7944,27 @@ def vacate(
     4. Each frozen unit once unfrozen, and any credit the Elector holds for the
        pool: vacate-recover-NAME-k (RECOVER_STAKE from the owner, now the validator
        role), then a withdrawal. Done only when the Elector holds nothing for the
-       pool and the pool holds no principal."""
+       pool and the pool holds no principal.
+
+    For a seat with an offline owner the fee wallet takes the validator role and sends
+    the recoveries; the role changes and the withdrawals are orders of the owner's own
+    tool, each over several runs of this command (onboard's offline form)."""
     name = args.name
     if not SAFE_NAME.match(name):
         raise lib.OpsError(f"not a node name: {name!r}")
     ceremony = Path(args.ceremony)
-    # Vacating makes the owner its pool's validator, a role only a masterchain
-    # wallet can hold: an offline owner cannot take it.
-    owner_operation(ceremony, name, "vacate")
+    # For an offline owner, first of all: what became of a request that is out.
+    offline = (
+        offline_owner_look(
+            args,
+            operations,
+            name,
+            "vacate",
+            open_vacancy_orders(operations.journal, name),
+            hand_over=False,
+        )
+        == ops.OWNER_KIND_OFFLINE
+    )
     pool, owner, _ = recorded_staking(ceremony, name, args.tos_root)
     account = pool.split(":")[1].lower()
     role = genesis_staking_account(ceremony, pool)
@@ -7386,6 +7973,17 @@ def vacate(
     if role == "standby":
         raise lib.OpsError(f"{name} is an unpromoted standby pool: it holds no seat")
     operations.check_network()
+    # Who takes the validator role. Only a masterchain wallet can ask the Elector
+    # for a stake: an offline owner lives in workchain 0, so the fee wallet does it.
+    # That role can stake and recover, never take money out of the pool.
+    taker = owner
+    if offline:
+        # Before anything is recorded: every step to come needs the tool and the identity.
+        seat = seat_owner(ceremony, name)
+        owner_tool(args, seat)
+        owner_identity_is_current(args, seat)
+        taker = ensure_fee_wallet(args, global_id)
+        fee_wallet_is_active(operations, ceremony, taker)
     state = elector_state(operations)
     election = state["open"]
     record = latest_states(ceremony, VACANCIES_FILE).get(account)
@@ -7404,6 +8002,16 @@ def vacate(
             raise lib.OpsError(
                 f"{name} has a stake in the open election {election['election_id']}: not vacant"
             )
+        profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))
+        seat_stake = int(profile["elections"]["stake_tos"]) * NANO
+        if waits_for_its_principal(
+            operations, ceremony, account, seat_stake, election["elect_close"]
+        ) or waits_for_its_second_unit(args, operations, name, account):
+            raise lib.OpsError(
+                f"{name} waits for principal that the coordinator has not supplied: it cannot "
+                "stake, and that is no vacancy (participants lists it). A seat that is absent "
+                "once it has its principal (onboard, second-unit) is one"
+            )
         record = {
             "name": name,
             "validator_id": account,
@@ -7413,7 +8021,10 @@ def vacate(
             "utc": int(clock()),
             "reason": getattr(args, "reason", None) or "no stake at the vacancy check",
         }
-        _append_jsonl(ceremony, VACANCIES_FILE, record)
+        with operations.journal.lock(owner):
+            if offline:
+                owner_has_no_other_order(operations.journal, owner)
+            _append_jsonl(ceremony, VACANCIES_FILE, record)
         print(f"== {name}: vacancy intent (recorded in {VACANCIES_FILE})")
     done = []
     with tempfile.TemporaryDirectory(prefix="vacate-") as work:
@@ -7422,9 +8033,29 @@ def vacate(
         def change_to(op_id: str, validator: str, previous: str) -> None:
             def prerequisites() -> None:
                 owner_role_check(operations, args.tos_root, pool, owner)
-                if operations.balance(owner) < CHANGE_MESSAGE_NANOTOS:
+                needed = (
+                    owner_orders.CHANGE_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10
+                    if offline
+                    else CHANGE_MESSAGE_NANOTOS
+                )
+                if operations.balance(owner) < needed:
                     raise lib.OpsError("the owner wallet cannot pay for the change message")
 
+            if offline:
+                offline_owner_order(
+                    args,
+                    operations,
+                    name,
+                    "vacate",
+                    op_id,
+                    "change-operator",
+                    {"pool": name, "new_operator": validator},
+                    pool,
+                    prerequisites,
+                    intent=f"replaces {previous}",
+                )
+                done.append(op_id)
+                return
             owner_transfer(
                 args,
                 operations,
@@ -7445,7 +8076,9 @@ def vacate(
             # One role change and one restore per intent (keyed by its election); a
             # retry of the same intent reuses them, a later intent gets its own.
             intent = record["election_id"]
-            restore_step = f"vacate-restore-{name}-{intent}"
+            # An offline owner's tool takes names of up to 64 characters, and a retry
+            # adds to the name: the longest node name must leave room for that.
+            restore_step = f"{'vacate-back' if offline else 'vacate-restore'}-{name}-{intent}"
 
             def cancelled() -> dict:
                 _append_jsonl(
@@ -7455,43 +8088,93 @@ def vacate(
                 print(json.dumps(result, indent=2))
                 return result
 
-            take_step = f"vacate-validator-{name}-{intent}"
+            take_step = f"{'vacate-take' if offline else 'vacate-validator'}-{name}-{intent}"
 
             def taken_from() -> str:
                 """The wallet this intent took the role from: its own change's
                 `previous` (in the journal), else the wallet holding it now."""
-                taken = operations.journal.record(take_step)
+                taken = operations.journal.record(operations.journal.newest(take_step))
                 if taken is not None and taken.get("previous"):
                     return taken["previous"]
+                replaced = REPLACES_INTENT.match(str((taken or {}).get("intent")))
+                if replaced:
+                    return replaced.group(1)
                 holder = role_holder(operations, pool)
-                if holder == owner:
+                if holder == taker:
                     raise lib.OpsError(
-                        f"{pool}'s validator role is the owner's, but no {take_step} records "
+                        f"{pool}'s validator role is {taker}'s already, but no {take_step} records "
                         "which wallet it was taken from; restore it with change-validator"
                     )
                 return holder
+
+            def give_back() -> dict:
+                """The role goes back to the wallet it was taken from, and the vacancy
+                ends only when both validators show it there."""
+                previous = taken_from()
+                change_to(restore_step, previous, taker)
+                holder = role_holder(operations, pool)
+                if holder != previous:
+                    raise lib.OpsError(
+                        f"{pool}'s validator role is {holder}'s, not {previous}'s again yet: "
+                        "the vacancy is not cancelled; rerun, or restore the role by hand "
+                        "(change-validator)"
+                    )
+                return cancelled()
 
             if operations.journal.attempts(restore_step):
                 # A restore was decided for this intent (the seat staked after all);
                 # the run that decided it may have died before recording `cancelled`.
                 # Finish it (owner_transfer continues an open attempt and reports a
                 # settled one) and record the outcome; never take the seat over.
-                change_to(restore_step, taken_from(), owner)
-                return cancelled()
+                return give_back()
             holder = role_holder(operations, pool)
-            if holder != owner:
-                change_to(take_step, owner, holder)
-            if pool_roles_both(operations, pool)[1] != owner:
-                raise lib.OpsError(f"{pool}'s validator role is not the owner yet; rerun")
+            if holder != taker:
+                # An offline takeover can take longer than an election: a seat that
+                # staked in a later one is not taken over on the strength of this one.
+                later = pool_staked_after(operations, account, intent)
+                exception = excused(ceremony, name, intent)
+                if later is not None or exception is not None:
+                    taken = operations.journal.record(operations.journal.newest(take_step))
+                    if ops.state_of(taken) not in ops.UNFINISHED_STATES:
+                        return cancelled()
+                    if offline:
+                        way = "do not sign it; once it has expired, give it up (owner-abandon)"
+                    elif ops.state_of(taken) == "planned":
+                        way = f"give it up (record --id {taken['id']} --abandoned)"
+                    else:
+                        way = "run reconcile, then record what became of it"
+                    keeps = (
+                        f"a stake in the later election {later}"
+                        if later is not None
+                        else f"the recorded exception {exception['exception']} for election {intent}"
+                    )
+                    raise lib.OpsError(
+                        f"{name} has {keeps}, and {taken['id']} is "
+                        f"unfinished ({ops.state_of(taken)}): it is not sent here; {way}, then "
+                        "run this command again"
+                    )
+                change_to(take_step, taker, holder)
+            if pool_roles_both(operations, pool)[1] != taker:
+                raise lib.OpsError(f"{pool}'s validator role is not {taker}'s yet; rerun")
+            if excused(ceremony, name, intent) is not None:
+                # Recorded while the takeover was on its way: the seat keeps its seat.
+                return give_back()
             staked = pool_staked_in(operations, account, intent)
+            if pool_staked_after(operations, account, intent) is not None:
+                staked = True
             if staked is None:
                 current = elector_state(operations)["open"]
                 if current is not None and current["election_id"] != intent:
                     # The intent's election produced no result (it failed): nothing
                     # to verify against. The role stays with the owner; the next
                     # election's check decides afresh.
-                    record = dict(record, state="lapsed", utc=int(clock()))
-                    _append_jsonl(ceremony, VACANCIES_FILE, record)
+                    with lib.wallet_records_lock(ceremony):  # as for a complete one
+                        exempt = excused(ceremony, name, intent) is not None
+                        if not exempt:
+                            record = dict(record, state="lapsed", utc=int(clock()))
+                            _append_jsonl(ceremony, VACANCIES_FILE, record)
+                    if exempt:
+                        return give_back()
                     raise lib.OpsError(
                         f"election {intent} has no result (it failed): the vacancy of {name} "
                         f"lapsed, its validator role stays with the owner. Run participants "
@@ -7503,68 +8186,134 @@ def vacate(
                 )
             if staked:
                 # The seat staked after all: it keeps its seat and its validator role.
-                change_to(restore_step, taken_from(), owner)
-                return cancelled()
-            record = dict(record, state="complete", utc=int(clock()))
-            _append_jsonl(ceremony, VACANCIES_FILE, record)
-            print(f"== {name}: vacancy complete (validator role is the owner, no stake)")
+                return give_back()
+            # One step with excuse(): an exception recorded while the chain was read counts.
+            with lib.wallet_records_lock(ceremony):
+                exempt = excused(ceremony, name, intent) is not None
+                if not exempt:
+                    record = dict(record, state="complete", utc=int(clock()))
+                    _append_jsonl(ceremony, VACANCIES_FILE, record)
+            if exempt:
+                return give_back()
+            print(f"== {name}: vacancy complete (validator role is {taker}'s, no stake)")
         free = operations.balance(pool) - POOL_STORAGE_NANOTOS
         withdraw_step = _next_op_id(operations, f"vacate-withdraw-{name}")
-        if free > NANO or _unsettled(operations, withdraw_step):
+        # The fee wallet's recovery is no order of the owner, whose fence does not see
+        # it: an unfinished one is finished before the owner withdraws again.
+        recovering = offline and _unsettled(
+            operations, _next_op_id(operations, f"vacate-recover-{name}")
+        )
+        if (free > NANO or _unsettled(operations, withdraw_step)) and not recovering:
             op_id = withdraw_step
 
             def withdraw_prerequisites() -> None:
                 owner_role_check(operations, args.tos_root, pool, owner)
-                if operations.balance(owner) < OWNER_MESSAGE_NANOTOS:
+                needed = (
+                    owner_orders.WITHDRAW_ATTACH_NANOTOS + ops.FEE_ALLOWANCE_NANOTOS // 10
+                    if offline
+                    else OWNER_MESSAGE_NANOTOS
+                )
+                if operations.balance(owner) < needed:
                     raise lib.OpsError("the owner wallet cannot pay for the withdrawal")
 
-            owner_transfer(
-                args,
-                operations,
-                global_id,
-                name,
-                op_id,
-                "withdraw",
-                pool,
-                OWNER_MESSAGE_NANOTOS,
-                withdraw_body(args, WITHDRAW_ALL_TOS, work),
-                withdraw_prerequisites,
-                {"amount_tos": WITHDRAW_ALL_TOS, "requested_nanotos": None},
-            )
+            if offline:
+                offline_owner_order(
+                    args,
+                    operations,
+                    name,
+                    "vacate",
+                    op_id,
+                    "withdraw",
+                    {"pool": name, "amount_nanotos": WITHDRAW_ALL_NANOTOS},
+                    pool,
+                    withdraw_prerequisites,
+                    intent="all",
+                )
+            else:
+                owner_transfer(
+                    args,
+                    operations,
+                    global_id,
+                    name,
+                    op_id,
+                    "withdraw",
+                    pool,
+                    OWNER_MESSAGE_NANOTOS,
+                    withdraw_body(args, WITHDRAW_ALL_TOS, work),
+                    withdraw_prerequisites,
+                    {"amount_tos": WITHDRAW_ALL_TOS, "requested_nanotos": None},
+                )
             done.append(op_id)
         holdings = _elector_holdings(operations, pool)
         frozen = holdings["frozen"]
         now = int(clock())
         recover_step = _next_op_id(operations, f"vacate-recover-{name}")
-        if (
-            holdings["credit_nanotos"] > 0
-            or any(u["unfreeze_at"] <= now for u in frozen)
-            or _unsettled(operations, recover_step)
-        ):
+
+        def recoverable(held: dict) -> bool:
+            # Once refused, only a credit that the Elector shows is worth another message.
+            return held["credit_nanotos"] > 0 or (
+                any(u["unfreeze_at"] <= now for u in held["frozen"])
+                and not recovery_was_refused(operations.journal, name)
+            )
+
+        def still_due() -> None:
+            if not recoverable(_elector_holdings(operations, pool)):
+                raise lib.OpsError(
+                    f"the Elector has nothing to give back to {pool} any more: another run "
+                    f"recovered it. Nothing was signed. If {recover_step} is planned, give it up "
+                    f"(record --id {recover_step} --abandoned), then run this command again"
+                )
+
+        if recoverable(holdings) or _unsettled(operations, recover_step):
             op_id = recover_step
 
             def recover_prerequisites() -> None:
-                if pool_roles_both(operations, pool)[1] != owner:
-                    raise lib.OpsError("the owner does not hold the validator role yet")
-                if operations.balance(owner) < RECOVER_MESSAGE_NANOTOS:
-                    raise lib.OpsError("the owner wallet cannot pay for the recovery")
+                if pool_roles_both(operations, pool)[1] != taker:
+                    raise lib.OpsError(f"{taker} does not hold the validator role yet")
+                fee = ops.FEE_ALLOWANCE_NANOTOS if offline else 0
+                if operations.balance(taker) < RECOVER_MESSAGE_NANOTOS + fee:
+                    raise lib.OpsError(f"{taker} cannot pay for the recovery")
 
-            owner_transfer(
-                args,
-                operations,
-                global_id,
-                name,
-                op_id,
-                "recover-stake",
-                pool,
-                RECOVER_MESSAGE_NANOTOS,
-                recover_stake_body(args, work),
-                recover_prerequisites,
-            )
+            body = recover_stake_body(args, work)
+            if offline:
+                fee_wallet_recovers(
+                    args,
+                    operations,
+                    global_id,
+                    name,
+                    op_id,
+                    pool,
+                    taker,
+                    body,
+                    recover_prerequisites,
+                    still_due,
+                )
+            else:
+                owner_transfer(
+                    args,
+                    operations,
+                    global_id,
+                    name,
+                    op_id,
+                    "recover-stake",
+                    pool,
+                    RECOVER_MESSAGE_NANOTOS,
+                    body,
+                    recover_prerequisites,
+                )
             done.append(op_id)
+    empty = not frozen and not holdings["open_nanotos"] and holdings["credit_nanotos"] == 0
+    if offline and empty and not done:
+        # Before this is called finished: a payout of a recovery that another run sent may
+        # be on its way, and is then in neither account. Let it arrive.
+        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)
+        holdings = _elector_holdings(operations, pool)
+        frozen = holdings["frozen"]
     pool_nanotos = operations.balance(pool)
+    open_stake = holdings["open_nanotos"]
     finished = (
         not frozen
+        and not open_stake
         and holdings["credit_nanotos"] == 0
         and pool_nanotos - POOL_STORAGE_NANOTOS <= NANO
         and not done
@@ -7575,6 +8324,7 @@ def vacate(
         "state": "complete",
         "sent": done,
         "pool_nanotos": pool_nanotos,
+        "open_stake_nanotos": open_stake,
         "frozen_units": frozen,
         "elector_credit_nanotos": holdings["credit_nanotos"],
         "principal_recovered": finished,
@@ -7738,7 +8488,15 @@ def excuse(args: argparse.Namespace, clock=time.time) -> dict:
         "reason": reason,
         "utc": int(clock()),
     }
-    _append_jsonl(ceremony, EXCEPTIONS_FILE, entry)
+    account = str(read_pools(ceremony)[name].get("pool")).split(":")[-1].lower()
+    with lib.wallet_records_lock(ceremony):
+        vacancy = latest_states(ceremony, VACANCIES_FILE).get(account) or {}
+        if vacancy.get("state") == "complete" and vacancy["election_id"] == entry["election_id"]:
+            raise lib.OpsError(
+                f"{name}'s vacancy for election {entry['election_id']} is complete: an exception "
+                "no longer keeps its seat, and none was recorded"
+            )
+        _append_jsonl(ceremony, EXCEPTIONS_FILE, entry)
     print(json.dumps(entry, indent=2))
     return entry
 
@@ -9967,6 +10725,7 @@ def main(argv: list[str] | None = None) -> int:
     p_second = sub.add_parser("second-unit", parents=[common])
     p_second.add_argument("--name", required=True)
     owner_tool_arguments(p_second)
+    owner_funded_argument(p_second)
     p_return = sub.add_parser("return-principal", parents=[common])
     p_return.add_argument("--name", required=True)
     p_return.add_argument(
@@ -9981,6 +10740,7 @@ def main(argv: list[str] | None = None) -> int:
     p_vacate = sub.add_parser("vacate", parents=[common])
     p_vacate.add_argument("--name", required=True, help="the seat without a stake")
     p_vacate.add_argument("--reason", help="recorded in vacancies.jsonl")
+    owner_tool_arguments(p_vacate)
     p_promote = sub.add_parser("promote", parents=[common])
     p_promote.add_argument("--name", required=True, help="standby #1's node name")
     p_promote.add_argument("--vacated", required=True, help="the vacated seat's node name")
@@ -10012,7 +10772,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="ADDRESS",
         help="record NAME with an offline owner instead of making an owner key here: the "
         "workchain-0 address of a wallet whose keys stay on its owner's offline machine "
-        "(the team's own pool only; with --owner-wallet)",
+        "(a seat's pool, not a standby's; with --owner-wallet)",
     )
     p_pool.add_argument(
         "--owner-wallet",
@@ -10048,6 +10808,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_onboard.add_argument("--previous-ceremony", action="append", default=[])
     owner_tool_arguments(p_onboard)
+    owner_funded_argument(p_onboard)
     p_withdraw = sub.add_parser("withdraw", parents=[common])
     p_withdraw.add_argument("--name", required=True)
     p_withdraw.add_argument("--id", required=True, help="the withdrawal's operation id")
@@ -10370,6 +11131,16 @@ def manual(args: argparse.Namespace, operations: ops.Operations) -> None:
 
             def prerequisites():
                 refuse_joined_pool(Path(args.ceremony), record["destination"])
+
+        if record["id"].startswith(f"vacate-validator-{record.get('name')}-"):
+
+            def prerequisites():
+                takeover_may_be_sent_again(args, operations, record)
+
+        if record["kind"] == "recover-stake":
+
+            def prerequisites():
+                recovery_may_be_sent_again(operations, record)
 
         if record["kind"] == "owner-fund":
 

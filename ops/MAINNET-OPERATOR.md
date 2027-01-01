@@ -207,7 +207,8 @@ partner agreement and send you the two values step 4 needs.
 ## 4. Build and prepare
 
 You need two values from us first: your **node name** and your **pool owner
-address**. `<OPERATOR_LABEL>` below is the public name you chose. The node cannot start without the pool that is derived from them.
+address**. The address starts with `0:`, followed by 64 hex digits: the pool
+belongs to a post-quantum wallet that signs on an offline machine of ours. `<OPERATOR_LABEL>` below is the public name you chose. The node cannot start without the pool that is derived from them.
 
 **Do this first if the server ever built `tosctl`,** for the test network too.
 Old objects can otherwise end up in the new binary. On a new server it does

@@ -71,7 +71,7 @@ FOR YOU, THE OPERATOR: `bundle`, the one file you send before genesis
   What you see:
     bundle-<NODE_NAME>.tar  sha256=<64 hex>
     contents: manifest.json, preflight.json, clock.txt, SHA256SUMS, BUILD-INFO, TOSCTL-BUILD-INFO, wallet-address.txt, pool.json, record.json
-    pool -1:<64 hex> (owner -1:<64 hex>, operator wallet -1:<64 hex>)
+    pool -1:<64 hex> (owner 0:<64 hex>, operator wallet -1:<64 hex>)
     inspect it with: tar -tvf bundle-<NODE_NAME>.tar; tar -xOf bundle-<NODE_NAME>.tar record.json
     send bundle-<NODE_NAME>.tar and this sha256 privately to your coordinator
   What the coordinator sees (tos-coordinator.py intake) and may send back:

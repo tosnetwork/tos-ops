@@ -515,8 +515,8 @@ M = [
     (
         "O39b owner-fund plan cannot be abandoned",
         OPS,
-        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")\n',
-        'ABANDONABLE_KINDS = ("fund", "withdraw")\n',
+        'ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator", "recover-stake")\n',
+        'ABANDONABLE_KINDS = ("fund", "withdraw", "change-validator", "recover-stake")\n',
     ),
     (
         "O39c an unexpired signed artifact does not block abandonment",
@@ -1066,7 +1066,7 @@ M += [
     (
         "N1 the record read before the lock (the original race)",
         OPS,
-        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            record = self.begin(op_id, params)\n',
+        '        with self.journal.lock(wallet):\n            op_id = self.journal.newest(step)\n            record = self.journal.record(op_id)\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n            if record is None and before_plan:\n                before_plan()\n            params = self.with_plan_head(record, params)\n            record = self.begin(op_id, params)\n',
         '        op_id = self.journal.newest(step)\n        record = self.journal.record(op_id) or self.begin(op_id, params)\n        with self.journal.lock(wallet):\n            if state_of(record) in (None, "planned"):\n                self.gate(wallet, op_id)\n',
     ),
     (
@@ -3667,10 +3667,422 @@ M += [
         "kind = seat_owner_kind(ceremony, name)",
     ),
     (
-        "OW8 vacate runs for an offline owner",
+        "EX1 a seat's own request that is out keeps it from being counted",
         EL,
-        '    owner_operation(ceremony, name, "vacate")\n',
+        "    if own:\n        return standing.refusal is None and standing.step",
+        "    if False:\n        return standing.refusal is None and standing.step",
+    ),
+    (
+        "EX2 money that is not there is recorded as a funding",
+        EL,
+        "        if balance < needed:\n",
+        "        if False:\n",
+    ),
+    (
+        "EX3 another wallet's payment counts as an operation of the owner",
+        OW,
+        'if r.get("kind") != ops.OWNER_FUNDED_KIND',
+        "if True",
+    ),
+    (
+        "EX4 a recorded funding of another amount is taken as this one",
+        EL,
+        "    step = steps[0]\n    if operations.settled_as(op_id, [owner_funded_plan(owner, value)]) "
+        "is not None:\n",
+        "    step = steps[0]\n    if ops.state_of(operations.journal.record(op_id)) == \"settled\":\n",
+    ),
+    (
+        "EX5 a payment seen on chain needs no named owner as its wallet",
+        OPS,
+        '    elif payer == (OWNER_FUNDED_KIND, record["destination"]):\n',
+        "    elif payer[0] == OWNER_FUNDED_KIND:\n",
+    ),
+    (
+        "EX6 a new owner key is made on the running main network",
+        EL,
+        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n        smartcont",
+        "            pass\n        smartcont",
+    ),
+    (
+        "EX7 the validator role moves to a fee wallet that is not active",
+        EL,
+        "        fee_wallet_is_active(operations, ceremony, taker)\n    state",
+        "        pass\n    state",
+    ),
+    (
+        "EX8 an open payment of the bootstrap wallet is passed over",
+        EL,
+        '    if asked and ops.state_of(record) != "settled":\n',
+        "    if False:\n",
+    ),
+    (
+        "EX9 a payment recorded meanwhile is overwritten",
+        EL,
+        "        seen = operations.journal.record(operations.journal.newest(op_id))\n"
+        "        if seen is not None:\n",
+        "        seen = None\n        if seen is not None:\n",
+    ),
+    (
+        "EX10 a recovery that cannot go out leaves its plan",
+        EL,
+        "        before_plan=may_be_signed,\n",
         "",
+    ),
+    (
+        "EX11 a pool that has not joined yet is paid",
+        EL,
+        "    refuse_unregistered_offline_pool(ceremony, to)\n\n\n",
+        "\n\n",
+    ),
+    (
+        "EX12 a key is made under another network's profile",
+        EL,
+        "    if recorded is not None and recorded != global_id:\n",
+        "    if False:\n",
+    ),
+    (
+        "EX13 a standby gets an offline owner in the roster",
+        CO,
+        "    if standby:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
+        "    if False:\n        raise lib.OpsError(\n            f\"{path}: {', '.join(standby)} is a standby",
+    ),
+    (
+        "EX14 a key whose pool was never recorded becomes an owner after genesis",
+        EL,
+        '["key"].is_file() or name not in read_pools(ceremony)\n',
+        '["key"].is_file()\n',
+    ),
+    (
+        "EX15 a seat with a coordinator's key joins the running main network",
+        CO,
+        "                and kind != elections.ops.OWNER_KIND_OFFLINE\n",
+        "                and False\n",
+    ),
+    (
+        "EX16 a seat that staked in a later election is taken over",
+        EL,
+        "                if later is not None or exception is not None:\n                    taken",
+        "                if exception is not None:\n                    taken",
+    ),
+    (
+        "EX17 a stake in a later election does not give the role back",
+        EL,
+        "            if pool_staked_after(operations, account, intent) is not None:\n",
+        "            if False:\n",
+    ),
+    (
+        "EX18 a stake in the open election counts as recovered",
+        EL,
+        "        and not open_stake\n",
+        "",
+    ),
+    (
+        "EX19 a payment for the second unit may use up the withdrawal reserve",
+        EL,
+        "            needed += OWNER_MESSAGE_NANOTOS + 2 * (ops.FEE_ALLOWANCE_NANOTOS // 10)\n",
+        "            pass\n",
+    ),
+    (
+        "EX20 a vacancy is recorded over another open order of the owner",
+        EL,
+        "                owner_has_no_other_order(operations.journal, owner)\n",
+        "                pass\n",
+    ),
+    (
+        "EX21 a vacancy is cancelled before the role is seen back",
+        EL,
+        "                if holder != previous:\n",
+        "                if False:\n",
+    ),
+    (
+        "EX22 a recovery settles before the Elector's answer is back",
+        OPS,
+        "        for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):\n",
+        "        for source, destination in ((pool, ELECTOR),):\n",
+    ),
+    (
+        "EX23 a seat whose principal was not supplied is vacated",
+        EL,
+        "        if waits_for_its_principal(\n            operations, ceremony, account, seat_stake, election[\"elect_close\"]\n        ) or",
+        "        if",
+    ),
+    (
+        "EX24 a seat whose second unit was not supplied is vacated",
+        EL,
+        "        ) or waits_for_its_second_unit(args, operations, name, account):\n",
+        "        ):\n",
+    ),
+    (
+        "EX25 a refused registration reserves the operator wallet",
+        EL,
+        "        if owner_key_would_be_new(ceremony, name):\n"
+        "            refuse_new_main_network_owner_key(ceremony, name, global_id)\n"
+        "        record_fresh_wallets",
+        "        record_fresh_wallets",
+    ),
+    (
+        "EX26 another roster's registered owner is given out again",
+        CO,
+        "        elections.one_owner_wallet_per_seat(pools, node, owner, node)\n",
+        "",
+    ),
+    (
+        "EX27 an answer that did not stay in the pool counts as recovered",
+        OPS,
+        '            or tx["credit"] != message["value"]\n',
+        "",
+    ),
+    (
+        "EX28 the Elector's refusal counts as a payout",
+        OPS,
+        "        if op == ELECTOR_REFUSES:\n",
+        "        if False:\n",
+    ),
+    (
+        "EX29 any settled operation of that name is the second unit",
+        EL,
+        '        if onboarding_state(args, operations, name, SECOND_PRINCIPAL_STEP) == "settled":\n',
+        '        if ops.state_of(operations.journal.record(f"{SECOND_PRINCIPAL_STEP}-{name}")) == "settled":\n',
+    ),
+    (
+        "EX30 a payment under way is asked for again",
+        EL,
+        '                    and record.get("destination") == owner\n',
+        "                    and False\n",
+    ),
+    (
+        "EX31 another order is taken for one of the vacancy",
+        EL,
+        '            and VACANCY_ORDER.match(record["id"])\n            and record.get("order") == VACANCY_ORDERS[VACANCY_ORDER.match(record["id"]).group(1)]\n',
+        '            and record["id"].startswith("vacate-")\n',
+    ),
+    (
+        "EX32 a deposit request may outlast the time before the election",
+        EL,
+        '            ends_before_it_opens(until, upcoming["opens"], left)\n',
+        "            pass\n",
+    ),
+    (
+        "EX33 the owner withdraws beside an unfinished recovery",
+        EL,
+        " and not recovering:\n",
+        ":\n",
+    ),
+    (
+        "EX34 an answer of the Elector that is not understood settles",
+        OPS,
+        "        if op not in (RECOVER_STAKE_OK, ELECTOR_REFUSES):\n",
+        "        if False:\n",
+    ),
+    (
+        "EX35 a takeover is handed out before the later elections are read",
+        EL,
+        "            hand_over=False,\n",
+        "",
+    ),
+    (
+        "EX36 the roster gives an offline owner to a seat with a key here",
+        CO,
+        "        if any(p.exists() for p in paths.values()):\n",
+        "        if False:\n",
+    ),
+    (
+        "EX37 a stake that is frozen beyond the election counts as one it had",
+        EL,
+        '            operations, ceremony, account, seat_stake, election["elect_close"]\n        ) or',
+        "            operations, ceremony, account, seat_stake\n        ) or",
+    ),
+    (
+        "EX39 a pool is paid while the registry is missing",
+        EL,
+        "            if not registry:\n                raise",
+        "            if False:\n                raise",
+    ),
+    (
+        "EX40 an owner funding that is not settled counts",
+        EL,
+        "                    if operations.settled_as(step, plans) is None:\n",
+        "                    if operations.settled_as(step, plans) is False:\n",
+    ),
+    (
+        "EX41 a vacancy is recorded without the owner's tool",
+        EL,
+        "        owner_tool(args, seat)\n        owner_identity_is_current(args, seat)\n",
+        "",
+    ),
+    (
+        "EX42 a refused recovery is paid for again",
+        EL,
+        "                and not recovery_was_refused(operations.journal, name)\n",
+        "",
+    ),
+    (
+        "EX43 the roster gives out an owner that another roster gave out",
+        CO,
+        "        elections.owner_is_reserved_for_no_other(Path(ceremony), node, owner)\n",
+        "",
+    ),
+    (
+        "EX44 a seat is registered with an owner that a roster gave to another",
+        EL,
+        "        owner_is_reserved_for_no_other(ceremony, name, owner)\n",
+        "",
+    ),
+    (
+        "EX45 a new deposit is handed out whatever its real deadline",
+        OW,
+        '            hand_out(entry["deadline"])\n',
+        "            pass\n",
+    ),
+    (
+        "EX46 an unsigned deposit is handed out again unchecked",
+        OW,
+        '                hand_out(generation.line["deadline"])\n',
+        "                pass\n",
+    ),
+    (
+        "EX47 a vacated seat keeps its second unit reserved",
+        EL,
+        "in vacated_validator_ids(Path(args.ceremony)):\n            return 0",
+        "in vacated_validator_ids(Path(args.ceremony)):\n            pass",
+    ),
+    (
+        "EX48 a vacancy is recorded before the owner's tool was looked at",
+        EL,
+        "        owner_tool(args, seat)\n        owner_identity_is_current(args, seat)\n",
+        "        owner_tool(args, seat)\n",
+    ),
+    (
+        "EX50 an owner that a roster reserved is paid before its address is derived",
+        OPS,
+        '            if label.startswith("pool-owner-") and str(identity).startswith("0:"):\n',
+        "            if False:\n",
+    ),
+    (
+        "EX51 a takeover is ordered over an exception recorded meanwhile",
+        EL,
+        "                exception = excused(ceremony, name, intent)\n",
+        "                exception = None\n",
+    ),
+    (
+        "EX52 a vacancy completes over an exception recorded meanwhile",
+        EL,
+        "            if excused(ceremony, name, intent) is not None:\n",
+        "            if False:\n",
+    ),
+    (
+        "EX53 a role change or recovery keeps no head of the history",
+        OPS,
+        '        if params["kind"] not in ("change-validator", "recover-stake"):\n',
+        "        if True:\n",
+    ),
+    (
+        "EX54 a recovery is planned on what the Elector held before",
+        EL,
+        "        due()\n        prerequisites()\n",
+        "        prerequisites()\n",
+    ),
+    (
+        "EX55 a roster records owners although a node has none",
+        CO,
+        '"pool_owner" not in e):\n',
+        '"pool_owner" not in e and False):\n',
+    ),
+    (
+        "EX56 a vacancy completes over an exception recorded during its last reads",
+        EL,
+        "                exempt = excused(ceremony, name, intent) is not None\n                if not exempt:\n                    record = dict(record, state=\"complete\"",
+        "                exempt = False\n                if not exempt:\n                    record = dict(record, state=\"complete\"",
+    ),
+    (
+        "EX57 an exception is recorded for a vacancy that is complete",
+        EL,
+        '        if vacancy.get("state") == "complete" and',
+        "        if False and",
+    ),
+    (
+        "EX58 a first unit's request is handed out in an open election",
+        EL,
+        '        if not joined or step.startswith(f"{SECOND_PRINCIPAL_STEP}-{seat.name}"):\n            return\n',
+        "        return\n",
+    ),
+    (
+        "EX59 a resumed recovery is signed without anything due",
+        EL,
+        "        may_be_signed,\n        before_plan",
+        "        prerequisites,\n        before_plan",
+    ),
+    (
+        "EX60 a typed transfer pays an owner that a roster reserved",
+        EL,
+        "    for address, (seat, what) in ops.offline_owner_payees(ceremony).items():\n",
+        "    for address, (seat, what) in {}.items():\n",
+    ),
+    (
+        "EX61 a standby is registered with an offline owner",
+        CO,
+        "    if standby:\n        raise lib.OpsError(\n            f\"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing",
+        "    if False:\n        raise lib.OpsError(\n            f\"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing",
+    ),
+    (
+        "EX62 a recovery that was given up keeps the vacancy waiting",
+        EL,
+        '        ops.state_of(record) == "failed"\n        and record.get("kind") == "recover-stake"\n',
+        '        False\n        and record.get("kind") == "recover-stake"\n',
+    ),
+    (
+        "EX63 a wallet of a recorded earlier epoch is registered",
+        EL,
+        "        epochs = [*previous, *(recorded_history(ceremony) or [])]\n",
+        "        epochs = previous\n",
+    ),
+    (
+        "EX64 the fee wallet is registered as a seat's operator",
+        EL,
+        "        operator_is_no_wallet_of_ours(ceremony, name, operator)\n",
+        "",
+    ),
+    (
+        "EX65 a vacancy lapses over an exception recorded during its last reads",
+        EL,
+        "                        exempt = excused(ceremony, name, intent) is not None\n",
+        "                        exempt = False\n",
+    ),
+    (
+        "EX66 a payout on its way is taken for nothing left",
+        EL,
+        "        operations.wait_blocks(PAYOUT_ARRIVAL_BLOCKS)\n        holdings",
+        "        holdings",
+    ),
+    (
+        "EX67 a recovery is sent again with nothing due",
+        EL,
+        "                recovery_may_be_sent_again(operations, record)\n",
+        "                pass\n",
+    ),
+    (
+        "EX68 a seat is registered with another seat's operator wallet",
+        EL,
+        '        if label != f"op-{name}" and identity == lib',
+        '        if not label.startswith("op-") and identity == lib',
+    ),
+    (
+        "EX69 a takeover is sent again over an exception",
+        EL,
+        "                takeover_may_be_sent_again(args, operations, record)\n",
+        "                pass\n",
+    ),
+    (
+        "EX49 a roster records owners in another network's ceremony",
+        CO,
+        "                elections.ceremony_is_of_network(\n                    Path(args.ceremony), global_id, \"no pool owner is recorded\"\n                )\n",
+        "                pass\n",
+    ),
+    (
+        "OW8 vacate looks after an offline owner's orders of no other kind",
+        EL,
+        "== ops.OWNER_KIND_OFFLINE\n    )\n    pool, owner, _ = recorded_staking",
+        "== ops.OWNER_KIND_COORDINATOR\n    )\n    pool, owner, _ = recorded_staking",
     ),
     (
         "OW9 promote does not check the standby's owner",
@@ -3717,26 +4129,26 @@ M += [
     (
         "OW16 the enabled table holds an operation without its path",
         EL,
-        '        "change-validator",\n    }\n)\n',
-        '        "change-validator",\n        "vacate",\n    }\n)\n',
+        '        "vacate",\n    }\n)\n',
+        '        "vacate",\n        "promote",\n    }\n)\n',
     ),
     (
-        "OW17 the dispatch does not keep an offline owner to the team pool",
+        "OW17 the dispatch lets a standby pool have an offline owner",
         EL,
-        "    team_pool_only(ceremony, name, pool, operation)\n",
+        "    offline_owner_allowed(ceremony, name, pool, operation)\n",
         "",
     ),
     (
-        "OW18 an external pool may have an offline owner",
+        "OW18 an external seat may not have an offline owner",
         EL,
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role != "team":',
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role == "standby":',
+        '    if genesis_staking_account(ceremony, pool) == "standby":\n        raise lib.OpsError(\n            f"{name} has an offline',
+        '    if genesis_staking_account(ceremony, pool) != "team":\n        raise lib.OpsError(\n            f"{name} has an offline',
     ),
     (
-        "OW19 a standby pool may have an offline owner",
+        "OW19 a pool that is not registered may be paid as an offline owner's",
         EL,
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role != "team":',
-        '    role = genesis_staking_account(ceremony, check_raw_address(pool))\n    if role == "external":',
+        '    if registering and pool.split(":")[1].lower() not in registered_validator_ids(ceremony):\n',
+        '    if pool.split(":")[1].lower() not in registered_validator_ids(ceremony):\n',
     ),
     (
         "OW20 an owner key is made for a seat with an offline owner",
@@ -3867,14 +4279,14 @@ M += [
     (
         "OW42 a seat with an owner key is recorded again with an offline owner",
         EL,
-        '            paths["addr"].exists()\n            or paths["key"].exists()\n',
-        '            paths["key"].exists()\n',
+        "        if any(path.exists() for path in paths.values()) or (\n            recorded",
+        '        if paths["key"].exists() or (\n            recorded',
     ),
     (
         "OW43 a seat with a classic record is recorded again with an offline owner",
         EL,
-        '            or (recorded and "owner_kind" not in recorded)\n',
-        "",
+        '            recorded and "owner_kind" not in recorded\n        ):\n            raise',
+        "            False\n        ):\n            raise",
     ),
     (
         "OW44 the record takes a second seat for an owner wallet",
@@ -3913,9 +4325,9 @@ M += [
         "        elif False:\n",
     ),
     (
-        "OW50 an offline owner is recorded for a pool that is not the team's",
+        "OW50 an offline owner is recorded for a standby pool",
         EL,
-        '        team_pool_only(ceremony, name, pool, "recording it")\n',
+        '        offline_owner_allowed(ceremony, name, pool, "recording it", registering=True)\n',
         "",
     ),
     (
@@ -3997,15 +4409,15 @@ M += [
         "            if False:\n",
     ),
     (
-        "OW64 a bundle names a pool owner outside the masterchain",
+        "OW64 a bundle names a pool owner of any workchain",
         BUNDLE,
-        '    owner = masterchain(owner, "the pool owner")\n',
+        '    owner = pool_owner_address(owner, "the pool owner")\n',
         "    owner = lib.check_raw_address(owner)\n",
     ),
     (
-        "OW65 intake takes a roster owner outside the masterchain",
+        "OW65 intake takes a roster owner of any workchain",
         BUNDLE,
-        'owner = masterchain(seat["pool_owner"], "the roster\'s pool owner")',
+        'owner = pool_owner_address(seat["pool_owner"], "the roster\'s pool owner")',
         'owner = lib.check_raw_address(seat["pool_owner"])',
     ),
     (
@@ -4029,14 +4441,14 @@ M += [
     (
         "OW69 a plain pool writes for a seat whose owner is reserved elsewhere",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        record_fresh_wallets(",
-        "        record_fresh_wallets(",
+        "        owner_reservation_is_this_key(ceremony, name)\n        # Before the first",
+        "        # Before the first",
     ),
     (
         "OW70 an owner key is made beside another owner's reservation",
         EL,
-        "        owner_reservation_is_this_key(ceremony, name)\n        smartcont =",
-        "        smartcont =",
+        "        owner_reservation_is_this_key(ceremony, name)\n        if owner_key_would",
+        "        if owner_key_would",
     ),
     (
         "OW71 the reservation check never refuses",
@@ -4065,7 +4477,7 @@ M += [
     (
         "OW73 the marker is written before the seat's wallets are known to be recordable",
         EL,
-        "        wallets_recordable(ceremony, wallets, previous)\n",
+        "        wallets_recordable(ceremony, wallets, epochs)\n",
         "",
     ),
     (
@@ -4077,8 +4489,8 @@ M += [
     (
         "OW75 an offline owner is recorded beside a key file without its address",
         EL,
-        '            or paths["key"].exists()\n',
-        "",
+        "        if any(path.exists() for path in paths.values()) or (\n            recorded",
+        '        if paths["addr"].exists() or (\n            recorded',
     ),
     (
         "OW76 the wallets are written before the marker",
@@ -4618,8 +5030,8 @@ M += [
     (
         "OO63 a signed order is sent without one being there",
         OW,
-        "        if signed is None:\n            self.hand_over(op_id, wallet, generation, tool)\n",
-        "        if False:\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if signed is None:\n            if business and not hand_over:\n                business()\n            if hand_out:\n                hand_out(generation.line[\"deadline\"])\n            self.hand_over(op_id, wallet, generation, tool)\n",
+        "        if False:\n            if business and not hand_over:\n                business()\n            if hand_out:\n                hand_out(generation.line[\"deadline\"])\n            self.hand_over(op_id, wallet, generation, tool)\n",
     ),
     (
         "OO64 owner-close takes a record of a key held here",
@@ -4738,8 +5150,8 @@ M += [
     (
         "OO83 an operation is available to an offline owner",
         EL,
-        '        "change-validator",\n    }\n)\n',
-        '        "change-validator",\n        "deposit",\n    }\n)\n',
+        '        "vacate",\n    }\n)\n',
+        '        "vacate",\n        "deposit",\n    }\n)\n',
     ),
     (
         "OO84 a planned operation does not keep the wallet from being idle",
@@ -5545,7 +5957,7 @@ M += [
     (
         "OS1 an offline seat's first principal is counted without asking its onboarding",
         EL,
-        "                if seat_owner_kind(\n                    ceremony, name\n                ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(\n                    args, operations, name\n                ):\n                    continue\n",
+        "                if seat_owner_kind(\n                    ceremony, name\n                ) == ops.OWNER_KIND_OFFLINE and not offline_principal_to_come(\n                    args, operations, name, own=account == own\n                ):\n                    continue\n",
         "",
     ),
     (
@@ -5603,9 +6015,9 @@ M += [
         '            if False:\n                raise lib.OpsError(\n                    f"{name}\'s owner key is held on this machine: its onboarding is signed "',
     ),
     (
-        "OS12 a pool that is not the team's has an offline owner's standing",
+        "OS12 a standby pool has an offline owner's standing",
         EL,
-        '            team_pool_only(ceremony, name, pool, "its onboarding")\n',
+        '            offline_owner_allowed(ceremony, name, pool, "its onboarding")\n',
         "",
     ),
     (
@@ -5629,13 +6041,13 @@ M += [
     (
         "OS16 the second unit goes on to a pool that is not read as the seat's",
         EL,
-        '                    verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n                    owner_holds(operations, owner, value, "the second unit")',
-        '                    owner_holds(operations, owner, value, "the second unit")',
+        '                    verify_pool_both(operations, args.tos_root, pool, owner, operator, validator)\n                    owner_keeps(operations, owner, value)',
+        '                    owner_keeps(operations, owner, value)',
     ),
     (
         "OS17 the second unit goes on for an owner that cannot pay it",
         EL,
-        '                    owner_holds(operations, owner, value, "the second unit")\n',
+        '                    owner_keeps(operations, owner, value)\n',
         "",
     ),
     (
@@ -5749,8 +6161,8 @@ M += [
     (
         "OS36 the standing takes its amounts from another profile than the run's",
         EL,
-        '            if profile is None:\n                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
-        '            profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, True, False)',
+        '            if profile is None:\n                profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, team, False)',
+        '            profile = lib.load_profile(getattr(args, "profile", lib.PROFILE_PATH))\n            amounts = lib.pool_amounts(profile, team, False)',
     ),
     (
         "OS37 the answer for an order goes on with another plan than the one journaled",
@@ -7111,20 +7523,20 @@ M += [
     (
         "OI59 a step of that name that is not settled counts as the first payment",
         OPS,
-        '        state_of(record) != "settled"\n        or record.get("kind") != "fund"\n',
-        '        record.get("kind") != "fund"\n',
+        '        state_of(record) != "settled"\n        or not isinstance(record.get("destination"), str)\n',
+        '        not isinstance((record or {}).get("destination"), str)\n',
     ),
     (
         "OI60 a settled record of another kind counts as the first payment",
         OPS,
-        '        or record.get("kind") != "fund"\n',
-        "",
+        '    payer = (record.get("kind"), record.get("wallet"))\n',
+        '    payer = ("fund", record.get("wallet"))\n',
     ),
     (
         "OI61 a payment by another wallet counts as the first payment",
         OPS,
-        '        or record.get("wallet") != BOOTSTRAP_WALLET\n',
-        "",
+        '    if payer == ("fund", BOOTSTRAP_WALLET):\n',
+        '    if payer[0] == "fund":\n',
     ),
     (
         "OI62 a settled payment to another account counts as the first payment",
@@ -7135,8 +7547,8 @@ M += [
     (
         "OI63 a record without the transactions of its settlement counts as the first payment",
         OPS,
-        '        for key in ("wallet_tx", "destination_tx")\n',
-        "        for key in ()\n",
+        "        isinstance(evidence.get(key), str) and evidence[key] for key in needed\n",
+        "        True for key in needed\n",
     ),
     (
         "OI64 the first payment need not be signed on the check it names",
@@ -7375,8 +7787,8 @@ M += [
     (
         "SR31 the second unit that waits is released by the state of a record alone",
         EL,
-        '    return 0 if unsent or state(name, SECOND_PRINCIPAL_STEP) == "settled" else funded["value"]\n',
-        '    return 0 if unsent or ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}"))) == "settled" else funded["value"]\n',
+        "    deposited = state(name, SECOND_PRINCIPAL_STEP)\n",
+        '    deposited = ops.state_of(journal.record(journal.newest(f"{SECOND_PRINCIPAL_STEP}-{name}")))\n',
     ),
     (
         "SR32 the funding of the second unit is read by its state alone",

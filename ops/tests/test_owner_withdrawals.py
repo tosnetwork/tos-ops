@@ -171,6 +171,11 @@ def test_an_ordinary_change_of_operator_runs_and_records_what_it_always_did(
     trace = ordinary_trace(b, commands, capsys, first)
     trace["sent"] = trace["sent"][sent:]
     assert list(trace["journal"]) == ["p1-to-probe", "p1-restore"]
+    # Since that tree a role change also keeps where the wallet's history stood at its
+    # plan. Nothing else of the trace may differ.
+    for lines in trace["journal"].values():
+        heads = [line.pop("plan_head") for line in lines if "plan_head" in line]
+        assert heads and all(heads)
     assert len(trace["sent"]) == 2 and len(trace["fift"]) == 4
     assert digest(trace) == ORDINARY_CHANGE_TRACE
 
@@ -2220,7 +2225,7 @@ def test_a_seat_whose_key_is_held_here_takes_no_option_of_the_owners_tool(
 # ---------------------------------------------------------------- what stays refused
 
 
-@pytest.mark.parametrize("operation", ["vacate", "promote"])
+@pytest.mark.parametrize("operation", ["promote"])
 def test_the_operations_that_have_no_path_stay_refused(seat, operation):
     with pytest.raises(lib.OpsError, match="is not available yet for a seat with an offline"):
         elections.owner_operation(seat.ceremony, SEAT, operation)
@@ -2566,14 +2571,16 @@ def test_a_return_does_not_count_while_another_process_holds_the_journal(seat):
     assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
 
 
-def test_only_the_teams_own_pool_is_one_an_offline_owner_refills(seat):
-    """A pool outside the genesis set that is recorded with an offline owner is no
-    pool to refill, for its own command and for whoever counts it in a group."""
+def test_a_standby_pool_is_none_an_offline_owner_refills(seat):
+    """A standby pool that is recorded with an offline owner is no pool to refill, for its own command and for whoever counts it in a group."""
     s = seat
     emptied(s)
     assert elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
     (s.ceremony / "genesis-set.json").write_text("[]")
-    with pytest.raises(lib.OpsError, match="only the team's own pool may have one"):
+    (s.ceremony / elections.STANDBY_SET_FILE).write_text(
+        json.dumps([{"validator_id": s.pool.split(":")[1]}])
+    )
+    with pytest.raises(lib.OpsError, match="only a seat may have one"):
         elections.pool_to_refill(s.args, s.ops, SEAT)
     assert not elections.can_return_its_principal(s.args, s.ops, SEAT, [SEAT])
     assert not goes_on(s, lambda: back(s))

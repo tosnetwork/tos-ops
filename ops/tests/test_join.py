@@ -162,6 +162,25 @@ def test_join_takes_the_commit_of_an_upgraded_network(network, capsys):
     assert join(ceremony, records, "--tos-commit", "cd" * 20, revision="cd" * 20) == 0
 
 
+def test_a_seat_that_joins_the_main_network_has_an_offline_owner(network, capsys, monkeypatch):
+    ceremony, records = network
+    main = lib.MAINNET_GLOBAL_ID
+    monkeypatch.setattr(cli.lib, "confirmed_global_id", lambda profile: main)
+    (ceremony / "genesis.json").write_text(
+        json.dumps({"global_id": main, "tos_revision": REVISION})
+    )
+    refused(network, records, capsys, "ext-01's pool owner key is held by the coordinator")
+    pools = json.loads((ceremony / "pools.json").read_text())
+    for name in records:
+        pools[name]["owner_kind"] = elections.ops.OWNER_KIND_OFFLINE
+    (ceremony / "pools.json").write_text(json.dumps(pools))
+    assert join(ceremony, records) == 0
+    # A seat that is registered already is not asked again.
+    pools["ext-01"].pop("owner_kind")
+    (ceremony / "pools.json").write_text(json.dumps(pools))
+    assert join(ceremony, records) == 0
+
+
 def test_a_waiting_standby_goes_first(network, capsys, monkeypatch):
     ceremony, records = network
     standby = seat("sb-01", "9", "1.2.3.90")

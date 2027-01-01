@@ -79,7 +79,11 @@ WALLET_V3_MODE = 3
 SWEEP_MODE = 128 + 32
 # The funding plans record_abandoned may close: signed on the coordinator through
 # run(), so an unsigned plan was never broadcast.
-ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw")
+ABANDONABLE_KINDS = ("fund", "owner-fund", "withdraw", "change-validator", "recover-stake")
+ELECTOR = "-1:" + "33" * 32
+RECOVER_STAKE_OK = 0xF96F7324  # the Elector's answer that carries the stake
+NOTHING_TO_RECOVER = "nothing to recover"
+ELECTOR_REFUSES = 0xFFFFFFFE  # its answer when it holds no credit for the pool
 BLACKHOLE = lib.BLACKHOLE
 EMPTY_BODY_HASH = lib.cell_from_bits("").hash().hex()
 # Search envelope for the transaction that ran a sweep, from the masterchain head
@@ -103,9 +107,9 @@ def certificate_digest(value: dict) -> str:
 # caller's expect check). owner-deploy-pool is the pool deployment of an
 # operator-run host, sent with the pool's StateInit from the offline owner; like
 # the host's deploy-pool it settles only when the pool reads deployed with its
-# pinned code and roles. recover-stake is a vacated seat's owner, holding the
-# pool's validator role, asking the Elector for its unfrozen stake
-# (tos-elections.py vacate); it settles when the pool takes the message.
+# pinned code and roles. recover-stake is a vacated seat's owner, or the fee wallet
+# for an offline owner, holding the pool's validator role, asking the Elector for its unfrozen stake
+# (tos-elections.py vacate); it settles when the Elector's answer is back in the pool.
 COORDINATOR_KINDS = (
     "fund",
     "owner-fund",
@@ -194,6 +198,10 @@ OWNER_KIND_COORDINATOR = "ed25519-coordinator"
 OWNER_KIND_OFFLINE = "quantum-offline"
 OWNER_KINDS = (OWNER_KIND_COORDINATOR, OWNER_KIND_OFFLINE)
 OFFLINE_SIGNER = "tosctl"
+# A funding of an offline owner that another wallet paid and that was read on chain
+# (tos-elections.py, --owner-funded). Nothing is signed for it, so it is no kind that
+# run() takes.
+OWNER_FUNDED_KIND = "owner-funded"
 
 
 def offline_owner_seats(ceremony: Path) -> dict[str, str]:
@@ -314,8 +322,9 @@ def first_payment(ceremony: Path, seat: dict) -> dict | None:
     write a record under it. What counts is a record that is this payment: the
     newest attempt of the seat's funding step, settled, of the kind `fund`, paid by
     the bootstrap wallet to the seat's owner as it is recorded now, with the two
-    transactions of its settlement, and signed on the strength of a check of the
-    owner's identity that was made on the terms of a first payment (the signed
+    transactions of its settlement, or a payment of another wallet that was read on
+    chain (OWNER_FUNDED_KIND); and made on the strength of a check of the
+    owner's identity that was made on the terms of a first payment (the
     line names that check, Operations.run; the check is a line of
     OWNER_IDENTITY_CHECKS_FILE for this seat and this owner). A record that lacks
     any of these, a journal that cannot be read and a name no step can carry leave
@@ -328,16 +337,20 @@ def first_payment(ceremony: Path, seat: dict) -> dict | None:
         return None
     if (
         state_of(record) != "settled"
-        or record.get("kind") != "fund"
-        or record.get("wallet") != BOOTSTRAP_WALLET
         or not isinstance(record.get("destination"), str)
         or record["destination"].lower() != seat["owner"].lower()
     ):
         return None
+    payer = (record.get("kind"), record.get("wallet"))
+    if payer == ("fund", BOOTSTRAP_WALLET):
+        needed = ("wallet_tx", "destination_tx")
+    elif payer == (OWNER_FUNDED_KIND, record["destination"]):
+        needed = ("wallet_tx",)
+    else:
+        return None
     evidence = record.get("evidence")
     if not isinstance(evidence, dict) or not all(
-        isinstance(evidence.get(key), str) and evidence[key]
-        for key in ("wallet_tx", "destination_tx")
+        isinstance(evidence.get(key), str) and evidence[key] for key in needed
     ):
         return None
     signed_on = record.get(OWNER_IDENTITY_CHECK_FIELD)
@@ -444,12 +457,19 @@ def offline_owner_payees(ceremony: Path) -> dict[str, tuple[str, str]]:
     """address in lowercase -> (seat, what it is of the seat), of every address that
     holds value on the strength of an offline owner's identity file: the owner
     wallet, whose address the file's keys must give, and the seat's pool, which
-    pays out to that address alone."""
+    pays out to that address alone. An owner that a roster has reserved counts before
+    its seat is registered: nothing has derived its address yet."""
+    payees = {}
+    wallets = Path(ceremony) / lib.WALLETS_FILE
+    if wallets.is_file():
+        for label, identity in json.loads(wallets.read_text()).items():
+            if label.startswith("pool-owner-") and str(identity).startswith("0:"):
+                seat = label.removeprefix("pool-owner-")
+                payees[identity.lower()] = (seat, "offline owner, reserved for it")
     path = Path(ceremony) / "pools.json"
     if not path.is_file():
-        return {}
+        return payees
     pools = json.loads(path.read_text())
-    payees = {}
     for name in offline_owner_seats(ceremony).values():
         for key, what in (
             ("owner", "offline owner"),
@@ -1101,6 +1121,33 @@ def verify_transaction(data: Any, tx_hash: str, address: str, tx_lt: int) -> dic
     }
 
 
+def out_message_op(tx: dict, message_hash: str) -> int | None:
+    """The first 32 bits of the body of a transaction's outgoing internal message, from
+    the transaction's BOC. None for a shorter body or a message that is not there."""
+    try:
+        m = lib.Slice(lib.parse_boc(base64.b64decode(tx["data"], validate=True)).refs[0])
+        if m.bits(1):
+            m.take_ref()
+        for entry in lib.hashmap_items(m.take_ref(), 15).values() if m.bits(1) else ():
+            cell = entry.take_ref()
+            if cell.hash().hex() != message_hash:
+                continue
+            s = lib.Slice(cell)
+            s.bits(4)  # int_msg_info, ihr_disabled, bounce, bounced
+            read_address(s), read_address(s), read_coins(s)
+            if s.bits(1):
+                s.take_ref()  # extra currencies
+            read_coins(s), read_coins(s)
+            s.bits(64 + 32)  # created_lt, created_at
+            if s.bits(1):
+                raise Unknown(f"message {message_hash} carries a StateInit")
+            body = lib.Slice(s.take_ref()) if s.bits(1) else s
+            return body.bits(32) if body.remaining() >= 32 else None
+    except (KeyError, lib.OpsError, ValueError, IndexError) as exc:
+        raise Unknown(f"message {message_hash} cannot be decoded: {exc}") from exc
+    return None
+
+
 def external_seqno(tx: dict) -> int | None:
     """The seqno an external message signed, decoded from the transaction's BOC."""
     try:
@@ -1573,6 +1620,19 @@ class Operations:
     def identity(self, wallet: str) -> tuple[str, str] | None:
         data = self.wallet_data(wallet)
         return (data[0], data[1]) if data else None
+
+    def holdings(self, wallet: str) -> tuple[dict | None, int]:
+        """(newest transaction, balance) of one account state, agreed by both."""
+
+        def read(node):
+            account = node.account(wallet)
+            last = account.get("last_transaction_id") or {}
+            head = None
+            if str(last.get("lt", "0")) != "0":
+                head = {"lt": str(last["lt"]), "hash": b64hash(last["hash"]).hex()}
+            return head, int(account["balance"])
+
+        return self.both(read)
 
     def balance(self, address: str) -> int:
         return self.both(lambda n: int(n.account(address)["balance"]))
@@ -2416,6 +2476,16 @@ class Operations:
 
     # -- running one step
 
+    def with_plan_head(self, record: dict | None, params: dict) -> dict:
+        """A role change or a recovery with the wallet's newest transaction at its plan,
+        for record --abandoned: everything older may be pruned by then. A plan keeps
+        the one that it was made with."""
+        if params["kind"] not in ("change-validator", "recover-stake"):
+            return params
+        if record is None:
+            return dict(params, plan_head=self.head(params["wallet"]))
+        return dict(params, plan_head=record["plan_head"]) if "plan_head" in record else params
+
     def begin(self, op_id: str, params: dict) -> dict:
         """The operation's record, created as planned if new, with the journal lock held.
         Recorded parameters never change.
@@ -2508,7 +2578,15 @@ class Operations:
         return True
 
     def run(
-        self, step: str, params: dict, sign, validate, prerequisites=None, expect=None, export=None
+        self,
+        step: str,
+        params: dict,
+        sign,
+        validate,
+        prerequisites=None,
+        expect=None,
+        export=None,
+        before_plan=None,
     ) -> dict:
         """Gate, sign once, journal, broadcast once, watch for settlement, all decided
         with the journal lock held and the record re-read under it.
@@ -2516,7 +2594,8 @@ class Operations:
         `step` resolves to its newest attempt. `sign(seqno)` returns the external
         message BOC; `validate(decoded)` refuses a message that is not exactly the
         intended one; `prerequisites()` checks spending conditions right before
-        signing. Returns the settled record."""
+        signing; `before_plan()` is asked before a new record exists, under the same
+        lock, so that what it refuses leaves no open plan. Returns the settled record."""
         if params["kind"] not in KINDS:
             raise OperationRefused(f"unknown operation kind {params['kind']}")
         wallet = params["wallet"]
@@ -2531,6 +2610,9 @@ class Operations:
             record = self.journal.record(op_id)
             if state_of(record) in (None, "planned"):
                 self.gate(wallet, op_id)
+            if record is None and before_plan:
+                before_plan()
+            params = self.with_plan_head(record, params)
             record = self.begin(op_id, params)
             if state_of(record) == "settled":
                 return record
@@ -2874,6 +2956,8 @@ class Operations:
             return "failed", dict(evidence, form="b", reason="the destination bounced it")
         if kind == "withdraw":
             return self.check_receipt(record, delivery, evidence)
+        if kind == "recover-stake":
+            return self.check_recovery(record, delivery, evidence)
         if expect:
             return expect(self, record, delivery, evidence)
         return "settled", evidence
@@ -3033,6 +3117,44 @@ class Operations:
             return "failed", dict(evidence, form="a", reason=f"the wallet is not ours: {state}")
         return "settled", evidence
 
+    def check_recovery(self, record: dict, pool_tx: dict, evidence: dict) -> tuple[str, dict]:
+        """A RECOVER_STAKE settles when the Elector's answer has reached the pool and
+        stayed there: the Elector forgets a credit before the pool has it, and until then
+        the money shows in neither. Read from the messages: pool, Elector, pool."""
+        pool, tx = record["destination"], pool_tx
+        for source, destination in ((pool, ELECTOR), (ELECTOR, pool)):
+            sent = [
+                m for m in tx["out"] if m["kind"] == "internal" and m["destination"] == destination
+            ]
+            if len(sent) != 1:
+                return "failed", dict(
+                    evidence,
+                    form="b",
+                    reason=f"{source} sent {len(sent)} messages to {destination}",
+                )
+            message, sender = sent[0], tx
+            tx = self.find_delivery(destination, message["hash"], message["created_lt"])
+            if tx is None:
+                return "pending", dict(
+                    evidence, reason=f"the message from {source} has not reached {destination} yet"
+                )
+        evidence["returned_tx"] = tx["hash"]
+        if (
+            message["bounced"]
+            or any(m["bounced"] for m in tx["out"])
+            or tx["credit"] != message["value"]
+        ):
+            return "failed", dict(
+                evidence, form="b", reason="the Elector's answer did not stay in the pool"
+            )
+        op = out_message_op(sender, message["hash"])
+        if op not in (RECOVER_STAKE_OK, ELECTOR_REFUSES):
+            raise Unknown(f"the Elector's answer {message['hash']} is not understood (op {op})")
+        if op == ELECTOR_REFUSES:
+            # Too early, or another recovery was faster: the caller reads the chain again.
+            return "settled", dict(evidence, returned_nanotos=0, answer=NOTHING_TO_RECOVER)
+        return "settled", dict(evidence, returned_nanotos=message["value"], answer="recovered")
+
     def check_receipt(self, record: dict, pool_tx: dict, evidence: dict) -> tuple[str, dict]:
         """A withdrawal settles only when the owner retained the payment; an owner
         transaction that did not keep it is a terminal failure that accounts for it."""
@@ -3135,7 +3257,8 @@ class Operations:
             closable = record and (record.get("kind") in ABANDONABLE_KINDS or "group" in record)
             if state_of(record) != "planned" or not closable:
                 raise OperationRefused(
-                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal or return"
+                    "abandonment requires an unsigned planned fund, owner-fund, withdrawal, "
+                    "change of validator, recovery or return"
                 )
             signed_fields = ("boc", "external_hash", "seqno", "valid_until", "boundary", "identity")
             if any(

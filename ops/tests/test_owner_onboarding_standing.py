@@ -782,13 +782,16 @@ def test_a_seat_whose_key_is_held_here_has_no_such_standing(boarding):  # noqa: 
     assert "owner key is held on this machine" in str(now.refusal) and not now.proceeds
 
 
-def test_only_the_teams_own_pool_has_such_a_standing(seat):  # noqa: F811
+def test_a_standby_pool_has_no_such_standing(seat):  # noqa: F811
     s, case = seat, CASES["principal"]
     its_turn(s, case)
     assert counted(s) == 1
     (s.ceremony / "genesis-set.json").write_text("[]")
+    (s.ceremony / elections.STANDBY_SET_FILE).write_text(
+        json.dumps([{"validator_id": s.pool.split(":")[1]}])
+    )
     now = standing(s, case)
-    assert "only the team's own pool may have one, so its onboarding is refused" in str(now.refusal)
+    assert "only a seat may have one, so its onboarding is refused" in str(now.refusal)
     assert now.step is None and counted(s) == 0 and not goes_on(s, case)
 
 

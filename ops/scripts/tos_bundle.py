@@ -230,6 +230,14 @@ def masterchain(address: str, what: str) -> str:
     return address
 
 
+def pool_owner_address(address: str, what: str) -> str:
+    """A pool owner: a masterchain wallet, or an offline owner's in workchain 0."""
+    address = lib.check_raw_address(address)
+    if not address.startswith(("-1:", "0:")):
+        raise lib.OpsError(f"{what} {address} is neither in the masterchain nor in workchain 0")
+    return address
+
+
 # ---------------------------------------------------------------- the file formats
 
 
@@ -584,7 +592,7 @@ def build_preparation(
         problems.append(f"{TOSCTL_BUILD_INFO} has no sha256 line")
     ubuntu_release(info)
     wallet = masterchain(wallet, "the operator wallet")
-    owner = masterchain(owner, "the pool owner")
+    owner = pool_owner_address(owner, "the pool owner")
     pool = pool_address(code, owner, wallet)
     record = lib.check_operator_record(record)
     if f"-1:{record['validator_id']}" != pool:
@@ -944,7 +952,7 @@ def check_preparation_bundle(
         wallet = parse_wallet_line(files[WALLET], node)
         record = lib.check_operator_record(json.loads(files[RECORD]))
         pool_doc = json.loads(files[POOL])
-        owner = masterchain(seat["pool_owner"], "the roster's pool owner")
+        owner = pool_owner_address(seat["pool_owner"], "the roster's pool owner")
         expected = pool_address(code, owner, wallet)
         facts.update(
             wallet=wallet, record=record, pool=expected, owner=owner, label=seat["operator_label"]

@@ -1741,7 +1741,11 @@ to pay a joined pool directly, and `participants` lists such a seat under
 `seats_waiting_for_principal`: it is not a vacancy, do not vacate it.
 
 1. Make each seat's pool owner and send its address to the operator (`roster`, as
-   before genesis). The operator installs a validator **without**
+   before genesis). On the main network the owner is a post-quantum wallet that
+   signs offline, and `onboard` and `second-unit` below take the options of the
+   owner's tool: follow
+   [OWNER-WALLET.md](OWNER-WALLET.md#a-seat-that-joins-after-genesis) beside this
+   list. The operator installs a validator **without**
    `--genesis-ceremony`, lets it synchronize, and sends the bundle.
 2. Check the bundles and register the seats. This reads and writes the ceremony
    directory only:
@@ -2232,8 +2236,9 @@ python3 $S/tos-elections.py record --ceremony ./ceremony \
 ```
 
 This applies only to unsigned planned `fund` operations (bootstrap wallet) and
-a pool owner's own ones: `owner-fund` (`top-up` or `load` funding), `withdraw`
-and `return-principal`; never to a sweep. Such a plan is what a real run refused before signing leaves behind, for
+a pool owner's own ones: `owner-fund` (`top-up` or `load` funding), `withdraw`,
+`change-validator` (also the takeover of `vacate`), the fee wallet's or an owner's
+`recover-stake` and `return-principal`; never to a sweep. Such a plan is what a real run refused before signing leaves behind, for
 example a `load` whose `--deploy-amount` the owner cannot pay (its dry run does
 not check that): while the plan is open the gate refuses every other operation
 of that wallet, so close it before the owner's next `top-up` or `withdraw`. A

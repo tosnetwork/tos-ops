@@ -729,17 +729,20 @@ def test_a_seat_whose_key_is_held_here_takes_no_other_recipient(boarding):  # no
         )
 
 
-def external_seat(payer) -> None:
-    """The seat is no longer the team's own pool in the genesis records."""
+def standby_seat(payer) -> None:
+    """The pool is a standby's in the genesis records."""
     (payer.ceremony / "genesis-set.json").write_text("[]")
+    (payer.ceremony / elections.STANDBY_SET_FILE).write_text(
+        json.dumps([{"validator_id": payer.pool.split(":")[1]}])
+    )
 
 
-def test_only_the_team_pool_transfers_and_is_topped_up_with_an_offline_owner(payer):
+def test_a_standby_pool_neither_transfers_nor_is_topped_up_with_an_offline_owner(payer):
     payer.active_fee_wallet()
     signed, files = list(payer.signed), payer.journal_files()
-    external_seat(payer)
-    refused(payer, "only the team's own pool may have one", lambda: payer.fund(to=ACTIVE))
-    refused(payer, "only the team's own pool may have one", lambda: payer.top_up())
+    standby_seat(payer)
+    refused(payer, "only a seat may have one", lambda: payer.fund(to=ACTIVE))
+    refused(payer, "only a seat may have one", lambda: payer.top_up())
     assert payer.calls() == [] and payer.signed == signed and payer.journal_files() == files
 
 

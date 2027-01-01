@@ -591,6 +591,65 @@ def cmd_seat_list(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}: {len(seated)} seats, {len(standby)} standby (public values only)")
 
 
+def offline_pool_owners(path: Path, nodes: dict, ceremony: Path, previous=()) -> dict[str, str]:
+    """roster --pool-owners: node name -> the workchain-0 address of the offline owner
+    wallet made for that node. Each node has a wallet of its own, and an owner that
+    the roster names already never changes: the operator derives its pool from it.
+
+    Only for seats that join a running network: before genesis only the genesis
+    validator's pool may have an offline owner (manifest), and a standby's never."""
+    if not (Path(ceremony) / lib.GENESIS_FILE).is_file():
+        raise lib.OpsError(
+            f"{Path(ceremony) / lib.GENESIS_FILE} is missing: --pool-owners is for seats that "
+            "join after genesis"
+        )
+    given = json.loads(Path(path).read_text())
+    if not isinstance(given, dict):
+        raise lib.OpsError(f"{path}: --pool-owners is a JSON object, node name -> 0:<64 hex>")
+    unknown = sorted(set(given) - set(nodes))
+    if unknown:
+        raise lib.OpsError(f"{path}: {', '.join(unknown)} is no node of the roster")
+    standby = sorted(n for n in given if nodes[n].get("status") == "standby")
+    if standby:
+        raise lib.OpsError(
+            f"{path}: {', '.join(standby)} is a standby: only a seat may have an offline owner"
+        )
+    owners = {}
+    for node, address in sorted(given.items()):
+        owner = lib.check_raw_address(address) if isinstance(address, str) else ""
+        if not owner.startswith("0:"):
+            raise lib.OpsError(f"{path}: {node}'s owner {address!r} is not in workchain 0")
+        recorded = nodes[node].get("pool_owner")
+        if recorded not in (None, owner):
+            raise lib.OpsError(f"{node}'s pool owner is {recorded} in the roster; it never changes")
+        owners[node] = owner
+    everyone = [owners.get(n, e.get("pool_owner")) for n, e in nodes.items()]
+    repeated = sorted({o for o in owners.values() if everyone.count(o) > 1})
+    if repeated:
+        raise lib.OpsError(f"{path}: {', '.join(repeated)} owns more than one node's pool")
+    # What registration asks again later, before the operator builds on the address:
+    # other rosters of this ceremony may have given out the owner or the name.
+    elections = elections_module()
+    pools = elections.read_pools(ceremony)
+    epochs = [*previous, *(elections.recorded_history(ceremony) or [])]
+    for node, owner in owners.items():
+        if node in pools and pools[node].get("owner") != owner:
+            raise lib.OpsError(
+                f"{path}: the ceremony records {pools[node].get('owner')} as the owner of "
+                f"{node}'s pool; it never changes"
+            )
+        elections.one_owner_wallet_per_seat(pools, node, owner, node)
+        paths = elections.pool_owner_paths(ceremony, node)
+        if any(p.exists() for p in paths.values()):
+            raise lib.OpsError(
+                f"{path}: {node} has an owner key held on this machine; who signs for a seat's "
+                "owner never changes"
+            )
+        elections.owner_is_reserved_for_no_other(Path(ceremony), node, owner)
+        elections.wallets_recordable(Path(ceremony), {f"pool-owner-{node}": owner}, epochs)
+    return owners
+
+
 def cmd_roster(args: argparse.Namespace) -> None:
     """Node names, labels and pool owners for the seats; the owners exist before any bundle."""
     profile = lib.load_profile(args.profile)
@@ -714,6 +773,28 @@ def cmd_roster(args: argparse.Namespace) -> None:
         for group in ("seats", "standby", "waiting_list")
         for applicant in seats.get(group, [])
     }
+    pool_owners = getattr(args, "pool_owners", None)
+    if pool_owners:
+        # Reserved as they are given out, so no other roster or key takes them.
+        with lib.wallet_records_lock(Path(args.ceremony)):
+            if (Path(args.ceremony) / lib.GENESIS_FILE).is_file():
+                elections.ceremony_is_of_network(
+                    Path(args.ceremony), global_id, "no pool owner is recorded"
+                )
+            given = offline_pool_owners(pool_owners, nodes, args.ceremony, previous)
+            # A node left out would stop this command after the others were recorded.
+            for node in sorted(n for n, e in nodes.items() if "pool_owner" not in e):
+                if node not in given and elections.owner_key_would_be_new(
+                    Path(args.ceremony), node
+                ):
+                    elections.refuse_new_main_network_owner_key(
+                        Path(args.ceremony), node, global_id
+                    )
+            elections.record_fresh_wallets(
+                Path(args.ceremony), {f"pool-owner-{n}": o for n, o in given.items()}, previous
+            )
+        for node, owner in given.items():
+            nodes[node]["pool_owner"] = owner
     for node, entry in sorted(nodes.items()):
         application = applications.get(entry["applicant"], {})
         if "public_ipv4" in application:
@@ -1309,7 +1390,26 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
             raise lib.OpsError(f"--register needs --{flag}")
     elections = elections_module()
     global_id = lib.confirmed_global_id(profile)
+    offline = [entry["node"] for entry in accepted if entry["owner"].startswith("0:")]
+    if offline and not getattr(args, "owner_tosctl", None):
+        raise lib.OpsError(
+            f"--register needs --owner-tosctl for the offline owner of {', '.join(offline)}"
+        )
+    if offline and not (Path(args.ceremony) / lib.GENESIS_FILE).is_file():
+        raise lib.OpsError(
+            f"{Path(args.ceremony) / lib.GENESIS_FILE} is missing: a seat with an offline owner "
+            f"({', '.join(offline)}) joins after genesis. Nothing was registered"
+        )
+    standby = [e["node"] for e in accepted if e["node"] in offline and e.get("kind") == "standby"]
+    if standby:
+        raise lib.OpsError(
+            f"{', '.join(standby)} is a standby: only a seat may have an offline owner. Nothing "
+            "was registered"
+        )
     for entry in accepted:
+        # An offline owner's public files are in owner-wallets/NODE/, placed by a person
+        # after the bundle named the operator wallet that the identity file must name.
+        owner = entry["owner"] if entry["node"] in offline else None
         result = elections.stake_pool(
             argparse.Namespace(
                 name=entry["node"],
@@ -1318,6 +1418,10 @@ def register_pools(args: argparse.Namespace, profile: dict, accepted: list[dict]
                 tos_root=str(args.tos_root),
                 fift=str(args.fift),
                 previous_ceremony=args.previous_ceremony,
+                profile=args.profile,
+                quantum_owner=owner,
+                owner_wallet=entry["node"] if owner else None,
+                owner_tosctl=args.owner_tosctl if owner else None,
             ),
             global_id,
         )
@@ -1510,8 +1614,19 @@ def cmd_join(args: argparse.Namespace) -> None:
                     f"{entry['node']}'s record names validator id {record['validator_id']}, but "
                     f"the ceremony records {recorded or 'no pool'} for it: run `intake --register`"
                 )
-            if record not in joined:
-                new.append(record)
+            if record in joined:
+                continue
+            kind = pools[entry["node"]].get("owner_kind")
+            if (
+                lib.confirmed_global_id(profile) == lib.MAINNET_GLOBAL_ID
+                and kind != elections.ops.OWNER_KIND_OFFLINE
+            ):
+                raise lib.OpsError(
+                    f"{entry['node']}'s pool owner key is held by the coordinator: on the main "
+                    "network a pool that joins after genesis has an offline post-quantum owner "
+                    "(OWNER-WALLET.md)"
+                )
+            new.append(record)
         # One check over every record, so a new seat shares no identity or host with
         # any validator that is already registered.
         lib.check_operator_set(genesis + joined + new)
@@ -1907,6 +2022,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="JSON: applicant name -> node name, for every seat; only when the roster is created",
     )
+    p.add_argument(
+        "--pool-owners",
+        type=Path,
+        help="JSON: node name -> address of its offline owner wallet (0:<64 hex>), one wallet "
+        "for each node; no owner key is made here for these nodes",
+    )
     p.add_argument("--vacate", action="append", default=[], help="a node whose seat is vacated")
     p.add_argument(
         "--promote",
@@ -1991,6 +2112,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ceremony", type=Path)
     p.add_argument("--fift", type=Path)
     p.add_argument("--previous-ceremony", action="append", default=[])
+    p.add_argument(
+        "--owner-tosctl",
+        metavar="PATH",
+        help="--register, for nodes with an offline owner: the owner wallet's own tool, which "
+        "derives the address from owner-wallets/NODE/wallet-identity.json",
+    )
     p.add_argument("--final", action="store_true", help="final bundles")
     p.add_argument("--accepted", type=Path, help="--final: the intake.json of the first bundles")
     p.add_argument("--prep-revision")
