@@ -29,7 +29,7 @@ variation.
 | Genesis | 2027-01-01 00:00:00 UTC (`1798761600`) |
 | Partner validators join | from 2027-01-15, in small groups |
 | Network id (global id) | 1 |
-| `tos` commit | `43f038379bb06bbc399740c91fda2f0ba96ef94b` |
+| `tos` commit | `3fb34e3681dad77839c40b4ea47b0de80873028c` |
 | `tos-ops` commit | `67fa06f043744b3288e5970095f7257bb7449c64` |
 | Zero state root hash | `2292b5300915fd0f09fe5ffd3377824b2ced7cea36ae73344dcd03163f53ced3` |
 | Zero state file hash | `4a710495e985f43cf95f2a53e1704fee908c0ade605fc79692062b878eb23b72` |
@@ -224,7 +224,7 @@ sudo test ! -e /var/lib/tos-build/tosctl-target \
 Then build:
 
 ```bash
-TOS_COMMIT='43f038379bb06bbc399740c91fda2f0ba96ef94b'
+TOS_COMMIT='3fb34e3681dad77839c40b4ea47b0de80873028c'
 sudo /opt/tos/scripts/build-node-binaries.sh --rev "$TOS_COMMIT" --role validator
 sudo /opt/tos/scripts/build-tosctl.sh --rev "$TOS_COMMIT"
 ```
@@ -265,7 +265,7 @@ The bundle is one file with public facts about your server and node. It holds no
 key.
 
 ```bash
-TOS_COMMIT='43f038379bb06bbc399740c91fda2f0ba96ef94b'
+TOS_COMMIT='3fb34e3681dad77839c40b4ea47b0de80873028c'
 if sudo test -e /root/tos-bundle; then
   sudo mv -T /root/tos-bundle "/root/tos-bundle.$(date -u +%Y%m%dT%H%M%SZ)"
 fi &&
