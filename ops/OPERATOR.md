@@ -1429,6 +1429,22 @@ for the two-node check: it prints the block id of your node, and the coordinator
 makes that check from the lines you send. If your session closed during a swap,
 read `/var/lib/tos-build/swap-<NEW_COMMIT>.log` and run the same command again.
 
+A host that runs no validator (a full node, a DHT node, or both) is moved with
+[`upgrade-service-node.sh`](scripts/upgrade-service-node.sh), from a release built
+on that host while its services run:
+
+```bash
+sudo ./build-node-binaries.sh --rev <NEW_COMMIT> --role fullnode   # dht, or rpc; --with-dht for both
+sudo ./upgrade-service-node.sh check --rev <NEW_COMMIT>            # changes nothing
+sudo ./upgrade-service-node.sh swap --rev <NEW_COMMIT>
+```
+
+It puts the previous binaries back when a service does not start or does not stay
+up. Going back later is the same `swap` with the previous commit; add
+`--node-is-behind` when the full node no longer follows the chain. Move one DHT host
+at a time and wait some minutes before the next: after a restart of all DHT nodes
+together, other nodes cannot look addresses up for minutes.
+
 Of the three checks in the comment, custody and sync are yours: the custody
 line and "Am I synchronized, and on the right chain?" in
 [§5](#5-activate-and-verify-custody-and-synchronization). The two-node
